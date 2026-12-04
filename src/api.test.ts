@@ -30,11 +30,23 @@ const payload: DayPayload = {
       endMin: 1200,
       title: 'Late session',
       conflict: false,
+      plannedMinutes: 120,
+      workedMinutes: 0,
+      coverage: 0,
+      outcome: 'missed',
     },
   ],
   sessions: [],
   openSession: null,
   stats: { plannedMinutes: 120, workedMinutes: 0 },
+  tasks: [
+    {
+      taskId: null,
+      title: 'Late session',
+      plannedMinutes: 120,
+      workedMinutes: 0,
+    },
+  ],
   generatedAt: '2026-12-04T20:00:00.000Z',
 };
 
@@ -117,6 +129,10 @@ describe('createBlock', () => {
     endMin: 570,
     title: 'Write the ticket',
     conflict: false,
+    plannedMinutes: 30,
+    workedMinutes: 0,
+    coverage: 0,
+    outcome: 'missed' as const,
   };
 
   it('posts the block and returns the projection', async () => {
@@ -171,6 +187,10 @@ describe('patchBlock', () => {
     endMin: 615,
     title: 'Late session',
     conflict: false,
+    plannedMinutes: 60,
+    workedMinutes: 0,
+    coverage: 0,
+    outcome: 'missed' as const,
   };
 
   it('patches the block and returns the projection', async () => {
@@ -226,6 +246,34 @@ describe('parseDayPayload', () => {
     delete older.openSession;
 
     expect(parseDayPayload(older)).toMatchObject({ sessions: [], openSession: null });
+  });
+
+  it('keeps coverage unknown for a snapshot written before coverage existed', () => {
+    const parsed = parseDayPayload({
+      ...payload,
+      blocks: [
+        {
+          id: 'old-block',
+          taskId: null,
+          day: '2026-12-04',
+          startMin: 540,
+          endMin: 600,
+          title: 'Old row',
+          conflict: false,
+        },
+      ],
+      tasks: undefined,
+    });
+
+    // Geometry is still readable; the band is unknown, not "missed", until a
+    // read from the service answers.
+    expect(parsed?.blocks[0]).toMatchObject({
+      plannedMinutes: 60,
+      workedMinutes: 0,
+      coverage: null,
+      outcome: null,
+    });
+    expect(parsed?.tasks).toEqual([]);
   });
 
   it('drops a session row it cannot read instead of hiding the day', () => {
@@ -380,6 +428,10 @@ const pickedBlock = {
   endMin: 270,
   title: idea.title,
   conflict: false,
+  plannedMinutes: 30,
+  workedMinutes: 0,
+  coverage: 0,
+  outcome: 'missed' as const,
 };
 
 describe('parseIdeasPayload', () => {

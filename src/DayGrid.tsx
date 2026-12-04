@@ -22,6 +22,7 @@ import {
   snappedMinutesAtOffset,
   type MinuteRange,
 } from './blocks';
+import { OUTCOME_LABEL, coverageLabel } from './coverage';
 
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
@@ -526,6 +527,15 @@ export function DayGrid({
           // One pair of values drives both the spoken label and the drawn
           // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
+          // A running block's coverage is not final yet: its live number is the
+          // strip's timer, so it shows no outcome until it stops.
+          const coverage = running ? null : coverageLabel(block.coverage, block.outcome);
+          const coveragePercent =
+            running || block.coverage === null
+              ? null
+              : Math.round(Math.min(1, Math.max(0, block.coverage)) * 100);
+          const outcomeWord =
+            running || block.outcome === null ? null : OUTCOME_LABEL[block.outcome];
 
           return (
             <article
@@ -546,11 +556,14 @@ export function DayGrid({
               data-unsaved={unsaved ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
               data-candidate={fromIdea ? 'true' : undefined}
+              data-outcome={running || block.outcome === null ? undefined : block.outcome}
+              data-coverage={coveragePercent ?? undefined}
+              title={coverage ?? undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               aria-selected={selected}
               aria-keyshortcuts="S"
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -571,7 +584,20 @@ export function DayGrid({
               )}
               <p className="block-time">
                 {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
+                {outcomeWord ? (
+                  <span className="block-outcome"> · {outcomeWord}</span>
+                ) : null}
               </p>
+              {coveragePercent !== null ? (
+                <>
+                  <span className="block-coverage" aria-hidden="true">
+                    <span style={{ width: `${coveragePercent}%` }} />
+                  </span>
+                  <span className="block-coverage-label" aria-hidden="true">
+                    {coverage}
+                  </span>
+                </>
+              ) : null}
               {conflict ? <span className="block-overlap">overlap</span> : null}
               {running && elapsed ? (
                 <span className="block-timer mono" aria-hidden="true">

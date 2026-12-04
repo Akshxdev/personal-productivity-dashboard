@@ -175,7 +175,7 @@ function sendDay(res, db, dayKey) {
   }
 
   const { start, end } = dayBounds(dayKey);
-  const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey);
+  const { blocks, plannedMinutes, workedMinutes, tasks } = readDayProjection(db, dayKey);
   const { sessions, openSession } = readDaySessions(db, dayKey);
 
   sendJson(res, 200, {
@@ -186,6 +186,7 @@ function sendDay(res, db, dayKey) {
     sessions,
     openSession,
     stats: { plannedMinutes, workedMinutes },
+    tasks,
     generatedAt: new Date().toISOString(),
   });
 }
@@ -319,8 +320,10 @@ function handleSessionWrite(res, db, id, action) {
   }
   if (!result.ok) {
     // A refusal is the service answering, not the service failing: one current
-    // item at a time, and a stop needs something running.
-    sendJson(res, result.error === 'session_running' || result.error === 'not_running' ? 409 : 400, {
+    // item at a time, a stop needs something running, and a start cannot land
+    // inside a session already recorded.
+    const refusals = ['session_running', 'not_running', 'session_overlap'];
+    sendJson(res, refusals.includes(result.error) ? 409 : 400, {
       error: result.error,
       detail: result.detail,
     });
@@ -451,7 +454,12 @@ async function handlePickIdea(req, res, db, id) {
     return;
   }
 
-  sendJson(res, 201, { idea: picked.idea, block: picked.block });
+  // Answer with the derived block, not the raw row: the page adopts it into
+  // the grid, so it must carry the same coverage and outcome a day read gives.
+  const { blocks } = readDayProjection(db, picked.block.day);
+  const block = blocks.find((candidate) => candidate.id === picked.block.id) ?? picked.block;
+
+  sendJson(res, 201, { idea: picked.idea, block });
 }
 
 /**

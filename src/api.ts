@@ -6,6 +6,11 @@
 export const SERVICE_BASE = 'http://127.0.0.1:4317';
 export const REQUEST_TIMEOUT_MS = 800;
 
+/** The four coverage bands (GLOSSARY: Outcome). Causes sit beside them. */
+export type Outcome = 'done' | 'partial' | 'slip' | 'missed';
+
+const OUTCOMES: readonly Outcome[] = ['done', 'partial', 'slip', 'missed'];
+
 export interface DayBlock {
   id: string;
   taskId: string | null;
@@ -16,6 +21,14 @@ export interface DayBlock {
   endMin: number;
   title: string;
   conflict: boolean;
+  /** Minutes this block planned. Derived from its window by the service. */
+  plannedMinutes: number;
+  /** Minutes worked in this block's closed sessions. Never authored. */
+  workedMinutes: number;
+  /** Worked over planned, 0..1. Null only for a cached row from before coverage. */
+  coverage: number | null;
+  /** The band `coverage` falls in. Null only for a cached row from before bands. */
+  outcome: Outcome | null;
 }
 
 export interface NewBlockInput {
@@ -32,6 +45,14 @@ export interface BlockPatch {
 }
 
 export interface DayStats {
+  plannedMinutes: number;
+  workedMinutes: number;
+}
+
+/** Minutes accumulated across one task's blocks. Coverage stays per block. */
+export interface TaskTotal {
+  taskId: string | null;
+  title: string;
   plannedMinutes: number;
   workedMinutes: number;
 }
@@ -71,6 +92,8 @@ export interface DayPayload {
    */
   openSessionInvalid?: true;
   stats: DayStats;
+  /** Per-task minute totals, derived from blocks. Empty for a day with no blocks. */
+  tasks: TaskTotal[];
   generatedAt: string;
 }
 
@@ -154,6 +177,14 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function isOutcome(value: unknown): value is Outcome {
+  return typeof value === 'string' && (OUTCOMES as readonly string[]).includes(value);
+}
+
+function clampCoverage(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
 function parseBlock(value: unknown): DayBlock | null {
   if (!isRecord(value)) return null;
 
@@ -167,6 +198,11 @@ function parseBlock(value: unknown): DayBlock | null {
 
   // A snapshot written before conflict marks or idea ids existed is still
   // readable: no mark, no idea.
+  // A snapshot written before coverage existed is still readable: its blocks
+  // keep their geometry and the coverage view stays unknown until a read lands.
+  const coverage = isFiniteNumber(value.coverage) ? clampCoverage(value.coverage) : null;
+  const outcome = isOutcome(value.outcome) ? value.outcome : null;
+
   return {
     id,
     taskId,
@@ -175,8 +211,27 @@ function parseBlock(value: unknown): DayBlock | null {
     startMin,
     endMin,
     title,
+    // A snapshot written before conflict marks existed is still readable.
     conflict: typeof conflict === 'boolean' ? conflict : false,
+    plannedMinutes: isFiniteNumber(value.plannedMinutes)
+      ? value.plannedMinutes
+      : Math.max(0, endMin - startMin),
+    workedMinutes: isFiniteNumber(value.workedMinutes) ? value.workedMinutes : 0,
+    coverage,
+    outcome,
   };
+}
+
+/** A per-task total read from the service or a cached snapshot. */
+function parseTask(value: unknown): TaskTotal | null {
+  if (!isRecord(value)) return null;
+
+  const { taskId, title, plannedMinutes, workedMinutes } = value;
+  if (typeof title !== 'string') return null;
+  if (taskId !== null && typeof taskId !== 'string') return null;
+  if (!isFiniteNumber(plannedMinutes) || !isFiniteNumber(workedMinutes)) return null;
+
+  return { taskId, title, plannedMinutes, workedMinutes };
 }
 
 /**
@@ -256,6 +311,16 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     }
   }
 
+  // A snapshot written before task totals existed has no tasks, not a lie
+  // about them: the array is empty until a read answers.
+  const parsedTasks: TaskTotal[] = [];
+  if (Array.isArray(value.tasks)) {
+    for (const item of value.tasks) {
+      const task = parseTask(item);
+      if (task) parsedTasks.push(task);
+    }
+  }
+
   const openSession = parseOpenSession(value.openSession);
   // A dropped open session is not the same fact as no open session: the page
   // must say its state is unknown rather than "nothing scheduled".
@@ -274,6 +339,7 @@ export function parseDayPayload(value: unknown): DayPayload | null {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,
     },
+    tasks: parsedTasks,
     generatedAt,
   };
 }

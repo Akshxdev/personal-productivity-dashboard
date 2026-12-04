@@ -98,6 +98,26 @@ body {
   color: var(--ink);
 }
 
+/* Planned against worked. A day with no blocks says 0m; before the first read
+   it says unknown, which is not the same fact. */
+.day-stats {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.day-stats-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-stats[data-state='loading'] .day-stats-value {
+  color: var(--muted);
+}
+
 /* The mark is quiet on purpose: a fact in the corner, not an alert. */
 .status-mark {
   display: flex;
@@ -328,6 +348,8 @@ body {
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--hairline);
+  /* The left edge is the outcome band: one colour per band, glancing only. */
+  border-left-width: 2px;
   border-radius: 6px;
   cursor: grab;
   touch-action: none;
@@ -335,6 +357,38 @@ body {
   transition:
     background-color 140ms ease-out,
     box-shadow 140ms ease-out;
+}
+
+.block[data-outcome='done'] {
+  border-left-color: var(--sage);
+}
+
+.block[data-outcome='partial'] {
+  border-left-color: var(--accent);
+}
+
+.block[data-outcome='slip'] {
+  border-left-color: var(--warning);
+}
+
+.block[data-outcome='missed'] {
+  border-left-color: #3c423e;
+}
+
+.block-outcome {
+  color: var(--muted);
+}
+
+.block[data-outcome='done'] .block-outcome {
+  color: var(--sage);
+}
+
+.block[data-outcome='partial'] .block-outcome {
+  color: var(--accent);
+}
+
+.block[data-outcome='slip'] .block-outcome {
+  color: var(--warning);
 }
 
 .block[data-selected='true'] {
@@ -500,6 +554,62 @@ body {
   color: var(--muted);
 }
 
+/* The covered fraction, drawn above the grip. The track is always visible for a
+   block with a known outcome, so an empty bar reads as missed at a glance. */
+.block-coverage {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 2px;
+  background: rgb(232 230 224 / 8%);
+  pointer-events: none;
+}
+
+.block-coverage > span {
+  display: block;
+  height: 100%;
+  transition: width 160ms ease-out;
+}
+
+.block[data-outcome='done'] .block-coverage > span {
+  background: var(--sage);
+}
+
+.block[data-outcome='partial'] .block-coverage > span {
+  background: var(--accent);
+}
+
+.block[data-outcome='slip'] .block-coverage > span {
+  background: var(--warning);
+}
+
+/* Coverage on hover or focus, never in the way: the number is one gesture
+   away, while the band and the bar already say the outcome. */
+.block-coverage-label {
+  position: absolute;
+  right: 8px;
+  bottom: 9px;
+  z-index: 2;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgb(16 19 18 / 94%);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.block:hover .block-coverage-label,
+.block:focus-visible .block-coverage-label {
+  opacity: 1;
+}
+
 .block-draft {
   border-style: dashed;
   background: #151a17;
@@ -519,9 +629,18 @@ body {
   color: var(--muted);
 }
 
-/* A candidate block picked from an idea. The mark is a fact, not a status. */
-.block[data-candidate='true'] {
-  border-left: 2px solid var(--sage);
+/* A candidate block picked from an idea. The mark is a fact, not a status:
+   a sage top edge, so it never hides the outcome stripe on the left edge. */
+.block[data-candidate='true']::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 5px 5px 0 0;
+  background: var(--sage);
+  pointer-events: none;
 }
 
 /* The first run is a sentence, not a screen: quiet, and never a click target. */

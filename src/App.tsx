@@ -38,6 +38,7 @@ import {
   sortIdeas,
   type IdeaWriteResult,
 } from './ideas';
+import { formatDuration } from './coverage';
 import {
   elapsedSeconds,
   formatElapsed,
@@ -109,6 +110,7 @@ function emptyPlan(day: string): DayPayload {
     sessions: [],
     openSession: null,
     stats: { plannedMinutes: 0, workedMinutes: 0 },
+    tasks: [],
     generatedAt: new Date().toISOString(),
   };
 }
@@ -631,6 +633,13 @@ export function App() {
       : null;
   const canStart = present.state !== 'current' && present.named !== null;
 
+  // Planned against worked, from the same plan the grid draws. Before the first
+  // read (and with no cache) the day is unknown, and the stat says so instead of
+  // claiming zero.
+  const dayStats = visiblePlan?.stats ?? null;
+  const plannedLabel = dayStats ? formatDuration(dayStats.plannedMinutes) : '—';
+  const workedLabel = dayStats ? formatDuration(dayStats.workedMinutes) : '—';
+
   return (
     <main className="page">
       <header className="page-header">
@@ -640,6 +649,18 @@ export function App() {
         <span className="clock mono" aria-label="Local time">
           {clockLabel(now)}
         </span>
+        <p
+          className="day-stats mono"
+          data-state={dayStats ? 'ready' : 'loading'}
+          aria-label={`Day: ${plannedLabel} planned, ${workedLabel} worked`}
+        >
+          <span>
+            planned <span className="day-stats-value">{plannedLabel}</span>
+          </span>
+          <span>
+            worked <span className="day-stats-value">{workedLabel}</span>
+          </span>
+        </p>
         <div className="header-actions">
           {status !== 'ok' ? (
             <p className="status-mark" role="status">

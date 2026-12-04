@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDayKey } from './day.mjs';
+import { coverageOf, outcomeOf, plannedMinutesOf, taskTotals } from './coverage.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { sessionMinutes } from './sessions.mjs';
 
@@ -20,6 +21,10 @@ export const MAX_TITLE_LENGTH = 200;
 /** @typedef {{ startMin: number, endMin: number }} MinuteRange */
 
 /** @typedef {{ id: string, taskId: string | null, ideaId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
+
+/** @typedef {{ taskId: string | null, title: string, plannedMinutes: number, workedMinutes: number }} TaskTotal */
+
+/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome }} DayBlock */
 
 /** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
 
@@ -186,9 +191,14 @@ function toProjectedBlock(row) {
 /**
  * Read one day's projection and mark every block that overlaps another.
  *
+ * Coverage and outcome are derived here from the day's closed sessions and
+ * the block's planned minutes. They are a view, not a column: no write path
+ * stores a number a person could author, so a resized block or a corrected
+ * session moves its coverage with it.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
- * @returns {{ blocks: Array<ProjectedBlock & { conflict: boolean }>, plannedMinutes: number, workedMinutes: number }}
+ * @returns {{ blocks: DayBlock[], plannedMinutes: number, workedMinutes: number, tasks: TaskTotal[] }}
  */
 export function readDayProjection(db, dayKey) {
   const rows = db
@@ -203,38 +213,54 @@ export function readDayProjection(db, dayKey) {
   /** @type {ProjectedBlock[]} */
   const projected = rows.map((row) => toProjectedBlock(/** @type {Record<string, unknown>} */ (row)));
 
-  const blocks = projected.map((block) => ({
-    ...block,
-    conflict: projected.some(
-      (other) =>
-        other.id !== block.id &&
-        other.startMin < block.endMin &&
-        block.startMin < other.endMin,
-    ),
-  }));
-
-  const plannedMinutes = blocks.reduce(
-    (total, block) => total + Math.max(0, block.endMin - block.startMin),
-    0,
-  );
-
   // Worked minutes are the day's stopped sessions, floored like every other
   // session duration. A running session has not finished, so it counts nothing
-  // yet; the open session's live number belongs to the strip's timer.
+  // yet; the open session's live number belongs to the strip's timer. The same
+  // figure is grouped by block here, which is what coverage needs.
   const stopped = db
     .prepare(
-      `SELECT started_at, stopped_at
+      `SELECT block_id, started_at, stopped_at
          FROM sessions
         WHERE day = ? AND stopped_at IS NOT NULL`,
     )
     .all(dayKey);
-  const workedMinutes = stopped.reduce(
-    (total, row) =>
-      total + sessionMinutes(String(row.started_at), String(row.stopped_at)),
+
+  /** @type {Map<string, number>} */
+  const workedByBlock = new Map();
+  let workedMinutes = 0;
+  for (const row of stopped) {
+    const minutes = sessionMinutes(String(row.started_at), String(row.stopped_at));
+    const blockId = String(row.block_id);
+    workedMinutes += minutes;
+    workedByBlock.set(blockId, (workedByBlock.get(blockId) ?? 0) + minutes);
+  }
+
+  /** @type {DayBlock[]} */
+  const blocks = projected.map((block) => {
+    const plannedMinutes = plannedMinutesOf(block);
+    const blockWorkedMinutes = workedByBlock.get(block.id) ?? 0;
+    const coverage = coverageOf(blockWorkedMinutes, plannedMinutes);
+    return {
+      ...block,
+      conflict: projected.some(
+        (other) =>
+          other.id !== block.id &&
+          other.startMin < block.endMin &&
+          block.startMin < other.endMin,
+      ),
+      plannedMinutes,
+      workedMinutes: blockWorkedMinutes,
+      coverage,
+      outcome: outcomeOf(coverage),
+    };
+  });
+
+  const plannedMinutes = blocks.reduce(
+    (total, block) => total + block.plannedMinutes,
     0,
   );
 
-  return { blocks, plannedMinutes, workedMinutes };
+  return { blocks, plannedMinutes, workedMinutes, tasks: taskTotals(blocks) };
 }
 
 /**

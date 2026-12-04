@@ -116,6 +116,10 @@ describe('POST /api/blocks', () => {
         endMin: 600,
         title: 'Deep work',
         conflict: false,
+        plannedMinutes: 60,
+        workedMinutes: 0,
+        coverage: 0,
+        outcome: 'missed',
       },
     ]);
     expect(day.stats.plannedMinutes).toBe(60);
