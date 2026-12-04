@@ -10,6 +10,7 @@ import {
   rebuildDay,
   updateBlock,
 } from './blocks.mjs';
+import { readDaySessions, startSession, stopSession } from './sessions.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -20,6 +21,7 @@ const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
+const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -156,12 +158,15 @@ function sendDay(res, db, dayKey) {
 
   const { start, end } = dayBounds(dayKey);
   const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey);
+  const { sessions, openSession } = readDaySessions(db, dayKey);
 
   sendJson(res, 200, {
     date: dayKey,
     dayStart: start.toISOString(),
     dayEnd: end.toISOString(),
     blocks,
+    sessions,
+    openSession,
     stats: { plannedMinutes, workedMinutes },
     generatedAt: new Date().toISOString(),
   });
@@ -266,6 +271,36 @@ function handleRebuildDay(req, res, db, dayKey) {
 }
 
 /**
+ * Answer POST /api/blocks/:id/start and /stop. Both answer with the day the
+ * session belongs to, so the page re-renders from the service's derived state
+ * rather than from its own guess.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {'start' | 'stop'} action
+ */
+function handleSessionWrite(res, db, id, action) {
+  const result = action === 'start' ? startSession(db, id) : stopSession(db, id);
+
+  if (result === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!result.ok) {
+    // A refusal is the service answering, not the service failing: one current
+    // item at a time, and a stop needs something running.
+    sendJson(res, result.error === 'session_running' || result.error === 'not_running' ? 409 : 400, {
+      error: result.error,
+      detail: result.detail,
+    });
+    return;
+  }
+
+  sendDay(res, db, result.day);
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
@@ -334,6 +369,32 @@ async function handleRequest(req, res, db) {
       return;
     }
     await handleCreateBlock(req, res, db);
+    return;
+  }
+
+  const sessionMatch = SESSION_PATH.exec(pathname);
+  if (sessionMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let sessionId;
+    try {
+      sessionId = decodeURIComponent(/** @type {string} */ (sessionMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The block id is not valid URL encoding.',
+      });
+      return;
+    }
+    handleSessionWrite(
+      res,
+      db,
+      sessionId,
+      /** @type {'start' | 'stop'} */ (sessionMatch[2]),
+    );
     return;
   }
 

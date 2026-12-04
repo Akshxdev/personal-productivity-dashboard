@@ -69,6 +69,12 @@ export interface DayGridProps {
   nowMinutes: number;
   /** Ids whose last write was refused; each carries a 'not saved' mark. */
   unsavedIds: ReadonlySet<string>;
+  /** The block with an open session, if any. */
+  runningId: string | null;
+  /** hh:mm:ss of the open session, or null when nothing runs. */
+  elapsed: string | null;
+  /** Start or stop the block's session; the caller decides which. */
+  onToggleSession: (block: DayBlock) => void;
   /** Persist a new block; resolves with it, or null when the write failed. */
   onCreate: (range: MinuteRange, title: string) => Promise<DayBlock | null>;
   /** Persist a move, resize or rename. The caller updates optimistically. */
@@ -87,6 +93,9 @@ export function DayGrid({
   blocks,
   nowMinutes,
   unsavedIds,
+  runningId,
+  elapsed,
+  onToggleSession,
   onCreate,
   onPatch,
   children,
@@ -230,12 +239,19 @@ export function DayGrid({
         return;
       }
 
+      if (event.key === 's' || event.key === 'S') {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        event.preventDefault();
+        onToggleSession(block);
+        return;
+      }
+
       if (event.key === 'Enter') {
         event.preventDefault();
         startEditing(block);
       }
     },
-    [applyRange, editingId, moveSelection, startEditing],
+    [applyRange, editingId, moveSelection, onToggleSession, startEditing],
   );
 
   // ---------------- pointer drag (SDK bindDrag) ----------------
@@ -504,6 +520,7 @@ export function DayGrid({
           const editing = editingId === block.id;
           const dragging = drag?.id === block.id;
           const unsaved = unsavedIds.has(block.id);
+          const running = runningId === block.id;
           // One pair of values drives both the spoken label and the drawn
           // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
@@ -525,10 +542,12 @@ export function DayGrid({
               data-conflict={conflict ? 'true' : undefined}
               data-dragging={dragging ? 'true' : undefined}
               data-unsaved={unsaved ? 'true' : undefined}
+              data-running={running ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               aria-selected={selected}
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}`}
+              aria-keyshortcuts="S"
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -551,6 +570,11 @@ export function DayGrid({
                 {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
               </p>
               {conflict ? <span className="block-overlap">overlap</span> : null}
+              {running && elapsed ? (
+                <span className="block-timer mono" aria-hidden="true">
+                  {elapsed}
+                </span>
+              ) : null}
               {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
               <span
                 className="block-handle"

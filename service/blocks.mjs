@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDayKey } from './day.mjs';
+import { appendEvent, transact } from './events.mjs';
 
 /**
  * Blocks are a projection of the event log (ADR 0001). Every mutation appends
@@ -166,42 +167,6 @@ export function validatePatch(current, input) {
 }
 
 /**
- * Run `work` inside one write transaction. Either the event and the
- * projection land together, or neither does.
- *
- * @template T
- * @param {import('node:sqlite').DatabaseSync} db
- * @param {() => T} work
- * @returns {T}
- */
-function transact(db, work) {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // The transaction was already closed; the original error is the useful one.
-    }
-    throw error;
-  }
-}
-
-/**
- * @param {import('node:sqlite').DatabaseSync} db
- * @param {{ at: string, day: string, type: string, payload: unknown }} event
- */
-function appendEvent(db, event) {
-  db.prepare(
-    `INSERT INTO events (id, at, day, type, payload)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(randomUUID(), event.at, event.day, event.type, JSON.stringify(event.payload));
-}
-
-/**
  * @param {Record<string, unknown>} row
  * @returns {ProjectedBlock}
  */
@@ -251,7 +216,8 @@ export function readDayProjection(db, dayKey) {
     0,
   );
 
-  // Sessions (started/stopped events) arrive in a later ticket.
+  // Worked minutes and coverage are derived from the sessions projection in
+  // ticket 05; the day's sessions are served beside the blocks today.
   return { blocks, plannedMinutes, workedMinutes: 0 };
 }
 

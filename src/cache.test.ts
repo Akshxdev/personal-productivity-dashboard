@@ -7,6 +7,8 @@ const payload: DayPayload = {
   dayStart: '2026-12-04T05:00:00.000Z',
   dayEnd: '2026-12-05T05:00:00.000Z',
   blocks: [],
+  sessions: [],
+  openSession: null,
   stats: { plannedMinutes: 0, workedMinutes: 0 },
   generatedAt: '2026-12-04T20:00:00.000Z',
 };

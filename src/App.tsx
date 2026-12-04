@@ -5,14 +5,18 @@ import {
   createBlock,
   fetchDay,
   patchBlock,
+  startSession,
+  stopSession,
   type BlockPatch,
   type DayBlock,
   type DayPayload,
 } from './api';
 import { readSnapshot, writeSnapshot, type Snapshot } from './cache';
-import { DayGrid } from './DayGrid';
+import { CurrentStrip, type SessionBusy } from './CurrentStrip';
+import { DayGrid, formatDayMinutes } from './DayGrid';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
+import { elapsedSeconds, formatElapsed, resolveCurrentState } from './sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -59,6 +63,8 @@ function emptyPlan(day: string): DayPayload {
     dayStart: start.toISOString(),
     dayEnd: end.toISOString(),
     blocks: [],
+    sessions: [],
+    openSession: null,
     stats: { plannedMinutes: 0, workedMinutes: 0 },
     generatedAt: new Date().toISOString(),
   };
@@ -87,6 +93,10 @@ export function App() {
   // carries a mark until a later write for that block succeeds.
   const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState<Date>(() => new Date());
+  const [sessionBusy, setSessionBusy] = useState<SessionBusy>(null);
+  // The last start or stop that the service refused, cleared by the next one
+  // that works. The strip says it once and keeps the state it had.
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
@@ -177,6 +187,74 @@ export function App() {
     [cachedPlan, displayedDay],
   );
 
+  // A refusal means the service knows something this page does not, such as a
+  // session running on another day. Ask again instead of guessing.
+  const reload = useCallback(() => {
+    fetchDay(displayedDay, { timeoutMs: REQUEST_TIMEOUT_MS })
+      .then((payload) => {
+        setPlan(payload);
+        setStatus('ok');
+      })
+      .catch(() => setStatus('offline'));
+  }, [displayedDay]);
+
+  const runSessionWrite = useCallback(
+    (action: 'start' | 'stop', blockId: string) => {
+      setSessionBusy(action);
+      setSessionError(null);
+      mutated.current = true;
+
+      const write = action === 'start' ? startSession(blockId) : stopSession(blockId);
+      write
+        .then((payload) => {
+          setPlan(payload);
+          setStatus('ok');
+          setSessionError(null);
+        })
+        .catch((error) => {
+          setStatus(isRefused(error) ? 'rejected' : 'offline');
+          // The service says why: a session already running, nothing to stop.
+          const detail =
+            error instanceof DayRequestError && error.detail ? ` · ${error.detail}` : '';
+          setSessionError(`${action === 'start' ? 'not started' : 'not stopped'}${detail}`);
+          if (isRefused(error)) reload();
+        })
+        .finally(() => setSessionBusy(null));
+    },
+    [reload],
+  );
+
+  // The strip's whole world: the state and the one block it names. Derived
+  // every tick from the plan the page shows, so the sentence cannot go stale
+  // between reads.
+  const present = useMemo(() => {
+    const blocks = visiblePlan?.blocks ?? [];
+    const openSession = visiblePlan?.openSession ?? null;
+    const resolved = resolveCurrentState(blocks, openSession, nowMinutes);
+    const named = blocks.find((block) => block.id === resolved.blockId) ?? null;
+
+    return {
+      state: resolved.state,
+      openSession,
+      named,
+      elapsed: openSession
+        ? formatElapsed(elapsedSeconds(openSession.startedAt, now))
+        : null,
+    };
+  }, [now, nowMinutes, visiblePlan]);
+
+  const toggleSession = useCallback(
+    (block: DayBlock) => {
+      if (sessionBusy !== null) return;
+      // One current item: a second start is answered by the service with a
+      // refusal, which the strip shows. Ticket 07 turns that refusal into a
+      // choice. This page never resolves it silently.
+      const isRunning = present.openSession?.blockId === block.id;
+      runSessionWrite(isRunning ? 'stop' : 'start', block.id);
+    },
+    [runSessionWrite, present.openSession, sessionBusy],
+  );
+
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
       mutated.current = true;
@@ -241,6 +319,19 @@ export function App() {
     return { weekday: WEEKDAY.format(start), rest: DAY_MONTH.format(start) };
   }, [displayedDay]);
 
+  const stripTitle =
+    present.openSession && present.state === 'current'
+      ? (present.named?.title ?? present.openSession.title ?? 'This block')
+      : (present.named?.title ?? null);
+  const stripWindow = present.named
+    ? `${formatDayMinutes(present.named.startMin)} – ${formatDayMinutes(present.named.endMin)}`
+    : null;
+  const stripNote =
+    present.state === 'current' && present.openSession && present.openSession.day !== displayedDay
+      ? `on ${present.openSession.day}`
+      : null;
+  const canStart = present.state !== 'current' && present.named !== null;
+
   return (
     <main className="page">
       <header className="page-header">
@@ -258,12 +349,34 @@ export function App() {
         ) : null}
       </header>
 
+      <CurrentStrip
+        state={present.state}
+        loading={visiblePlan === null && status === 'ok'}
+        title={stripTitle}
+        windowLabel={stripWindow}
+        note={stripNote}
+        elapsed={present.state === 'current' ? present.elapsed : null}
+        busy={sessionBusy}
+        error={sessionError}
+        canStart={canStart}
+        onStart={() => {
+          if (present.named) toggleSession(present.named);
+        }}
+        onStop={() => {
+          const running = present.openSession?.blockId;
+          if (running) runSessionWrite('stop', running);
+        }}
+      />
+
       <div className="day-scroll" ref={scrollRef}>
         <DayGrid
           day={displayedDay}
           blocks={visiblePlan?.blocks ?? []}
           nowMinutes={nowMinutes}
           unsavedIds={unsavedIds}
+          runningId={present.openSession?.blockId ?? null}
+          elapsed={present.elapsed}
+          onToggleSession={toggleSession}
           onCreate={handleCreate}
           onPatch={handlePatch}
         >

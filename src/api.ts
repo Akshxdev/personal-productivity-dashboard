@@ -34,11 +34,34 @@ export interface DayStats {
   workedMinutes: number;
 }
 
+/** One closed or open stretch of work on a block, derived by the service. */
+export interface SessionRecord {
+  id: string;
+  blockId: string;
+  day: string;
+  startedAt: string;
+  stoppedAt: string | null;
+  minutes: number | null;
+}
+
+/** The one open session, wherever its block sits. At most one exists. */
+export interface OpenSession {
+  id: string;
+  blockId: string;
+  day: string;
+  startedAt: string;
+  title: string | null;
+}
+
 export interface DayPayload {
   date: string;
   dayStart: string;
   dayEnd: string;
   blocks: DayBlock[];
+  /** The displayed day's sessions, open or closed. */
+  sessions: SessionRecord[];
+  /** The open session for the whole system, or null when nothing runs. */
+  openSession: OpenSession | null;
   stats: DayStats;
   generatedAt: string;
 }
@@ -91,6 +114,45 @@ function parseBlock(value: unknown): DayBlock | null {
 }
 
 /**
+ * A session row read from the service or from a cached snapshot. Anything that
+ * does not describe a span is dropped rather than rendered.
+ */
+function parseSession(value: unknown): SessionRecord | null {
+  if (!isRecord(value)) return null;
+
+  const { id, blockId, day, startedAt, stoppedAt, minutes } = value;
+  if (
+    typeof id !== 'string' ||
+    typeof blockId !== 'string' ||
+    typeof day !== 'string' ||
+    typeof startedAt !== 'string'
+  ) {
+    return null;
+  }
+  if (stoppedAt !== null && typeof stoppedAt !== 'string') return null;
+  if (minutes !== null && !isFiniteNumber(minutes)) return null;
+
+  return { id, blockId, day, startedAt, stoppedAt, minutes };
+}
+
+function parseOpenSession(value: unknown): OpenSession | null {
+  if (!isRecord(value)) return null;
+
+  const { id, blockId, day, startedAt, title } = value;
+  if (
+    typeof id !== 'string' ||
+    typeof blockId !== 'string' ||
+    typeof day !== 'string' ||
+    typeof startedAt !== 'string'
+  ) {
+    return null;
+  }
+  if (title !== null && typeof title !== 'string') return null;
+
+  return { id, blockId, day, startedAt, title };
+}
+
+/**
  * Validate before rendering. Anything read from the network or from
  * localStorage is untrusted and may be stale or malformed.
  */
@@ -118,11 +180,23 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     parsedBlocks.push(block);
   }
 
+  // A snapshot written before sessions existed is still readable: no sessions,
+  // nothing running.
+  const parsedSessions: SessionRecord[] = [];
+  if (Array.isArray(value.sessions)) {
+    for (const item of value.sessions) {
+      const session = parseSession(item);
+      if (session) parsedSessions.push(session);
+    }
+  }
+
   return {
     date,
     dayStart,
     dayEnd,
     blocks: parsedBlocks,
+    sessions: parsedSessions,
+    openSession: parseOpenSession(value.openSession),
     stats: {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,
@@ -231,4 +305,54 @@ export function patchBlock(
     patch,
     options,
   );
+}
+
+/**
+ * A session write answers with the day it belongs to, so the page re-renders
+ * from the service's derived state instead of its own guess.
+ */
+async function requestSession(
+  id: string,
+  action: 'start' | 'stop',
+  options: FetchDayOptions,
+): Promise<DayPayload> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/${action}`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseDayPayload(await response.json());
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed day payload');
+  }
+  return payload;
+}
+
+/** Start a block. The service writes session_started. */
+export function startSession(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DayPayload> {
+  return requestSession(id, 'start', options);
+}
+
+/** Stop a block's session. The service writes session_stopped with its length. */
+export function stopSession(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DayPayload> {
+  return requestSession(id, 'stop', options);
 }

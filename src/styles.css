@@ -107,6 +107,109 @@ body {
   background: var(--accent);
 }
 
+/* ---------- the current strip ---------- */
+
+/* Pinned above the grid: the state of the present never scrolls away. */
+.current-strip {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 42px;
+  margin: 0 30px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+  overflow: hidden;
+}
+
+.strip-state {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.6;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color 160ms ease-out;
+}
+
+.current-strip[data-state='current'] .strip-state {
+  color: var(--accent);
+}
+
+.current-strip[data-state='nothing'] .strip-state {
+  color: var(--muted);
+}
+
+.strip-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.strip-window,
+.strip-elapsed {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.current-strip[data-state='current'] .strip-elapsed {
+  color: var(--accent);
+}
+
+.strip-note,
+.strip-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.strip-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.strip-button {
+  padding: 3px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.strip-button:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: var(--muted);
+}
+
+.strip-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.strip-button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ---------- the day ---------- */
 
 .day-scroll {
@@ -225,6 +328,38 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--warning);
+}
+
+/* The running block carries its own clock, so the timer is where the work is.
+   `tabular-nums` keeps the digits from shuffling as they change. */
+.block-timer {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  font-size: 9px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.block-conflict .block-timer {
+  /* An overlap mark owns the top-right corner; the timer moves below it. */
+  top: auto;
+  bottom: 13px;
+}
+
+.block[data-running='true'] {
+  border-color: var(--accent);
+}
+
+/* Reserve the badge's width so a long title never runs under its own clock. */
+.block[data-running='true'] .block-title {
+  padding-right: 62px;
+}
+
+.block[data-compact='true'][data-running='true'] .block-title {
+  padding-right: 52px;
 }
 
 .block-title {

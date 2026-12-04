@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 1.
+-- Personal Productivity schema, version 2.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -28,9 +28,26 @@ CREATE TABLE IF NOT EXISTS blocks (
 
 CREATE INDEX IF NOT EXISTS blocks_day_start ON blocks (day, start_min);
 
+-- sessions is a PROJECTION of the event log too (ADR 0001): session_started and
+-- session_stopped are the facts, this row is the derived span. `day` is the day
+-- the session began, so a session that crosses 05:00 stays on one day.
+-- stopped_at NULL means the session is open, which is what makes a block
+-- current. At most one row may be open at a time; the write path enforces it.
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  block_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  stopped_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS sessions_day_start ON sessions (day, started_at);
+CREATE INDEX IF NOT EXISTS sessions_block_open ON sessions (block_id, stopped_at);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '1');
+INSERT INTO meta (key, value) VALUES ('schema_version', '2')
+  ON CONFLICT (key) DO UPDATE SET value = excluded.value;

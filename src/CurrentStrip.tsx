@@ -1,0 +1,115 @@
+import type { CurrentState } from './sessions';
+
+/**
+ * The pinned strip: one sentence about the present, always the same sentence
+ * shape, so a glance is enough. It says CURRENT when a session runs,
+ * SCHEDULED when a block covers this moment, and NOTHING SCHEDULED when
+ * neither is true. It never guesses.
+ */
+
+const STATE_LABEL: Record<CurrentState, string> = {
+  current: 'Current',
+  scheduled: 'Scheduled',
+  nothing: 'Nothing scheduled',
+};
+
+export type SessionBusy = 'start' | 'stop' | null;
+
+export interface CurrentStripProps {
+  /** The rule's answer, already resolved against the live clock. */
+  state: CurrentState;
+  /** The first read has not answered and there is nothing cached to show. */
+  loading: boolean;
+  /** The block the state names; null when nothing is scheduled. */
+  title: string | null;
+  /** The block's window, or null when the block is not on this day. */
+  windowLabel: string | null;
+  /** "on 2026-12-05" when the running block belongs to another day. */
+  note: string | null;
+  /** hh:mm:ss while running, null otherwise. */
+  elapsed: string | null;
+  /** The write in flight, if any. The state above stays as it was. */
+  busy: SessionBusy;
+  /** The last write failed; the strip says which one, once. */
+  error: string | null;
+  canStart: boolean;
+  onStart: () => void;
+  onStop: () => void;
+}
+
+export function CurrentStrip({
+  state,
+  loading,
+  title,
+  windowLabel,
+  note,
+  elapsed,
+  busy,
+  error,
+  canStart,
+  onStart,
+  onStop,
+}: CurrentStripProps) {
+  // The loading state is its own sentence: "nothing scheduled" would be a
+  // claim this page cannot make before the first read answers.
+  if (loading) {
+    return (
+      <section
+        className="current-strip"
+        data-state="loading"
+        aria-busy="true"
+        aria-label="Current block"
+      >
+        <span className="strip-state" role="status">
+          Reading the day
+        </span>
+      </section>
+    );
+  }
+
+  const running = state === 'current';
+
+  return (
+    <section className="current-strip" data-state={state} aria-label="Current block">
+      <span className="strip-state" role="status">
+        {STATE_LABEL[state]}
+      </span>
+
+      {title ? (
+        <span className="strip-title" title={title}>
+          {title}
+        </span>
+      ) : null}
+      {windowLabel ? <span className="strip-window mono">{windowLabel}</span> : null}
+      {note ? <span className="strip-note">{note}</span> : null}
+
+      {elapsed ? <span className="strip-elapsed mono">{elapsed}</span> : null}
+
+      {error ? <span className="strip-error">{error}</span> : null}
+
+      <span className="strip-actions">
+        {running ? (
+          <button
+            type="button"
+            className="strip-button"
+            onClick={onStop}
+            disabled={busy !== null}
+            aria-keyshortcuts="S"
+          >
+            {busy === 'stop' ? 'Stopping…' : 'Stop'}
+          </button>
+        ) : canStart ? (
+          <button
+            type="button"
+            className="strip-button"
+            onClick={onStart}
+            disabled={busy !== null}
+            aria-keyshortcuts="S"
+          >
+            {busy === 'start' ? 'Starting…' : 'Start'}
+          </button>
+        ) : null}
+      </span>
+    </section>
+  );
+}

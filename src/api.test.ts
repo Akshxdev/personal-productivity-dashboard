@@ -3,7 +3,10 @@ import {
   DayRequestError,
   createBlock,
   fetchDay,
+  parseDayPayload,
   patchBlock,
+  startSession,
+  stopSession,
   type DayPayload,
 } from './api';
 
@@ -22,6 +25,8 @@ const payload: DayPayload = {
       conflict: false,
     },
   ],
+  sessions: [],
+  openSession: null,
   stats: { plannedMinutes: 120, workedMinutes: 0 },
   generatedAt: '2026-12-04T20:00:00.000Z',
 };
@@ -177,5 +182,114 @@ describe('patchBlock', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
 
     await expect(patchBlock('block-1', { title: 'x' })).rejects.toThrow('Failed to fetch');
+  });
+});
+
+const running: DayPayload = {
+  ...payload,
+  sessions: [
+    {
+      id: 'session-1',
+      blockId: 'block-1',
+      day: '2026-12-04',
+      startedAt: '2026-12-04T20:00:00.000Z',
+      stoppedAt: null,
+      minutes: null,
+    },
+  ],
+  openSession: {
+    id: 'session-1',
+    blockId: 'block-1',
+    day: '2026-12-04',
+    startedAt: '2026-12-04T20:00:00.000Z',
+    title: 'Late session',
+  },
+};
+
+describe('parseDayPayload', () => {
+  it('reads the sessions and the open session', () => {
+    expect(parseDayPayload(running)).toEqual(running);
+  });
+
+  it('reads a snapshot written before sessions existed', () => {
+    const older: Record<string, unknown> = { ...payload };
+    delete older.sessions;
+    delete older.openSession;
+
+    expect(parseDayPayload(older)).toMatchObject({ sessions: [], openSession: null });
+  });
+
+  it('drops a session row it cannot read instead of hiding the day', () => {
+    const parsed = parseDayPayload({
+      ...payload,
+      sessions: [{ id: 'broken' }],
+      openSession: { blockId: 42 },
+    });
+
+    expect(parsed).toMatchObject({ sessions: [], openSession: null });
+    expect(parsed?.blocks).toHaveLength(1);
+  });
+});
+
+describe('startSession', () => {
+  it('posts to the block start path and returns the derived day', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(running));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(startSession('block-1')).resolves.toEqual(running);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1/start');
+    expect(init.method).toBe('POST');
+    expect(init.cache).toBe('no-store');
+  });
+
+  it('carries the refusal of a second session', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response({ error: 'session_running', detail: 'That block is already running.' }, 409),
+      ),
+    );
+
+    await expect(startSession('block-1')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      detail: 'That block is already running.',
+    });
+  });
+});
+
+describe('stopSession', () => {
+  const stopped: DayPayload = {
+    ...payload,
+    sessions: [
+      {
+        id: 'session-1',
+        blockId: 'block-1',
+        day: '2026-12-04',
+        startedAt: '2026-12-04T20:00:00.000Z',
+        stoppedAt: '2026-12-04T20:25:00.000Z',
+        minutes: 25,
+      },
+    ],
+    openSession: null,
+  };
+
+  it('posts to the block stop path and returns the derived day', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(stopped));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(stopSession('block-1')).resolves.toEqual(stopped);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1/stop');
+    expect(init.method).toBe('POST');
+  });
+
+  it('rejects when the service cannot be reached', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+
+    await expect(stopSession('block-1')).rejects.toThrow('Failed to fetch');
   });
 });
