@@ -1,4 +1,5 @@
-import { HOUR_HEIGHT, VISIBLE_MINUTES, formatDayMinutes } from './DayGrid';
+import { MINUTES_PER_DAY } from '../service/day.mjs';
+import { HOUR_HEIGHT, formatDayMinutes } from './DayGrid';
 
 export interface NowLineProps {
   /** Minutes since 05:00 of the displayed day; fractional values are allowed. */
@@ -6,11 +7,11 @@ export interface NowLineProps {
 }
 
 /**
- * The one moving thing on the page. It renders nothing when the clock is
- * outside the visible grid (00:00–05:00 is the tail of the day, past 24:00).
+ * The one moving thing on the page. The full day is on the grid — 05:00 to
+ * 05:00 — so any minute in [0, 1440) has a place to sit.
  */
 export function NowLine({ minutes }: NowLineProps) {
-  if (!Number.isFinite(minutes) || minutes < 0 || minutes > VISIBLE_MINUTES) {
+  if (!Number.isFinite(minutes) || minutes < 0 || minutes >= MINUTES_PER_DAY) {
     return null;
   }
 

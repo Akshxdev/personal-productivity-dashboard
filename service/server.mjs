@@ -55,10 +55,13 @@ function sendJson(res, status, body) {
 }
 
 /**
+ * Read the day's projection. `blocks` is rebuilt from the event log, so this
+ * function reports a view, not the record of what happened.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-function readPlan(db, dayKey) {
+function readDayProjection(db, dayKey) {
   const rows = db
     .prepare(
       `SELECT id, task_id, day, start_min, end_min, title
@@ -100,7 +103,7 @@ function sendDay(res, db, dayKey) {
   }
 
   const { start, end } = dayBounds(dayKey);
-  const { blocks, plannedMinutes, workedMinutes } = readPlan(db, dayKey);
+  const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey);
 
   sendJson(res, 200, {
     date: dayKey,

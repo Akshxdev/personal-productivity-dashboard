@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS events_day_at ON events (day, at);
 
+-- blocks is a PROJECTION of the event log, never an authored record. Every
+-- fact lives in `events` (ADR 0001); a row here is derived from those events
+-- and the whole table may be dropped and rebuilt without losing anything.
+-- Creating, moving or resizing a block appends an event; this table follows.
+-- Do not write a block here as the source of truth.
 CREATE TABLE IF NOT EXISTS blocks (
   id TEXT PRIMARY KEY,
   task_id TEXT,

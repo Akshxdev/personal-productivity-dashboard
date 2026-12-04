@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { REQUEST_TIMEOUT_MS, fetchDay, type DayPayload } from './api';
 import { readSnapshot, writeSnapshot, type Snapshot } from './cache';
 import { DayGrid } from './DayGrid';
@@ -7,6 +7,17 @@ import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
+
+/**
+ * One mark, three states. `ok` hides it; the other two say what is true and
+ * never turn the page into an error screen.
+ */
+type DayStatus = 'ok' | 'offline' | 'not-saved';
+
+const STATUS_MARK: Record<Exclude<DayStatus, 'ok'>, string> = {
+  offline: 'offline · not saved',
+  'not-saved': 'not saved · storage full',
+};
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -21,12 +32,30 @@ export function App() {
   // render, so the grid is painted before the service has answered.
   const [snapshot] = useState<Snapshot | null>(() => readSnapshot());
   const [plan, setPlan] = useState<DayPayload | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [status, setStatus] = useState<DayStatus>('ok');
   const [now, setNow] = useState<Date>(() => new Date());
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  // The day is 1296px tall, so the present moment is usually below the fold.
+  // Bring it about a third of the way down once, on mount. Doing this on every
+  // tick would fight someone reading the morning.
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const line = container.querySelector<HTMLElement>('.now-line');
+    if (!line) return;
+
+    const lineTop =
+      line.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop;
+    const target = lineTop - container.clientHeight / 3;
+    if (target > 0) container.scrollTop = target;
   }, []);
 
   const displayedDay = dayOf(now);
@@ -50,13 +79,13 @@ export function App() {
       .then((payload) => {
         if (!active) return;
         setPlan(payload);
-        writeSnapshot(payload);
-        setOffline(false);
+        // The service answered; say so only if the snapshot reached storage.
+        setStatus(writeSnapshot(payload) ? 'ok' : 'not-saved');
       })
       .catch(() => {
         if (!active) return;
         // Keep the cached view. The grid stays; only the header gains a mark.
-        setOffline(true);
+        setStatus('offline');
       });
 
     return () => {
@@ -79,15 +108,15 @@ export function App() {
         <span className="clock mono" aria-label="Local time">
           {clockLabel(now)}
         </span>
-        {offline ? (
-          <p className="offline" role="status">
-            <span className="offline-dot" aria-hidden="true" />
-            offline · not saved
+        {status !== 'ok' ? (
+          <p className="status-mark" role="status">
+            <span className="status-dot" aria-hidden="true" />
+            {STATUS_MARK[status]}
           </p>
         ) : null}
       </header>
 
-      <div className="day-scroll">
+      <div className="day-scroll" ref={scrollRef}>
         <DayGrid blocks={visiblePlan?.blocks ?? []}>
           <NowLine minutes={nowMinutes} />
         </DayGrid>

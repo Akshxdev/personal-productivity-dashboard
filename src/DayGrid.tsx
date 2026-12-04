@@ -1,15 +1,12 @@
 import type { ReactNode } from 'react';
+import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
 import type { DayBlock } from './api';
 
-export const DAY_START_HOUR = 5;
-export const DAY_END_HOUR = 24;
 export const HOUR_HEIGHT = 54;
-export const VISIBLE_MINUTES = (DAY_END_HOUR - DAY_START_HOUR) * 60;
+export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
 
-const HOURS = Array.from(
-  { length: DAY_END_HOUR - DAY_START_HOUR + 1 },
-  (_, index) => DAY_START_HOUR + index,
-);
+// One rule per hour, plus the closing rule at 05:00 the next morning.
+const HOUR_OFFSETS = Array.from({ length: MINUTES_PER_DAY / 60 + 1 }, (_, index) => index);
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -18,6 +15,7 @@ function pad2(value: number): string {
 /**
  * Wall-clock label for a minute offset from the start of the day. Offsets past
  * 24:00 belong to the small hours of the next calendar date and wrap to 00:xx.
+ * Placement is never wrapped: the offset is the distance down the grid.
  */
 export function formatDayMinutes(minutesSinceDayStart: number): string {
   const absolute = DAY_START_HOUR * 60 + Math.floor(minutesSinceDayStart);
@@ -37,32 +35,37 @@ export function DayGrid({ blocks, children }: DayGridProps) {
   return (
     <div
       className="day-grid"
-      style={{ height: VISIBLE_MINUTES * (HOUR_HEIGHT / 60) }}
+      style={{ height: GRID_HEIGHT }}
       role="group"
       aria-label="Day schedule"
     >
       <div className="hour-lines">
-        {HOURS.map((hour) => (
-          <div
-            key={hour}
-            className="hour-rule"
-            style={
-              hour === DAY_END_HOUR
-                ? { bottom: 0 }
-                : { top: (hour - DAY_START_HOUR) * HOUR_HEIGHT }
-            }
-          >
-            {hour < DAY_END_HOUR ? (
-              <span className="hour-label">{pad2(hour)}:00</span>
-            ) : null}
-          </div>
-        ))}
+        {HOUR_OFFSETS.map((offset) => {
+          const hour = DAY_START_HOUR + offset;
+          return (
+            <div
+              key={offset}
+              className="hour-rule"
+              style={
+                offset === HOUR_OFFSETS.length - 1
+                  ? { bottom: 0 }
+                  : { top: offset * HOUR_HEIGHT }
+              }
+            >
+              {offset < HOUR_OFFSETS.length - 1 ? (
+                <span className="hour-label">{pad2(hour % 24)}:00</span>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
 
       <div className="block-layer">
         {blocks.map((block) => {
-          const start = Math.max(0, Math.min(block.startMin, VISIBLE_MINUTES));
-          const end = Math.max(start, Math.min(block.endMin, VISIBLE_MINUTES));
+          // The day is 05:00 to 05:00: a 23:00–01:00 block runs past 24:00
+          // down the grid instead of wrapping to the top.
+          const start = block.startMin;
+          const end = Math.max(start, block.endMin);
           const height = Math.max(18, ((end - start) / 60) * HOUR_HEIGHT - 4);
 
           return (
