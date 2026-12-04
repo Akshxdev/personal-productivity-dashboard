@@ -1,0 +1,230 @@
+/*
+ * The look is ours: no UI SDK styles, no icon library, no remote font.
+ * One dark ground, hairlines, one accent for the present moment.
+ */
+
+:root {
+  --ground: #101312;
+  --panel: #171b19;
+  --hairline: #262b28;
+  --ink: #e8e6e0;
+  --muted: #9a9f9b;
+  --accent: #d8a657;
+  --sage: #7fa98a;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+    sans-serif;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
+    monospace;
+  --hour-height: 54px;
+  --gutter: 44px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  background: var(--ground);
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 13px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* ---------- header ---------- */
+
+.page-header {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 24px 30px 12px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.page-title span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.clock {
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+/* The mark is quiet on purpose: a fact in the corner, not an alert. */
+.offline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 0 auto;
+  align-self: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.offline-dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* ---------- the day ---------- */
+
+.day-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 30px 44px;
+}
+
+.day-grid {
+  position: relative;
+  margin-left: var(--gutter);
+}
+
+.hour-rule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.hour-label {
+  position: absolute;
+  left: calc(-1 * var(--gutter));
+  top: -6px;
+  width: 34px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.block-layer {
+  position: absolute;
+  inset: 0;
+}
+
+.block {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 8px 12px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+}
+
+.block-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.block-time {
+  margin: 3px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* ---------- the now line ---------- */
+
+.now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--accent);
+  z-index: 6;
+  pointer-events: none;
+}
+
+.now-line-tab {
+  position: absolute;
+  left: -40px;
+  top: -7px;
+  width: 34px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ground);
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* ---------- scrollbars ---------- */
+
+.day-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.day-scroll::-webkit-scrollbar-thumb {
+  background: #2c332f;
+  border-radius: 3px;
+}
+
+.day-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Motion is limited to changes a person caused; this page animates nothing. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

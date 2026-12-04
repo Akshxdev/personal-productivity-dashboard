@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Personal Productivity",
+  "version": "0.1.0",
+  "description": "A local-first new tab: one day, time-blocked, backed by a local service.",
+  "chrome_url_overrides": {
+    "newtab": "index.html"
+  }
+}

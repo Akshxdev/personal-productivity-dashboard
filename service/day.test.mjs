@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { dayBounds, dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
+
+// A fixed local timezone is assumed: dates are built from explicit local
+// components, so the tests pass in any zone the machine happens to use.
+describe('dayOf', () => {
+  it('keeps 04:59 on the previous day', () => {
+    expect(dayOf(new Date(2026, 11, 4, 4, 59, 0))).toBe('2026-12-03');
+  });
+
+  it('starts the new day at 05:00', () => {
+    expect(dayOf(new Date(2026, 11, 4, 5, 0, 0))).toBe('2026-12-04');
+  });
+
+  it('handles 23:59', () => {
+    expect(dayOf(new Date(2026, 11, 4, 23, 59, 0))).toBe('2026-12-04');
+  });
+
+  it('keeps 00:30 on the day that began the previous morning', () => {
+    expect(dayOf(new Date(2026, 11, 5, 0, 30, 0))).toBe('2026-12-04');
+  });
+
+  it('crosses a month and year boundary backwards', () => {
+    expect(dayOf(new Date(2027, 0, 1, 4, 59, 0))).toBe('2026-12-31');
+    expect(dayOf(new Date(2027, 0, 1, 5, 0, 0))).toBe('2027-01-01');
+  });
+
+  it('rejects an invalid date', () => {
+    expect(() => dayOf(new Date(Number.NaN))).toThrow(TypeError);
+  });
+});
+
+describe('minutesSinceDayStart', () => {
+  it('is zero at the boundary', () => {
+    expect(minutesSinceDayStart(new Date(2026, 11, 4, 5, 0, 0))).toBe(0);
+  });
+
+  it('continues past 24:00 for the small hours', () => {
+    expect(minutesSinceDayStart(new Date(2026, 11, 5, 0, 30, 0))).toBe(19 * 60 + 30);
+    expect(minutesSinceDayStart(new Date(2026, 11, 5, 4, 59, 0))).toBe(23 * 60 + 59);
+  });
+
+  it('counts a normal evening', () => {
+    expect(minutesSinceDayStart(new Date(2026, 11, 4, 23, 59, 0))).toBe(18 * 60 + 59);
+  });
+});
+
+describe('isDayKey', () => {
+  it('accepts real calendar dates only', () => {
+    expect(isDayKey('2026-12-04')).toBe(true);
+    expect(isDayKey('2026-02-30')).toBe(false);
+    expect(isDayKey('2026-13-01')).toBe(false);
+    expect(isDayKey('4 December 2026')).toBe(false);
+    expect(isDayKey('')).toBe(false);
+  });
+});
+
+describe('dayBounds', () => {
+  it('brackets the day at 05:00 local time', () => {
+    const { start, end } = dayBounds('2026-12-04');
+    expect([start.getHours(), start.getMinutes()]).toEqual([5, 0]);
+    expect([end.getHours(), end.getMinutes()]).toEqual([5, 0]);
+    expect(end.getDate()).toBe(5);
+    expect(end.getTime() - start.getTime()).toBe(24 * 60 * 60 * 1000);
+  });
+});

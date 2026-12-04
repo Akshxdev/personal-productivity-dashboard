@@ -1,0 +1,53 @@
+import { parseDayPayload, type DayPayload } from './api';
+
+/**
+ * The snapshot is the page's memory. It is read synchronously on load so the
+ * grid paints before the service has answered, and it is rewritten only after
+ * the service confirms the day. localStorage can be unavailable (file://,
+ * private mode, full disk); that is a quiet failure, never an error screen.
+ */
+
+export const SNAPSHOT_KEY = 'ppd.snapshot';
+
+export interface Snapshot {
+  payload: DayPayload;
+  fetchedAt: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseSnapshot(value: unknown): Snapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseDayPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
+export function readSnapshot(): Snapshot | null {
+  try {
+    const raw = window.localStorage.getItem(SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @returns true when the snapshot reached disk, false when storage refused it.
+ */
+export function writeSnapshot(payload: DayPayload): boolean {
+  try {
+    const snapshot: Snapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
