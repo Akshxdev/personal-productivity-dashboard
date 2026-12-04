@@ -5,11 +5,15 @@ import {
   createIdea,
   fetchDay,
   fetchIdeas,
+  fetchNote,
   parseDayPayload,
   parseIdeasPayload,
+  parseNotePayload,
   patchBlock,
   patchIdea,
   pickIdea,
+  saveNote,
+  setNoteCheck,
   startSession,
   stopSession,
   type DayPayload,
@@ -659,5 +663,111 @@ describe('a service answer that is not JSON', () => {
       status: null,
       message: 'Service answered with a malformed idea',
     });
+  });
+});
+
+const note = {
+  date: '2026-12-04',
+  markdown: '# Day\n- [ ] ship it',
+  checks: { 'abc-0': true },
+  updatedAt: '2026-12-04T20:00:00.000Z',
+  saved: true,
+};
+
+describe('parseNotePayload', () => {
+  it('reads a saved note', () => {
+    expect(parseNotePayload(note)).toEqual(note);
+  });
+
+  it('reads a date that was never written', () => {
+    expect(
+      parseNotePayload({
+        date: '2026-12-04',
+        markdown: '',
+        checks: {},
+        updatedAt: null,
+        saved: false,
+      }),
+    ).toEqual({
+      date: '2026-12-04',
+      markdown: '',
+      checks: {},
+      updatedAt: null,
+      saved: false,
+    });
+  });
+
+  it('drops tick state that is not a true value', () => {
+    expect(
+      parseNotePayload({
+        ...note,
+        checks: { 'abc-0': true, 'abc-1': false, 'abc-2': 'yes', 'abc-3': 1 },
+      })?.checks,
+    ).toEqual({ 'abc-0': true });
+  });
+
+  it('rejects a payload that is not a note', () => {
+    expect(parseNotePayload(null)).toBeNull();
+    expect(parseNotePayload({ ...note, markdown: 42 })).toBeNull();
+    expect(parseNotePayload({ ...note, saved: 'yes' })).toBeNull();
+    expect(parseNotePayload({ ...note, updatedAt: 7 })).toBeNull();
+  });
+});
+
+describe('note requests', () => {
+  it('reads a date with no note without treating it as an error', async () => {
+    const missing = { date: '2026-12-04', markdown: '', checks: {}, updatedAt: null, saved: false };
+    const fetchMock = vi.fn().mockResolvedValue(response(missing));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchNote('2026-12-04')).resolves.toEqual(missing);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/notes/2026-12-04');
+    expect(init.method).toBe('GET');
+    expect(init.body).toBeUndefined();
+  });
+
+  it('saves markdown with a PUT and returns the note', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(note));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(saveNote('2026-12-04', note.markdown)).resolves.toEqual(note);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/notes/2026-12-04');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(String(init.body))).toEqual({ markdown: note.markdown });
+  });
+
+  it('stores a tick against the note, not the text', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(note));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(setNoteCheck('2026-12-04', 'abc-0', true)).resolves.toEqual(note);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/notes/2026-12-04/checks');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ key: 'abc-0', checked: true });
+  });
+
+  it('carries the status of a refused tick', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ error: 'not_found', detail: 'No note.' }, 404)),
+    );
+
+    await expect(setNoteCheck('2026-12-04', 'abc-0', true)).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 404,
+      detail: 'No note.',
+    });
+  });
+
+  it('rejects a malformed note answer', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ date: '2026-12-04' })));
+
+    await expect(fetchNote('2026-12-04')).rejects.toThrow('malformed note');
   });
 });

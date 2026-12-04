@@ -1,0 +1,197 @@
+import { appendEvent, transact } from './events.mjs';
+
+/**
+ * Notes are mutable records, not projections (ADR 0001): a note is authored,
+ * updated in place, and never rebuilt from events. ADR 0003 fixes the shape: a
+ * note is one markdown text field, and the tick state of `- [ ]` lines lives in
+ * its own table because markdown cannot hold it.
+ *
+ * Writing a note also appends a `note_written` event, so "a note was written on
+ * this day at this time" stays in the append-only record even though the note
+ * itself is edited in place. A tick is not an event: it is state beside the
+ * text, and the event vocabulary in the spec has no checkbox event.
+ */
+
+export const MAX_NOTE_LENGTH = 20_000;
+export const MAX_CHECK_KEY_LENGTH = 32;
+
+/**
+ * A check key is derived from the line's label by the page
+ * (`src/markdown.ts`, `checkboxKey`): a base-36 hash and an occurrence number.
+ * The service validates the shape so a caller cannot store arbitrary keys.
+ */
+const CHECK_KEY_PATTERN = /^[a-z0-9]+(-[0-9]{1,3})?$/;
+
+/**
+ * @param {string} error
+ * @param {string} detail
+ * @returns {{ ok: false, error: string, detail: string }}
+ */
+function invalid(error, detail) {
+  return { ok: false, error, detail };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The body of a PUT /api/notes/:date. An empty or whitespace-only note is a
+ * real note — the page says "empty", not "missing" — so it is stored verbatim
+ * rather than refused or trimmed.
+ *
+ * @param {unknown} input
+ * @returns {{ ok: true, value: string } | { ok: false, error: string, detail: string }}
+ */
+export function validateNote(input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+  if (typeof input.markdown !== 'string') {
+    return invalid('invalid_note', 'markdown must be a string.');
+  }
+  if (input.markdown.length > MAX_NOTE_LENGTH) {
+    return invalid(
+      'invalid_note',
+      `markdown must be at most ${MAX_NOTE_LENGTH} characters.`,
+    );
+  }
+  return { ok: true, value: input.markdown };
+}
+
+/**
+ * The body of a POST /api/notes/:date/checks.
+ *
+ * @param {unknown} input
+ * @returns {{ ok: true, value: { key: string, checked: boolean } } | { ok: false, error: string, detail: string }}
+ */
+export function validateCheck(input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+  if (typeof input.key !== 'string' || input.key.length === 0) {
+    return invalid('invalid_check', 'key must be a non-empty string.');
+  }
+  if (input.key.length > MAX_CHECK_KEY_LENGTH || !CHECK_KEY_PATTERN.test(input.key)) {
+    return invalid('invalid_check', 'key must be a checkbox key such as "1a2b3c-0".');
+  }
+  if (typeof input.checked !== 'boolean') {
+    return invalid('invalid_check', 'checked must be true or false.');
+  }
+  return { ok: true, value: { key: input.key, checked: input.checked } };
+}
+
+/**
+ * Read a date's note. A missing note is not an error: the page must render an
+ * empty editor for a day nobody has written about, and `saved: false` is the
+ * fact that distinguishes "empty but written" from "never written".
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @returns {{ date: string, markdown: string, checks: Record<string, boolean>, updatedAt: string | null, saved: boolean }}
+ */
+export function readNote(db, dayKey) {
+  const row = db
+    .prepare('SELECT markdown, updated_at FROM notes WHERE day = ?')
+    .get(dayKey);
+
+  /** @type {Record<string, boolean>} */
+  const checks = {};
+  const checkRows = db
+    .prepare('SELECT check_key, checked FROM note_checks WHERE day = ? ORDER BY check_key')
+    .all(dayKey);
+  for (const check of checkRows) {
+    if (Number(check.checked) === 1) checks[String(check.check_key)] = true;
+  }
+
+  if (!row) {
+    return { date: dayKey, markdown: '', checks, updatedAt: null, saved: false };
+  }
+
+  return {
+    date: dayKey,
+    markdown: String(row.markdown),
+    checks,
+    updatedAt: String(row.updated_at),
+    saved: true,
+  };
+}
+
+/**
+ * Write a date's note. A second write is an edit of the same single row, never
+ * a duplicate: the date is the primary key. Tick state is untouched here, which
+ * is what keeps an edited text from dropping the boxes the text still contains.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {unknown} input
+ * @param {Date} [now]
+ * @returns {{ ok: true, note: ReturnType<typeof readNote> } | { ok: false, error: string, detail: string }}
+ */
+export function writeNote(db, dayKey, input, now = new Date()) {
+  const validated = validateNote(input);
+  if (!validated.ok) return validated;
+
+  const markdown = validated.value;
+  const at = now.toISOString();
+
+  transact(db, () => {
+    db.prepare(
+      `INSERT INTO notes (day, markdown, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (day) DO UPDATE
+         SET markdown = excluded.markdown,
+             updated_at = excluded.updated_at`,
+    ).run(dayKey, markdown, at);
+
+    appendEvent(db, {
+      at,
+      // The event names the day the note belongs to, the way block_created
+      // does: a note written today about 2026-12-01 belongs to 2026-12-01.
+      day: dayKey,
+      type: 'note_written',
+      payload: { day: dayKey, markdown },
+    });
+  });
+
+  return { ok: true, note: readNote(db, dayKey) };
+}
+
+/**
+ * Record the tick state of one checkbox line. The note must exist: a box can
+ * only be ticked in text that has been written. Unticking removes the row, so
+ * the table holds only ticks, not a growing history of every toggle.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {unknown} input
+ * @returns {{ ok: true, note: ReturnType<typeof readNote> } | { ok: false, error: string, detail: string }}
+ */
+export function writeCheck(db, dayKey, input) {
+  const validated = validateCheck(input);
+  if (!validated.ok) return validated;
+
+  const { key, checked } = validated.value;
+  const exists = db.prepare('SELECT 1 AS present FROM notes WHERE day = ?').get(dayKey);
+  if (!exists) {
+    return invalid('not_found', 'No note for that date.');
+  }
+
+  transact(db, () => {
+    if (checked) {
+      db.prepare(
+        `INSERT INTO note_checks (day, check_key, checked)
+         VALUES (?, ?, 1)
+         ON CONFLICT (day, check_key) DO UPDATE SET checked = 1`,
+      ).run(dayKey, key);
+      return;
+    }
+    db.prepare('DELETE FROM note_checks WHERE day = ? AND check_key = ?').run(dayKey, key);
+  });
+
+  return { ok: true, note: readNote(db, dayKey) };
+}

@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 4.
+-- Personal Productivity schema, version 5.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -75,10 +75,33 @@ CREATE TABLE IF NOT EXISTS ideas (
 
 CREATE INDEX IF NOT EXISTS ideas_status_created ON ideas (status, created_at);
 
+-- One note per date, stored as markdown text (ADR 0003). This is a mutable
+-- record, not a projection: it is authored, updated in place, and is not
+-- rebuilt from the event log. Writing a note also appends a `note_written`
+-- event, so the fact that it was written stays in the record.
+CREATE TABLE IF NOT EXISTS notes (
+  day TEXT PRIMARY KEY,
+  markdown TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Tick state for `- [ ]` lines, stored beside the markdown because markdown
+-- cannot hold it (ADR 0003). A row is keyed by note and by a key derived from
+-- the line's label, never by its line number: inserting a line above a ticked
+-- box must not hand its tick to another line. A row whose line was edited away
+-- is kept, not pruned, so undoing the edit brings the tick back; a tick is
+-- never silently dropped by a text edit.
+CREATE TABLE IF NOT EXISTS note_checks (
+  day TEXT NOT NULL,
+  check_key TEXT NOT NULL,
+  checked INTEGER NOT NULL,
+  PRIMARY KEY (day, check_key)
+);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '4')
+INSERT INTO meta (key, value) VALUES ('schema_version', '5')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

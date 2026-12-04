@@ -21,6 +21,7 @@ import {
   rebuildIdeas,
   updateIdea,
 } from './ideas.mjs';
+import { readNote, writeCheck, writeNote } from './notes.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -36,6 +37,8 @@ const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/;
 const IDEAS_REBUILD_PATH = '/api/ideas/rebuild';
+const NOTE_PATH = /^\/api\/notes\/([^/]+)$/;
+const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -58,7 +61,7 @@ function corsHeaders(res, origin) {
   res.setHeader('Vary', 'Origin');
   if (isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', /** @type {string} */ (origin));
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Max-Age', '600');
   }
@@ -263,6 +266,87 @@ async function handleUpdateBlock(req, res, db, id) {
   }
 
   sendJson(res, 200, written);
+}
+
+
+/**
+ * Answer GET /api/notes/:date. A date with no note is a 200 and an empty note:
+ * "never written" is a state the page renders, not an error.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+function sendNote(res, db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+  sendJson(res, 200, readNote(db, dayKey));
+}
+
+/**
+ * Answer PUT /api/notes/:date. The note is one mutable row keyed by date, so a
+ * second write is an edit; the event log gains a `note_written` fact each time.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+async function handleWriteNote(req, res, db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const written = writeNote(db, dayKey, body.value);
+  if (!written.ok) {
+    sendFailure(res, req, written);
+    return;
+  }
+  sendJson(res, 200, written.note);
+}
+
+/**
+ * Answer POST /api/notes/:date/checks. Tick state is stored beside the text
+ * (ADR 0003); the answer is the whole note, so the page never re-derives.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+async function handleWriteCheck(req, res, db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const written = writeCheck(db, dayKey, body.value);
+  if (!written.ok) {
+    // A date with no note is a miss; a body the page would never send is a
+    // client error. The two are not the same answer.
+    if (written.error === 'not_found') {
+      sendJson(res, 404, { error: written.error, detail: written.detail });
+      return;
+    }
+    sendFailure(res, req, written);
+    return;
+  }
+  sendJson(res, 200, written.note);
 }
 
 /**
@@ -529,6 +613,46 @@ async function handleRequest(req, res, db) {
     }
     const dayKey = /** @type {string} */ (dayMatch[1]);
     sendDay(res, db, dayKey);
+    return;
+  }
+
+  const noteChecksMatch = NOTE_CHECKS_PATH.exec(pathname);
+  if (noteChecksMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let dayKey;
+    try {
+      dayKey = decodeURIComponent(/** @type {string} */ (noteChecksMatch[1]));
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The date is not valid URL encoding.' });
+      return;
+    }
+    await handleWriteCheck(req, res, db, dayKey);
+    return;
+  }
+
+  const noteMatch = NOTE_PATH.exec(pathname);
+  if (noteMatch) {
+    let dayKey;
+    try {
+      dayKey = decodeURIComponent(/** @type {string} */ (noteMatch[1]));
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The date is not valid URL encoding.' });
+      return;
+    }
+    if (req.method === 'GET') {
+      sendNote(res, db, dayKey);
+      return;
+    }
+    if (req.method !== 'PUT') {
+      res.setHeader('Allow', 'GET, PUT, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleWriteNote(req, res, db, dayKey);
     return;
   }
 

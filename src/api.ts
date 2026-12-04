@@ -87,6 +87,21 @@ export interface DayPayload {
   generatedAt: string;
 }
 
+/**
+ * One date's note (ADR 0003): a single markdown field plus the tick state that
+ * markdown cannot hold. `saved: false` means nobody has written that date yet;
+ * it is not an error, and the drawer says so.
+ */
+export interface DayNote {
+  date: string;
+  markdown: string;
+  /** Only ticked keys appear; absent means unticked. */
+  checks: Record<string, boolean>;
+  /** When the note was last written, or null for a date never written. */
+  updatedAt: string | null;
+  saved: boolean;
+}
+
 export interface FetchDayOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -309,6 +324,28 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     },
     generatedAt,
   };
+}
+
+/**
+ * Validate a note read from the service or from a cached draft. Tick state is
+ * reduced to the keys that are true, so a malformed entry cannot tick a box.
+ */
+export function parseNotePayload(value: unknown): DayNote | null {
+  if (!isRecord(value)) return null;
+
+  const { date, markdown, checks, updatedAt, saved } = value;
+  if (typeof date !== 'string' || typeof markdown !== 'string') return null;
+  if (updatedAt !== null && typeof updatedAt !== 'string') return null;
+  if (typeof saved !== 'boolean') return null;
+
+  const parsedChecks: Record<string, boolean> = {};
+  if (isRecord(checks)) {
+    for (const [key, checked] of Object.entries(checks)) {
+      if (checked === true) parsedChecks[key] = true;
+    }
+  }
+
+  return { date, markdown, checks: parsedChecks, updatedAt, saved };
 }
 
 export async function fetchDay(
@@ -653,4 +690,71 @@ export async function pickIdea(
     throw new DayRequestError('Service answered with a malformed pick result');
   }
   return result;
+}
+
+/**
+ * Notes live behind the same service as everything else. Every write answers
+ * with the whole note, so the drawer renders the service's state rather than
+ * its own reconstruction.
+ */
+async function requestNote(
+  date: string,
+  suffix: '' | '/checks',
+  init: { method: 'GET' | 'PUT' | 'POST'; body?: unknown },
+  options: FetchDayOptions,
+): Promise<DayNote> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/notes/${encodeURIComponent(date)}${suffix}`,
+    {
+      method: init.method,
+      headers:
+        init.body === undefined
+          ? { Accept: 'application/json' }
+          : { Accept: 'application/json', 'Content-Type': 'application/json' },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const note = parseNotePayload(await response.json());
+  if (!note) {
+    throw new DayRequestError('Service answered with a malformed note');
+  }
+  return note;
+}
+
+/** Read one date's note. A date never written answers an empty, unsaved note. */
+export function fetchNote(date: string, options: FetchDayOptions = {}): Promise<DayNote> {
+  return requestNote(date, '', { method: 'GET' }, options);
+}
+
+/**
+ * Save the note text. This is an edit of the one note for that date; tick state
+ * is untouched on the service, which is what keeps an edit from dropping boxes.
+ */
+export function saveNote(
+  date: string,
+  markdown: string,
+  options: FetchDayOptions = {},
+): Promise<DayNote> {
+  return requestNote(date, '', { method: 'PUT', body: { markdown } }, options);
+}
+
+/** Store or clear one checkbox line's tick, separately from the text. */
+export function setNoteCheck(
+  date: string,
+  key: string,
+  checked: boolean,
+  options: FetchDayOptions = {},
+): Promise<DayNote> {
+  return requestNote(date, '/checks', { method: 'POST', body: { key, checked } }, options);
 }

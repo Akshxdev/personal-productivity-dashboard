@@ -29,6 +29,7 @@ import {
 import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
+import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
 import {
@@ -155,6 +156,10 @@ export function App() {
   // The last start or stop that the service refused, cleared by the next one
   // that works. The strip says it once and keeps the state it had.
   const [sessionError, setSessionError] = useState<string | null>(null);
+  // The date whose note is open in the drawer, or null when it is closed. The
+  // month grid (ticket 09) opens a cell's note through `openNote(day)`, so the
+  // drawer is not tied to the day on screen.
+  const [noteDay, setNoteDay] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
   // Whether a full list has ever been read. A write that succeeds before that
@@ -193,6 +198,10 @@ export function App() {
   }, []);
 
   const displayedDay = dayOf(now);
+
+  const openNote = useCallback((day: string) => {
+    setNoteDay(day);
+  }, []);
 
   // Quantized to 30 seconds: the line moves every half minute, not every tick.
   const nowMinutes = Math.floor(minutesSinceDayStart(now) * 2) / 2;
@@ -407,12 +416,12 @@ export function App() {
     if (present.named) runSessionWrite('start', present.named.id);
   }, [present.named, present.openSession, runSessionWrite, sessionBusy]);
 
-  // S anywhere on the page, so the strip's advertised shortcut exists. A title
-  // being typed owns the key, and a block inside the grid handles it itself and
-  // marks the event handled before it reaches here.
+  // S anywhere on the page, so the strip's advertised shortcut exists; `/`
+  // opens this day's note. A title or a note being typed owns the keys, and a
+  // block inside the grid handles S itself and marks the event handled before
+  // it reaches here.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 's' && event.key !== 'S') return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented) return;
 
@@ -423,6 +432,14 @@ export function App() {
         if (target.isContentEditable) return;
       }
 
+      if (event.key === '/') {
+        event.preventDefault();
+        openNote(displayedDay);
+        return;
+      }
+
+      if (event.key !== 's' && event.key !== 'S') return;
+
       // Nothing the strip can act on: the key does nothing at all.
       if (!present.openSession && !present.named) return;
       event.preventDefault();
@@ -431,7 +448,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [present.named, present.openSession, toggleCurrent]);
+  }, [displayedDay, openNote, present.named, present.openSession, toggleCurrent]);
 
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
@@ -663,6 +680,19 @@ export function App() {
               {STATUS_MARK[status]}
             </p>
           ) : null}
+          {/* The month grid reaches the same drawer through `openNote(day)`; the
+              header button is the keyboard-first way in from the day view. */}
+          <button
+            type="button"
+            className="note-open"
+            onClick={() => openNote(displayedDay)}
+            aria-expanded={noteDay !== null}
+            aria-controls="note-drawer"
+            aria-keyshortcuts="/"
+            title="Note for this day (/)"
+          >
+            Note
+          </button>
           <button
             type="button"
             ref={ideasToggleRef}
@@ -725,6 +755,10 @@ export function App() {
             onRetry={retryIdeas}
             onClose={closeIdeas}
           />
+        ) : null}
+
+        {noteDay ? (
+          <NoteDrawer day={noteDay} onClose={() => setNoteDay(null)} />
         ) : null}
       </div>
     </main>

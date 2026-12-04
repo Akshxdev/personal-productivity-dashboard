@@ -118,12 +118,46 @@ body {
   color: var(--muted);
 }
 
+/* The note button lives in the header actions beside the ideas toggle. It is
+   the keyboard-first way into the drawer; the grid keeps its outcome stripe
+   and its idea candidate mark untouched. */
+.note-open {
+  padding: 3px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.note-open:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+.note-open:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-open[aria-expanded='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 /* The mark is quiet on purpose: a fact in the corner, not an alert. */
 .status-mark {
   display: flex;
   align-items: center;
   gap: 7px;
   margin: 0;
+  align-self: center;
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.05em;
@@ -690,6 +724,318 @@ body {
   font-size: 12px;
   color: var(--muted);
   pointer-events: none;
+}
+
+
+/* ---------- the note drawer ---------- */
+
+/* The drawer sits beside the schedule and takes its own width: the day never
+   disappears behind a note. It opens on a person's action, so the 160 ms
+   slide-in is allowed; the reduced-motion rule at the end of this file stops
+   it for anyone who asks. */
+.note-drawer {
+  display: flex;
+  flex: 0 0 380px;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 20px 20px;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
+  animation: note-drawer-in 160ms ease-out;
+  overflow-y: auto;
+}
+
+@keyframes note-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.note-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.note-head-text {
+  min-width: 0;
+}
+
+.note-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.note-day {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.note-close {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.note-close:hover {
+  color: var(--ink);
+}
+
+.note-close:focus-visible,
+.format-button:focus-visible,
+.note-save:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-status {
+  margin: 10px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.note-status-warn {
+  color: var(--warning);
+}
+
+/* ---------- the format strip ---------- */
+
+.format-strip {
+  display: flex;
+  gap: 4px;
+  margin: 14px 0 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.format-button {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.format-button:hover {
+  color: var(--ink);
+  border-color: var(--hairline);
+  background: var(--ground);
+}
+
+.format-button[data-format='bold'] {
+  font-weight: 600;
+}
+
+.format-button[data-format='italic'] {
+  font-style: italic;
+}
+
+/* ---------- the editor and its foot ---------- */
+
+.note-editor {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 170px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.note-editor:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.note-editor::placeholder {
+  color: var(--muted);
+}
+
+.note-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  min-height: 26px;
+}
+
+.note-save {
+  padding: 3px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.note-save:hover:not([aria-disabled='true']) {
+  background: var(--ground);
+  border-color: var(--muted);
+}
+
+.note-save[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.note-save-state {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.note-save-state[data-save='saved'],
+.note-save-state[data-save='clean'] {
+  color: var(--sage);
+}
+
+.note-save-state[data-save='offline'],
+.note-save-state[data-save='refused'] {
+  color: var(--warning);
+}
+
+.note-dirty {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+}
+
+/* ---------- the rendered note ---------- */
+
+.note-preview {
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.note-body > *:first-child {
+  margin-top: 0;
+}
+
+.note-heading {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.note-heading[data-level='1'] {
+  font-size: 15px;
+}
+
+.note-heading[data-level='3'] {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.note-paragraph {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-list {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.note-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.note-check-box {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.note-check-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note-check[data-ticked='true'] .note-check-label {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--hairline);
+}
+
+.note-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.note-code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--ground);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.note-body a {
+  color: var(--accent);
+  text-underline-offset: 2px;
 }
 
 /* ---------- the now line ---------- */
