@@ -1,6 +1,25 @@
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  ReactNode,
+} from 'react';
+import { bindDrag, dragThreshold } from '@ui-sdk/core';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
-import type { DayBlock } from './api';
+import type { BlockPatch, DayBlock } from './api';
+import {
+  MIN_DURATION_MINUTES,
+  blockAtMinute,
+  blockHeight,
+  blockTop,
+  conflictIds,
+  createRange,
+  moveRange,
+  resizeRange,
+  snappedMinutesAtOffset,
+  type MinuteRange,
+} from './blocks';
 
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
@@ -24,17 +43,364 @@ export function formatDayMinutes(minutesSinceDayStart: number): string {
   return `${pad2(hours)}:${pad2(minutes)}`;
 }
 
+interface DraftBlock {
+  id: string;
+  startMin: number;
+  endMin: number;
+  title: string;
+  status: 'editing' | 'saving' | 'failed';
+}
+
+interface DragPreview {
+  id: string;
+  mode: 'move' | 'resize';
+  startMin: number;
+  endMin: number;
+}
+
 export interface DayGridProps {
-  /** Blocks for the displayed day. Empty for now: the plan write path lands later. */
+  /** The displayed day key. Blocks belong to it. */
+  day: string;
+  /** Blocks for the displayed day, from the cache or the service. */
   blocks: readonly DayBlock[];
+  /** Persist a new block; resolves with it, or null when the write failed. */
+  onCreate: (range: MinuteRange, title: string) => Promise<DayBlock | null>;
+  /** Persist a move, resize or rename. The caller updates optimistically. */
+  onPatch: (id: string, patch: BlockPatch) => void;
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
 }
 
-export function DayGrid({ blocks, children }: DayGridProps) {
+/**
+ * The interactive day. A plain hour grid until the pointer touches it:
+ * click an empty spot to create, drag the body to move, drag the bottom
+ * handle to resize. Every coordinate is minutes since 05:00, snapped to 15.
+ */
+export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [draft, setDraft] = useState<DraftBlock | null>(null);
+  const [drag, setDrag] = useState<DragPreview | null>(null);
+
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const blockRefs = useRef(new Map<string, HTMLElement>());
+  const dragCleanup = useRef<(() => void) | null>(null);
+  const editFinished = useRef(false);
+  const draftRef = useRef<DraftBlock | null>(null);
+  draftRef.current = draft;
+
+  const orderedBlocks = useMemo(
+    () => [...blocks].sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id)),
+    [blocks],
+  );
+
+  // A new day is a new plan: nobody's selection or half-typed title carries over.
+  useEffect(() => {
+    setSelectedId(null);
+    setEditingId(null);
+    setDraft(null);
+    setDrag(null);
+  }, [day]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanup.current?.();
+    };
+  }, []);
+
+  const focusBlock = useCallback((id: string) => {
+    blockRefs.current.get(id)?.focus();
+  }, []);
+
+  const select = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      focusBlock(id);
+    },
+    [focusBlock],
+  );
+
+  const moveSelection = useCallback(
+    (step: number): boolean => {
+      if (orderedBlocks.length === 0) return false;
+      const index = orderedBlocks.findIndex((block) => block.id === selectedId);
+      const nextIndex = index === -1 ? (step > 0 ? 0 : orderedBlocks.length - 1) : index + step;
+      const next = orderedBlocks[nextIndex];
+      if (!next) return false;
+      select(next.id);
+      return true;
+    },
+    [orderedBlocks, selectedId, select],
+  );
+
+  const applyRange = useCallback(
+    (block: DayBlock, range: MinuteRange) => {
+      if (range.startMin === block.startMin && range.endMin === block.endMin) return;
+
+      if (range.startMin !== block.startMin) {
+        // A move shifts both edges; the service records block_moved.
+        onPatch(block.id, { startMin: range.startMin, endMin: range.endMin });
+        return;
+      }
+      // Only the bottom edge moved; the service records block_resized.
+      onPatch(block.id, { endMin: range.endMin });
+    },
+    [onPatch],
+  );
+
+  // ---------------- title editing (existing blocks) ----------------
+
+  const startEditing = useCallback((block: DayBlock) => {
+    editFinished.current = false;
+    setSelectedId(block.id);
+    setEditingId(block.id);
+    setEditTitle(block.title);
+  }, []);
+
+  const finishEditing = useCallback(
+    (commit: boolean) => {
+      if (editFinished.current) return;
+      editFinished.current = true;
+
+      const id = editingId;
+      const block = blocks.find((candidate) => candidate.id === id);
+      setEditingId(null);
+      if (!commit || !id || !block) return;
+
+      const title = editTitle.trim();
+      if (title.length > 0 && title !== block.title) {
+        onPatch(id, { title });
+      }
+    },
+    [blocks, editTitle, editingId, onPatch],
+  );
+
+  const onEditKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        finishEditing(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finishEditing(false);
+      }
+    },
+    [finishEditing],
+  );
+
+  // ---------------- keyboard ----------------
+
+  const onBlockKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>, block: DayBlock) => {
+      if (editingId === block.id) return;
+
+      if (event.key === 'Tab') {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        // Tab walks the plan; at either end, the browser moves focus out.
+        if (moveSelection(event.shiftKey ? -1 : 1)) event.preventDefault();
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        moveSelection(event.key === 'ArrowRight' ? 1 : -1);
+        return;
+      }
+
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        if (event.shiftKey) {
+          applyRange(block, resizeRange(block, direction * MIN_DURATION_MINUTES));
+        } else {
+          applyRange(block, moveRange(block, direction * MIN_DURATION_MINUTES));
+        }
+        return;
+      }
+
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        startEditing(block);
+      }
+    },
+    [applyRange, editingId, moveSelection, startEditing],
+  );
+
+  // ---------------- pointer drag (SDK bindDrag) ----------------
+
+  const beginDrag = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, block: DayBlock, mode: 'move' | 'resize') => {
+      if (event.button !== 0) return;
+      if (editingId === block.id) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      setSelectedId(block.id);
+      blockRefs.current.get(block.id)?.focus();
+
+      dragCleanup.current?.();
+      const element = event.currentTarget;
+      const downY = event.clientY;
+      const origin: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
+      let next = origin;
+      let started = false;
+
+      dragCleanup.current = bindDrag(element, event.nativeEvent, {
+        threshold: dragThreshold,
+        cancelOnEscape: true,
+        onStart: () => {
+          started = true;
+          setDrag({ id: block.id, mode, ...origin });
+          return true;
+        },
+        onMove: (sample) => {
+          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT);
+          next = mode === 'move' ? moveRange(origin, delta) : resizeRange(origin, delta);
+          setDrag({ id: block.id, mode, ...next });
+        },
+        onEnd: (_up, canceled) => {
+          dragCleanup.current = null;
+          setDrag(null);
+          if (!started || canceled) return;
+          applyRange(block, next);
+        },
+      });
+    },
+    [applyRange, editingId],
+  );
+
+  // ---------------- creation ----------------
+
+  const commitDraft = useCallback(async () => {
+    const current = draftRef.current;
+    if (!current || current.status !== 'editing') return;
+
+    const title = current.title.trim();
+    if (title.length === 0) {
+      draftRef.current = null;
+      setDraft(null);
+      return;
+    }
+
+    const saving: DraftBlock = { ...current, status: 'saving' };
+    draftRef.current = saving;
+    setDraft(saving);
+
+    const created = await onCreate(
+      { startMin: current.startMin, endMin: current.endMin },
+      title,
+    );
+    if (created) {
+      draftRef.current = null;
+      setDraft(null);
+      setSelectedId(created.id);
+      // The block arrives from the caller's state; focus it on the next paint.
+      requestAnimationFrame(() => focusBlock(created.id));
+      return;
+    }
+
+    // The write failed, but the block must not vanish from the screen.
+    const failed: DraftBlock = { ...saving, status: 'failed' };
+    draftRef.current = failed;
+    setDraft(failed);
+  }, [focusBlock, onCreate]);
+
+  const cancelDraft = useCallback(() => {
+    draftRef.current = null;
+    setDraft(null);
+  }, []);
+
+  const startDraft = useCallback((minute: number) => {
+    // An unsaved draft stays until the person deliberately starts another.
+    // That keeps a failed write from deadlocking creation for the session.
+    const range = createRange(minute);
+    const next: DraftBlock = {
+      id: `draft-${crypto.randomUUID()}`,
+      startMin: range.startMin,
+      endMin: range.endMin,
+      title: '',
+      status: 'editing',
+    };
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  const onDraftKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void commitDraft();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelDraft();
+      }
+    },
+    [cancelDraft, commitDraft],
+  );
+
+  const onDraftBlur = useCallback(() => {
+    if (draftRef.current?.status === 'editing') void commitDraft();
+  }, [commitDraft]);
+
+  const onGridClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('.block')) return;
+      // While a title is open, the click only blurs it (which commits or
+      // cancels); a failed draft is replaced when the person starts a new one.
+      if (draftRef.current && draftRef.current.status !== 'failed') return;
+
+      const grid = gridRef.current;
+      if (!grid) return;
+      const rect = grid.getBoundingClientRect();
+      const minute = snappedMinutesAtOffset(event.clientY - rect.top, HOUR_HEIGHT);
+
+      const occupied = blockAtMinute(blocks, minute);
+      if (occupied) {
+        select(occupied.id);
+        return;
+      }
+      startDraft(minute);
+    },
+    [blocks, select, startDraft],
+  );
+
+  // ---------------- render ----------------
+
+  const displayedBlocks = useMemo(
+    () =>
+      blocks.map((block) =>
+        drag && drag.id === block.id
+          ? { ...block, startMin: drag.startMin, endMin: drag.endMin }
+          : block,
+      ),
+    [blocks, drag],
+  );
+
+  const conflicts = useMemo(() => {
+    const ranges = displayedBlocks.map((block) => ({
+      id: block.id,
+      startMin: block.startMin,
+      endMin: block.endMin,
+    }));
+    if (draft) {
+      ranges.push({ id: draft.id, startMin: draft.startMin, endMin: draft.endMin });
+    }
+    return conflictIds(ranges);
+  }, [displayedBlocks, draft]);
+
+  const draftRange = draft
+    ? { startMin: draft.startMin, endMin: draft.endMin }
+    : null;
+
   return (
     <div
       className="day-grid"
+      ref={gridRef}
       style={{ height: GRID_HEIGHT }}
       role="group"
       aria-label="Day schedule"
@@ -60,27 +426,100 @@ export function DayGrid({ blocks, children }: DayGridProps) {
         })}
       </div>
 
-      <div className="block-layer">
-        {blocks.map((block) => {
-          // The day is 05:00 to 05:00: a 23:00–01:00 block runs past 24:00
-          // down the grid instead of wrapping to the top.
-          const start = block.startMin;
-          const end = Math.max(start, block.endMin);
-          const height = Math.max(18, ((end - start) / 60) * HOUR_HEIGHT - 4);
+      <div className="block-layer" onClick={onGridClick}>
+        {displayedBlocks.map((block, index) => {
+          const conflict = conflicts.has(block.id);
+          const selected = selectedId === block.id;
+          const editing = editingId === block.id;
+          const dragging = drag?.id === block.id;
+          const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
 
           return (
             <article
               key={block.id}
-              className="block"
-              style={{ top: (start / 60) * HOUR_HEIGHT, height }}
+              ref={(element) => {
+                if (element) blockRefs.current.set(block.id, element);
+                else blockRefs.current.delete(block.id);
+              }}
+              className={`block${conflict ? ' block-conflict' : ''}`}
+              style={{
+                top: blockTop(range.startMin, HOUR_HEIGHT),
+                height: blockHeight(range, HOUR_HEIGHT),
+              }}
+              data-selected={selected ? 'true' : undefined}
+              data-conflict={conflict ? 'true' : undefined}
+              data-dragging={dragging ? 'true' : undefined}
+              tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}`}
+              onPointerDown={(event) => beginDrag(event, block, 'move')}
+              onFocus={() => setSelectedId(block.id)}
+              onKeyDown={(event) => onBlockKeyDown(event, block)}
             >
-              <h2 className="block-title">{block.title}</h2>
+              {editing ? (
+                <input
+                  className="block-title-input"
+                  value={editTitle}
+                  autoFocus
+                  aria-label={`Title for ${block.title}`}
+                  onChange={(event) => setEditTitle(event.target.value)}
+                  onKeyDown={onEditKeyDown}
+                  onBlur={() => finishEditing(true)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                />
+              ) : (
+                <h2 className="block-title">{block.title}</h2>
+              )}
               <p className="block-time">
                 {formatDayMinutes(block.startMin)} – {formatDayMinutes(block.endMin)}
               </p>
+              {conflict ? <span className="block-overlap">overlap</span> : null}
+              <span
+                className="block-handle"
+                aria-hidden="true"
+                onPointerDown={(event) => beginDrag(event, block, 'resize')}
+              />
             </article>
           );
         })}
+
+        {draft && draftRange ? (
+          <article
+            className={`block block-draft${conflicts.has(draft.id) ? ' block-conflict' : ''}${draft.status === 'failed' ? ' block-unsaved' : ''}`}
+            style={{
+              top: blockTop(draftRange.startMin, HOUR_HEIGHT),
+              height: blockHeight(draftRange, HOUR_HEIGHT),
+            }}
+            data-conflict={conflicts.has(draft.id) ? 'true' : undefined}
+            data-draft-status={draft.status}
+            aria-label={`New block, ${formatDayMinutes(draftRange.startMin)} to ${formatDayMinutes(draftRange.endMin)}`}
+          >
+            {draft.status === 'editing' ? (
+              <input
+                className="block-title-input"
+                value={draft.title}
+                autoFocus
+                placeholder="Name this block"
+                aria-label="Block title"
+                onChange={(event) => {
+                  const next = { ...draft, title: event.target.value };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onKeyDown={onDraftKeyDown}
+                onBlur={onDraftBlur}
+              />
+            ) : (
+              <h2 className="block-title">{draft.title}</h2>
+            )}
+            <p className="block-time">
+              {formatDayMinutes(draftRange.startMin)} – {formatDayMinutes(draftRange.endMin)}
+            </p>
+            {conflicts.has(draft.id) ? <span className="block-overlap">overlap</span> : null}
+            {draft.status === 'failed' ? (
+              <span className="block-unsaved-mark">not saved</span>
+            ) : null}
+          </article>
+        ) : null}
       </div>
 
       {children}

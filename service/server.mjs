@@ -3,6 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { DEFAULT_DB_PATH, closeDb, openDb, readSchemaVersion } from './db.mjs';
 import { dayBounds, isDayKey } from './day.mjs';
+import {
+  createBlock,
+  findBlock,
+  readDayProjection,
+  updateBlock,
+  validateCreate,
+} from './blocks.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -11,6 +18,8 @@ export const DEFAULT_PORT = 4317;
 const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
+const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
+const MAX_BODY_BYTES = 64 * 1024;
 
 /**
  * The page is served from the extension or from the dev server. Nothing else
@@ -32,7 +41,7 @@ function corsHeaders(res, origin) {
   res.setHeader('Vary', 'Origin');
   if (isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', /** @type {string} */ (origin));
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Max-Age', '600');
   }
@@ -55,40 +64,62 @@ function sendJson(res, status, body) {
 }
 
 /**
- * Read the day's projection. `blocks` is rebuilt from the event log, so this
- * function reports a view, not the record of what happened.
- *
- * @param {import('node:sqlite').DatabaseSync} db
- * @param {string} dayKey
+ * @param {import('node:http').ServerResponse} res
+ * @param {{ error: string, detail: string }} failure
  */
-function readDayProjection(db, dayKey) {
-  const rows = db
-    .prepare(
-      `SELECT id, task_id, day, start_min, end_min, title
-         FROM blocks
-        WHERE day = ?
-        ORDER BY start_min, id`,
-    )
-    .all(dayKey);
+function sendFailure(res, failure) {
+  sendJson(res, 400, { error: failure.error, detail: failure.detail });
+}
 
-  /** @type {Array<{id: string, taskId: string | null, day: string, startMin: number, endMin: number, title: string}>} */
-  const blocks = rows.map((row) => ({
-    id: String(row.id),
-    taskId: row.task_id === null ? null : String(row.task_id),
-    day: String(row.day),
-    startMin: Number(row.start_min),
-    endMin: Number(row.end_min),
-    title: String(row.title),
-  }));
+/**
+ * Read a JSON request body with a hard size limit. An empty or malformed body
+ * is a client error, never a 500.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<{ ok: true, value: unknown } | { ok: false, error: string, detail: string }>}
+ */
+function readJsonBody(req) {
+  return new Promise((resolveBody) => {
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let size = 0;
+    let settled = false;
 
-  const plannedMinutes = blocks.reduce(
-    (total, block) => total + Math.max(0, block.endMin - block.startMin),
-    0,
-  );
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolveBody(result);
+    };
 
-  // Sessions (started/stopped events) arrive in a later ticket; until then no
-  // minutes can be claimed as worked.
-  return { blocks, plannedMinutes, workedMinutes: 0 };
+    req.on('data', (chunk) => {
+      if (settled) return;
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buffer.length;
+      if (size > MAX_BODY_BYTES) {
+        finish({ ok: false, error: 'body_too_large', detail: 'The request body is too large.' });
+        req.destroy();
+        return;
+      }
+      chunks.push(buffer);
+    });
+
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (text.length === 0) {
+        finish({ ok: false, error: 'invalid_json', detail: 'Expected a JSON body.' });
+        return;
+      }
+      try {
+        finish({ ok: true, value: JSON.parse(text) });
+      } catch {
+        finish({ ok: false, error: 'invalid_json', detail: 'The body is not valid JSON.' });
+      }
+    });
+
+    req.on('error', () => {
+      finish({ ok: false, error: 'invalid_json', detail: 'The body could not be read.' });
+    });
+  });
 }
 
 /**
@@ -116,11 +147,83 @@ function sendDay(res, db, dayKey) {
 }
 
 /**
+ * Answer POST /api/blocks: validate, append block_created and insert the
+ * projection row, then return the created block with its conflict mark.
+ *
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-function handleRequest(req, res, db) {
+async function handleCreateBlock(req, res, db) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, body);
+    return;
+  }
+
+  const validated = validateCreate(body.value);
+  if (!validated.ok) {
+    sendFailure(res, validated);
+    return;
+  }
+
+  const created = createBlock(db, validated.value);
+  const { blocks } = readDayProjection(db, created.day);
+  const written = blocks.find((block) => block.id === created.id) ?? {
+    ...created,
+    conflict: false,
+  };
+
+  sendJson(res, 201, written);
+}
+
+/**
+ * Answer PATCH /api/blocks/:id. The event type follows the change: a move
+ * keeps the duration, a resize changes it, a rename changes only the title.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleUpdateBlock(req, res, db, id) {
+  const current = findBlock(db, id);
+  if (!current) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, body);
+    return;
+  }
+
+  const updated = updateBlock(db, id, body.value);
+  if (updated === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!updated.ok) {
+    sendFailure(res, updated);
+    return;
+  }
+
+  const { blocks } = readDayProjection(db, updated.block.day);
+  const written = blocks.find((block) => block.id === updated.block.id) ?? {
+    ...updated.block,
+    conflict: false,
+  };
+
+  sendJson(res, 200, written);
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+async function handleRequest(req, res, db) {
   const origin = req.headers.origin;
   corsHeaders(res, origin);
 
@@ -133,13 +236,7 @@ function handleRequest(req, res, db) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const pathname = url.pathname;
 
-  if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET, OPTIONS');
-    sendJson(res, 405, { error: 'method_not_allowed' });
-    return;
-  }
-
-  if (pathname === '/api/health') {
+  if (req.method === 'GET' && pathname === '/api/health') {
     sendJson(res, 200, {
       ok: true,
       version: SERVICE_VERSION,
@@ -150,8 +247,35 @@ function handleRequest(req, res, db) {
 
   const dayMatch = DAY_PATH.exec(pathname);
   if (dayMatch) {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
     const dayKey = /** @type {string} */ (dayMatch[1]);
     sendDay(res, db, dayKey);
+    return;
+  }
+
+  if (pathname === '/api/blocks') {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleCreateBlock(req, res, db);
+    return;
+  }
+
+  const blockMatch = BLOCK_PATH.exec(pathname);
+  if (blockMatch) {
+    if (req.method !== 'PATCH') {
+      res.setHeader('Allow', 'PATCH, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const id = decodeURIComponent(/** @type {string} */ (blockMatch[1]));
+    await handleUpdateBlock(req, res, db, id);
     return;
   }
 
@@ -179,13 +303,11 @@ export function startServer(options = {}) {
 
   const db = openDb(dbPath);
   const server = createServer((req, res) => {
-    try {
-      handleRequest(req, res, db);
-    } catch (error) {
+    handleRequest(req, res, db).catch((error) => {
       console.error('[ppd] request failed:', error);
       if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
       else res.end();
-    }
+    });
   });
 
   return new Promise((resolvePromise, rejectPromise) => {

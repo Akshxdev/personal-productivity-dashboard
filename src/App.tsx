@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { REQUEST_TIMEOUT_MS, fetchDay, type DayPayload } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  REQUEST_TIMEOUT_MS,
+  createBlock,
+  fetchDay,
+  patchBlock,
+  type BlockPatch,
+  type DayBlock,
+  type DayPayload,
+} from './api';
 import { readSnapshot, writeSnapshot, type Snapshot } from './cache';
 import { DayGrid } from './DayGrid';
 import { NowLine } from './NowLine';
+import type { MinuteRange } from './blocks';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -27,6 +36,32 @@ function clockLabel(date: Date): string {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
+/** A day with no blocks, for the first write before any read has answered. */
+function emptyPlan(day: string): DayPayload {
+  const { start, end } = dayBounds(day);
+  return {
+    date: day,
+    dayStart: start.toISOString(),
+    dayEnd: end.toISOString(),
+    blocks: [],
+    stats: { plannedMinutes: 0, workedMinutes: 0 },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+function withBlocks(plan: DayPayload, blocks: DayBlock[]): DayPayload {
+  const plannedMinutes = blocks.reduce(
+    (total, block) => total + Math.max(0, block.endMin - block.startMin),
+    0,
+  );
+  return {
+    ...plan,
+    blocks,
+    stats: { ...plan.stats, plannedMinutes },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 export function App() {
   // Read the snapshot in the state initializer: it runs during the first
   // render, so the grid is painted before the service has answered.
@@ -35,6 +70,8 @@ export function App() {
   const [status, setStatus] = useState<DayStatus>('ok');
   const [now, setNow] = useState<Date>(() => new Date());
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Once this render's day has been touched, a slow read must not overwrite it.
+  const mutated = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -71,6 +108,7 @@ export function App() {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    mutated.current = false;
 
     fetchDay(displayedDay, {
       signal: controller.signal,
@@ -78,9 +116,10 @@ export function App() {
     })
       .then((payload) => {
         if (!active) return;
+        // A write landed while the read was in flight; its result is newer.
+        if (mutated.current) return;
         setPlan(payload);
-        // The service answered; say so only if the snapshot reached storage.
-        setStatus(writeSnapshot(payload) ? 'ok' : 'not-saved');
+        setStatus('ok');
       })
       .catch(() => {
         if (!active) return;
@@ -93,6 +132,84 @@ export function App() {
       controller.abort();
     };
   }, [displayedDay]);
+
+  // Persist every confirmed plan (read or write) so the next cold start paints
+  // the real blocks. An offline plan holds optimistic rows; never store those.
+  useEffect(() => {
+    if (!plan || plan.date !== displayedDay) return;
+    if (status === 'offline') return;
+
+    if (writeSnapshot(plan)) {
+      if (status === 'not-saved') setStatus('ok');
+    } else if (status !== 'not-saved') {
+      setStatus('not-saved');
+    }
+  }, [displayedDay, plan, status]);
+
+  const updateBlocks = useCallback(
+    (update: (blocks: DayBlock[]) => DayBlock[]) => {
+      setPlan((previous) => {
+        const base =
+          previous && previous.date === displayedDay
+            ? previous
+            : (cachedPlan ?? emptyPlan(displayedDay));
+        return withBlocks(base, update([...base.blocks]));
+      });
+    },
+    [cachedPlan, displayedDay],
+  );
+
+  const handleCreate = useCallback(
+    async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
+      mutated.current = true;
+      try {
+        const created = await createBlock({
+          day: displayedDay,
+          startMin: range.startMin,
+          endMin: range.endMin,
+          title,
+        });
+        updateBlocks((blocks) => [...blocks, created]);
+        setStatus('ok');
+        return created;
+      } catch {
+        // The grid keeps its local draft; the block stays on screen.
+        setStatus('offline');
+        return null;
+      }
+    },
+    [displayedDay, updateBlocks],
+  );
+
+  const handlePatch = useCallback(
+    (id: string, patch: BlockPatch) => {
+      mutated.current = true;
+      updateBlocks((blocks) =>
+        blocks.map((block) => {
+          if (block.id !== id) return block;
+          return {
+            ...block,
+            ...(patch.startMin !== undefined ? { startMin: patch.startMin } : {}),
+            ...(patch.endMin !== undefined ? { endMin: patch.endMin } : {}),
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+          };
+        }),
+      );
+
+      patchBlock(id, patch)
+        .then((updated) => {
+          updateBlocks((blocks) =>
+            blocks.map((block) => (block.id === updated.id ? updated : block)),
+          );
+          setStatus('ok');
+        })
+        .catch(() => {
+          // The optimistic block stays where the person put it.
+          setStatus('offline');
+        });
+    },
+    [updateBlocks],
+  );
 
   const label = useMemo(() => {
     const { start } = dayBounds(displayedDay);
@@ -117,7 +234,12 @@ export function App() {
       </header>
 
       <div className="day-scroll" ref={scrollRef}>
-        <DayGrid blocks={visiblePlan?.blocks ?? []}>
+        <DayGrid
+          day={displayedDay}
+          blocks={visiblePlan?.blocks ?? []}
+          onCreate={handleCreate}
+          onPatch={handlePatch}
+        >
           <NowLine minutes={nowMinutes} />
         </DayGrid>
       </div>

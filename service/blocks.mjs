@@ -1,0 +1,465 @@
+import { randomUUID } from 'node:crypto';
+import { isDayKey } from './day.mjs';
+
+/**
+ * Blocks are a projection of the event log (ADR 0001). Every mutation appends
+ * one immutable event and updates the projection in the same transaction.
+ * `blocks` may be emptied at any time and rebuilt from `events` alone.
+ *
+ * The projection is what the page reads; the event log is what happened.
+ */
+
+export const GRID_MINUTES = 15;
+export const DAY_MINUTES = 1440;
+export const MIN_DURATION_MINUTES = GRID_MINUTES;
+export const MIN_TITLE_LENGTH = 1;
+export const MAX_TITLE_LENGTH = 200;
+
+/** @typedef {{ startMin: number, endMin: number }} MinuteRange */
+
+/** @typedef {{ id: string, taskId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
+
+/** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is number}
+ */
+function isInteger(value) {
+  return typeof value === 'number' && Number.isInteger(value);
+}
+
+/**
+ * @param {string} error
+ * @param {string} detail
+ * @returns {{ ok: false, error: string, detail: string }}
+ */
+function invalid(error, detail) {
+  return { ok: false, error, detail };
+}
+
+/**
+ * Validate a start/end pair for one day.
+ *
+ * @param {unknown} startMin
+ * @param {unknown} endMin
+ * @returns {Result<MinuteRange>}
+ */
+export function validateRange(startMin, endMin) {
+  if (!isInteger(startMin) || !isInteger(endMin)) {
+    return invalid('invalid_range', 'startMin and endMin must be whole numbers.');
+  }
+  if (startMin % GRID_MINUTES !== 0 || endMin % GRID_MINUTES !== 0) {
+    return invalid('invalid_range', 'startMin and endMin must be multiples of 15.');
+  }
+  if (startMin < 0 || endMin > DAY_MINUTES) {
+    return invalid('invalid_range', 'The block must stay inside 0..1440 minutes.');
+  }
+  if (startMin >= endMin) {
+    return invalid('invalid_range', 'startMin must be earlier than endMin.');
+  }
+  return { ok: true, value: { startMin, endMin } };
+}
+
+/**
+ * @param {unknown} title
+ * @returns {Result<string>}
+ */
+export function validateTitle(title) {
+  if (typeof title !== 'string') {
+    return invalid('invalid_title', 'title must be a string.');
+  }
+  const trimmed = title.trim();
+  if (trimmed.length < MIN_TITLE_LENGTH || trimmed.length > MAX_TITLE_LENGTH) {
+    return invalid('invalid_title', 'title must be 1..200 characters after trim.');
+  }
+  return { ok: true, value: trimmed };
+}
+
+/**
+ * Validate a POST /api/blocks body.
+ *
+ * @param {unknown} input
+ * @returns {Result<{ day: string, startMin: number, endMin: number, title: string }>}
+ */
+export function validateCreate(input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+
+  if (!isDayKey(input.day)) {
+    return invalid('invalid_day', 'day must be a day key such as 2026-12-04.');
+  }
+
+  const range = validateRange(input.startMin, input.endMin);
+  if (!range.ok) return range;
+
+  const title = validateTitle(input.title);
+  if (!title.ok) return title;
+
+  return {
+    ok: true,
+    value: {
+      day: /** @type {string} */ (input.day),
+      startMin: range.value.startMin,
+      endMin: range.value.endMin,
+      title: title.value,
+    },
+  };
+}
+
+/**
+ * Apply a PATCH /api/blocks/:id body to the block's current values.
+ *
+ * @param {ProjectedBlock} current
+ * @param {unknown} input
+ * @returns {Result<{ startMin: number, endMin: number, title: string, timesChanged: boolean, titleChanged: boolean }>}
+ */
+export function validatePatch(current, input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+
+  const hasStart = Object.prototype.hasOwnProperty.call(input, 'startMin');
+  const hasEnd = Object.prototype.hasOwnProperty.call(input, 'endMin');
+  const hasTitle = Object.prototype.hasOwnProperty.call(input, 'title');
+  if (!hasStart && !hasEnd && !hasTitle) {
+    return invalid('invalid_patch', 'Send startMin, endMin or title.');
+  }
+
+  if (hasStart && !isInteger(input.startMin)) {
+    return invalid('invalid_range', 'startMin must be a whole number.');
+  }
+  if (hasEnd && !isInteger(input.endMin)) {
+    return invalid('invalid_range', 'endMin must be a whole number.');
+  }
+
+  const startMin = hasStart ? /** @type {number} */ (input.startMin) : current.startMin;
+  const endMin = hasEnd ? /** @type {number} */ (input.endMin) : current.endMin;
+
+  const range = validateRange(startMin, endMin);
+  if (!range.ok) return range;
+
+  /** @type {string} */
+  let title = current.title;
+  let titleChanged = false;
+  if (hasTitle) {
+    const validated = validateTitle(input.title);
+    if (!validated.ok) return validated;
+    title = validated.value;
+    titleChanged = title !== current.title;
+  }
+
+  const timesChanged = startMin !== current.startMin || endMin !== current.endMin;
+  return {
+    ok: true,
+    value: { startMin, endMin, title, timesChanged, titleChanged },
+  };
+}
+
+/**
+ * Run `work` inside one write transaction. Either the event and the
+ * projection land together, or neither does.
+ *
+ * @template T
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {() => T} work
+ * @returns {T}
+ */
+function transact(db, work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // The transaction was already closed; the original error is the useful one.
+    }
+    throw error;
+  }
+}
+
+/**
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ at: string, day: string, type: string, payload: unknown }} event
+ */
+function appendEvent(db, event) {
+  db.prepare(
+    `INSERT INTO events (id, at, day, type, payload)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(randomUUID(), event.at, event.day, event.type, JSON.stringify(event.payload));
+}
+
+/**
+ * @param {Record<string, unknown>} row
+ * @returns {ProjectedBlock}
+ */
+function toProjectedBlock(row) {
+  return {
+    id: String(row.id),
+    taskId: row.task_id === null || row.task_id === undefined ? null : String(row.task_id),
+    day: String(row.day),
+    startMin: Number(row.start_min),
+    endMin: Number(row.end_min),
+    title: String(row.title),
+  };
+}
+
+/**
+ * Read one day's projection and mark every block that overlaps another.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @returns {{ blocks: Array<ProjectedBlock & { conflict: boolean }>, plannedMinutes: number, workedMinutes: number }}
+ */
+export function readDayProjection(db, dayKey) {
+  const rows = db
+    .prepare(
+      `SELECT id, task_id, day, start_min, end_min, title
+         FROM blocks
+        WHERE day = ?
+        ORDER BY start_min, id`,
+    )
+    .all(dayKey);
+
+  /** @type {ProjectedBlock[]} */
+  const projected = rows.map((row) => toProjectedBlock(/** @type {Record<string, unknown>} */ (row)));
+
+  const blocks = projected.map((block) => ({
+    ...block,
+    conflict: projected.some(
+      (other) =>
+        other.id !== block.id &&
+        other.startMin < block.endMin &&
+        block.startMin < other.endMin,
+    ),
+  }));
+
+  const plannedMinutes = blocks.reduce(
+    (total, block) => total + Math.max(0, block.endMin - block.startMin),
+    0,
+  );
+
+  // Sessions (started/stopped events) arrive in a later ticket.
+  return { blocks, plannedMinutes, workedMinutes: 0 };
+}
+
+/**
+ * Read one block from the projection.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @returns {ProjectedBlock | null}
+ */
+export function findBlock(db, id) {
+  const row = db
+    .prepare('SELECT id, task_id, day, start_min, end_min, title FROM blocks WHERE id = ?')
+    .get(id);
+  if (!row) return null;
+  return toProjectedBlock(/** @type {Record<string, unknown>} */ (row));
+}
+
+/**
+ * Append block_created and insert the projection row in one transaction.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ day: string, startMin: number, endMin: number, title: string }} input
+ * @param {Date} [now]
+ * @returns {ProjectedBlock}
+ */
+export function createBlock(db, input, now = new Date()) {
+  const id = randomUUID();
+  const at = now.toISOString();
+  const block = {
+    id,
+    taskId: null,
+    day: input.day,
+    startMin: input.startMin,
+    endMin: input.endMin,
+    title: input.title,
+  };
+
+  transact(db, () => {
+    appendEvent(db, {
+      at,
+      day: block.day,
+      type: 'block_created',
+      payload: {
+        blockId: id,
+        day: block.day,
+        startMin: block.startMin,
+        endMin: block.endMin,
+        title: block.title,
+      },
+    });
+    db.prepare(
+      `INSERT INTO blocks (id, task_id, day, start_min, end_min, title)
+       VALUES (?, NULL, ?, ?, ?, ?)`,
+    ).run(id, block.day, block.startMin, block.endMin, block.title);
+  });
+
+  return block;
+}
+
+/**
+ * Update one block. The event types say what kind of change happened:
+ * a move keeps the duration and shifts both edges, a resize changes the
+ * duration, a rename changes only the title. A patch that changes both the
+ * title and the time appends both facts, in the same transaction.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {unknown} patch
+ * @param {Date} [now]
+ * @returns {{ ok: true, block: ProjectedBlock } | { ok: false, error: string, detail: string } | null}
+ */
+export function updateBlock(db, id, patch, now = new Date()) {
+  const current = findBlock(db, id);
+  if (!current) return null;
+
+  const validated = validatePatch(current, patch);
+  if (!validated.ok) return validated;
+
+  const next = validated.value;
+  if (!next.timesChanged && !next.titleChanged) {
+    return { ok: true, block: current };
+  }
+
+  const at = now.toISOString();
+  const startDelta = next.startMin - current.startMin;
+  const endDelta = next.endMin - current.endMin;
+  const isMove = startDelta !== 0 && endDelta === startDelta;
+
+  transact(db, () => {
+    if (next.timesChanged) {
+      appendEvent(db, {
+        at,
+        day: current.day,
+        type: isMove ? 'block_moved' : 'block_resized',
+        payload: {
+          blockId: current.id,
+          from: { startMin: current.startMin, endMin: current.endMin },
+          to: { startMin: next.startMin, endMin: next.endMin },
+        },
+      });
+    }
+    if (next.titleChanged) {
+      appendEvent(db, {
+        at,
+        day: current.day,
+        type: 'block_renamed',
+        payload: {
+          blockId: current.id,
+          from: current.title,
+          to: next.title,
+        },
+      });
+    }
+    db.prepare(
+      `UPDATE blocks
+          SET start_min = ?, end_min = ?, title = ?
+        WHERE id = ?`,
+    ).run(next.startMin, next.endMin, next.title, current.id);
+  });
+
+  return {
+    ok: true,
+    block: {
+      ...current,
+      startMin: next.startMin,
+      endMin: next.endMin,
+      title: next.title,
+    },
+  };
+}
+
+/**
+ * Rebuild one day's projection from its events alone. The projection is a
+ * cache: emptying it and calling this must produce the same blocks.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @returns {number} the number of events replayed
+ */
+export function rebuildDay(db, dayKey) {
+  return transact(db, () => {
+    db.prepare('DELETE FROM blocks WHERE day = ?').run(dayKey);
+
+    const events = db
+      .prepare(
+        `SELECT type, payload
+           FROM events
+          WHERE day = ?
+          ORDER BY at, rowid`,
+      )
+      .all(dayKey);
+
+    const insert = db.prepare(
+      `INSERT OR REPLACE INTO blocks (id, task_id, day, start_min, end_min, title)
+       VALUES (?, NULL, ?, ?, ?, ?)`,
+    );
+    const move = db.prepare('UPDATE blocks SET start_min = ?, end_min = ? WHERE id = ?');
+    const rename = db.prepare('UPDATE blocks SET title = ? WHERE id = ?');
+
+    for (const event of events) {
+      const type = String(event.type);
+      /** @type {Record<string, unknown>} */
+      let payload;
+      try {
+        payload = JSON.parse(String(event.payload));
+      } catch {
+        // A malformed event cannot be replayed; the rest of the log still can.
+        continue;
+      }
+      if (!isRecord(payload)) continue;
+
+      if (type === 'block_created') {
+        const id = payload.blockId;
+        const blockDay = payload.day;
+        const startMin = payload.startMin;
+        const endMin = payload.endMin;
+        const title = payload.title;
+        if (
+          typeof id !== 'string' ||
+          typeof blockDay !== 'string' ||
+          !isInteger(startMin) ||
+          !isInteger(endMin) ||
+          typeof title !== 'string'
+        ) {
+          continue;
+        }
+        insert.run(id, blockDay, startMin, endMin, title);
+        continue;
+      }
+
+      const blockId = payload.blockId;
+      if (typeof blockId !== 'string') continue;
+
+      if (type === 'block_moved' || type === 'block_resized') {
+        const to = payload.to;
+        if (!isRecord(to)) continue;
+        if (!isInteger(to.startMin) || !isInteger(to.endMin)) continue;
+        move.run(to.startMin, to.endMin, blockId);
+        continue;
+      }
+
+      if (type === 'block_renamed') {
+        if (typeof payload.to !== 'string') continue;
+        rename.run(payload.to, blockId);
+      }
+    }
+
+    return events.length;
+  });
+}

@@ -13,6 +13,20 @@ export interface DayBlock {
   startMin: number;
   endMin: number;
   title: string;
+  conflict: boolean;
+}
+
+export interface NewBlockInput {
+  day: string;
+  startMin: number;
+  endMin: number;
+  title: string;
+}
+
+export interface BlockPatch {
+  startMin?: number;
+  endMin?: number;
+  title?: string;
 }
 
 export interface DayStats {
@@ -36,11 +50,13 @@ export interface FetchDayOptions {
 
 export class DayRequestError extends Error {
   readonly status: number | null;
+  readonly detail: string | null;
 
-  constructor(message: string, status: number | null = null) {
+  constructor(message: string, status: number | null = null, detail: string | null = null) {
     super(message);
     this.name = 'DayRequestError';
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -55,14 +71,23 @@ function isFiniteNumber(value: unknown): value is number {
 function parseBlock(value: unknown): DayBlock | null {
   if (!isRecord(value)) return null;
 
-  const { id, taskId, day, startMin, endMin, title } = value;
+  const { id, taskId, day, startMin, endMin, title, conflict } = value;
   if (typeof id !== 'string' || typeof day !== 'string' || typeof title !== 'string') {
     return null;
   }
   if (!isFiniteNumber(startMin) || !isFiniteNumber(endMin)) return null;
   if (taskId !== null && typeof taskId !== 'string') return null;
 
-  return { id, taskId, day, startMin, endMin, title };
+  // A snapshot written before conflict marks existed is still readable.
+  return {
+    id,
+    taskId,
+    day,
+    startMin,
+    endMin,
+    title,
+    conflict: typeof conflict === 'boolean' ? conflict : false,
+  };
 }
 
 /**
@@ -122,7 +147,11 @@ export async function fetchDay(
   });
 
   if (!response.ok) {
-    throw new DayRequestError(`Service answered ${response.status}`, response.status);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
   }
 
   const payload = parseDayPayload(await response.json());
@@ -131,4 +160,75 @@ export async function fetchDay(
   }
 
   return payload;
+}
+
+/**
+ * The service answers a rejected write with `{error, detail}`. Read the
+ * detail without letting a malformed error body hide the status code.
+ */
+async function readErrorDetail(response: Response): Promise<string | null> {
+  try {
+    const body: unknown = await response.json();
+    if (isRecord(body) && typeof body.detail === 'string') return body.detail;
+  } catch {
+    // No usable detail; the status is still the fact that matters.
+  }
+  return null;
+}
+
+function signalFor(options: FetchDayOptions): AbortSignal {
+  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+}
+
+async function requestBlock(
+  url: string,
+  method: 'POST' | 'PATCH',
+  body: NewBlockInput | BlockPatch,
+  options: FetchDayOptions,
+): Promise<DayBlock> {
+  const response = await fetch(url, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const block = parseBlock(await response.json());
+  if (!block) {
+    throw new DayRequestError('Service answered with a malformed block');
+  }
+  return block;
+}
+
+/** Create a block. The service writes block_created and returns the projection. */
+export function createBlock(
+  input: NewBlockInput,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  return requestBlock(`${SERVICE_BASE}/api/blocks`, 'POST', input, options);
+}
+
+/** Move, resize or rename a block. The service writes the matching event. */
+export function patchBlock(
+  id: string,
+  patch: BlockPatch,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  return requestBlock(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}`,
+    'PATCH',
+    patch,
+    options,
+  );
 }
