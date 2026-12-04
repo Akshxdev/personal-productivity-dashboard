@@ -25,7 +25,12 @@ import {
 import { OUTCOME_LABEL, coverageLabel } from './coverage';
 import { formatDayMinutes } from './time';
 
-export { formatDayMinutes } from './time';
+/**
+ * The clock label lives in a pure module (src/time.ts) so alert, backlog and
+ * log code can format a time without importing the grid. Re-exported here
+ * because the grid is where every caller has always found it.
+ */
+export { formatDayMinutes };
 
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);

@@ -40,6 +40,8 @@ import {
   type Snapshot,
 } from './cache';
 import { CurrentStrip, type SessionBusy } from './CurrentStrip';
+import { AlertBanner, AlertsPanel } from './AlertsPanel';
+import { useAlerts } from './useAlerts';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
 import { BacklogPanel, type BacklogFeedStatus } from './BacklogPanel';
@@ -1003,6 +1005,20 @@ export function App() {
   const ambiguousDay = now.getHours() < DAY_START_HOUR;
   const sealed = visiblePlan?.sealed === true;
 
+  // Alerts run on the plan the page already draws — read from the service, or
+  // from the cache when it is down — and on the local ledger of what already
+  // fired. No new timer, no second clock, no network of its own.
+  const alerts = useAlerts({
+    day: displayedDay,
+    plan: visiblePlan,
+    sealed,
+    now,
+    onStart: (blockId) => {
+      if (present.openSession?.blockId === blockId) return;
+      runSessionWrite('start', blockId);
+    },
+  });
+
   const stripTitle =
     present.openSession && present.state === 'current'
       ? (present.named?.title ?? present.openSession.title ?? 'This block')
@@ -1130,6 +1146,9 @@ export function App() {
         }}
         onStart={handleQuickStart}
       />
+
+      <AlertBanner alerts={alerts} />
+      <AlertsPanel alerts={alerts} offline={status === 'offline'} />
 
       <div className="page-body">
         <div className="day-scroll" ref={scrollRef}>
