@@ -23,6 +23,17 @@ import {
   updateIdea,
 } from './ideas.mjs';
 import { readNote, writeCheck, writeNote } from './notes.mjs';
+import {
+  completeBacklogItemLate,
+  dropBacklogItem,
+  enterInterruptedBlock,
+  findBacklogItem,
+  readBacklogPayload,
+  rebuildBacklog,
+  rescheduleBacklogItem,
+  sweepMissedBacklog,
+  writeBacklogNote,
+} from './backlog.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -33,14 +44,20 @@ const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
+const BACKLOG_SWEEP_PATH = /^\/api\/day\/([^/]+)\/backlog$/;
 const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
+const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/;
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/;
 const IDEAS_REBUILD_PATH = '/api/ideas/rebuild';
 const NOTE_PATH = /^\/api\/notes\/([^/]+)$/;
 const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/;
+const BACKLOG_PATH = '/api/backlog';
+const BACKLOG_REBUILD_PATH = '/api/backlog/rebuild';
+const BACKLOG_ITEM_PATH = /^\/api\/backlog\/([^/]+)$/;
+const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -586,6 +603,193 @@ async function handlePickIdea(req, res, db, id) {
 }
 
 /**
+ * Answer GET /api/backlog: the queue with its causes, notes and resolved items.
+ * `openCount` and `oldestOpenAgeDays` are derived here so the collapsed panel
+ * never has to do arithmetic on a list it may not have read yet.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+function sendBacklog(res, db) {
+  sendJson(res, 200, readBacklogPayload(db));
+}
+
+/**
+ * Answer POST /api/day/:date/backlog: enter every block on that day whose
+ * window ended unstarted, with cause missed. Running it twice enters nothing
+ * new, so a page load may sweep every time.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+function handleBacklogSweep(req, res, db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, { error: 'invalid_date', detail: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+
+  const swept = sweepMissedBacklog(db, dayKey);
+  if (!swept.ok) {
+    sendFailure(res, req, swept);
+    return;
+  }
+
+  sendJson(res, 200, {
+    ...readBacklogPayload(db),
+    swept: { day: dayKey, entered: swept.entered, existing: swept.existing },
+  });
+}
+
+/**
+ * Answer PATCH /api/backlog/:id with a note: why the item is in the queue.
+ * The note survives a reschedule because it belongs to the item, not the block.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleBacklogNote(req, res, db, id) {
+  if (!findBacklogItem(db, id)) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const written = writeBacklogNote(db, id, body.value);
+  if (written === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+  if (!written.ok) {
+    sendFailure(res, req, written);
+    return;
+  }
+  sendJson(res, 200, written.item);
+}
+
+/**
+ * Answer POST /api/backlog/:id/reschedule. The answer carries the item and the
+ * derived block, so the page can place the block without a second read.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleBacklogReschedule(req, res, db, id) {
+  if (!findBacklogItem(db, id)) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const result = rescheduleBacklogItem(db, id, body.value);
+  if (result === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+  if (!result.ok) {
+    sendFailure(res, req, result);
+    return;
+  }
+
+  const block = readDayBlock(db, result.block.day, result.block.id);
+  if (!block) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
+
+  sendJson(res, 200, { item: result.item, block });
+}
+
+/**
+ * Answer POST /api/backlog/:id/done. For a backlog item, completing is always
+ * late, and the item records that. Coverage is not rewritten.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+function handleBacklogDone(req, res, db, id) {
+  const result = completeBacklogItemLate(db, id);
+  if (result === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+  if (!result.ok) {
+    sendFailure(res, req, result);
+    return;
+  }
+  sendJson(res, 200, result.item);
+}
+
+/**
+ * Answer POST /api/backlog/:id/drop. A reason is required: dropping is a
+ * decision with a record, never a deletion.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleBacklogDrop(req, res, db, id) {
+  if (!findBacklogItem(db, id)) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const result = dropBacklogItem(db, id, body.value);
+  if (result === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
+    return;
+  }
+  if (!result.ok) {
+    sendFailure(res, req, result);
+    return;
+  }
+  sendJson(res, 200, result.item);
+}
+
+/**
+ * Answer POST /api/blocks/:id/interrupt: the block entered the backlog because
+ * something took over. The cause is derived here, never sent by the page.
+ * Ticket 08 composes this with stopping the displaced session.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+function handleBlockInterrupt(req, res, db, id) {
+  const result = enterInterruptedBlock(db, id);
+  if (!result.ok) {
+    sendFailure(res, req, result);
+    return;
+  }
+  sendJson(res, 201, { item: result.item });
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
@@ -652,6 +856,17 @@ async function handleRequest(req, res, db, context) {
       return;
     }
     handleSealDay(res, db, /** @type {string} */ (sealMatch[1]), context.now());
+    return;
+  }
+
+  const backlogSweepMatch = BACKLOG_SWEEP_PATH.exec(pathname);
+  if (backlogSweepMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    handleBacklogSweep(req, res, db, /** @type {string} */ (backlogSweepMatch[1]));
     return;
   }
 
@@ -723,8 +938,28 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
-  const sessionMatch = SESSION_PATH.exec(pathname);
-  if (sessionMatch) {
+  const interruptMatch = BLOCK_INTERRUPT_PATH.exec(pathname);
+  if (interruptMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (interruptMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The block id is not valid URL encoding.',
+      });
+      return;
+    }
+    handleBlockInterrupt(req, res, db, id);
+    return;
+  }
+
+  const sessionMatch = SESSION_PATH.exec(pathname);  if (sessionMatch) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST, OPTIONS');
       sendJson(res, 405, { error: 'method_not_allowed' });
@@ -780,6 +1015,93 @@ async function handleRequest(req, res, db, context) {
 
   // The ideas rebuild is an exact path, checked before the :id route so it is
   // never read as an id.
+  // The backlog's rebuild is an exact path, checked before the :id routes.
+  if (pathname === BACKLOG_REBUILD_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const rebuilt = rebuildBacklog(db);
+    sendJson(res, 200, { rebuilt: rebuilt.value });
+    return;
+  }
+
+  if (pathname === BACKLOG_PATH) {
+    // There is deliberately no POST here. Entry is a fact the service records
+    // (a missed sweep or an interruption), never a cause the page names.
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    sendBacklog(res, db);
+    return;
+  }
+
+  const backlogVerbMatch = BACKLOG_VERB_PATH.exec(pathname);
+  if (backlogVerbMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (backlogVerbMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The backlog id is not valid URL encoding.',
+      });
+      return;
+    }
+
+    const verb = backlogVerbMatch[2];
+    if (verb === 'reschedule') {
+      await handleBacklogReschedule(req, res, db, id);
+      return;
+    }
+    if (verb === 'done') {
+      handleBacklogDone(req, res, db, id);
+      return;
+    }
+    await handleBacklogDrop(req, res, db, id);
+    return;
+  }
+
+  const backlogItemMatch = BACKLOG_ITEM_PATH.exec(pathname);
+  if (backlogItemMatch) {
+    // A backlog item is resolved, never deleted. A DELETE is a miss, not a
+    // method the path knows.
+    if (req.method === 'DELETE') {
+      sendJson(res, 404, {
+        error: 'not_found',
+        detail: 'A backlog item is resolved, never deleted.',
+      });
+      return;
+    }
+    if (req.method !== 'PATCH') {
+      res.setHeader('Allow', 'PATCH, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (backlogItemMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The backlog id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handleBacklogNote(req, res, db, id);
+    return;
+  }
+
   if (pathname === IDEAS_REBUILD_PATH) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST, OPTIONS');

@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 5.
+-- Personal Productivity schema, version 6.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -98,10 +98,52 @@ CREATE TABLE IF NOT EXISTS note_checks (
   PRIMARY KEY (day, check_key)
 );
 
+-- backlog_items is a PROJECTION of the event log, never an authored record.
+-- A backlog item is a block that ended without reaching done, carrying the
+-- cause that put it there and an optional note. The entry events are
+-- `block_missed` and `block_interrupted`; the three verbs write
+-- `block_rescheduled`, `block_completed` and `block_dropped`; a note writes
+-- `backlog_note_written`. Nothing is ever deleted: a resolved item keeps its
+-- row, its note and its reason, and rescheduling points it at a new block.
+--
+-- block_id is unique: one block never enters the backlog twice. A block an
+-- item was rescheduled to reopens that same row instead of creating another.
+-- No foreign keys: both projections are rebuilt from the log, in any order.
+CREATE TABLE IF NOT EXISTS backlog_items (
+  id TEXT PRIMARY KEY,
+  block_id TEXT NOT NULL,
+  cause TEXT NOT NULL CHECK (cause IN ('missed', 'interrupted')),
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('open', 'rescheduled', 'done', 'dropped')),
+  day TEXT NOT NULL,
+  start_min INTEGER NOT NULL,
+  end_min INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  entered_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  resolved_at TEXT,
+  rescheduled_block_id TEXT,
+  rescheduled_day TEXT,
+  late INTEGER NOT NULL DEFAULT 0,
+  drop_reason TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS backlog_items_block
+  ON backlog_items (block_id);
+
+-- One item may claim a rescheduled block. A partial unique index leaves every
+-- un-rescheduled row (NULL) unconstrained, since NULLs are distinct.
+CREATE UNIQUE INDEX IF NOT EXISTS backlog_items_rescheduled_block
+  ON backlog_items (rescheduled_block_id)
+  WHERE rescheduled_block_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS backlog_items_status_entered
+  ON backlog_items (status, entered_at);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '5')
+INSERT INTO meta (key, value) VALUES ('schema_version', '6')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

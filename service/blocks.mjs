@@ -517,6 +517,23 @@ export function rebuildDay(db, dayKey) {
         continue;
       }
 
+      // A block created by rescheduling a backlog item. The event row's day is
+      // the new block's day, so this day's rebuild restores it. The old block
+      // stays on its own day, where its own events still recreate it.
+      if (type === 'block_rescheduled') {
+        const id = payload.newBlockId;
+        if (typeof id !== 'string' || !isDayKey(eventDay)) continue;
+
+        const range = validateRange(payload.startMin, payload.endMin);
+        if (!range.ok) continue;
+        const title = validateTitle(payload.title);
+        if (!title.ok) continue;
+
+        insert.run(id, null, null, eventDay, range.value.startMin, range.value.endMin, title.value);
+        replayed += 1;
+        continue;
+      }
+
       // A candidate block created by picking an idea. The event row's day is
       // the block's day and the payload's ideaId is the block's idea_id.
       if (type === 'idea_picked') {

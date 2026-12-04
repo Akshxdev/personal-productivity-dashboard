@@ -2,15 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DayRequestError,
   REQUEST_TIMEOUT_MS,
+  completeBacklogItemLate,
   createBlock,
   createIdea,
+  dropBacklogItem,
   fetchDay,
   fetchIdeas,
   patchBlock,
   patchIdea as patchIdeaRequest,
   pickIdea as pickIdeaRequest,
+  rescheduleBacklogItem,
+  saveBacklogNote,
   startSession,
   stopSession,
+  sweepBacklog,
+  type BacklogItem,
   type BlockPatch,
   type DayBlock,
   type DayPayload,
@@ -19,8 +25,10 @@ import {
   type IdeasPayload,
 } from './api';
 import {
+  readBacklogSnapshot,
   readIdeasSnapshot,
   readSnapshot,
+  writeBacklogSnapshot,
   writeIdeasSnapshot,
   writeSnapshot,
   type IdeasSnapshot,
@@ -29,6 +37,7 @@ import {
 import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
+import { BacklogPanel, type BacklogFeedStatus } from './BacklogPanel';
 import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
@@ -39,6 +48,12 @@ import {
   sortIdeas,
   type IdeaWriteResult,
 } from './ideas';
+import {
+  backlogPayload,
+  replaceBacklogItem,
+  sortBacklog,
+  type BacklogWriteResult,
+} from './backlog';
 import { formatDuration } from './coverage';
 import {
   elapsedSeconds,
@@ -149,6 +164,16 @@ export function App() {
   );
   const [ideasOpen, setIdeasOpen] = useState(true);
   const [ideasReload, setIdeasReload] = useState(0);
+  // The backlog is standing and cached like the ideas list, so the collapsed
+  // pill can state a real count with the service down. It is collapsed to a
+  // count and the oldest age, and it stays that way until asked.
+  const [backlogSnapshot] = useState(() => readBacklogSnapshot());
+  const [backlog, setBacklog] = useState<BacklogItem[] | null>(() =>
+    backlogSnapshot ? sortBacklog(backlogSnapshot.payload.items) : null,
+  );
+  const [backlogStatus, setBacklogStatus] = useState<BacklogFeedStatus>('loading');
+  const [backlogOpen, setBacklogOpen] = useState(false);
+  const [backlogReload, setBacklogReload] = useState(0);
   // Writes on screen but not yet confirmed. The snapshot must not remember
   // them: a refused change would come back after a reload as if it were true.
   const [pendingIdeaWrites, setPendingIdeaWrites] = useState(0);
@@ -166,6 +191,10 @@ export function App() {
   // Whether a full list has ever been read. A write that succeeds before that
   // happens must not leave a one-item screen marked as the whole list.
   const ideasRead = useRef(false);
+  // The backlog's write-in-flight count: a sweep that started before a verb
+  // answers with older state and must not put the item back in the queue.
+  const backlogRead = useRef(false);
+  const backlogWrites = useRef(0);
   // One sequence per idea: two fast writes must not let the older answer win.
   const ideaWriteSeq = useRef(new Map<string, number>());
   // Once this render's day has been touched, a slow read must not overwrite it.
@@ -290,6 +319,47 @@ export function App() {
     const payload: IdeasPayload = { ideas, generatedAt: new Date().toISOString() };
     if (!writeIdeasSnapshot(payload)) setIdeasStatus('not-cached');
   }, [ideas, ideasStatus, pendingIdeaWrites]);
+
+  // The sweep is also the read: entering missed blocks is a fact, and the
+  // answer is the queue the panel draws. It runs once per displayed day (and
+  // again when someone asks), so an idle new tab does not poll. Running it
+  // twice enters nothing new.
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+
+    sweepBacklog(displayedDay, {
+      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
+      .then((payload) => {
+        if (!active) return;
+        // A verb landed while the sweep was in flight; its answer is newer.
+        if (backlogWrites.current > 0) return;
+        backlogRead.current = true;
+        setBacklog(sortBacklog(payload.items));
+        setBacklogStatus('ok');
+      })
+      .catch((error) => {
+        if (!active) return;
+        setBacklogStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [backlogReload, displayedDay]);
+
+  // Persist the queue for the next cold start, service down or not. Only a
+  // confirmed read or write is stored; a refusal never is.
+  useEffect(() => {
+    if (!backlog || !backlogRead.current) return;
+    if (backlogStatus !== 'ok') return;
+    if (!writeBacklogSnapshot(backlogPayload(backlog, new Date()))) {
+      setBacklogStatus('not-cached');
+    }
+  }, [backlog, backlogStatus]);
 
   const updateBlocks = useCallback(
     (update: (blocks: DayBlock[]) => DayBlock[]) => {
@@ -436,6 +506,14 @@ export function App() {
       if (event.key === '/') {
         event.preventDefault();
         openNote(displayedDay);
+        return;
+      }
+
+      // The backlog is a disclosure, so its toggle is a button; B reaches the
+      // same button without a mouse. The panel moves focus itself.
+      if (event.key === 'b' || event.key === 'B') {
+        event.preventDefault();
+        setBacklogOpen((open) => !open);
         return;
       }
 
@@ -627,6 +705,89 @@ export function App() {
     [displayedDay, ensureIdeasRead, updateBlocks],
   );
 
+  const applyBacklogItem = useCallback((item: BacklogItem) => {
+    setBacklog((previous) => replaceBacklogItem(previous ?? [], item));
+  }, []);
+
+  /** One place for the three verb answers, so a refusal reads the same way. */
+  const backlogWrite = useCallback(
+    async (write: () => Promise<BacklogItem>): Promise<BacklogWriteResult> => {
+      backlogWrites.current += 1;
+      try {
+        const item = await write();
+        applyBacklogItem(item);
+        setBacklogStatus('ok');
+        return { ok: true, value: item };
+      } catch (error) {
+        setBacklogStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The change was refused.')
+            : 'The service did not answer. Nothing was saved.',
+        };
+      } finally {
+        backlogWrites.current = Math.max(0, backlogWrites.current - 1);
+      }
+    },
+    [applyBacklogItem],
+  );
+
+  const handleBacklogNote = useCallback(
+    (id: string, note: string) => backlogWrite(() => saveBacklogNote(id, note)),
+    [backlogWrite],
+  );
+
+  const handleBacklogDoneLate = useCallback(
+    (id: string) => backlogWrite(() => completeBacklogItemLate(id)),
+    [backlogWrite],
+  );
+
+  const handleBacklogDrop = useCallback(
+    (id: string, reason: string) => backlogWrite(() => dropBacklogItem(id, reason)),
+    [backlogWrite],
+  );
+
+  // A reschedule creates a block, so it is not only a backlog write: if the
+  // chosen day is the day on screen, the new block joins the grid at once.
+  const handleBacklogReschedule = useCallback(
+    async (id: string, day: string): Promise<BacklogWriteResult> => {
+      backlogWrites.current += 1;
+      mutated.current = true;
+      writeSeq.current += 1;
+      try {
+        const result = await rescheduleBacklogItem(id, { day });
+        applyBacklogItem(result.item);
+        if (result.block.day === displayedDay) {
+          updateBlocks((blocks) =>
+            blocks.some((block) => block.id === result.block.id)
+              ? blocks
+              : [...blocks, result.block],
+          );
+        }
+        setBacklogStatus('ok');
+        return { ok: true, value: result.item };
+      } catch (error) {
+        setBacklogStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The item was not rescheduled.')
+            : 'The service did not answer. Nothing was rescheduled.',
+        };
+      } finally {
+        backlogWrites.current = Math.max(0, backlogWrites.current - 1);
+      }
+    },
+    [applyBacklogItem, displayedDay, updateBlocks],
+  );
+
+  const retryBacklog = useCallback(() => {
+    backlogRead.current = false;
+    setBacklogStatus('loading');
+    setBacklogReload((count) => count + 1);
+  }, []);
+
   const closeIdeas = useCallback(() => {
     setIdeasOpen(false);
     ideasToggleRef.current?.focus();
@@ -780,6 +941,22 @@ export function App() {
           <NoteDrawer day={noteDay} onClose={() => setNoteDay(null)} />
         ) : null}
       </div>
+
+      {/* Bottom-left, collapsed to a count and the oldest age. It sits above
+          the grid, not in the flow, so opening it never moves the day. */}
+      <BacklogPanel
+        items={backlog}
+        status={backlogStatus}
+        now={now}
+        today={displayedDay}
+        open={backlogOpen}
+        onToggle={() => setBacklogOpen((open) => !open)}
+        onNote={handleBacklogNote}
+        onReschedule={handleBacklogReschedule}
+        onDoneLate={handleBacklogDoneLate}
+        onDrop={handleBacklogDrop}
+        onRetry={retryBacklog}
+      />
     </main>
   );
 }

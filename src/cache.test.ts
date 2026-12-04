@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DayPayload, IdeasPayload } from './api';
+import type { BacklogPayload, DayPayload, IdeasPayload } from './api';
 import {
+  BACKLOG_SNAPSHOT_KEY,
   IDEAS_SNAPSHOT_KEY,
   SNAPSHOT_KEY,
+  readBacklogSnapshot,
   readIdeasSnapshot,
   readSnapshot,
+  writeBacklogSnapshot,
   writeIdeasSnapshot,
   writeSnapshot,
 } from './cache';
@@ -176,5 +179,76 @@ describe('ideas snapshot', () => {
     mount(storage);
 
     expect(writeIdeasSnapshot(ideasPayload)).toBe(false);
+  });
+});
+
+const backlogPayload: BacklogPayload = {
+  items: [
+    {
+      id: 'backlog-1',
+      blockId: 'block-1',
+      cause: 'missed',
+      note: 'Ran over from the standup.',
+      status: 'open',
+      day: '2026-12-02',
+      startMin: 240,
+      endMin: 300,
+      title: 'Deep work',
+      enteredAt: '2026-12-02T10:00:00.000Z',
+      updatedAt: '2026-12-02T10:00:00.000Z',
+      resolvedAt: null,
+      rescheduledBlockId: null,
+      rescheduledDay: null,
+      late: false,
+      dropReason: null,
+    },
+  ],
+  openCount: 1,
+  oldestOpenAgeDays: 2,
+  generatedAt: '2026-12-04T20:00:00.000Z',
+};
+
+describe('backlog snapshot', () => {
+  it('returns null when nothing was cached and round-trips a written queue', () => {
+    const { storage } = fakeStorage();
+    mount(storage);
+
+    expect(readBacklogSnapshot()).toBeNull();
+    expect(writeBacklogSnapshot(backlogPayload)).toBe(true);
+    expect(readBacklogSnapshot()).toEqual({
+      payload: backlogPayload,
+      fetchedAt: expect.any(String),
+    });
+  });
+
+  it('returns null for a corrupt or malformed backlog snapshot', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+
+    data.set(BACKLOG_SNAPSHOT_KEY, '{not json');
+    expect(readBacklogSnapshot()).toBeNull();
+
+    data.set(
+      BACKLOG_SNAPSHOT_KEY,
+      JSON.stringify({
+        payload: {
+          ...backlogPayload,
+          items: [{ ...backlogPayload.items[0], cause: 'invented' }],
+        },
+        fetchedAt: 'x',
+      }),
+    );
+    expect(readBacklogSnapshot()).toBeNull();
+  });
+
+  it('returns false when storage refuses the backlog write', () => {
+    const { storage } = fakeStorage({
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    });
+    mount(storage);
+
+    expect(writeBacklogSnapshot(backlogPayload)).toBe(false);
   });
 });

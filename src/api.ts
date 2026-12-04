@@ -168,6 +168,60 @@ export interface PickIdeaResult {
   block: DayBlock;
 }
 
+export const BACKLOG_CAUSES = ['missed', 'interrupted'] as const;
+export type BacklogCause = (typeof BACKLOG_CAUSES)[number];
+
+export const BACKLOG_STATUSES = ['open', 'rescheduled', 'done', 'dropped'] as const;
+export type BacklogStatus = (typeof BACKLOG_STATUSES)[number];
+
+/**
+ * A block that ended without reaching done, carrying the cause that put it in
+ * the queue and the note that says why it slipped. The note and the cause
+ * belong to the item, so they survive a reschedule.
+ */
+export interface BacklogItem {
+  id: string;
+  blockId: string;
+  cause: BacklogCause;
+  note: string;
+  status: BacklogStatus;
+  day: string;
+  startMin: number;
+  endMin: number;
+  title: string;
+  enteredAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  rescheduledBlockId: string | null;
+  rescheduledDay: string | null;
+  /** True only for do-late. A missed block completed late is still late. */
+  late: boolean;
+  dropReason: string | null;
+}
+
+/**
+ * The queue plus the two figures the collapsed panel shows. `openCount` counts
+ * only open items; `oldestOpenAgeDays` is null when the queue is empty, which
+ * is not the same fact as zero days.
+ */
+export interface BacklogPayload {
+  items: BacklogItem[];
+  openCount: number;
+  oldestOpenAgeDays: number | null;
+  generatedAt: string;
+}
+
+export interface RescheduleBacklogInput {
+  day: string;
+  /** Optional; the service chooses the first free slot when it is absent. */
+  startMin?: number;
+}
+
+export interface RescheduleBacklogResult {
+  item: BacklogItem;
+  block: DayBlock;
+}
+
 export class DayRequestError extends Error {
   readonly status: number | null;
   readonly detail: string | null;
@@ -764,4 +818,283 @@ export function setNoteCheck(
   options: FetchDayOptions = {},
 ): Promise<DayNote> {
   return requestNote(date, '/checks', { method: 'POST', body: { key, checked } }, options);
+}
+
+/**
+ * A backlog item read from the service or from the snapshot. An unknown cause
+ * or status makes the whole item unusable: the page would otherwise draw a
+ * fourth state it has no words for.
+ */
+export function parseBacklogItem(value: unknown): BacklogItem | null {
+  if (!isRecord(value)) return null;
+
+  const {
+    id,
+    blockId,
+    cause,
+    note,
+    status,
+    day,
+    startMin,
+    endMin,
+    title,
+    enteredAt,
+    updatedAt,
+    resolvedAt,
+    rescheduledBlockId,
+    rescheduledDay,
+    late,
+    dropReason,
+  } = value;
+
+  if (
+    typeof id !== 'string' ||
+    typeof blockId !== 'string' ||
+    typeof note !== 'string' ||
+    typeof day !== 'string' ||
+    typeof title !== 'string' ||
+    typeof enteredAt !== 'string' ||
+    typeof updatedAt !== 'string'
+  ) {
+    return null;
+  }
+  if (!isFiniteNumber(startMin) || !isFiniteNumber(endMin)) return null;
+  if (typeof cause !== 'string' || !(BACKLOG_CAUSES as readonly string[]).includes(cause)) {
+    return null;
+  }
+  if (
+    typeof status !== 'string' ||
+    !(BACKLOG_STATUSES as readonly string[]).includes(status)
+  ) {
+    return null;
+  }
+
+  const nullableString = (entry: unknown): string | null | undefined =>
+    entry === null || entry === undefined ? null : typeof entry === 'string' ? entry : undefined;
+
+  const resolved = nullableString(resolvedAt);
+  const rescheduledBlock = nullableString(rescheduledBlockId);
+  const rescheduledOn = nullableString(rescheduledDay);
+  const drop = nullableString(dropReason);
+  if (
+    resolved === undefined ||
+    rescheduledBlock === undefined ||
+    rescheduledOn === undefined ||
+    drop === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    blockId,
+    cause: cause as BacklogCause,
+    note,
+    status: status as BacklogStatus,
+    day,
+    startMin,
+    endMin,
+    title,
+    enteredAt,
+    updatedAt,
+    resolvedAt: resolved,
+    rescheduledBlockId: rescheduledBlock,
+    rescheduledDay: rescheduledOn,
+    late: late === true,
+    dropReason: drop,
+  };
+}
+
+export function parseBacklogPayload(value: unknown): BacklogPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { items, openCount, oldestOpenAgeDays, generatedAt } = value;
+  if (!Array.isArray(items)) return null;
+  if (typeof generatedAt !== 'string') return null;
+  if (!isFiniteNumber(openCount)) return null;
+  if (oldestOpenAgeDays !== null && !isFiniteNumber(oldestOpenAgeDays)) return null;
+
+  const parsed: BacklogItem[] = [];
+  for (const entry of items) {
+    const item = parseBacklogItem(entry);
+    if (!item) return null;
+    parsed.push(item);
+  }
+
+  return { items: parsed, openCount, oldestOpenAgeDays, generatedAt };
+}
+
+async function readBacklogPayload(
+  response: Response,
+  what: string,
+): Promise<BacklogPayload> {
+  const payload = parseBacklogPayload(await readServiceJson(response, what));
+  if (!payload) throw new DayRequestError(`Service answered with a malformed ${what}`);
+  return payload;
+}
+
+/**
+ * Read the queue. Resolved items are included: dropping and completing are
+ * recorded decisions, and the item stays traceable afterwards.
+ */
+export async function fetchBacklog(
+  options: FetchDayOptions = {},
+): Promise<BacklogPayload> {
+  const response = await fetch(`${SERVICE_BASE}/api/backlog`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  return readBacklogPayload(response, 'backlog payload');
+}
+
+/**
+ * Enter every block on the day whose window ended unstarted, with cause missed,
+ * and answer the queue. Running it twice changes nothing, so a page load may
+ * sweep the day it shows.
+ */
+export async function sweepBacklog(
+  day: string,
+  options: FetchDayOptions = {},
+): Promise<BacklogPayload> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/backlog`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  return readBacklogPayload(response, 'backlog payload');
+}
+
+async function requestBacklogItem(
+  url: string,
+  method: 'POST' | 'PATCH',
+  body: unknown,
+  options: FetchDayOptions,
+): Promise<BacklogItem> {
+  const response = await fetch(url, {
+    method,
+    headers:
+      body === undefined
+        ? { Accept: 'application/json' }
+        : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const item = parseBacklogItem(await readServiceJson(response, 'backlog item'));
+  if (!item) throw new DayRequestError('Service answered with a malformed backlog item');
+  return item;
+}
+
+/** Save the item's short note: why it is in the queue. */
+export function saveBacklogNote(
+  id: string,
+  note: string,
+  options: FetchDayOptions = {},
+): Promise<BacklogItem> {
+  return requestBacklogItem(
+    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}`,
+    'PATCH',
+    { note },
+    options,
+  );
+}
+
+/**
+ * Reschedule an open item onto a day. Without `startMin` the service picks the
+ * first free slot of the item's length. The answer carries the new block.
+ */
+export async function rescheduleBacklogItem(
+  id: string,
+  input: RescheduleBacklogInput,
+  options: FetchDayOptions = {},
+): Promise<RescheduleBacklogResult> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/reschedule`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'reschedule result');
+  if (!isRecord(body)) {
+    throw new DayRequestError('Service answered with a malformed reschedule result');
+  }
+  const item = parseBacklogItem(body.item);
+  const block = parseBlock(body.block);
+  if (!item || !block) {
+    throw new DayRequestError('Service answered with a malformed reschedule result');
+  }
+  return { item, block };
+}
+
+/** Do the item late: the work is complete even though its block was missed. */
+export function completeBacklogItemLate(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<BacklogItem> {
+  return requestBacklogItem(
+    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/done`,
+    'POST',
+    undefined,
+    options,
+  );
+}
+
+/** Drop the item with a reason. The row stays; only its status changes. */
+export function dropBacklogItem(
+  id: string,
+  reason: string,
+  options: FetchDayOptions = {},
+): Promise<BacklogItem> {
+  return requestBacklogItem(
+    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/drop`,
+    'POST',
+    { reason },
+    options,
+  );
 }
