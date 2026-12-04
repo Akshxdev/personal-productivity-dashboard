@@ -2,13 +2,13 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { DEFAULT_DB_PATH, closeDb, openDb, readSchemaVersion } from './db.mjs';
-import { dayBounds, isDayKey } from './day.mjs';
+import { dayBounds, dayOf, isDayKey } from './day.mjs';
 import {
   createBlock,
   findBlock,
   readDayProjection,
+  rebuildDay,
   updateBlock,
-  validateCreate,
 } from './blocks.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
@@ -18,6 +18,7 @@ export const DEFAULT_PORT = 4317;
 const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
+const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -64,10 +65,28 @@ function sendJson(res, status, body) {
 }
 
 /**
+ * A rejected write. A body over the limit gets its own status, written before
+ * the socket is dropped: answering is the point, closing is only cleanup.
+ *
  * @param {import('node:http').ServerResponse} res
+ * @param {import('node:http').IncomingMessage} req
  * @param {{ error: string, detail: string }} failure
  */
-function sendFailure(res, failure) {
+function sendFailure(res, req, failure) {
+  if (failure.error === 'body_too_large') {
+    const text = JSON.stringify({ error: failure.error, detail: failure.detail });
+    res.writeHead(413, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(text),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      Connection: 'close',
+    });
+    // Flush the answer first, then destroy. Destroying here instead would
+    // leave the client with a reset connection and no status to read.
+    res.end(text, () => req.destroy());
+    return;
+  }
   sendJson(res, 400, { error: failure.error, detail: failure.detail });
 }
 
@@ -96,8 +115,10 @@ function readJsonBody(req) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buffer.length;
       if (size > MAX_BODY_BYTES) {
+        // Stop buffering; the handler answers 413 and the response path closes
+        // the socket once the status has been flushed.
+        chunks.length = 0;
         finish({ ok: false, error: 'body_too_large', detail: 'The request body is too large.' });
-        req.destroy();
         return;
       }
       chunks.push(buffer);
@@ -157,20 +178,20 @@ function sendDay(res, db, dayKey) {
 async function handleCreateBlock(req, res, db) {
   const body = await readJsonBody(req);
   if (!body.ok) {
-    sendFailure(res, body);
+    sendFailure(res, req, body);
     return;
   }
 
-  const validated = validateCreate(body.value);
-  if (!validated.ok) {
-    sendFailure(res, validated);
+  // The rules live in service/blocks.mjs; the HTTP layer only moves bytes.
+  const created = createBlock(db, body.value);
+  if (!created.ok) {
+    sendFailure(res, req, created);
     return;
   }
 
-  const created = createBlock(db, validated.value);
-  const { blocks } = readDayProjection(db, created.day);
-  const written = blocks.find((block) => block.id === created.id) ?? {
-    ...created,
+  const { blocks } = readDayProjection(db, created.block.day);
+  const written = blocks.find((block) => block.id === created.block.id) ?? {
+    ...created.block,
     conflict: false,
   };
 
@@ -195,7 +216,7 @@ async function handleUpdateBlock(req, res, db, id) {
 
   const body = await readJsonBody(req);
   if (!body.ok) {
-    sendFailure(res, body);
+    sendFailure(res, req, body);
     return;
   }
 
@@ -205,7 +226,7 @@ async function handleUpdateBlock(req, res, db, id) {
     return;
   }
   if (!updated.ok) {
-    sendFailure(res, updated);
+    sendFailure(res, req, updated);
     return;
   }
 
@@ -216,6 +237,32 @@ async function handleUpdateBlock(req, res, db, id) {
   };
 
   sendJson(res, 200, written);
+}
+
+/**
+ * Answer POST /api/day/:date/rebuild. The projection is a cache; this proves it.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+function handleRebuildDay(req, res, db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, {
+      error: 'invalid_day',
+      detail: 'day must be a day key such as 2026-12-04.',
+    });
+    return;
+  }
+
+  const rebuilt = rebuildDay(db, dayKey);
+  if (!rebuilt.ok) {
+    sendFailure(res, req, rebuilt);
+    return;
+  }
+
+  sendJson(res, 200, { rebuilt: rebuilt.value });
 }
 
 /**
@@ -236,12 +283,29 @@ async function handleRequest(req, res, db) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const pathname = url.pathname;
 
-  if (req.method === 'GET' && pathname === '/api/health') {
+  // A known path answers 405 for a wrong method; only an unknown path is 404.
+  if (pathname === '/api/health') {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
     sendJson(res, 200, {
       ok: true,
       version: SERVICE_VERSION,
       db: readSchemaVersion(db) !== null,
     });
+    return;
+  }
+
+  const rebuildMatch = REBUILD_PATH.exec(pathname);
+  if (rebuildMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    handleRebuildDay(req, res, db, /** @type {string} */ (rebuildMatch[1]));
     return;
   }
 
@@ -258,8 +322,14 @@ async function handleRequest(req, res, db) {
   }
 
   if (pathname === '/api/blocks') {
+    if (req.method === 'GET') {
+      // The collection read is the day read for the requested day, or today.
+      const requested = url.searchParams.get('day');
+      sendDay(res, db, requested ?? dayOf(new Date()));
+      return;
+    }
     if (req.method !== 'POST') {
-      res.setHeader('Allow', 'POST, OPTIONS');
+      res.setHeader('Allow', 'GET, POST, OPTIONS');
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
@@ -269,12 +339,29 @@ async function handleRequest(req, res, db) {
 
   const blockMatch = BLOCK_PATH.exec(pathname);
   if (blockMatch) {
+    // Deleting a block means writing a dropped event, which arrives later.
+    // Until then a DELETE is a miss, not a method the path knows.
+    if (req.method === 'DELETE') {
+      sendJson(res, 404, { error: 'not_found' });
+      return;
+    }
     if (req.method !== 'PATCH') {
       res.setHeader('Allow', 'PATCH, OPTIONS');
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    const id = decodeURIComponent(/** @type {string} */ (blockMatch[1]));
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (blockMatch[1]));
+    } catch {
+      // `%zz` is not a URL-encoded id; the client chose to send nonsense.
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The block id is not valid URL encoding.',
+      });
+      return;
+    }
     await handleUpdateBlock(req, res, db, id);
     return;
   }

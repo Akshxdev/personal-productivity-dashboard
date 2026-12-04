@@ -39,6 +39,15 @@ describe('GET /api/health', () => {
       db: true,
     });
   });
+
+  it('answers 405 for a method the path does not take', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/health`, { method: 'POST' });
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('GET, OPTIONS');
+    await expect(response.json()).resolves.toMatchObject({ error: 'method_not_allowed' });
+  });
 });
 
 describe('GET /api/day/:date', () => {

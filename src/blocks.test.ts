@@ -3,10 +3,12 @@ import {
   DAY_MINUTES,
   MIN_DURATION_MINUTES,
   blockAtMinute,
+  blockHeight,
   clampMinutes,
   clampRange,
   conflictIds,
   createRange,
+  layoutDay,
   moveRange,
   rangesOverlap,
   resizeRange,
@@ -200,5 +202,63 @@ describe('blockAtMinute', () => {
     expect(blockAtMinute(blocks, 599)?.id).toBe('a');
     expect(blockAtMinute(blocks, 600)).toBeNull();
     expect(blockAtMinute(blocks, 539)).toBeNull();
+  });
+});
+
+describe('blockHeight', () => {
+  it('never draws a block shorter than the 24px minimum', () => {
+    expect(blockHeight({ startMin: 540, endMin: 555 }, 54)).toBe(24);
+    expect(blockHeight({ startMin: 540, endMin: 600 }, 54)).toBeGreaterThan(24);
+  });
+});
+
+describe('layoutDay', () => {
+  it('gives two overlapping blocks two columns of half width each', () => {
+    const layout = layoutDay([
+      { id: 'a', startMin: 540, endMin: 600 },
+      { id: 'b', startMin: 570, endMin: 630 },
+    ]);
+
+    expect(layout.get('a')).toMatchObject({ column: 0, columns: 2, left: 0, width: 50 });
+    expect(layout.get('b')).toMatchObject({ column: 1, columns: 2, left: 50, width: 50 });
+  });
+
+  it('gives three mutually overlapping blocks three columns', () => {
+    const layout = layoutDay([
+      { id: 'a', startMin: 540, endMin: 600 },
+      { id: 'b', startMin: 570, endMin: 630 },
+      { id: 'c', startMin: 585, endMin: 645 },
+    ]);
+
+    expect([...layout.values()].map((entry) => entry.columns)).toEqual([3, 3, 3]);
+    expect(layout.get('a')?.column).toBe(0);
+    expect(layout.get('b')?.column).toBe(1);
+    expect(layout.get('c')?.column).toBe(2);
+  });
+
+  it('keeps adjacent blocks at full width', () => {
+    const layout = layoutDay([
+      { id: 'a', startMin: 540, endMin: 600 },
+      { id: 'b', startMin: 600, endMin: 660 },
+    ]);
+
+    expect(layout.get('a')).toMatchObject({ column: 0, columns: 1, left: 0, width: 100 });
+    expect(layout.get('b')).toMatchObject({ column: 0, columns: 1, left: 0, width: 100 });
+  });
+
+  it('reuses a freed column in a chain instead of leaving a gap', () => {
+    const layout = layoutDay([
+      { id: 'a', startMin: 540, endMin: 600 },
+      { id: 'b', startMin: 570, endMin: 630 },
+      { id: 'c', startMin: 600, endMin: 660 },
+    ]);
+
+    expect(layout.get('a')).toMatchObject({ column: 0, columns: 2, left: 0, width: 50 });
+    expect(layout.get('b')).toMatchObject({ column: 1, columns: 2, left: 50, width: 50 });
+    expect(layout.get('c')).toMatchObject({ column: 0, columns: 2, left: 0, width: 50 });
+  });
+
+  it('leaves an empty day empty', () => {
+    expect(layoutDay([]).size).toBe(0);
   });
 });

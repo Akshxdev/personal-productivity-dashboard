@@ -122,6 +122,13 @@ body {
   margin-left: var(--gutter);
 }
 
+/* The grid itself takes keyboard focus so Enter can create a block. */
+.day-grid:focus-visible {
+  outline: 1px solid var(--hairline);
+  outline-offset: 6px;
+  border-radius: 2px;
+}
+
 .hour-rule {
   position: absolute;
   left: 0;
@@ -150,7 +157,6 @@ body {
 .block {
   position: absolute;
   left: 0;
-  right: 0;
   padding: 8px 12px;
   overflow: hidden;
   background: var(--panel);
@@ -249,21 +255,31 @@ body {
   color: var(--muted);
 }
 
-/* The resize strip is the bottom 10px of the block, as the ticket asks. */
+/* The visible grip is the bottom 6px. A 12px hit area makes it usable on a
+   touch screen; the extra 6px sits above the grip and does not take the title. */
 .block-handle {
   position: absolute;
   right: 0;
   bottom: 0;
   left: 0;
-  height: 10px;
+  height: 6px;
   cursor: ns-resize;
   touch-action: none;
+}
+
+.block-handle::before {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 12px;
 }
 
 .block-handle::after {
   content: '';
   position: absolute;
-  bottom: 3px;
+  bottom: 2px;
   left: 50%;
   width: 18px;
   height: 2px;
@@ -302,6 +318,18 @@ body {
   font-size: 9px;
   letter-spacing: 0.04em;
   color: var(--muted);
+}
+
+/* The first run is a sentence, not a screen: quiet, and never a click target. */
+.grid-empty {
+  position: absolute;
+  top: 18px;
+  left: 12px;
+  right: 12px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
 }
 
 /* ---------- the now line ---------- */

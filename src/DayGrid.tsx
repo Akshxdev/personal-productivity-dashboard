@@ -9,12 +9,14 @@ import { bindDrag, dragThreshold } from '@ui-sdk/core';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
 import type { BlockPatch, DayBlock } from './api';
 import {
+  DAY_MINUTES,
   MIN_DURATION_MINUTES,
   blockAtMinute,
   blockHeight,
   blockTop,
   conflictIds,
   createRange,
+  layoutDay,
   moveRange,
   resizeRange,
   snappedMinutesAtOffset,
@@ -63,6 +65,10 @@ export interface DayGridProps {
   day: string;
   /** Blocks for the displayed day, from the cache or the service. */
   blocks: readonly DayBlock[];
+  /** Minutes since 05:00, used to place a keyboard-created block. */
+  nowMinutes: number;
+  /** Ids whose last write was refused; each carries a 'not saved' mark. */
+  unsavedIds: ReadonlySet<string>;
   /** Persist a new block; resolves with it, or null when the write failed. */
   onCreate: (range: MinuteRange, title: string) => Promise<DayBlock | null>;
   /** Persist a move, resize or rename. The caller updates optimistically. */
@@ -76,7 +82,15 @@ export interface DayGridProps {
  * click an empty spot to create, drag the body to move, drag the bottom
  * handle to resize. Every coordinate is minutes since 05:00, snapped to 15.
  */
-export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridProps) {
+export function DayGrid({
+  day,
+  blocks,
+  nowMinutes,
+  unsavedIds,
+  onCreate,
+  onPatch,
+  children,
+}: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -196,12 +210,8 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
     (event: ReactKeyboardEvent<HTMLElement>, block: DayBlock) => {
       if (editingId === block.id) return;
 
-      if (event.key === 'Tab') {
-        if (event.altKey || event.ctrlKey || event.metaKey) return;
-        // Tab walks the plan; at either end, the browser moves focus out.
-        if (moveSelection(event.shiftKey ? -1 : 1)) event.preventDefault();
-        return;
-      }
+      // Tab is not ours. It moves focus out of the grid like it does everywhere
+      // else, so a keyboard user is never trapped in the plan.
 
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
@@ -346,6 +356,35 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
     if (draftRef.current?.status === 'editing') void commitDraft();
   }, [commitDraft]);
 
+  const onGridKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      // A block or a title input owns its own keys; only the grid itself acts.
+      if (event.target !== event.currentTarget) return;
+
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
+        const now = Math.min(Math.max(nowMinutes, 0), latest);
+        const nextQuarter = Math.min(
+          Math.ceil(now / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
+          latest,
+        );
+        startDraft(nextQuarter);
+        return;
+      }
+
+      if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+        if (moveSelection(1)) event.preventDefault();
+        return;
+      }
+
+      if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+        if (moveSelection(-1)) event.preventDefault();
+      }
+    },
+    [moveSelection, nowMinutes, startDraft],
+  );
+
   const onGridClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       const target = event.target;
@@ -393,6 +432,36 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
     return conflictIds(ranges);
   }, [displayedBlocks, draft]);
 
+  // Overlapping blocks share the width: every one is visible, clickable and
+  // draggable at the same time. The draft joins the layout so it cannot hide
+  // the block underneath it while its title is being typed.
+  const layout = useMemo(() => {
+    const ranges = displayedBlocks.map((block) => ({
+      id: block.id,
+      startMin: block.startMin,
+      endMin: block.endMin,
+    }));
+    if (draft) {
+      ranges.push({ id: draft.id, startMin: draft.startMin, endMin: draft.endMin });
+    }
+    return layoutDay(ranges);
+  }, [displayedBlocks, draft]);
+
+  const columnStyle = useCallback(
+    (id: string) => {
+      const column = layout.get(id);
+      if (!column) return undefined;
+      // A 2px gutter keeps two touching columns readable as two blocks.
+      return {
+        left: `calc(${column.left}% + 1px)`,
+        width: `calc(${column.width}% - 2px)`,
+      };
+    },
+    [layout],
+  );
+
+  const isEmpty = blocks.length === 0 && !draft;
+
   const draftRange = draft
     ? { startMin: draft.startMin, endMin: draft.endMin }
     : null;
@@ -402,8 +471,10 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
       className="day-grid"
       ref={gridRef}
       style={{ height: GRID_HEIGHT }}
-      role="group"
+      role="grid"
       aria-label="Day schedule"
+      tabIndex={0}
+      onKeyDown={onGridKeyDown}
     >
       <div className="hour-lines">
         {HOUR_OFFSETS.map((offset) => {
@@ -432,6 +503,9 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
           const selected = selectedId === block.id;
           const editing = editingId === block.id;
           const dragging = drag?.id === block.id;
+          const unsaved = unsavedIds.has(block.id);
+          // One pair of values drives both the spoken label and the drawn
+          // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
 
           return (
@@ -441,17 +515,20 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
                 if (element) blockRefs.current.set(block.id, element);
                 else blockRefs.current.delete(block.id);
               }}
-              className={`block${conflict ? ' block-conflict' : ''}`}
+              className={`block${conflict ? ' block-conflict' : ''}${unsaved ? ' block-unsaved' : ''}`}
               style={{
+                ...columnStyle(block.id),
                 top: blockTop(range.startMin, HOUR_HEIGHT),
                 height: blockHeight(range, HOUR_HEIGHT),
               }}
               data-selected={selected ? 'true' : undefined}
               data-conflict={conflict ? 'true' : undefined}
               data-dragging={dragging ? 'true' : undefined}
+              data-unsaved={unsaved ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}`}
+              aria-selected={selected}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -471,9 +548,10 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
                 <h2 className="block-title">{block.title}</h2>
               )}
               <p className="block-time">
-                {formatDayMinutes(block.startMin)} – {formatDayMinutes(block.endMin)}
+                {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
               </p>
               {conflict ? <span className="block-overlap">overlap</span> : null}
+              {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
               <span
                 className="block-handle"
                 aria-hidden="true"
@@ -487,6 +565,7 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
           <article
             className={`block block-draft${conflicts.has(draft.id) ? ' block-conflict' : ''}${draft.status === 'failed' ? ' block-unsaved' : ''}`}
             style={{
+              ...columnStyle(draft.id),
               top: blockTop(draftRange.startMin, HOUR_HEIGHT),
               height: blockHeight(draftRange, HOUR_HEIGHT),
             }}
@@ -521,6 +600,12 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
               <span className="block-unsaved-mark">not saved</span>
             ) : null}
           </article>
+        ) : null}
+
+        {isEmpty ? (
+          <p className="grid-empty">
+            No blocks yet. Click an hour, or focus the grid and press Enter.
+          </p>
         ) : null}
       </div>
 

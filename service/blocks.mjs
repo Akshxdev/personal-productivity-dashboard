@@ -272,22 +272,28 @@ export function findBlock(db, id) {
 
 /**
  * Append block_created and insert the projection row in one transaction.
+ * The rules live here, not in the HTTP layer: a caller that skips the server
+ * cannot write a block the read path would choke on.
  *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {{ day: string, startMin: number, endMin: number, title: string }} input
+ * @param {unknown} input
  * @param {Date} [now]
- * @returns {ProjectedBlock}
+ * @returns {{ ok: true, block: ProjectedBlock } | { ok: false, error: string, detail: string }}
  */
 export function createBlock(db, input, now = new Date()) {
+  const validated = validateCreate(input);
+  if (!validated.ok) return validated;
+
+  const fields = validated.value;
   const id = randomUUID();
   const at = now.toISOString();
   const block = {
     id,
     taskId: null,
-    day: input.day,
-    startMin: input.startMin,
-    endMin: input.endMin,
-    title: input.title,
+    day: fields.day,
+    startMin: fields.startMin,
+    endMin: fields.endMin,
+    title: fields.title,
   };
 
   transact(db, () => {
@@ -309,7 +315,7 @@ export function createBlock(db, input, now = new Date()) {
     ).run(id, block.day, block.startMin, block.endMin, block.title);
   });
 
-  return block;
+  return { ok: true, block };
 }
 
 /**
@@ -388,22 +394,31 @@ export function updateBlock(db, id, patch, now = new Date()) {
  * Rebuild one day's projection from its events alone. The projection is a
  * cache: emptying it and calling this must produce the same blocks.
  *
+ * Only block-level events are replayed and counted; a session event that
+ * happens to share the day is kept in the log but is not this function's
+ * business. The row's day comes from the event row, never from the payload.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {string} dayKey
- * @returns {number} the number of events replayed
+ * @param {unknown} dayKey
+ * @returns {{ ok: true, value: number } | { ok: false, error: string, detail: string }}
  */
 export function rebuildDay(db, dayKey) {
+  if (!isDayKey(dayKey)) {
+    return invalid('invalid_day', 'day must be a day key such as 2026-12-04.');
+  }
+  const day = /** @type {string} */ (dayKey);
+
   return transact(db, () => {
-    db.prepare('DELETE FROM blocks WHERE day = ?').run(dayKey);
+    db.prepare('DELETE FROM blocks WHERE day = ?').run(day);
 
     const events = db
       .prepare(
-        `SELECT type, payload
+        `SELECT day, type, payload
            FROM events
           WHERE day = ?
           ORDER BY at, rowid`,
       )
-      .all(dayKey);
+      .all(day);
 
     const insert = db.prepare(
       `INSERT OR REPLACE INTO blocks (id, task_id, day, start_min, end_min, title)
@@ -412,8 +427,11 @@ export function rebuildDay(db, dayKey) {
     const move = db.prepare('UPDATE blocks SET start_min = ?, end_min = ? WHERE id = ?');
     const rename = db.prepare('UPDATE blocks SET title = ? WHERE id = ?');
 
+    let replayed = 0;
+
     for (const event of events) {
       const type = String(event.type);
+      const eventDay = String(event.day);
       /** @type {Record<string, unknown>} */
       let payload;
       try {
@@ -426,20 +444,17 @@ export function rebuildDay(db, dayKey) {
 
       if (type === 'block_created') {
         const id = payload.blockId;
-        const blockDay = payload.day;
         const startMin = payload.startMin;
         const endMin = payload.endMin;
-        const title = payload.title;
-        if (
-          typeof id !== 'string' ||
-          typeof blockDay !== 'string' ||
-          !isInteger(startMin) ||
-          !isInteger(endMin) ||
-          typeof title !== 'string'
-        ) {
-          continue;
-        }
-        insert.run(id, blockDay, startMin, endMin, title);
+        if (typeof id !== 'string' || !isDayKey(eventDay)) continue;
+
+        const range = validateRange(startMin, endMin);
+        if (!range.ok) continue;
+        const title = validateTitle(payload.title);
+        if (!title.ok) continue;
+
+        insert.run(id, eventDay, range.value.startMin, range.value.endMin, title.value);
+        replayed += 1;
         continue;
       }
 
@@ -449,17 +464,21 @@ export function rebuildDay(db, dayKey) {
       if (type === 'block_moved' || type === 'block_resized') {
         const to = payload.to;
         if (!isRecord(to)) continue;
-        if (!isInteger(to.startMin) || !isInteger(to.endMin)) continue;
-        move.run(to.startMin, to.endMin, blockId);
+        const range = validateRange(to.startMin, to.endMin);
+        if (!range.ok) continue;
+        move.run(range.value.startMin, range.value.endMin, blockId);
+        replayed += 1;
         continue;
       }
 
       if (type === 'block_renamed') {
-        if (typeof payload.to !== 'string') continue;
-        rename.run(payload.to, blockId);
+        const title = validateTitle(payload.to);
+        if (!title.ok) continue;
+        rename.run(title.value, blockId);
+        replayed += 1;
       }
     }
 
-    return events.length;
+    return { ok: true, value: replayed };
   });
 }

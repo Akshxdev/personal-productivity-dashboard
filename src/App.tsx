@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DayRequestError,
   REQUEST_TIMEOUT_MS,
   createBlock,
   fetchDay,
@@ -18,15 +19,29 @@ const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
 
 /**
- * One mark, three states. `ok` hides it; the other two say what is true and
- * never turn the page into an error screen.
+ * One mark, four states. `ok` hides it; the others say what is true and never
+ * turn the page into an error screen.
  */
-type DayStatus = 'ok' | 'offline' | 'not-saved';
+type DayStatus = 'ok' | 'offline' | 'rejected' | 'not-saved';
 
 const STATUS_MARK: Record<Exclude<DayStatus, 'ok'>, string> = {
   offline: 'offline · not saved',
+  rejected: 'change refused',
   'not-saved': 'not saved · storage full',
 };
+
+/**
+ * A 4xx is the service answering, not the service being unreachable. The two
+ * facts are different and the page says which one happened.
+ */
+function isRefused(error: unknown): boolean {
+  return (
+    error instanceof DayRequestError &&
+    error.status !== null &&
+    error.status >= 400 &&
+    error.status < 500
+  );
+}
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
@@ -68,6 +83,9 @@ export function App() {
   const [snapshot] = useState<Snapshot | null>(() => readSnapshot());
   const [plan, setPlan] = useState<DayPayload | null>(null);
   const [status, setStatus] = useState<DayStatus>('ok');
+  // Blocks whose last write was refused. Each keeps the change on screen and
+  // carries a mark until a later write for that block succeeds.
+  const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState<Date>(() => new Date());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Once this render's day has been touched, a slow read must not overwrite it.
@@ -137,7 +155,7 @@ export function App() {
   // the real blocks. An offline plan holds optimistic rows; never store those.
   useEffect(() => {
     if (!plan || plan.date !== displayedDay) return;
-    if (status === 'offline') return;
+    if (status === 'offline' || status === 'rejected') return;
 
     if (writeSnapshot(plan)) {
       if (status === 'not-saved') setStatus('ok');
@@ -172,9 +190,9 @@ export function App() {
         updateBlocks((blocks) => [...blocks, created]);
         setStatus('ok');
         return created;
-      } catch {
+      } catch (error) {
         // The grid keeps its local draft; the block stays on screen.
-        setStatus('offline');
+        setStatus(isRefused(error) ? 'rejected' : 'offline');
         return null;
       }
     },
@@ -201,11 +219,18 @@ export function App() {
           updateBlocks((blocks) =>
             blocks.map((block) => (block.id === updated.id ? updated : block)),
           );
+          setUnsavedIds((previous) => {
+            if (!previous.has(id)) return previous;
+            const next = new Set(previous);
+            next.delete(id);
+            return next;
+          });
           setStatus('ok');
         })
-        .catch(() => {
-          // The optimistic block stays where the person put it.
-          setStatus('offline');
+        .catch((error) => {
+          // The change stays where the person put it, marked on the block.
+          setUnsavedIds((previous) => new Set(previous).add(id));
+          setStatus(isRefused(error) ? 'rejected' : 'offline');
         });
     },
     [updateBlocks],
@@ -237,6 +262,8 @@ export function App() {
         <DayGrid
           day={displayedDay}
           blocks={visiblePlan?.blocks ?? []}
+          nowMinutes={nowMinutes}
+          unsavedIds={unsavedIds}
           onCreate={handleCreate}
           onPatch={handlePatch}
         >

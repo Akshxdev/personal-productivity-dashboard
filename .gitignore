@@ -19,6 +19,7 @@ test-results/
 
 # local data — never commit a database or a secret
 *.db
+*.db-shm
 *.db-journal
 *.db-wal
 *.sqlite

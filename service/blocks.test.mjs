@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { rebuildDay } from './blocks.mjs';
+import { createBlock, rebuildDay } from './blocks.mjs';
 import { startServer } from './server.mjs';
 
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
@@ -326,11 +326,205 @@ describe('rebuildDay', () => {
     expect((await readDay(server)).blocks).toEqual([]);
 
     const replayed = rebuildDay(server.db, '2026-12-04');
-    expect(replayed).toBe(5);
+    expect(replayed).toMatchObject({ ok: true, value: 5 });
 
     const after = await readDay(server);
     expect(after.blocks).toEqual(before.blocks);
     expect(after.stats).toEqual(before.stats);
+  });
+});
+
+describe('validation in the data layer', () => {
+  it('createBlock refuses a bad range without writing an event or a row', async () => {
+    const server = await boot();
+
+    const result = createBlock(server.db, {
+      day: '2026-12-04',
+      startMin: 600,
+      endMin: 540,
+      title: 'Backwards',
+    });
+
+    expect(result).toMatchObject({ ok: false, error: 'invalid_range' });
+    expect(events(server)).toHaveLength(0);
+    expect(server.db.prepare('SELECT COUNT(*) AS n FROM blocks').get().n).toBe(0);
+  });
+
+  it('createBlock refuses a bad day and a bad title too', async () => {
+    const server = await boot();
+
+    expect(
+      createBlock(server.db, {
+        day: '2026-02-30',
+        startMin: 540,
+        endMin: 600,
+        title: 'Nope',
+      }),
+    ).toMatchObject({ ok: false, error: 'invalid_day' });
+
+    expect(
+      createBlock(server.db, {
+        day: '2026-12-04',
+        startMin: 540,
+        endMin: 600,
+        title: '   ',
+      }),
+    ).toMatchObject({ ok: false, error: 'invalid_title' });
+
+    expect(events(server)).toHaveLength(0);
+  });
+});
+
+describe('rebuildDay accounting', () => {
+  it('replays and counts only the block events it understands', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    server.db
+      .prepare(
+        `INSERT INTO events (id, at, day, type, payload)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        'event-noise',
+        '2026-12-04T09:00:00.000Z',
+        '2026-12-04',
+        'started',
+        JSON.stringify({ blockId: block.id }),
+      );
+
+    server.db.prepare('DELETE FROM blocks').run();
+    const result = rebuildDay(server.db, '2026-12-04');
+
+    expect(result).toMatchObject({ ok: true, value: 1 });
+    expect(server.db.prepare('SELECT COUNT(*) AS n FROM blocks').get().n).toBe(1);
+  });
+
+  it('drives the row day from the event row, not the payload', async () => {
+    const server = await boot();
+    server.db
+      .prepare(
+        `INSERT INTO events (id, at, day, type, payload)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        'event-mislabelled',
+        '2026-12-04T09:00:00.000Z',
+        '2026-12-04',
+        'block_created',
+        JSON.stringify({
+          blockId: 'mislabelled',
+          day: '2026-12-05',
+          startMin: 540,
+          endMin: 600,
+          title: 'Mislabelled',
+        }),
+      );
+
+    expect(rebuildDay(server.db, '2026-12-04')).toMatchObject({ ok: true, value: 1 });
+    expect(
+      String(
+        server.db.prepare('SELECT day FROM blocks WHERE id = ?').get('mislabelled').day,
+      ),
+    ).toBe('2026-12-04');
+  });
+
+  it('refuses a bad day key', async () => {
+    const server = await boot();
+    expect(rebuildDay(server.db, '2026-02-30')).toMatchObject({
+      ok: false,
+      error: 'invalid_day',
+    });
+  });
+});
+
+describe('POST /api/day/:date/rebuild', () => {
+  it('empties the projection, rebuilds it and answers {rebuilt}', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    server.db.prepare('DELETE FROM blocks').run();
+    expect((await readDay(server)).blocks).toEqual([]);
+
+    const response = await fetch(`${server.url}/api/day/2026-12-04/rebuild`, {
+      method: 'POST',
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ rebuilt: 1 });
+    const after = await readDay(server);
+    expect(after.blocks.map((candidate) => candidate.id)).toEqual([block.id]);
+  });
+
+  it('answers 400 for a bad day and 405 for a wrong method', async () => {
+    const server = await boot();
+
+    const badDay = await fetch(`${server.url}/api/day/2026-02-30/rebuild`, {
+      method: 'POST',
+    });
+    expect(badDay.status).toBe(400);
+    await expect(badDay.json()).resolves.toMatchObject({ error: 'invalid_day' });
+
+    const wrongMethod = await fetch(`${server.url}/api/day/2026-12-04/rebuild`);
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('allow')).toContain('POST');
+  });
+});
+
+describe('bad input at the boundary', () => {
+  it('answers 413 for a body over the limit instead of dropping the socket', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(created({ title: 'x'.repeat(70 * 1024) })),
+    });
+
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toMatchObject({ error: 'body_too_large' });
+  });
+
+  it('answers 400 bad_id for an id that is not valid URL encoding', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks/%zz`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Nope' }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'bad_id' });
+  });
+});
+
+describe('method guards on the block paths', () => {
+  it('serves GET /api/blocks as the day read', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    const response = await fetch(`${server.url}/api/blocks?day=2026-12-04`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.blocks.map((candidate) => candidate.id)).toEqual([block.id]);
+  });
+
+  it('answers 405 for a method the collection does not take', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, { method: 'PUT' });
+
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('GET, POST, OPTIONS');
+  });
+
+  it('answers 404, not 405, for DELETE on a block', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    const response = await fetch(`${server.url}/api/blocks/${block.id}`, {
+      method: 'DELETE',
+    });
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ error: 'not_found' });
   });
 });
 

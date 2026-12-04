@@ -8,7 +8,8 @@ export const SNAP_MINUTES = 15;
 export const DAY_MINUTES = 1440;
 export const MIN_DURATION_MINUTES = 15;
 export const DEFAULT_DURATION_MINUTES = 30;
-export const RESIZE_HANDLE_PX = 10;
+/** The shortest drawn block: a title, a time caption and a grip need the room. */
+export const MIN_BLOCK_HEIGHT_PX = 24;
 
 export interface MinuteRange {
   startMin: number;
@@ -108,7 +109,7 @@ export function blockTop(startMin: number, hourHeight: number): number {
 /** The drawn height of a block. Keep it tall enough for a title and a grip. */
 export function blockHeight(range: MinuteRange, hourHeight: number): number {
   const span = clampRange(range);
-  return Math.max(18, ((span.endMin - span.startMin) / 60) * hourHeight - 4);
+  return Math.max(MIN_BLOCK_HEIGHT_PX, ((span.endMin - span.startMin) / 60) * hourHeight - 4);
 }
 
 /** Half-open overlap: a block ending at 10:00 and one starting at 10:00 are adjacent, not conflicting. */
@@ -147,4 +148,79 @@ export function blockAtMinute<T extends RangeLike>(
   minute: number,
 ): T | null {
   return blocks.find((block) => block.startMin <= minute && minute < block.endMin) ?? null;
+}
+
+export interface BlockColumn {
+  id: string;
+  /** Zero-based column within the block's overlap cluster. */
+  column: number;
+  /** How many columns the cluster needs. */
+  columns: number;
+  /** Left edge as a percentage of the grid width. */
+  left: number;
+  /** Width as a percentage of the grid width. */
+  width: number;
+}
+
+/**
+ * Side-by-side geometry for one day. Overlapping blocks form a cluster; each
+ * cluster gets as many columns as its busiest minute needs, and every block
+ * takes the first column that is free when it starts. A block that ends as the
+ * next one begins is adjacent, not overlapping, so it keeps the full width.
+ *
+ * Percentages, not pixels: the grid width is not known here and the same
+ * layout must hold when the window is resized.
+ */
+export function layoutDay(blocks: readonly RangeLike[]): Map<string, BlockColumn> {
+  const ordered = [...blocks].sort(
+    (a, b) =>
+      a.startMin - b.startMin ||
+      a.endMin - b.endMin ||
+      a.id.localeCompare(b.id),
+  );
+
+  const layout = new Map<string, BlockColumn>();
+  let cluster: RangeLike[] = [];
+  let clusterEnd = Number.NEGATIVE_INFINITY;
+
+  const flush = () => {
+    if (cluster.length === 0) return;
+
+    const columnEnds: number[] = [];
+    const assigned = new Map<string, number>();
+    for (const block of cluster) {
+      let column = columnEnds.findIndex((end) => end <= block.startMin);
+      if (column === -1) {
+        column = columnEnds.length;
+        columnEnds.push(block.endMin);
+      } else {
+        columnEnds[column] = block.endMin;
+      }
+      assigned.set(block.id, column);
+    }
+
+    const columns = columnEnds.length;
+    for (const block of cluster) {
+      const column = assigned.get(block.id) ?? 0;
+      layout.set(block.id, {
+        id: block.id,
+        column,
+        columns,
+        left: (column / columns) * 100,
+        width: (1 / columns) * 100,
+      });
+    }
+
+    cluster = [];
+    clusterEnd = Number.NEGATIVE_INFINITY;
+  };
+
+  for (const block of ordered) {
+    if (cluster.length > 0 && block.startMin >= clusterEnd) flush();
+    cluster.push(block);
+    clusterEnd = Math.max(clusterEnd, block.endMin);
+  }
+  flush();
+
+  return layout;
 }
