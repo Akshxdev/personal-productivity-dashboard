@@ -146,6 +146,61 @@ export interface IdeasPayload {
   generatedAt: string;
 }
 
+/**
+ * One line a person attached to an event. It is itself an event, never an edit
+ * of the event it describes (ADR 0001).
+ */
+export interface LogAnnotation {
+  id: string;
+  at: string;
+  text: string;
+  /** The day's own clock, or the calendar date when written outside the day. */
+  timeLabel: string;
+  /** True for a wall time after midnight that belongs to the previous day. */
+  afterMidnight: boolean;
+  /** True when the instant is outside the day the log is for. */
+  outOfDay: boolean;
+}
+
+/** The event an annotation explains, as the log row that carries it. */
+export interface LogTarget {
+  id: string;
+  timeLabel: string;
+  sentence: string;
+}
+
+/**
+ * One row of the Log. `kind` is the glyph's fact: `system` is what the service
+ * recorded, `annotation` is a line a person wrote about another event.
+ */
+export interface LogEntry {
+  id: string;
+  at: string;
+  day: string;
+  type: string;
+  kind: 'system' | 'annotation';
+  timeLabel: string;
+  afterMidnight: boolean;
+  outOfDay: boolean;
+  /** A readable sentence. The payload is never rendered as raw JSON. */
+  sentence: string;
+  /** The latest annotation on this event, or null. Earlier ones stay as rows. */
+  annotation: LogAnnotation | null;
+  /** Set on an annotation row: the event it explains, when it is on this day. */
+  target: LogTarget | null;
+}
+
+/** One day's event stream, ordered by `at` then insertion order. */
+export interface DayLogPayload {
+  date: string;
+  dayStart: string;
+  dayEnd: string;
+  /** A sealed day reads normally; reading is not a change. */
+  sealed: boolean;
+  entries: LogEntry[];
+  generatedAt: string;
+}
+
 export interface NewIdeaInput {
   title: string;
   body?: string;
@@ -637,6 +692,112 @@ export function parseIdeasPayload(value: unknown): IdeasPayload | null {
   return { ideas: parsed, generatedAt };
 }
 
+function parseLogAnnotation(value: unknown): LogAnnotation | null {
+  if (!isRecord(value)) return null;
+
+  const { id, at, text, timeLabel, afterMidnight, outOfDay } = value;
+  if (
+    typeof id !== 'string' ||
+    typeof at !== 'string' ||
+    typeof text !== 'string' ||
+    typeof timeLabel !== 'string'
+  ) {
+    return null;
+  }
+  if (typeof afterMidnight !== 'boolean' || typeof outOfDay !== 'boolean') return null;
+
+  return { id, at, text, timeLabel, afterMidnight, outOfDay };
+}
+
+function parseLogTarget(value: unknown): LogTarget | null {
+  if (!isRecord(value)) return null;
+
+  const { id, timeLabel, sentence } = value;
+  if (typeof id !== 'string' || typeof timeLabel !== 'string' || typeof sentence !== 'string') {
+    return null;
+  }
+  return { id, timeLabel, sentence };
+}
+
+/**
+ * Validate one log row read from the service or from the snapshot. A malformed
+ * row makes the payload unreadable rather than rendering half a fact: a row
+ * the page cannot read is not an event it can show.
+ */
+export function parseLogEntry(value: unknown): LogEntry | null {
+  if (!isRecord(value)) return null;
+
+  const { id, at, day, type, kind, timeLabel, afterMidnight, outOfDay, sentence } = value;
+  if (
+    typeof id !== 'string' ||
+    typeof at !== 'string' ||
+    typeof day !== 'string' ||
+    typeof type !== 'string' ||
+    typeof timeLabel !== 'string' ||
+    typeof sentence !== 'string'
+  ) {
+    return null;
+  }
+  if (kind !== 'system' && kind !== 'annotation') return null;
+  if (typeof afterMidnight !== 'boolean' || typeof outOfDay !== 'boolean') return null;
+
+  if (value.annotation !== null && value.annotation !== undefined) {
+    if (!parseLogAnnotation(value.annotation)) return null;
+  }
+  if (value.target !== null && value.target !== undefined) {
+    if (!parseLogTarget(value.target)) return null;
+  }
+
+  return {
+    id,
+    at,
+    day,
+    type,
+    kind,
+    timeLabel,
+    afterMidnight,
+    outOfDay,
+    sentence,
+    annotation: parseLogAnnotation(value.annotation),
+    target: parseLogTarget(value.target),
+  };
+}
+
+/**
+ * Validate a day's log. A snapshot written before the log existed has no shape
+ * this accepts; the drawer falls back to "reading" rather than inventing rows.
+ */
+export function parseDayLogPayload(value: unknown): DayLogPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { date, dayStart, dayEnd, entries, generatedAt } = value;
+  if (
+    typeof date !== 'string' ||
+    typeof dayStart !== 'string' ||
+    typeof dayEnd !== 'string' ||
+    typeof generatedAt !== 'string' ||
+    !Array.isArray(entries)
+  ) {
+    return null;
+  }
+
+  const parsed: LogEntry[] = [];
+  for (const entry of entries) {
+    const row = parseLogEntry(entry);
+    if (!row) return null;
+    parsed.push(row);
+  }
+
+  return {
+    date,
+    dayStart,
+    dayEnd,
+    sealed: value.sealed === true,
+    entries: parsed,
+    generatedAt,
+  };
+}
+
 function parsePickResult(value: unknown): PickIdeaResult | null {
   if (!isRecord(value)) return null;
   const idea = parseIdea(value.idea);
@@ -1097,4 +1258,73 @@ export function dropBacklogItem(
     { reason },
     options,
   );
+}
+
+/**
+ * Read one day's log. The answer is the day's events in `at` then insertion
+ * order, each already a sentence, with the latest annotation on each event.
+ * Reading a sealed day is allowed: it is not a change.
+ */
+export async function fetchDayLog(
+  date: string,
+  options: FetchDayOptions = {},
+): Promise<DayLogPayload> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/day/${encodeURIComponent(date)}/log`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseDayLogPayload(await readServiceJson(response, 'log payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed log payload');
+  }
+  return payload;
+}
+
+/**
+ * Attach one line to an event. The service appends an `event_annotated` event
+ * and answers with the whole day log; it never edits the event named here.
+ */
+export async function annotateEvent(
+  eventId: string,
+  text: string,
+  options: FetchDayOptions = {},
+): Promise<DayLogPayload> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/events/${encodeURIComponent(eventId)}/annotation`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseDayLogPayload(await readServiceJson(response, 'log payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed log payload');
+  }
+  return payload;
 }

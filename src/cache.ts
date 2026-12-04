@@ -1,8 +1,10 @@
 import {
   parseBacklogPayload,
+  parseDayLogPayload,
   parseDayPayload,
   parseIdeasPayload,
   type BacklogPayload,
+  type DayLogPayload,
   type DayPayload,
   type IdeasPayload,
 } from './api';
@@ -22,6 +24,14 @@ export const IDEAS_SNAPSHOT_KEY = 'ppd.ideas';
 /** The backlog is standing too: it crosses days, so it gets its own key. */
 export const BACKLOG_SNAPSHOT_KEY = 'ppd.backlog';
 
+/**
+ * The log's snapshot is one day, not a history: the new tab opens on today, and
+ * the drawer shows the last read for that day when the service is down. A
+ * snapshot for another day is ignored rather than rendered against the wrong
+ * date.
+ */
+export const LOG_SNAPSHOT_KEY = 'ppd.log';
+
 export interface Snapshot {
   payload: DayPayload;
   fetchedAt: string;
@@ -34,6 +44,11 @@ export interface IdeasSnapshot {
 
 export interface BacklogSnapshot {
   payload: BacklogPayload;
+  fetchedAt: string;
+}
+
+export interface LogSnapshot {
+  payload: DayLogPayload;
   fetchedAt: string;
 }
 
@@ -120,6 +135,16 @@ function parseBacklogSnapshot(value: unknown): BacklogSnapshot | null {
   return { payload, fetchedAt };
 }
 
+function parseLogSnapshot(value: unknown): LogSnapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseDayLogPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
 /** The queue is standing, so a cold start can draw it with the service down. */
 export function readBacklogSnapshot(): BacklogSnapshot | null {
   try {
@@ -127,6 +152,17 @@ export function readBacklogSnapshot(): BacklogSnapshot | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return parseBacklogSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function readLogSnapshot(): LogSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(LOG_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseLogSnapshot(parsed);
   } catch {
     return null;
   }
@@ -140,6 +176,20 @@ export function writeBacklogSnapshot(payload: BacklogPayload): boolean {
   try {
     const snapshot: BacklogSnapshot = { payload, fetchedAt: new Date().toISOString() };
     window.localStorage.setItem(BACKLOG_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @returns true when the log snapshot reached disk, false when storage refused
+ * it. The log is still readable; the next open simply has nothing cached.
+ */
+export function writeLogSnapshot(payload: DayLogPayload): boolean {
+  try {
+    const snapshot: LogSnapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(LOG_SNAPSHOT_KEY, JSON.stringify(snapshot));
     return true;
   } catch {
     return false;

@@ -38,6 +38,7 @@ import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
 import { BacklogPanel, type BacklogFeedStatus } from './BacklogPanel';
+import { LogDrawer } from './LogDrawer';
 import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
@@ -186,8 +187,11 @@ export function App() {
   // month grid (ticket 09) opens a cell's note through `openNote(day)`, so the
   // drawer is not tied to the day on screen.
   const [noteDay, setNoteDay] = useState<string | null>(null);
+  // The log is a disclosure, closed by default: the day is the work surface.
+  const [logOpen, setLogOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
+  const logToggleRef = useRef<HTMLButtonElement | null>(null);
   // Whether a full list has ever been read. A write that succeeds before that
   // happens must not leave a one-item screen marked as the whole list.
   const ideasRead = useRef(false);
@@ -231,6 +235,13 @@ export function App() {
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
+  }, []);
+
+  // Closing the log puts focus back on the button that opened it, whether the
+  // close came from the button, the x, or Escape.
+  const closeLog = useCallback(() => {
+    setLogOpen(false);
+    requestAnimationFrame(() => logToggleRef.current?.focus());
   }, []);
 
   // Quantized to 30 seconds: the line moves every half minute, not every tick.
@@ -517,6 +528,15 @@ export function App() {
         return;
       }
 
+      // L is the log's way in from anywhere the page is not being typed on.
+      // Closing by the same key puts focus back on the button, like the x.
+      if (event.key === 'l' || event.key === 'L') {
+        event.preventDefault();
+        if (logOpen) closeLog();
+        else setLogOpen(true);
+        return;
+      }
+
       if (event.key !== 's' && event.key !== 'S') return;
 
       // Nothing the strip can act on: the key does nothing at all.
@@ -527,7 +547,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [displayedDay, openNote, present.named, present.openSession, toggleCurrent]);
+  }, [closeLog, displayedDay, logOpen, openNote, present.named, present.openSession, toggleCurrent]);
 
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
@@ -873,6 +893,18 @@ export function App() {
           </button>
           <button
             type="button"
+            ref={logToggleRef}
+            className="log-toggle"
+            aria-expanded={logOpen}
+            aria-controls={logOpen ? 'log-drawer' : undefined}
+            aria-keyshortcuts="l"
+            title="This day's log (l)"
+            onClick={() => (logOpen ? closeLog() : setLogOpen(true))}
+          >
+            Log
+          </button>
+          <button
+            type="button"
             ref={ideasToggleRef}
             className="ideas-toggle"
             aria-expanded={ideasOpen}
@@ -935,6 +967,10 @@ export function App() {
             onRetry={retryIdeas}
             onClose={closeIdeas}
           />
+        ) : null}
+
+        {logOpen ? (
+          <LogDrawer key={displayedDay} day={displayedDay} onClose={closeLog} />
         ) : null}
 
         {noteDay ? (

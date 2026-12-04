@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS events (
   day TEXT NOT NULL,
   type TEXT NOT NULL,
   payload TEXT NOT NULL,
+  -- Unused. An annotation is its own `event_annotated` event (ADR 0001), not
+  -- a column written on the row it describes: a row in this table is immutable
+  -- once appended. The column is kept so older databases need no migration.
   annotation TEXT
 );
 

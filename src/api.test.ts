@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DayRequestError,
+  annotateEvent,
   createBlock,
   createIdea,
   fetchDay,
+  fetchDayLog,
   fetchIdeas,
   fetchNote,
+  parseDayLogPayload,
   parseDayPayload,
   parseIdeasPayload,
+  parseLogEntry,
   parseNotePayload,
   patchBlock,
   patchIdea,
@@ -16,6 +20,7 @@ import {
   setNoteCheck,
   startSession,
   stopSession,
+  type DayLogPayload,
   type DayPayload,
   type Idea,
 } from './api';
@@ -778,5 +783,155 @@ describe('note requests', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ date: '2026-12-04' })));
 
     await expect(fetchNote('2026-12-04')).rejects.toThrow('malformed note');
+  });
+});
+
+const logPayload: DayLogPayload = {
+  date: '2026-12-04',
+  dayStart: '2026-12-04T05:00:00.000Z',
+  dayEnd: '2026-12-05T05:00:00.000Z',
+  sealed: false,
+  entries: [
+    {
+      id: 'event-1',
+      at: '2026-12-04T09:00:00.000Z',
+      day: '2026-12-04',
+      type: 'block_created',
+      kind: 'system',
+      timeLabel: '09:00',
+      afterMidnight: false,
+      outOfDay: false,
+      sentence: 'Created "Deep work", 09:00–10:00',
+      annotation: null,
+      target: null,
+    },
+    {
+      id: 'event-2',
+      at: '2026-12-04T09:05:00.000Z',
+      day: '2026-12-04',
+      type: 'event_annotated',
+      kind: 'annotation',
+      timeLabel: '09:05',
+      afterMidnight: false,
+      outOfDay: false,
+      sentence: 'The hard part',
+      annotation: null,
+      target: {
+        id: 'event-1',
+        timeLabel: '09:00',
+        sentence: 'Created "Deep work", 09:00–10:00',
+      },
+    },
+  ],
+  generatedAt: '2026-12-04T20:00:00.000Z',
+};
+
+describe('fetchDayLog', () => {
+  it('reads one day, ordered and already in sentences', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(logPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDayLog('2026-12-04')).resolves.toEqual(logPayload);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/day/2026-12-04/log');
+    expect(init.method).toBe('GET');
+    expect(init.cache).toBe('no-store');
+  });
+
+  it('carries the status of a bad read', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ error: 'invalid_date' }, 400)),
+    );
+
+    await expect(fetchDayLog('2026-02-30')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 400,
+    });
+  });
+
+  it('rejects a malformed log answer rather than drawing half a day', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ ...logPayload, entries: [{ id: 'x' }] })),
+    );
+
+    await expect(fetchDayLog('2026-12-04')).rejects.toThrow('malformed log payload');
+  });
+});
+
+describe('annotateEvent', () => {
+  it('posts one line and adopts the whole log the service answers with', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(logPayload, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(annotateEvent('event-1', 'The hard part')).resolves.toEqual(logPayload);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/events/event-1/annotation');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ text: 'The hard part' });
+  });
+
+  it('carries the 404 for an event that does not exist', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ error: 'not_found', detail: 'No event.' }, 404)),
+    );
+
+    await expect(annotateEvent('gone', 'hello')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 404,
+      detail: 'No event.',
+    });
+  });
+});
+
+describe('parseDayLogPayload', () => {
+  it('keeps the after-midnight and out-of-day marks', () => {
+    const payload = parseDayLogPayload({
+      ...logPayload,
+      entries: [
+        {
+          ...logPayload.entries[0],
+          timeLabel: '00:12',
+          afterMidnight: true,
+        },
+      ],
+    });
+
+    expect(payload?.entries[0]).toMatchObject({
+      timeLabel: '00:12',
+      afterMidnight: true,
+      outOfDay: false,
+    });
+  });
+
+  it('keeps a sealed flag and treats an absent one as unsealed', () => {
+    expect(parseDayLogPayload({ ...logPayload, sealed: true })?.sealed).toBe(true);
+    expect(parseDayLogPayload({ ...logPayload, sealed: 'yes' })?.sealed).toBe(false);
+  });
+
+  it('rejects a row of an unknown kind, which the page has no glyph for', () => {
+    expect(
+      parseDayLogPayload({
+        ...logPayload,
+        entries: [{ ...logPayload.entries[0], kind: 'planned' }],
+      }),
+    ).toBeNull();
+  });
+
+  it('rejects a malformed annotation attached to a row', () => {
+    expect(
+      parseLogEntry({
+        ...logPayload.entries[0],
+        annotation: { id: 'event-2', text: 'missing a time' },
+      }),
+    ).toBeNull();
+  });
+
+  it('rejects a non-object entry', () => {
+    expect(parseLogEntry('not an event')).toBeNull();
   });
 });

@@ -307,7 +307,8 @@ body {
 }
 
 /* A quiet disclosure for a standing surface, not a loud tab bar. */
-.ideas-toggle {
+.ideas-toggle,
+.log-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -327,12 +328,15 @@ body {
 }
 
 .ideas-toggle:hover,
-.ideas-toggle[aria-expanded='true'] {
+.ideas-toggle[aria-expanded='true'],
+.log-toggle:hover,
+.log-toggle[aria-expanded='true'] {
   color: var(--ink);
   border-color: #3a423d;
 }
 
-.ideas-toggle:focus-visible {
+.ideas-toggle:focus-visible,
+.log-toggle:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1105,6 +1109,295 @@ body {
   box-shadow: 0 0 0 2px var(--ground);
 }
 
+/* ---------- the log ---------- */
+
+/*
+ * The Log sits beside the schedule like the note drawer: the day is never
+ * covered, and a read of what happened is never mistaken for the plan. It
+ * opens on a person's action, so the 160 ms slide-in is allowed; nothing
+ * animates on load, and the reduced-motion rule at the end of this file stops
+ * it for anyone who asks.
+ */
+.log-drawer {
+  display: flex;
+  flex: 0 0 400px;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 20px 28px;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
+  animation: log-drawer-in 160ms ease-out;
+  overflow-y: auto;
+}
+
+@keyframes log-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.log-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.log-head-text {
+  min-width: 0;
+}
+
+.log-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.log-day {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.log-close {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+.log-close:hover {
+  color: var(--ink);
+}
+
+.log-close:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Sealing freezes the plan and its facts; a note about a fact is allowed. */
+.log-sealed {
+  margin: 10px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.log-drawer .panel-mark {
+  margin-top: 10px;
+}
+
+.log-retry {
+  margin-top: 8px;
+}
+
+.log-empty {
+  margin: 14px 0 0;
+  max-width: 34em;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.log-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 0 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.log-row:last-child {
+  border-bottom: 1px solid var(--hairline);
+}
+
+/* One glyph per kind: system facts carry a mark, a person's notes a pencil. */
+.log-glyph {
+  padding-top: 1px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--sage);
+  user-select: none;
+}
+
+.log-row[data-kind='annotation'] .log-glyph {
+  color: var(--accent);
+}
+
+.log-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.log-time {
+  margin-right: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.log-time[data-out-of-day] {
+  color: var(--warning);
+}
+
+.log-day-shift {
+  margin-right: 6px;
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.log-sentence {
+  color: var(--ink);
+}
+
+.log-row[data-kind='annotation'] .log-sentence {
+  color: var(--accent);
+}
+
+.log-target {
+  margin: 3px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* The annotation attached to a system row. The same line is also its own row,
+   because that is the event: the target shows the latest, the log shows both. */
+.log-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding: 4px 0 4px 8px;
+  border-left: 2px solid var(--accent);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.log-note-glyph {
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.log-note-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.log-note-time {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.log-annotate {
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+.log-annotate:hover {
+  color: var(--accent);
+}
+
+.log-annotate:focus-visible,
+.log-annotate-save:focus-visible,
+.log-annotate-cancel:focus-visible,
+.log-annotate-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.log-annotate-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.log-annotate-input {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.log-annotate-save,
+.log-annotate-cancel {
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.log-annotate-save {
+  color: var(--ink);
+}
+
+.log-annotate-save:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.log-annotate-save:hover:not(:disabled),
+.log-annotate-cancel:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+.log-error {
+  margin: 5px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--warning);
+}
+
 /* ---------- ideas ---------- */
 
 /*
@@ -1490,6 +1783,18 @@ body {
     background: var(--ground);
     box-shadow: -12px 0 28px rgb(0 0 0 / 38%);
   }
+
+  /* The log is opened, not standing, so on a narrow window it may cover the
+     rail rather than squeeze the day to nothing. */
+  .log-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 21;
+    width: min(400px, 92vw);
+    box-shadow: -12px 0 28px rgb(0 0 0 / 38%);
+  }
 }
 
 /* ---------- backlog ---------- */
@@ -1761,20 +2066,23 @@ body {
 
 .day-scroll::-webkit-scrollbar,
 .backlog-panel::-webkit-scrollbar,
-.ideas-rail::-webkit-scrollbar {
+.ideas-rail::-webkit-scrollbar,
+.log-drawer::-webkit-scrollbar {
   width: 6px;
 }
 
 .day-scroll::-webkit-scrollbar-thumb,
 .backlog-panel::-webkit-scrollbar-thumb,
-.ideas-rail::-webkit-scrollbar-thumb {
+.ideas-rail::-webkit-scrollbar-thumb,
+.log-drawer::-webkit-scrollbar-thumb {
   background: #2c332f;
   border-radius: 3px;
 }
 
 .day-scroll::-webkit-scrollbar-track,
 .backlog-panel::-webkit-scrollbar-track,
-.ideas-rail::-webkit-scrollbar-track {
+.ideas-rail::-webkit-scrollbar-track,
+.log-drawer::-webkit-scrollbar-track {
   background: transparent;
 }
 

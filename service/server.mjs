@@ -34,6 +34,7 @@ import {
   sweepMissedBacklog,
   writeBacklogNote,
 } from './backlog.mjs';
+import { annotateEvent, readDayLog } from './log.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -42,7 +43,10 @@ export const DEFAULT_PORT = 4317;
 const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
+const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/;
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
+const EVENT_ANNOTATION_PATH = /^\/api\/events\/([^/]+)\/annotation$/;
+const EVENT_PATH = /^\/api\/events\/([^/]+)$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const BACKLOG_SWEEP_PATH = /^\/api\/day\/([^/]+)\/backlog$/;
 const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
@@ -290,6 +294,57 @@ async function handleUpdateBlock(req, res, db, id) {
   sendJson(res, 200, written);
 }
 
+
+/**
+ * Answer GET /api/day/:date/log. The log is a read of the events table: it
+ * never changes a row, and a sealed day reads normally. The day's own clock
+ * and the after-midnight mark are derived here, in one place, so the cached
+ * and live reads cannot disagree.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {Date} now
+ */
+function sendDayLog(res, db, dayKey, now) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+  sendJson(res, 200, readDayLog(db, dayKey, now));
+}
+
+/**
+ * Answer POST /api/events/:id/annotation. The annotation is a new event; the
+ * target is read to find its day and is never updated. The answer is the whole
+ * day log, so the page re-renders from the service's state rather than from its
+ * own edit.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+async function handleAnnotateEvent(req, res, db, id, now) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const written = annotateEvent(db, id, body.value, now);
+  if (written === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No event with that id.' });
+    return;
+  }
+  if (!written.ok) {
+    sendFailure(res, req, written);
+    return;
+  }
+
+  sendJson(res, 201, readDayLog(db, written.day, now));
+}
 
 /**
  * Answer GET /api/notes/:date. A date with no note is a 200 and an empty note:
@@ -870,6 +925,17 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
+  const logMatch = LOG_PATH.exec(pathname);
+  if (logMatch) {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    sendDayLog(res, db, /** @type {string} */ (logMatch[1]), context.now());
+    return;
+  }
+
   const dayMatch = DAY_PATH.exec(pathname);
   if (dayMatch) {
     if (req.method !== 'GET') {
@@ -879,6 +945,39 @@ async function handleRequest(req, res, db, context) {
     }
     const dayKey = /** @type {string} */ (dayMatch[1]);
     sendDay(res, db, dayKey);
+    return;
+  }
+
+  const annotationMatch = EVENT_ANNOTATION_PATH.exec(pathname);
+  if (annotationMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (annotationMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The event id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handleAnnotateEvent(req, res, db, id, context.now());
+    return;
+  }
+
+  // An event is immutable (ADR 0001). There is no route that updates or
+  // deletes one; annotating is the only write, and it appends a new event.
+  if (EVENT_PATH.test(pathname)) {
+    res.setHeader('Allow', 'OPTIONS');
+    sendJson(res, 405, {
+      error: 'method_not_allowed',
+      detail: 'An event is immutable. Annotate it instead of editing or removing it.',
+    });
     return;
   }
 

@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BacklogPayload, DayPayload, IdeasPayload } from './api';
+import type {
+  BacklogPayload,
+  DayLogPayload,
+  DayPayload,
+  IdeasPayload,
+} from './api';
 import {
   BACKLOG_SNAPSHOT_KEY,
   IDEAS_SNAPSHOT_KEY,
+  LOG_SNAPSHOT_KEY,
   SNAPSHOT_KEY,
   readBacklogSnapshot,
   readIdeasSnapshot,
+  readLogSnapshot,
   readSnapshot,
   writeBacklogSnapshot,
   writeIdeasSnapshot,
+  writeLogSnapshot,
   writeSnapshot,
 } from './cache';
 
@@ -250,5 +258,73 @@ describe('backlog snapshot', () => {
     mount(storage);
 
     expect(writeBacklogSnapshot(backlogPayload)).toBe(false);
+  });
+});
+
+const logPayload: DayLogPayload = {
+  date: '2026-12-04',
+  dayStart: '2026-12-04T05:00:00.000Z',
+  dayEnd: '2026-12-05T05:00:00.000Z',
+  sealed: false,
+  entries: [
+    {
+      id: 'event-1',
+      at: '2026-12-04T09:00:00.000Z',
+      day: '2026-12-04',
+      type: 'block_created',
+      kind: 'system',
+      timeLabel: '09:00',
+      afterMidnight: false,
+      outOfDay: false,
+      sentence: 'Created "Deep work", 09:00–10:00',
+      annotation: null,
+      target: null,
+    },
+  ],
+  generatedAt: '2026-12-04T20:00:00.000Z',
+};
+
+describe('log snapshot', () => {
+  it('returns null before the first read and round-trips a written day', () => {
+    const { storage } = fakeStorage();
+    mount(storage);
+
+    expect(readLogSnapshot()).toBeNull();
+    expect(writeLogSnapshot(logPayload)).toBe(true);
+    expect(readLogSnapshot()).toEqual({
+      payload: logPayload,
+      fetchedAt: expect.any(String),
+    });
+  });
+
+  it('returns null for corrupt JSON or a row the page cannot render', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+
+    data.set(LOG_SNAPSHOT_KEY, '{not json');
+    expect(readLogSnapshot()).toBeNull();
+
+    data.set(
+      LOG_SNAPSHOT_KEY,
+      JSON.stringify({
+        payload: {
+          ...logPayload,
+          entries: [{ ...logPayload.entries[0], kind: 'planned' }],
+        },
+        fetchedAt: 'x',
+      }),
+    );
+    expect(readLogSnapshot()).toBeNull();
+  });
+
+  it('returns false when storage refuses the log write', () => {
+    const { storage } = fakeStorage({
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    });
+    mount(storage);
+
+    expect(writeLogSnapshot(logPayload)).toBe(false);
   });
 });
