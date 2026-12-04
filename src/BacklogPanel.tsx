@@ -53,6 +53,10 @@ export interface BacklogPanelProps {
   onDoneLate: (id: string) => Promise<BacklogWriteResult>;
   onDrop: (id: string, reason: string) => Promise<BacklogWriteResult>;
   onRetry: () => void;
+  /** The item whose note an interruption just opened, if any. */
+  focusNoteId?: string | null;
+  /** Called once the note has taken focus, so the request is not replayed. */
+  onNoteFocused?: () => void;
 }
 
 export function BacklogPanel({
@@ -67,6 +71,8 @@ export function BacklogPanel({
   onDoneLate,
   onDrop,
   onRetry,
+  focusNoteId = null,
+  onNoteFocused,
 }: BacklogPanelProps) {
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const hideRef = useRef<HTMLButtonElement | null>(null);
@@ -172,6 +178,8 @@ export function BacklogPanel({
                     onDoneLate={onDoneLate}
                     onDrop={onDrop}
                     onSettled={settled}
+                    focusNote={focusNoteId === item.id}
+                    onNoteFocused={onNoteFocused}
                   />
                 </li>
               ))}
@@ -205,6 +213,8 @@ function BacklogRow({
   onDoneLate,
   onDrop,
   onSettled,
+  focusNote,
+  onNoteFocused,
 }: {
   item: BacklogItem;
   now: Date;
@@ -214,6 +224,8 @@ function BacklogRow({
   onDoneLate: (id: string) => Promise<BacklogWriteResult>;
   onDrop: (id: string, reason: string) => Promise<BacklogWriteResult>;
   onSettled: () => void;
+  focusNote: boolean;
+  onNoteFocused: (() => void) | undefined;
 }) {
   const [noteDraft, setNoteDraft] = useState(item.note);
   const [noteError, setNoteError] = useState<string | null>(null);
@@ -225,7 +237,18 @@ function BacklogRow({
     null,
   );
   const canceledNote = useRef(false);
+  const noteRef = useRef<HTMLInputElement | null>(null);
+  const noteTakenFocus = useRef(false);
   const noteId = `backlog-note-${item.id}`;
+
+  // An interruption that recorded the cause "interrupted" asks why, in place:
+  // the item's note takes focus as soon as the panel shows it.
+  useEffect(() => {
+    if (!focusNote || noteTakenFocus.current) return;
+    noteTakenFocus.current = true;
+    noteRef.current?.focus();
+    onNoteFocused?.();
+  }, [focusNote, onNoteFocused]);
 
   useEffect(() => {
     setNoteDraft(item.note);
@@ -348,6 +371,7 @@ function BacklogRow({
         </label>
         <input
           id={noteId}
+          ref={noteRef}
           className="idea-input backlog-note-input"
           value={noteDraft}
           maxLength={MAX_BACKLOG_NOTE_LENGTH}

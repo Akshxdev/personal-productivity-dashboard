@@ -261,6 +261,17 @@ body {
   color: var(--muted);
 }
 
+/* Urgent work that is waiting behind the running session. */
+.strip-queued {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--sage);
+}
+
 .strip-actions {
   display: flex;
   gap: 8px;
@@ -744,6 +755,309 @@ body {
   font-size: 12px;
   color: var(--muted);
   pointer-events: none;
+}
+
+/* ---------- the quick-start line ---------- */
+
+/* Permanent, above the day: an interruption is one line of typing and Enter. */
+.quick-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 30px;
+  padding: 7px 0 9px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.quick-start-label {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.quick-start-input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: #151917;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.quick-start-input::placeholder {
+  color: #6f756f;
+}
+
+.quick-start-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  background: #101312;
+}
+
+.quick-start-input[aria-invalid='true'] {
+  border-color: var(--warning);
+}
+
+.quick-start-go {
+  padding: 3px 11px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.quick-start-go:hover:not([aria-disabled='true']) {
+  background: var(--panel);
+  border-color: var(--muted);
+}
+
+.quick-start-go[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.quick-start-go:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.quick-start-error {
+  flex: 0 0 100%;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--warning);
+}
+
+/* ---------- the interruption sheet ---------- */
+
+/* The sheet is opened by a person, so it may slide in; 150ms ease-out, and the
+   reduced-motion rule at the end of this file removes it. */
+.sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgb(8 10 9 / 62%);
+  animation: sheet-scrim-in 150ms ease-out;
+}
+
+.interrupt-sheet {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  transform: translate(-50%, -50%);
+  animation: sheet-in 150ms ease-out;
+}
+
+@keyframes sheet-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 8px));
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.sheet-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.sheet-lead {
+  margin: 6px 0 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sheet-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sheet-choice {
+  display: flex;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.sheet-choice:hover {
+  border-color: var(--muted);
+}
+
+.sheet-choice[data-selected='true'] {
+  border-color: var(--accent);
+  background: #141815;
+}
+
+.sheet-choice input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.sheet-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sheet-choice-label {
+  font-size: 12px;
+}
+
+.sheet-choice-detail {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sheet-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sheet-slot-label {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sheet-slot-input {
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: #101312;
+  color: var(--ink);
+  font-size: 12px;
+  transition: border-color 140ms ease-out;
+}
+
+.sheet-slot-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.sheet-slot-note {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.sheet-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.sheet-error {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--warning);
+}
+
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sheet-submit {
+  padding: 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--accent);
+  color: #141210;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 140ms ease-out;
+}
+
+.sheet-submit[aria-disabled='true'] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.sheet-submit:focus-visible,
+.sheet-cancel:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sheet-cancel {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+.sheet-cancel:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.sheet-cancel:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
 /* ---------- the note drawer ---------- */

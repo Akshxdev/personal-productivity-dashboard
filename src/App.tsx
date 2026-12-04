@@ -14,6 +14,7 @@ import {
   rescheduleBacklogItem,
   saveBacklogNote,
   startSession,
+  startUrgent,
   stopSession,
   sweepBacklog,
   type BacklogItem,
@@ -23,6 +24,10 @@ import {
   type Idea,
   type IdeaPatch,
   type IdeasPayload,
+  type InterruptResolution,
+  type InterruptionPrompt,
+  type QueuedStart,
+  type UrgentResult,
 } from './api';
 import {
   readBacklogSnapshot,
@@ -38,6 +43,9 @@ import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
 import { BacklogPanel, type BacklogFeedStatus } from './BacklogPanel';
+import { InterruptSheet } from './InterruptSheet';
+import { QuickStart } from './QuickStart';
+import { newInterruptId } from './interrupt';
 import { LogDrawer } from './LogDrawer';
 import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
@@ -106,6 +114,17 @@ function ideaFailureStatus(error: unknown): 'rejected' | 'bad-answer' | 'offline
   if (isRefused(error)) return 'rejected';
   if (error instanceof DayRequestError) return 'bad-answer';
   return 'offline';
+}
+
+/**
+ * What the strip says when queued work could not start as the session ended.
+ * The service said why; the page repeats it rather than pretending the work
+ * became current.
+ */
+function queuedNotStarted(start: QueuedStart): string {
+  if (start.reason === 'day_sealed') return 'queued work not started · its day is sealed';
+  if (start.reason === 'block_missing') return 'queued work not started · its block is gone';
+  return 'queued work not started';
 }
 
 function pad2(value: number): string {
@@ -180,6 +199,27 @@ export function App() {
   const [pendingIdeaWrites, setPendingIdeaWrites] = useState(0);
   const [now, setNow] = useState<Date>(() => new Date());
   const [sessionBusy, setSessionBusy] = useState<SessionBusy>(null);
+  // The quick-start line: its text survives a refusal, so the person does not
+  // retype what they were interrupted by. The sheet is the service's question,
+  // never the page's guess.
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const [interrupt, setInterrupt] = useState<InterruptionPrompt | null>(null);
+  const [interruptBusy, setInterruptBusy] = useState(false);
+  const [interruptError, setInterruptError] = useState<string | null>(null);
+  // The start the sheet is answering: the same title and idempotency key, so a
+  // double submit is answered from the record rather than starting twice.
+  const [pendingUrgent, setPendingUrgent] = useState<{
+    title: string;
+    interruptId: string;
+  } | null>(null);
+  // The queue item whose note the page should open after an interruption.
+  const [backlogFocusId, setBacklogFocusId] = useState<string | null>(null);
+  // One urgent start at a time, checked synchronously: two Enter presses in
+  // the same tick must not send two requests before the busy state renders.
+  const urgentInFlight = useRef(false);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
   // The last start or stop that the service refused, cleared by the next one
   // that works. The strip says it once and keeps the state it had.
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -438,7 +478,12 @@ export function App() {
             return mergeSessionWrite(base, payload);
           });
           setStatus('ok');
-          setSessionError(null);
+          // A stop may also start the urgent work that was waiting. When it
+          // could not, the strip says so instead of leaving it implicit.
+          const queuedStart = payload.queuedStart;
+          setSessionError(
+            queuedStart && !queuedStart.started ? queuedNotStarted(queuedStart) : null,
+          );
         })
         .catch((error) => {
           setStatus(isRefused(error) ? 'rejected' : 'offline');
@@ -452,6 +497,138 @@ export function App() {
     },
     [cachedPlan, displayedDay, reload],
   );
+
+  /**
+   * Adopt an urgent start the service recorded: the day it produced, and the
+   * queue entry an interruption wrote. The note field opens only for the
+   * `backlog` answer, because that is the answer that asks for a reason.
+   */
+  const applyUrgent = useCallback(
+    (result: UrgentResult) => {
+      setPlan((previous) => {
+        const base =
+          previous && previous.date === displayedDay
+            ? previous
+            : (cachedPlan ?? emptyPlan(displayedDay));
+        return mergeSessionWrite(base, result.day);
+      });
+      setStatus('ok');
+
+      const item = result.interruption.backlogItem;
+      if (item) {
+        setBacklog((previous) => replaceBacklogItem(previous ?? [], item));
+        if (result.interruption.resolution === 'backlog') {
+          setBacklogOpen(true);
+          setBacklogFocusId(item.id);
+        }
+      }
+
+      setQuickTitle('');
+      setQuickError(null);
+      setInterrupt(null);
+      setInterruptError(null);
+      setPendingUrgent(null);
+      requestAnimationFrame(() => quickInputRef.current?.focus());
+    },
+    [cachedPlan, displayedDay],
+  );
+
+  /** One place for both quick-start outcomes, so the sheet and the line agree. */
+  const runUrgent = useCallback(
+    (
+      request: { title: string; interruptId: string },
+      answer?: { resolution: InterruptResolution; startMin?: number },
+    ) => {
+      if (urgentInFlight.current) return;
+      urgentInFlight.current = true;
+      const fromSheet = answer !== undefined;
+      if (fromSheet) {
+        setInterruptBusy(true);
+        setInterruptError(null);
+        backlogWrites.current += 1;
+      } else {
+        setQuickBusy(true);
+        setQuickError(null);
+        backlogWrites.current += 1;
+      }
+      mutated.current = true;
+      writeSeq.current += 1;
+
+      startUrgent({
+        title: request.title,
+        interruptId: request.interruptId,
+        ...(answer?.resolution ? { answer: answer.resolution } : {}),
+        ...(answer?.startMin !== undefined ? { startMin: answer.startMin } : {}),
+      })
+        .then((result) => {
+          applyUrgent(result);
+        })
+        .catch((error) => {
+          // The first answer may be the question, which is not a failure: the
+          // page asks and writes nothing. Cancelling it changes nothing.
+          if (error instanceof DayRequestError && error.prompt) {
+            setInterrupt(error.prompt);
+            setInterruptError(null);
+            setPendingUrgent(request);
+            setQuickError(null);
+            return;
+          }
+
+          const detail = isRefused(error)
+            ? failureDetail(
+                error,
+                fromSheet
+                  ? 'The answer was refused. Nothing was recorded.'
+                  : 'The start was refused. Nothing was started.',
+              )
+            : fromSheet
+              ? 'The service did not answer. Nothing was recorded.'
+              : 'The service did not answer. Nothing was started.';
+
+          if (fromSheet) setInterruptError(detail);
+          else setQuickError(detail);
+          setStatus(isRefused(error) ? 'rejected' : 'offline');
+          // A refusal means the service knows something this page does not.
+          if (isRefused(error)) reload();
+        })
+        .finally(() => {
+          urgentInFlight.current = false;
+          backlogWrites.current = Math.max(0, backlogWrites.current - 1);
+          setQuickBusy(false);
+          setInterruptBusy(false);
+        });
+    },
+    [applyUrgent, reload],
+  );
+
+  /**
+   * Enter on the quick-start line. One id per submit: the same key sent twice
+   * is answered from the record, so a double submit cannot start the work
+   * twice or queue the displaced block twice.
+   */
+  const handleQuickStart = useCallback(() => {
+    const title = quickTitle.trim();
+    if (title.length === 0 || quickBusy || interrupt !== null) return;
+    runUrgent({ title, interruptId: newInterruptId() });
+  }, [interrupt, quickBusy, quickTitle, runUrgent]);
+
+  const resolveInterruption = useCallback(
+    (resolution: InterruptResolution, startMin?: number) => {
+      if (!pendingUrgent || interruptBusy) return;
+      runUrgent(pendingUrgent, { resolution, ...(startMin !== undefined ? { startMin } : {}) });
+    },
+    [interruptBusy, pendingUrgent, runUrgent],
+  );
+
+  // Cancel is not a mutation: nothing is sent, so no event and no state change.
+  const cancelInterruption = useCallback(() => {
+    setInterrupt(null);
+    setInterruptError(null);
+    setPendingUrgent(null);
+    requestAnimationFrame(() => quickInputRef.current?.focus());
+  }, []);
+
+  const clearBacklogFocus = useCallback(() => setBacklogFocusId(null), []);
 
   // The strip's whole world: the state and the one block it names. Derived
   // every tick from the plan the page shows, so the sentence cannot go stale
@@ -469,6 +646,9 @@ export function App() {
       state: resolved.state,
       openSession,
       named,
+      // The banner belongs to the open session: it is what the queued work is
+      // waiting for. A cached read carries it too, so a reload still says so.
+      queued: openSession ? (visiblePlan?.queuedUrgent ?? null) : null,
       elapsed: openSession
         ? formatElapsed(elapsedSeconds(openSession.startedAt, now))
         : null,
@@ -479,8 +659,8 @@ export function App() {
     (block: DayBlock) => {
       if (sessionBusy !== null) return;
       // One current item: a second start is answered by the service with a
-      // refusal, which the strip shows. Ticket 07 turns that refusal into a
-      // choice. This page never resolves it silently.
+      // refusal, which the strip shows. The quick-start line is the way to take
+      // over deliberately; this page never resolves it silently.
       const isRunning = present.openSession?.blockId === block.id;
       runSessionWrite(isRunning ? 'stop' : 'start', block.id);
     },
@@ -923,6 +1103,7 @@ export function App() {
         title={stripTitle}
         windowLabel={stripWindow}
         note={stripNote}
+        queued={present.state === 'current' ? present.queued : null}
         elapsed={present.state === 'current' ? present.elapsed : null}
         busy={sessionBusy}
         error={sessionError}
@@ -934,6 +1115,20 @@ export function App() {
           const running = present.openSession?.blockId;
           if (running) runSessionWrite('stop', running);
         }}
+      />
+
+      {/* The permanent quick-start line: an interruption is one line of typing
+          and Enter, and any answer about the displaced work is recorded. */}
+      <QuickStart
+        title={quickTitle}
+        busy={quickBusy || interrupt !== null}
+        error={quickError}
+        inputRef={quickInputRef}
+        onTitleChange={(value) => {
+          setQuickTitle(value);
+          if (quickError) setQuickError(null);
+        }}
+        onStart={handleQuickStart}
       />
 
       <div className="page-body">
@@ -992,7 +1187,21 @@ export function App() {
         onDoneLate={handleBacklogDoneLate}
         onDrop={handleBacklogDrop}
         onRetry={retryBacklog}
+        focusNoteId={backlogFocusId}
+        onNoteFocused={clearBacklogFocus}
       />
+
+      {/* The service's question, not the page's. Cancel closes it without a
+          request, so no event and no state change. */}
+      {interrupt ? (
+        <InterruptSheet
+          prompt={interrupt}
+          busy={interruptBusy}
+          error={interruptError}
+          onResolve={resolveInterruption}
+          onCancel={cancelInterruption}
+        />
+      ) : null}
     </main>
   );
 }

@@ -27,6 +27,8 @@ export interface CurrentStripProps {
   windowLabel: string | null;
   /** "on 2026-12-05" when the running block belongs to another day. */
   note: string | null;
+  /** Urgent work waiting behind the running session, if any. */
+  queued: { title: string } | null;
   /** hh:mm:ss while running, null otherwise. */
   elapsed: string | null;
   /** The write in flight, if any. The state above stays as it was. */
@@ -44,6 +46,7 @@ export function CurrentStrip({
   title,
   windowLabel,
   note,
+  queued,
   elapsed,
   busy,
   error,
@@ -95,6 +98,12 @@ export function CurrentStrip({
       ) : null}
       {windowLabel ? <span className="strip-window mono">{windowLabel}</span> : null}
       {note ? <span className="strip-note">{note}</span> : null}
+
+      {queued ? (
+        <span className="strip-queued mono" title={queued.title}>
+          queued · starts when this session ends
+        </span>
+      ) : null}
 
       {elapsed ? <span className="strip-elapsed mono">{elapsed}</span> : null}
 

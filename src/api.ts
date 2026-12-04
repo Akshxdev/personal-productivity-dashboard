@@ -84,6 +84,17 @@ export interface DayPayload {
    */
   openSessionInvalid?: true;
   /**
+   * The urgent work waiting behind the open session, if any. Present only
+   * while something is queued, so a payload read before the queue existed
+   * still compares equal to itself.
+   */
+  queuedUrgent?: QueuedUrgent;
+  /**
+   * What happened to the queued urgent work when a session stopped. Present
+   * only on the answer that stopped it: it started, or it did not and why.
+   */
+  queuedStart?: QueuedStart;
+  /**
    * True when the day is sealed: it is over and its plan cannot change. The
    * service refuses writes; the page disables the controls. A snapshot read
    * from before sealing existed has no flag and is treated as unsealed.
@@ -277,15 +288,99 @@ export interface RescheduleBacklogResult {
   block: DayBlock;
 }
 
+/**
+ * The four answers the interruption sheet offers:
+ *
+ * - `reschedule` moves the running block to another slot;
+ * - `backlog` records the cause `interrupted` and lets the person say why;
+ * - `end` marks it interrupted and ends it without carrying it forward;
+ * - `keep` leaves the running session alone and queues the urgent block behind
+ *   it, to start when that session ends.
+ */
+export const INTERRUPT_RESOLUTIONS = ['reschedule', 'backlog', 'end', 'keep'] as const;
+export type InterruptResolution = (typeof INTERRUPT_RESOLUTIONS)[number];
+
+/** An urgent block waiting behind the session that is running now. */
+export interface QueuedUrgent {
+  queueId: string;
+  sessionId: string;
+  blockId: string;
+  day: string;
+  title: string;
+}
+
+/** Why the queued work did not start, when it did not. */
+export type QueuedStartReason = 'block_missing' | 'day_sealed' | 'behind';
+
+/** What happened to the queued urgent work when its session stopped. */
+export interface QueuedStart {
+  queueId: string;
+  blockId: string;
+  title: string;
+  started: boolean;
+  reason: QueuedStartReason | null;
+}
+
+/** The block that is running and would be displaced. */
+export interface InterruptionRunning {
+  blockId: string;
+  title: string;
+  day: string;
+  startMin: number;
+  endMin: number;
+}
+
+/**
+ * What the service asks before urgent work takes over. The suggestion is a
+ * default the person may edit; it is never applied by itself.
+ */
+export interface InterruptionPrompt {
+  running: InterruptionRunning;
+  urgent: { title: string; day: string; startMin: number; endMin: number };
+  choices: InterruptResolution[];
+  suggested: { day: string; startMin: number; endMin: number } | null;
+}
+
+export interface UrgentStartInput {
+  title: string;
+  /** Deduplicates a double submit; the service answers the first result. */
+  interruptId: string;
+  /** The person's answer to the interruption question, when there was one. */
+  answer?: InterruptResolution;
+  /** For `reschedule`; absent asks the service for the suggested slot. */
+  startMin?: number;
+}
+
+/** The start, the answer it recorded, and the day it produced. */
+export interface UrgentResult {
+  day: DayPayload;
+  interruption: {
+    resolution: 'start' | InterruptResolution;
+    repeated: boolean;
+    /** The queue entry a `backlog` or `end` answer wrote, if any. */
+    backlogItem: BacklogItem | null;
+    /** The wait a `keep` answer wrote, or the wait a retry already had. */
+    queued: QueuedUrgent | null;
+  };
+}
+
 export class DayRequestError extends Error {
   readonly status: number | null;
   readonly detail: string | null;
+  /** The interruption question, when the service asked instead of writing. */
+  readonly prompt: InterruptionPrompt | null;
 
-  constructor(message: string, status: number | null = null, detail: string | null = null) {
+  constructor(
+    message: string,
+    status: number | null = null,
+    detail: string | null = null,
+    prompt: InterruptionPrompt | null = null,
+  ) {
     super(message);
     this.name = 'DayRequestError';
     this.status = status;
     this.detail = detail;
+    this.prompt = prompt;
   }
 }
 
@@ -382,6 +477,62 @@ function parseOpenSession(value: unknown): OpenSession | null {
 }
 
 /**
+ * Validate the urgent work waiting behind a session. A malformed entry is
+ * dropped rather than drawn: the banner would otherwise promise a start the
+ * page cannot identify.
+ */
+function parseQueuedUrgent(value: unknown): QueuedUrgent | null {
+  if (!isRecord(value)) return null;
+
+  const { queueId, sessionId, blockId, day, title } = value;
+  if (
+    typeof queueId !== 'string' ||
+    typeof sessionId !== 'string' ||
+    typeof blockId !== 'string' ||
+    typeof day !== 'string' ||
+    typeof title !== 'string'
+  ) {
+    return null;
+  }
+  return { queueId, sessionId, blockId, day, title };
+}
+
+const QUEUED_START_REASONS: readonly QueuedStartReason[] = [
+  'block_missing',
+  'day_sealed',
+  'behind',
+];
+
+/** Validate what happened to the queued work when its session stopped. */
+function parseQueuedStart(value: unknown): QueuedStart | null {
+  if (!isRecord(value)) return null;
+
+  const { queueId, blockId, title, started, reason } = value;
+  if (
+    typeof queueId !== 'string' ||
+    typeof blockId !== 'string' ||
+    typeof title !== 'string' ||
+    typeof started !== 'boolean'
+  ) {
+    return null;
+  }
+  if (
+    reason !== null &&
+    (typeof reason !== 'string' ||
+      !(QUEUED_START_REASONS as readonly string[]).includes(reason))
+  ) {
+    return null;
+  }
+  return {
+    queueId,
+    blockId,
+    title,
+    started,
+    reason: reason as QueuedStartReason | null,
+  };
+}
+
+/**
  * Validate before rendering. Anything read from the network or from
  * localStorage is untrusted and may be stale or malformed.
  */
@@ -425,6 +576,9 @@ export function parseDayPayload(value: unknown): DayPayload | null {
   const openSessionInvalid =
     openSession === null && value.openSession !== null && value.openSession !== undefined;
 
+  const queuedUrgent = parseQueuedUrgent(value.queuedUrgent);
+  const queuedStart = parseQueuedStart(value.queuedStart);
+
   return {
     date,
     dayStart,
@@ -433,6 +587,8 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     sessions: parsedSessions,
     openSession,
     ...(openSessionInvalid ? { openSessionInvalid: /** @type {true} */ (true) } : {}),
+    ...(queuedUrgent ? { queuedUrgent } : {}),
+    ...(queuedStart ? { queuedStart } : {}),
     sealed: value.sealed === true,
     stats: {
       plannedMinutes: stats.plannedMinutes,
@@ -519,6 +675,25 @@ async function readErrorDetail(response: Response): Promise<string | null> {
     // No usable detail; the status is still the fact that matters.
   }
   return null;
+}
+
+/**
+ * Read a refused answer once, so the detail and the interruption question
+ * come from the same body. A malformed body leaves both absent.
+ */
+async function readErrorBody(
+  response: Response,
+): Promise<{ detail: string | null; prompt: InterruptionPrompt | null }> {
+  try {
+    const body: unknown = await response.json();
+    if (!isRecord(body)) return { detail: null, prompt: null };
+    return {
+      detail: typeof body.detail === 'string' ? body.detail : null,
+      prompt: parseInterruptionPrompt(body.prompt),
+    };
+  } catch {
+    return { detail: null, prompt: null };
+  }
 }
 
 function signalFor(options: FetchDayOptions): AbortSignal {
@@ -1258,6 +1433,153 @@ export function dropBacklogItem(
     { reason },
     options,
   );
+}
+
+/**
+ * Validate the interruption question. Anything unreadable is dropped whole:
+ * the page would otherwise draw a choice it cannot submit.
+ */
+export function parseInterruptionPrompt(value: unknown): InterruptionPrompt | null {
+  if (!isRecord(value)) return null;
+
+  const running = value.running;
+  if (!isRecord(running)) return null;
+  const { blockId, title, day, startMin, endMin } = running;
+  if (
+    typeof blockId !== 'string' ||
+    typeof title !== 'string' ||
+    typeof day !== 'string' ||
+    !isFiniteNumber(startMin) ||
+    !isFiniteNumber(endMin)
+  ) {
+    return null;
+  }
+
+  const urgent = value.urgent;
+  if (!isRecord(urgent)) return null;
+  if (
+    typeof urgent.title !== 'string' ||
+    typeof urgent.day !== 'string' ||
+    !isFiniteNumber(urgent.startMin) ||
+    !isFiniteNumber(urgent.endMin)
+  ) {
+    return null;
+  }
+
+  const choices: InterruptResolution[] = [];
+  if (Array.isArray(value.choices)) {
+    for (const choice of value.choices) {
+      if (
+        typeof choice === 'string' &&
+        (INTERRUPT_RESOLUTIONS as readonly string[]).includes(choice) &&
+        !choices.includes(choice as InterruptResolution)
+      ) {
+        choices.push(choice as InterruptResolution);
+      }
+    }
+  }
+  if (choices.length === 0) return null;
+
+  let suggested: InterruptionPrompt['suggested'] = null;
+  if (isRecord(value.suggested)) {
+    const slot = value.suggested;
+    if (
+      typeof slot.day === 'string' &&
+      isFiniteNumber(slot.startMin) &&
+      isFiniteNumber(slot.endMin)
+    ) {
+      suggested = { day: slot.day, startMin: slot.startMin, endMin: slot.endMin };
+    }
+  }
+
+  return {
+    running: { blockId, title, day, startMin, endMin },
+    urgent: {
+      title: urgent.title,
+      day: urgent.day,
+      startMin: urgent.startMin,
+      endMin: urgent.endMin,
+    },
+    choices,
+    suggested,
+  };
+}
+
+/**
+ * Validate the urgent answer. A result that cannot be read is a bad answer,
+ * not a start: the page must not claim work began when it cannot show it.
+ */
+export function parseUrgentResult(value: unknown): UrgentResult | null {
+  if (!isRecord(value)) return null;
+
+  const day = parseDayPayload(value.day);
+  if (!day) return null;
+
+  const interruption = value.interruption;
+  if (!isRecord(interruption)) return null;
+  const { resolution, repeated } = interruption;
+  if (typeof resolution !== 'string' || typeof repeated !== 'boolean') return null;
+  if (
+    resolution !== 'start' &&
+    !(INTERRUPT_RESOLUTIONS as readonly string[]).includes(resolution)
+  ) {
+    return null;
+  }
+
+  let backlogItem: BacklogItem | null = null;
+  if (interruption.backlogItem !== null && interruption.backlogItem !== undefined) {
+    backlogItem = parseBacklogItem(interruption.backlogItem);
+    if (!backlogItem) return null;
+  }
+
+  let queued: QueuedUrgent | null = null;
+  if (interruption.queued !== null && interruption.queued !== undefined) {
+    queued = parseQueuedUrgent(interruption.queued);
+    if (!queued) return null;
+  }
+
+  return {
+    day,
+    interruption: {
+      resolution: resolution as UrgentResult['interruption']['resolution'],
+      repeated,
+      backlogItem,
+      queued,
+    },
+  };
+}
+
+/**
+ * Start a typed task now. Without a running session the service starts it; with
+ * one it answers 409 and the interruption question, and writes nothing. The
+ * same `interruptId` sent twice is answered from the record the first one
+ * wrote, so a double submit cannot start the work twice.
+ */
+export async function startUrgent(
+  input: UrgentStartInput,
+  options: FetchDayOptions = {},
+): Promise<UrgentResult> {
+  const response = await fetch(`${SERVICE_BASE}/api/urgent`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    const failure = await readErrorBody(response);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      failure.detail,
+      failure.prompt,
+    );
+  }
+
+  const result = parseUrgentResult(await readServiceJson(response, 'urgent result'));
+  if (!result) throw new DayRequestError('Service answered with a malformed urgent result');
+  return result;
 }
 
 /**

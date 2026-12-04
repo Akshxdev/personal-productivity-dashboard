@@ -35,6 +35,8 @@ import {
   writeBacklogNote,
 } from './backlog.mjs';
 import { annotateEvent, readDayLog } from './log.mjs';
+import { startUrgent } from './interrupt.mjs';
+import { rebuildUrgentQueue, readQueuedUrgent } from './urgent-queue.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -50,6 +52,8 @@ const EVENT_PATH = /^\/api\/events\/([^/]+)$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const BACKLOG_SWEEP_PATH = /^\/api\/day\/([^/]+)\/backlog$/;
 const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
+const URGENT_PATH = '/api/urgent';
+const URGENT_QUEUE_REBUILD_PATH = '/api/urgent/queue/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
 const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/;
@@ -191,6 +195,46 @@ function readJsonBody(req) {
 }
 
 /**
+ * The day a read answers with. One builder, so the day read and the urgent
+ * start cannot describe the same day differently.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {Date} [now]
+ */
+function dayPayload(db, dayKey, now = new Date()) {
+  const { start, end } = dayBounds(dayKey);
+  const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey, now);
+  const { sessions, openSession } = readDaySessions(db, dayKey);
+  // What waits behind the open session, if anything. The strip says so, and a
+  // cached read says the same thing after a reload.
+  const queued = openSession ? readQueuedUrgent(db, openSession.id) : null;
+
+  return {
+    date: dayKey,
+    dayStart: start.toISOString(),
+    dayEnd: end.toISOString(),
+    blocks,
+    sessions,
+    openSession,
+    queuedUrgent: queued
+      ? {
+          queueId: queued.id,
+          sessionId: queued.sessionId,
+          blockId: queued.blockId,
+          day: queued.day,
+          title: queued.title,
+        }
+      : null,
+    // A sealed day is read-only. The page needs the fact to disable its
+    // controls; the service refuses writes either way.
+    sealed: isDaySealed(db, dayKey),
+    stats: { plannedMinutes, workedMinutes },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+/**
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
@@ -201,22 +245,51 @@ function sendDay(res, db, dayKey) {
     return;
   }
 
-  const { start, end } = dayBounds(dayKey);
-  const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey);
-  const { sessions, openSession } = readDaySessions(db, dayKey);
+  sendJson(res, 200, dayPayload(db, dayKey));
+}
 
-  sendJson(res, 200, {
-    date: dayKey,
-    dayStart: start.toISOString(),
-    dayEnd: end.toISOString(),
-    blocks,
-    sessions,
-    openSession,
-    // A sealed day is read-only. The page needs the fact to disable its
-    // controls; the service refuses writes either way.
-    sealed: isDaySealed(db, dayKey),
-    stats: { plannedMinutes, workedMinutes },
-    generatedAt: new Date().toISOString(),
+/**
+ * Answer POST /api/urgent: start a typed task now. If a session is running the
+ * answer is 409 with the choice, and nothing is written; a request that names
+ * one of the three answers records it and starts the urgent block in the same
+ * transaction. The answer carries the whole day plus what the interruption
+ * recorded, so the page re-renders from the service's state.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Date} now
+ */
+async function handleUrgent(req, res, db, now) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const result = startUrgent(db, body.value, now);
+  if (!result.ok) {
+    // The question is not a failure of the write: it is the write asking.
+    if (result.error === 'interruption_required' && result.prompt) {
+      sendJson(res, 409, {
+        error: result.error,
+        detail: result.detail,
+        prompt: result.prompt,
+      });
+      return;
+    }
+    sendFailure(res, req, result);
+    return;
+  }
+
+  sendJson(res, result.repeated ? 200 : 201, {
+    day: dayPayload(db, result.day, now),
+    interruption: {
+      resolution: result.resolution,
+      repeated: result.repeated,
+      backlogItem: result.item ?? null,
+      queued: result.queued ?? null,
+    },
   });
 }
 
@@ -500,9 +573,10 @@ function handleRebuildSessions(res, db) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  * @param {'start' | 'stop'} action
+ * @param {Date} now
  */
-function handleSessionWrite(res, db, id, action) {
-  const result = action === 'start' ? startSession(db, id) : stopSession(db, id);
+function handleSessionWrite(res, db, id, action, now = new Date()) {
+  const result = action === 'start' ? startSession(db, id) : stopSession(db, id, now);
 
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
@@ -522,7 +596,24 @@ function handleSessionWrite(res, db, id, action) {
     return;
   }
 
-  sendDay(res, db, result.day);
+  const payload = dayPayload(db, result.day);
+  if (result.queuedStart) {
+    // The answer says what happened to the work that was waiting: it started,
+    // or it did not and why. The day payload alone cannot say that.
+    sendJson(res, 200, {
+      ...payload,
+      queuedStart: {
+        queueId: result.queuedStart.queueId,
+        blockId: result.queuedStart.blockId,
+        title: result.queuedStart.title,
+        started: result.queuedStart.started,
+        reason: result.queuedStart.reason,
+      },
+    });
+    return;
+  }
+
+  sendJson(res, 200, payload);
 }
 
 /**
@@ -882,6 +973,27 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
+  if (pathname === URGENT_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleUrgent(req, res, db, context.now());
+    return;
+  }
+
+  if (pathname === URGENT_QUEUE_REBUILD_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const rebuilt = rebuildUrgentQueue(db);
+    sendJson(res, 200, { rebuilt: rebuilt.value });
+    return;
+  }
+
   if (pathname === SESSIONS_REBUILD_PATH) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST, OPTIONS');
@@ -1058,7 +1170,8 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
-  const sessionMatch = SESSION_PATH.exec(pathname);  if (sessionMatch) {
+  const sessionMatch = SESSION_PATH.exec(pathname);
+  if (sessionMatch) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST, OPTIONS');
       sendJson(res, 405, { error: 'method_not_allowed' });
@@ -1079,6 +1192,7 @@ async function handleRequest(req, res, db, context) {
       db,
       sessionId,
       /** @type {'start' | 'stop'} */ (sessionMatch[2]),
+      context.now(),
     );
     return;
   }

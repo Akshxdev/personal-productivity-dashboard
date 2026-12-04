@@ -3,6 +3,10 @@ import { findBlock } from './blocks.mjs';
 import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import {
+  markQueuedConsumedInTransaction,
+  readPendingQueue,
+} from './urgent-queue.mjs';
 
 /**
  * Sessions are a projection of the event log (ADR 0001): `session_started`
@@ -134,12 +138,177 @@ export function readDaySessions(db, dayKey) {
 }
 
 /**
+ * Open a session inside the caller's transaction: append `session_started` and
+ * insert the open row. This is the write, not the rule. The caller owns the
+ * one-current-item check and the seal, so the interruption path can stop one
+ * session and start another in a single transaction.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ blockId: string, day: string, at: string, sessionId?: string }} start
+ * @returns {SessionRow}
+ */
+export function openSessionInTransaction(db, start) {
+  const sessionId = start.sessionId ?? randomUUID();
+  appendEvent(db, {
+    at: start.at,
+    // The started event states the session's day, so a rebuild can restore
+    // the row's day from the log alone.
+    day: start.day,
+    type: 'session_started',
+    payload: { sessionId, blockId: start.blockId, startedAt: start.at },
+  });
+  db.prepare(
+    `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
+     VALUES (?, ?, ?, ?, NULL)`,
+  ).run(sessionId, start.blockId, start.day, start.at);
+
+  return {
+    id: sessionId,
+    blockId: start.blockId,
+    day: start.day,
+    startedAt: start.at,
+    stoppedAt: null,
+    minutes: null,
+  };
+}
+
+/**
+ * Close a block's open session inside the caller's transaction. The minutes
+ * belong to the session's own block and are floored from the absolute span, so
+ * an interruption keeps exactly the work done before it and moves none of it
+ * to the block that took over.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} blockId
+ * @param {string} at
+ * @param {string} eventDay the day the stopping instant maps to (ADR 0002)
+ * @returns {SessionRow | null} null when the block has no open session
+ */
+export function closeSessionInTransaction(db, blockId, at, eventDay) {
+  const row = db
+    .prepare(
+      `SELECT id, day, started_at
+         FROM sessions
+        WHERE block_id = ? AND stopped_at IS NULL
+        ORDER BY started_at, id
+        LIMIT 1`,
+    )
+    .get(blockId);
+  if (!row) return null;
+
+  const sessionId = String(row.id);
+  const sessionDay = String(row.day);
+  const startedAt = String(row.started_at);
+  const durationMinutes = sessionMinutes(startedAt, at);
+
+  db.prepare('UPDATE sessions SET stopped_at = ? WHERE id = ?').run(at, sessionId);
+  appendEvent(db, {
+    at,
+    // The event states when it happened, which may be the next day at 05:00;
+    // the session itself stays on the day it began.
+    day: eventDay,
+    type: 'session_stopped',
+    payload: { sessionId, blockId, startedAt, stoppedAt: at, durationMinutes },
+  });
+
+  return {
+    id: sessionId,
+    blockId,
+    day: sessionDay,
+    startedAt,
+    stoppedAt: at,
+    minutes: durationMinutes,
+  };
+}
+
+/**
+ * Consume every urgent item that was queued behind a session that just
+ * stopped, inside the caller's transaction (ticket 08, restored "keep
+ * running"). The promise was "starts when this session ends", so the oldest
+ * item starts here; the rest are consumed without starting, because exactly
+ * one session may be open and the day must not show two current items.
+ *
+ * An item whose block was removed, or whose day sealed while it waited, is
+ * still consumed — the moment it waited for has passed — and its outcome says
+ * it did not start.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} sessionId the session that ended
+ * @param {string} at
+ * @param {string} eventDay the day the stopping instant maps to (ADR 0002)
+ * @returns {{
+ *   queueId: string,
+ *   blockId: string,
+ *   title: string,
+ *   started: boolean,
+ *   reason: string | null,
+ *   session: SessionRow | null,
+ *   consumed: number,
+ *   waiting: number,
+ * } | null}
+ */
+export function consumeQueueInTransaction(db, sessionId, at, eventDay) {
+  const pending = readPendingQueue(db, sessionId);
+  if (pending.length === 0) return null;
+
+  /** @type {Array<{ queueId: string, blockId: string, title: string, started: boolean, reason: string | null, session: SessionRow | null }>} */
+  const outcomes = [];
+  let startedAny = false;
+
+  for (const row of pending) {
+    const block = findBlock(db, row.blockId);
+    /** @type {string | null} */
+    let reason = null;
+    if (!block) reason = 'block_missing';
+    else if (isDaySealed(db, block.day)) reason = 'day_sealed';
+    else if (startedAny) reason = 'behind';
+
+    const start = reason === null;
+    markQueuedConsumedInTransaction(db, row, {
+      at,
+      eventDay,
+      started: start,
+      reason,
+    });
+
+    /** @type {SessionRow | null} */
+    let session = null;
+    if (start && block) {
+      session = openSessionInTransaction(db, {
+        blockId: block.id,
+        day: block.day,
+        at,
+      });
+      startedAny = true;
+    }
+
+    outcomes.push({
+      queueId: row.id,
+      blockId: row.blockId,
+      title: row.title,
+      started: start,
+      reason,
+      session,
+    });
+  }
+
+  // The answer names the item that started, so the page can say what is now
+  // current; with none, it names the oldest one and why it did not start.
+  const chosen = outcomes.find((outcome) => outcome.started) ?? outcomes[0];
+  return {
+    ...chosen,
+    consumed: outcomes.length,
+    waiting: outcomes.filter((outcome) => !outcome.started).length,
+  };
+}
+
+/**
  * Start a block. Refused while any session is open, because there is exactly
- * one current item; ticket 07 will offer the interruption choices instead of a
- * refusal. The check, the event and the projection row all sit in one write
- * transaction, so two racing starts cannot both pass the check. The database's
- * one_open_session index is the backstop: its violation answers exactly like
- * the check does.
+ * one current item; the quick-start path (ticket 08) offers the interruption
+ * choices instead of a refusal. The check, the event and the projection row
+ * all sit in one write transaction, so two racing starts cannot both pass the
+ * check. The database's one_open_session index is the backstop: its violation
+ * answers exactly like the check does.
  *
  * The session belongs to the block's day, not to today: a block on 2026-12-01
  * started today writes 2026-12-01 (ADR 0002).
@@ -176,25 +345,9 @@ export function startSession(db, blockId, now = new Date()) {
       // One open session at a time is the whole overlap rule. The unique index
       // below is the database's word on it; a clock that moves backwards can
       // still record a corrected session, which is the point of the event log.
+      const session = openSessionInTransaction(db, { blockId, day, at, sessionId });
 
-      appendEvent(db, {
-        at,
-        // The started event states the session's day, so a rebuild can restore
-        // the row's day from the log alone.
-        day,
-        type: 'session_started',
-        payload: { sessionId, blockId, startedAt: at },
-      });
-      db.prepare(
-        `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
-         VALUES (?, ?, ?, ?, NULL)`,
-      ).run(sessionId, blockId, day, at);
-
-      return {
-        ok: /** @type {true} */ (true),
-        day,
-        session: { id: sessionId, blockId, day, startedAt: at, stoppedAt: null, minutes: null },
-      };
+      return { ok: /** @type {true} */ (true), day, session };
     });
   } catch (error) {
     if (isOpenSessionConflict(error)) {
@@ -218,48 +371,28 @@ export function stopSession(db, blockId, now = new Date()) {
   const block = findBlock(db, blockId);
   if (!block) return null;
 
-  const row = db
-    .prepare(
-      `SELECT id, day, started_at
-         FROM sessions
-        WHERE block_id = ? AND stopped_at IS NULL
-        ORDER BY started_at, id
-        LIMIT 1`,
-    )
-    .get(blockId);
-  if (!row) {
+  const at = now.toISOString();
+  const eventDay = dayOf(now);
+  const result = transact(db, () => {
+    const closed = closeSessionInTransaction(db, blockId, at, eventDay);
+    if (!closed) return null;
+    // "It starts when this session ends": the queue is consumed in the same
+    // transaction as the stop, so no retry or crash can separate the two.
+    return {
+      closed,
+      queuedStart: consumeQueueInTransaction(db, closed.id, at, eventDay),
+    };
+  });
+
+  if (result === null) {
     return invalid('not_running', 'That block has no running session.');
   }
 
-  const at = now.toISOString();
-  const sessionId = String(row.id);
-  const sessionDay = String(row.day);
-  const startedAt = String(row.started_at);
-  const durationMinutes = sessionMinutes(startedAt, at);
-
-  transact(db, () => {
-    db.prepare('UPDATE sessions SET stopped_at = ? WHERE id = ?').run(at, sessionId);
-    appendEvent(db, {
-      at,
-      // The event states when it happened, which may be the next day at 05:00;
-      // the session itself stays on the day it began.
-      day: dayOf(now),
-      type: 'session_stopped',
-      payload: { sessionId, blockId, startedAt, stoppedAt: at, durationMinutes },
-    });
-  });
-
   return {
     ok: true,
-    day: sessionDay,
-    session: {
-      id: sessionId,
-      blockId,
-      day: sessionDay,
-      startedAt,
-      stoppedAt: at,
-      minutes: durationMinutes,
-    },
+    day: result.closed.day,
+    session: result.closed,
+    queuedStart: result.queuedStart,
   };
 }
 

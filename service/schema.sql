@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 6.
+-- Personal Productivity schema, version 7.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -143,10 +143,37 @@ CREATE UNIQUE INDEX IF NOT EXISTS backlog_items_rescheduled_block
 CREATE INDEX IF NOT EXISTS backlog_items_status_entered
   ON backlog_items (status, entered_at);
 
+-- urgent_queue is a PROJECTION of the event log, never an authored record.
+-- A queued urgent block waits behind the session that was running when the
+-- person answered "keep running". `session_id` is the session it waits for;
+-- `block_id` is the urgent block that exists on the day but is not current.
+-- The facts are `urgent_queued` and `urgent_started`; consuming is recorded,
+-- never deleted, so a consumed row keeps its block and its moment.
+--
+-- More than one item may wait behind the same session. When that session
+-- ends, the oldest starts and the rest are consumed without starting, because
+-- exactly one session may be open (ADR 0001).
+CREATE TABLE IF NOT EXISTS urgent_queue (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  block_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  consumed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS urgent_queue_session
+  ON urgent_queue (session_id, consumed_at);
+
+-- One queued block is queued once. A block is never listed twice.
+CREATE UNIQUE INDEX IF NOT EXISTS urgent_queue_block
+  ON urgent_queue (block_id);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '6')
+INSERT INTO meta (key, value) VALUES ('schema_version', '7')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

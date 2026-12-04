@@ -388,6 +388,20 @@ export function describeEvent(type, payload, lookups) {
       return text === null ? 'Added a note' : clip(text, MAX_ANNOTATION_LENGTH);
     }
 
+    case 'urgent_queued': {
+      const title = named(str(facts.title), 'an urgent block');
+      return `Queued ${title} behind the running session`;
+    }
+
+    case 'urgent_started': {
+      const title = named(str(facts.title), 'a queued urgent block');
+      if (facts.started === true) return `Started the queued ${title}`;
+      const reason = str(facts.reason);
+      if (reason === 'day_sealed') return `Could not start the queued ${title}: its day is sealed`;
+      if (reason === 'block_missing') return `Could not start the queued ${title}: its block is gone`;
+      return `Consumed the queued ${title} without starting it`;
+    }
+
     default:
       return fallbackSentence(type);
   }

@@ -23,6 +23,9 @@ import {
   type MinuteRange,
 } from './blocks';
 import { OUTCOME_LABEL, coverageLabel } from './coverage';
+import { formatDayMinutes } from './time';
+
+export { formatDayMinutes } from './time';
 
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
@@ -32,18 +35,6 @@ const HOUR_OFFSETS = Array.from({ length: MINUTES_PER_DAY / 60 + 1 }, (_, index)
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
-}
-
-/**
- * Wall-clock label for a minute offset from the start of the day. Offsets past
- * 24:00 belong to the small hours of the next calendar date and wrap to 00:xx.
- * Placement is never wrapped: the offset is the distance down the grid.
- */
-export function formatDayMinutes(minutesSinceDayStart: number): string {
-  const absolute = DAY_START_HOUR * 60 + Math.floor(minutesSinceDayStart);
-  const hours = Math.floor(absolute / 60) % 24;
-  const minutes = absolute % 60;
-  return `${pad2(hours)}:${pad2(minutes)}`;
 }
 
 interface DraftBlock {

@@ -262,11 +262,14 @@ export function findBacklogItem(db, id) {
 }
 
 /**
+ * The item that tracks one block, if any. A block never enters the queue twice,
+ * so this is at most one row.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} blockId
  * @returns {BacklogItem | null}
  */
-function findItemByBlock(db, blockId) {
+export function findBacklogItemByBlock(db, blockId) {
   const row = db.prepare(`${SELECT_ITEM} WHERE block_id = ?`).get(blockId);
   if (!row) return null;
   return toItem(/** @type {Record<string, unknown>} */ (row));
@@ -398,6 +401,162 @@ function insertItemRow(db, item) {
 }
 
 /**
+ * Record a block's entry into the queue inside the caller's transaction. This
+ * is the write, not the rule: `addBacklogItem` validates the input, and the
+ * interruption path calls it after deciding that the block must enter, so the
+ * stop, the entry and the urgent start can land in one transaction.
+ *
+ * The event type follows the cause, so a replay never has to guess a label. A
+ * block that is already tracked is refused; a block an item was rescheduled to
+ * reopens that same item, keeping its note.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{
+ *   block: import('./blocks.mjs').ProjectedBlock,
+ *   cause: 'missed' | 'interrupted',
+ *   note?: string,
+ *   at: string,
+ * }} entry
+ * @returns {
+ *   { ok: true, item: BacklogItem, reopened: boolean }
+ *   | { ok: false, error: string, detail: string, status?: number }
+ * }
+ */
+export function enterBacklogInTransaction(db, entry) {
+  const { block, cause, at } = entry;
+  const note = entry.note ?? '';
+  const type = EVENT_FOR_CAUSE[cause];
+  const blockId = block.id;
+
+  const tracked = findBacklogItemByBlock(db, blockId);
+  if (tracked) {
+    return invalid(
+      'already_in_backlog',
+      'That block is already in the backlog.',
+      409,
+    );
+  }
+
+  // A block this item was rescheduled to: the item re-enters the queue
+  // with its note intact, rather than becoming a second item for one task.
+  const lineage = findItemByRescheduledBlock(db, blockId);
+  if (lineage) {
+    if (lineage.status !== 'rescheduled') {
+      return invalid(
+        'already_in_backlog',
+        'That block is already tracked by a backlog item.',
+        409,
+      );
+    }
+
+    appendEvent(db, {
+      at,
+      day: block.day,
+      type,
+      payload: {
+        backlogId: lineage.id,
+        blockId,
+        cause,
+        day: block.day,
+        startMin: block.startMin,
+        endMin: block.endMin,
+        title: block.title,
+      },
+    });
+    db.prepare(
+      `UPDATE backlog_items
+          SET block_id = ?, cause = ?, day = ?, start_min = ?, end_min = ?,
+              title = ?, status = 'open', entered_at = ?, updated_at = ?,
+              resolved_at = NULL, rescheduled_block_id = NULL,
+              rescheduled_day = NULL, late = 0, drop_reason = NULL
+        WHERE id = ?`,
+    ).run(
+      blockId,
+      cause,
+      block.day,
+      block.startMin,
+      block.endMin,
+      block.title,
+      at,
+      at,
+      lineage.id,
+    );
+
+    const item = findBacklogItem(db, lineage.id);
+    if (!item) {
+      throw new Error('The backlog item was written but cannot be read.');
+    }
+    return { ok: /** @type {true} */ (true), item, reopened: true };
+  }
+
+  const id = randomUUID();
+  appendEvent(db, {
+    at,
+    day: block.day,
+    type,
+    payload: {
+      backlogId: id,
+      blockId,
+      cause,
+      day: block.day,
+      startMin: block.startMin,
+      endMin: block.endMin,
+      title: block.title,
+    },
+  });
+  insertItemRow(db, {
+    id,
+    blockId,
+    cause,
+    note,
+    status: 'open',
+    day: block.day,
+    startMin: block.startMin,
+    endMin: block.endMin,
+    title: block.title,
+    enteredAt: at,
+    updatedAt: at,
+  });
+
+  const item = findBacklogItem(db, id);
+  if (!item) {
+    throw new Error('The backlog item was written but cannot be read.');
+  }
+  return { ok: /** @type {true} */ (true), item, reopened: false };
+}
+
+/**
+ * Drop an open item inside the caller's transaction. Dropping is a recorded
+ * decision, never a delete: the row stays with its status and reason.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {BacklogItem} item
+ * @param {string} reason
+ * @param {string} at
+ * @param {string} eventDay the day the drop instant maps to (ADR 0002)
+ * @returns {BacklogItem}
+ */
+export function dropBacklogInTransaction(db, item, reason, at, eventDay) {
+  appendEvent(db, {
+    at,
+    day: eventDay,
+    type: 'block_dropped',
+    payload: { backlogId: item.id, blockId: item.blockId, reason },
+  });
+  db.prepare(
+    `UPDATE backlog_items
+        SET status = 'dropped', drop_reason = ?, resolved_at = ?, updated_at = ?
+      WHERE id = ?`,
+  ).run(reason, at, at, item.id);
+
+  const written = findBacklogItem(db, item.id);
+  if (!written) {
+    throw new Error('The backlog item was dropped but cannot be read.');
+  }
+  return written;
+}
+
+/**
  * Put a block in the backlog for a stated cause. The cause is validated here,
  * not by the page, and the event type follows it. A block already tracked by an
  * open item is refused; a block that an item was rescheduled to reopens that
@@ -433,108 +592,15 @@ export function addBacklogItem(db, input, now = new Date()) {
   }
 
   const at = now.toISOString();
-  const type = EVENT_FOR_CAUSE[cause.value];
 
   try {
-    const result = transact(db, () => {
-      const tracked = findItemByBlock(db, blockId);
-      if (tracked) {
-        return invalid(
-          'already_in_backlog',
-          'That block is already in the backlog.',
-          409,
-        );
-      }
-
-      // A block this item was rescheduled to: the item re-enters the queue
-      // with its note intact, rather than becoming a second item for one task.
-      const lineage = findItemByRescheduledBlock(db, blockId);
-      if (lineage) {
-        if (lineage.status !== 'rescheduled') {
-          return invalid(
-            'already_in_backlog',
-            'That block is already tracked by a backlog item.',
-            409,
-          );
-        }
-
-        appendEvent(db, {
-          at,
-          day: block.day,
-          type,
-          payload: {
-            backlogId: lineage.id,
-            blockId,
-            cause: cause.value,
-            day: block.day,
-            startMin: block.startMin,
-            endMin: block.endMin,
-            title: block.title,
-          },
-        });
-        db.prepare(
-          `UPDATE backlog_items
-              SET block_id = ?, cause = ?, day = ?, start_min = ?, end_min = ?,
-                  title = ?, status = 'open', entered_at = ?, updated_at = ?,
-                  resolved_at = NULL, rescheduled_block_id = NULL,
-                  rescheduled_day = NULL, late = 0, drop_reason = NULL
-            WHERE id = ?`,
-        ).run(
-          blockId,
-          cause.value,
-          block.day,
-          block.startMin,
-          block.endMin,
-          block.title,
-          at,
-          at,
-          lineage.id,
-        );
-
-        const item = findBacklogItem(db, lineage.id);
-        if (!item) {
-          throw new Error('The backlog item was written but cannot be read.');
-        }
-        return { ok: /** @type {true} */ (true), item, reopened: true };
-      }
-
-      const id = randomUUID();
-      appendEvent(db, {
-        at,
-        day: block.day,
-        type,
-        payload: {
-          backlogId: id,
-          blockId,
-          cause: cause.value,
-          day: block.day,
-          startMin: block.startMin,
-          endMin: block.endMin,
-          title: block.title,
-        },
-      });
-      insertItemRow(db, {
-        id,
-        blockId,
-        cause: cause.value,
-        note: note.value,
-        status: 'open',
-        day: block.day,
-        startMin: block.startMin,
-        endMin: block.endMin,
-        title: block.title,
-        enteredAt: at,
-        updatedAt: at,
-      });
-
-      const item = findBacklogItem(db, id);
-      if (!item) {
-        throw new Error('The backlog item was written but cannot be read.');
-      }
-      return { ok: /** @type {true} */ (true), item, reopened: false };
-    });
-
-    return result;
+    return transact(db, () =>
+      enterBacklogInTransaction(
+        db,
+        { block, cause: cause.value, note: note.value, at },
+        now,
+      ),
+    );
   } catch (error) {
     if (isDuplicateItem(error)) {
       return invalid(
@@ -885,23 +951,7 @@ export function dropBacklogItem(db, id, input, now = new Date()) {
   if (!reason.ok) return reason;
 
   const at = now.toISOString();
-  transact(db, () => {
-    appendEvent(db, {
-      at,
-      day: dayOf(now),
-      type: 'block_dropped',
-      payload: {
-        backlogId: item.id,
-        blockId: item.blockId,
-        reason: reason.value,
-      },
-    });
-    db.prepare(
-      `UPDATE backlog_items
-          SET status = 'dropped', drop_reason = ?, resolved_at = ?, updated_at = ?
-        WHERE id = ?`,
-    ).run(reason.value, at, at, item.id);
-  });
+  transact(db, () => dropBacklogInTransaction(db, item, reason.value, at, dayOf(now)));
 
   const written = findBacklogItem(db, id);
   if (!written) {
