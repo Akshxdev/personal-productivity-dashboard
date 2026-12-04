@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { isDayKey } from './day.mjs';
-import { coverageOf, outcomeOf, plannedMinutesOf, taskTotals } from './coverage.mjs';
+import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
+import { coverageOf, outcomeForBlock, plannedMinutesOf } from './coverage.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { sessionMinutes } from './sessions.mjs';
 
@@ -22,9 +22,7 @@ export const MAX_TITLE_LENGTH = 200;
 
 /** @typedef {{ id: string, taskId: string | null, ideaId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
 
-/** @typedef {{ taskId: string | null, title: string, plannedMinutes: number, workedMinutes: number }} TaskTotal */
-
-/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome }} DayBlock */
+/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome | null }} DayBlock */
 
 /** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
 
@@ -196,11 +194,16 @@ function toProjectedBlock(row) {
  * stores a number a person could author, so a resized block or a corrected
  * session moves its coverage with it.
  *
+ * The outcome rule lives in `coverage.mjs`; this function supplies it with the
+ * two facts only the day read knows: whether a block has the open session, and
+ * where the present moment sits when the day on screen is today.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
- * @returns {{ blocks: DayBlock[], plannedMinutes: number, workedMinutes: number, tasks: TaskTotal[] }}
+ * @param {Date} [now]
+ * @returns {{ blocks: DayBlock[], plannedMinutes: number, workedMinutes: number }}
  */
-export function readDayProjection(db, dayKey) {
+export function readDayProjection(db, dayKey, now = new Date()) {
   const rows = db
     .prepare(
       `SELECT id, task_id, idea_id, day, start_min, end_min, title
@@ -235,6 +238,16 @@ export function readDayProjection(db, dayKey) {
     workedByBlock.set(blockId, (workedByBlock.get(blockId) ?? 0) + minutes);
   }
 
+  // One open session exists at most (the database enforces it). It makes its
+  // block in progress, whatever its stopped minutes so far.
+  const open = db
+    .prepare('SELECT block_id FROM sessions WHERE stopped_at IS NULL LIMIT 1')
+    .get();
+  const openBlockId = open ? String(open.block_id) : null;
+
+  const isToday = dayKey === dayOf(now);
+  const nowMinutes = minutesSinceDayStart(now);
+
   /** @type {DayBlock[]} */
   const blocks = projected.map((block) => {
     const plannedMinutes = plannedMinutesOf(block);
@@ -251,7 +264,13 @@ export function readDayProjection(db, dayKey) {
       plannedMinutes,
       workedMinutes: blockWorkedMinutes,
       coverage,
-      outcome: outcomeOf(coverage),
+      outcome: outcomeForBlock({
+        coverage,
+        endMin: block.endMin,
+        hasOpenSession: openBlockId === block.id,
+        isToday,
+        nowMinutes,
+      }),
     };
   });
 
@@ -260,7 +279,23 @@ export function readDayProjection(db, dayKey) {
     0,
   );
 
-  return { blocks, plannedMinutes, workedMinutes, tasks: taskTotals(blocks) };
+  return { blocks, plannedMinutes, workedMinutes };
+}
+
+/**
+ * One block with the same derivation the day read uses. The write paths answer
+ * with this, so a just-created or just-moved block cannot lose its coverage or
+ * fall back to an underived row.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {string} id
+ * @param {Date} [now]
+ * @returns {DayBlock | null}
+ */
+export function readDayBlock(db, dayKey, id, now = new Date()) {
+  const { blocks } = readDayProjection(db, dayKey, now);
+  return blocks.find((block) => block.id === id) ?? null;
 }
 
 /**

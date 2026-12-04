@@ -6,6 +6,7 @@ import { dayBounds, dayOf, isDayKey } from './day.mjs';
 import {
   createBlock,
   findBlock,
+  readDayBlock,
   readDayProjection,
   rebuildDay,
   updateBlock,
@@ -175,7 +176,7 @@ function sendDay(res, db, dayKey) {
   }
 
   const { start, end } = dayBounds(dayKey);
-  const { blocks, plannedMinutes, workedMinutes, tasks } = readDayProjection(db, dayKey);
+  const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db, dayKey);
   const { sessions, openSession } = readDaySessions(db, dayKey);
 
   sendJson(res, 200, {
@@ -186,7 +187,6 @@ function sendDay(res, db, dayKey) {
     sessions,
     openSession,
     stats: { plannedMinutes, workedMinutes },
-    tasks,
     generatedAt: new Date().toISOString(),
   });
 }
@@ -213,11 +213,13 @@ async function handleCreateBlock(req, res, db) {
     return;
   }
 
-  const { blocks } = readDayProjection(db, created.block.day);
-  const written = blocks.find((block) => block.id === created.block.id) ?? {
-    ...created.block,
-    conflict: false,
-  };
+  // The derivation lives in service/blocks.mjs; the HTTP layer only moves
+  // bytes. Answer with the same projected block a day read would return.
+  const written = readDayBlock(db, created.block.day, created.block.id);
+  if (!written) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
 
   sendJson(res, 201, written);
 }
@@ -254,11 +256,11 @@ async function handleUpdateBlock(req, res, db, id) {
     return;
   }
 
-  const { blocks } = readDayProjection(db, updated.block.day);
-  const written = blocks.find((block) => block.id === updated.block.id) ?? {
-    ...updated.block,
-    conflict: false,
-  };
+  const written = readDayBlock(db, updated.block.day, updated.block.id);
+  if (!written) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
 
   sendJson(res, 200, written);
 }
@@ -320,9 +322,8 @@ function handleSessionWrite(res, db, id, action) {
   }
   if (!result.ok) {
     // A refusal is the service answering, not the service failing: one current
-    // item at a time, a stop needs something running, and a start cannot land
-    // inside a session already recorded.
-    const refusals = ['session_running', 'not_running', 'session_overlap'];
+    // item at a time, and a stop needs something running.
+    const refusals = ['session_running', 'not_running'];
     sendJson(res, refusals.includes(result.error) ? 409 : 400, {
       error: result.error,
       detail: result.detail,
@@ -456,8 +457,11 @@ async function handlePickIdea(req, res, db, id) {
 
   // Answer with the derived block, not the raw row: the page adopts it into
   // the grid, so it must carry the same coverage and outcome a day read gives.
-  const { blocks } = readDayProjection(db, picked.block.day);
-  const block = blocks.find((candidate) => candidate.id === picked.block.id) ?? picked.block;
+  const block = readDayBlock(db, picked.block.day, picked.block.id);
+  if (!block) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
 
   sendJson(res, 201, { idea: picked.idea, block });
 }

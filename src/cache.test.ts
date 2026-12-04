@@ -17,7 +17,6 @@ const payload: DayPayload = {
   sessions: [],
   openSession: null,
   stats: { plannedMinutes: 0, workedMinutes: 0 },
-  tasks: [],
   generatedAt: '2026-12-04T20:00:00.000Z',
 };
 
@@ -64,6 +63,38 @@ describe('readSnapshot', () => {
 
     expect(writeSnapshot(payload)).toBe(true);
     expect(readSnapshot()).toEqual({ payload, fetchedAt: expect.any(String) });
+  });
+
+  it('keeps a null outcome, which is a real service answer', () => {
+    const { storage } = fakeStorage();
+    mount(storage);
+
+    const running: DayPayload = {
+      ...payload,
+      blocks: [
+        {
+          id: 'running-block',
+          taskId: null,
+          ideaId: null,
+          day: '2026-12-04',
+          startMin: 540,
+          endMin: 600,
+          title: 'Working now',
+          conflict: false,
+          plannedMinutes: 60,
+          workedMinutes: 0,
+          coverage: 0,
+          outcome: null,
+        },
+      ],
+      stats: { plannedMinutes: 60, workedMinutes: 0 },
+    };
+
+    expect(writeSnapshot(running)).toBe(true);
+    expect(readSnapshot()?.payload.blocks[0]).toMatchObject({
+      coverage: 0,
+      outcome: null,
+    });
   });
 
   it('returns null for corrupt JSON instead of throwing', () => {

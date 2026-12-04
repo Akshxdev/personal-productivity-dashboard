@@ -68,40 +68,22 @@ export function outcomeOf(coverage) {
 }
 
 /**
- * Minutes per task, accumulated across that task's blocks. Coverage itself
- * stays per block (GLOSSARY: Task, Coverage): a task may hold one done block
- * and one missed block without the two hiding each other.
+ * The outcome a block reports at this moment. One rule, in one place, so the
+ * day read and every write answer cannot disagree.
  *
- * A task has no table yet, so its identity is its taskId when one is set and
- * its title in words otherwise. The key keeps the two apart, so a task id that
- * happens to equal a title cannot merge two tasks.
+ * `null` means the outcome is not knowable yet, and it is not `missed`:
  *
- * @template {{ taskId: string | null, title: string, plannedMinutes: number, workedMinutes: number }} Block
- * @param {readonly Block[]} blocks
- * @returns {Array<{ taskId: string | null, title: string, plannedMinutes: number, workedMinutes: number }>}
+ * - the block has an open session: it is in progress;
+ * - it is today and the block has not ended: it is not due yet.
+ *
+ * A past block with no work is still `missed`, and a block on another day is
+ * judged by its coverage: only today's future can still be ahead of us.
+ *
+ * @param {{ coverage: number, endMin: number, hasOpenSession: boolean, isToday: boolean, nowMinutes: number }} input
+ * @returns {Outcome | null}
  */
-export function taskTotals(blocks) {
-  /** @type {Map<string, { taskId: string | null, title: string, plannedMinutes: number, workedMinutes: number }>} */
-  const totals = new Map();
-
-  for (const block of blocks) {
-    const key =
-      block.taskId === null ? `title:${block.title}` : `id:${block.taskId}`;
-    const total = totals.get(key);
-    if (total) {
-      total.plannedMinutes += block.plannedMinutes;
-      total.workedMinutes += block.workedMinutes;
-      continue;
-    }
-    totals.set(key, {
-      taskId: block.taskId,
-      title: block.title,
-      plannedMinutes: block.plannedMinutes,
-      workedMinutes: block.workedMinutes,
-    });
-  }
-
-  return [...totals.values()].sort(
-    (a, b) => b.plannedMinutes - a.plannedMinutes || a.title.localeCompare(b.title),
-  );
+export function outcomeForBlock({ coverage, endMin, hasOpenSession, isToday, nowMinutes }) {
+  if (hasOpenSession) return null;
+  if (isToday && endMin > nowMinutes) return null;
+  return outcomeOf(coverage);
 }

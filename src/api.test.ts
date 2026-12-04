@@ -39,14 +39,6 @@ const payload: DayPayload = {
   sessions: [],
   openSession: null,
   stats: { plannedMinutes: 120, workedMinutes: 0 },
-  tasks: [
-    {
-      taskId: null,
-      title: 'Late session',
-      plannedMinutes: 120,
-      workedMinutes: 0,
-    },
-  ],
   generatedAt: '2026-12-04T20:00:00.000Z',
 };
 
@@ -262,7 +254,6 @@ describe('parseDayPayload', () => {
           conflict: false,
         },
       ],
-      tasks: undefined,
     });
 
     // Geometry is still readable; the band is unknown, not "missed", until a
@@ -273,7 +264,6 @@ describe('parseDayPayload', () => {
       coverage: null,
       outcome: null,
     });
-    expect(parsed?.tasks).toEqual([]);
   });
 
   it('drops a session row it cannot read instead of hiding the day', () => {

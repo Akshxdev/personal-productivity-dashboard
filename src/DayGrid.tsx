@@ -527,15 +527,18 @@ export function DayGrid({
           // One pair of values drives both the spoken label and the drawn
           // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
-          // A running block's coverage is not final yet: its live number is the
-          // strip's timer, so it shows no outcome until it stops.
-          const coverage = running ? null : coverageLabel(block.coverage, block.outcome);
+          // The service owns coverage and outcome. A null outcome means the
+          // block is in progress or not due yet, so the render adds no stripes
+          // and no band word; it reports the state instead.
+          const coverage = coverageLabel(block.coverage, block.outcome);
           const coveragePercent =
-            running || block.coverage === null
+            coverage === null
               ? null
-              : Math.round(Math.min(1, Math.max(0, block.coverage)) * 100);
-          const outcomeWord =
-            running || block.outcome === null ? null : OUTCOME_LABEL[block.outcome];
+              : Math.round(Math.min(1, Math.max(0, block.coverage ?? 0)) * 100);
+          const outcomeWord = block.outcome === null ? null : OUTCOME_LABEL[block.outcome];
+          const knownOutcome = block.outcome !== null || block.coverage !== null;
+          const inProgress = running;
+          const later = !running && block.outcome === null && knownOutcome;
 
           return (
             <article
@@ -556,14 +559,14 @@ export function DayGrid({
               data-unsaved={unsaved ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
               data-candidate={fromIdea ? 'true' : undefined}
-              data-outcome={running || block.outcome === null ? undefined : block.outcome}
+              data-outcome={block.outcome ?? undefined}
               data-coverage={coveragePercent ?? undefined}
-              title={coverage ?? undefined}
+              data-later={later ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               aria-selected={selected}
               aria-keyshortcuts="S"
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -587,6 +590,7 @@ export function DayGrid({
                 {outcomeWord ? (
                   <span className="block-outcome"> · {outcomeWord}</span>
                 ) : null}
+                {later ? <span className="block-later"> · later</span> : null}
               </p>
               {coveragePercent !== null ? (
                 <>
@@ -602,8 +606,10 @@ export function DayGrid({
               {running && elapsed ? (
                 <span className="block-timer mono" aria-hidden="true">
                   {elapsed}
+                  {inProgress ? <span className="block-timer-state">in progress</span> : null}
                 </span>
               ) : null}
+              {later ? <span className="block-later-mark">later</span> : null}
               {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
               <span
                 className="block-handle"

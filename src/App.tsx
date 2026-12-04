@@ -110,7 +110,6 @@ function emptyPlan(day: string): DayPayload {
     sessions: [],
     openSession: null,
     stats: { plannedMinutes: 0, workedMinutes: 0 },
-    tasks: [],
     generatedAt: new Date().toISOString(),
   };
 }
@@ -649,11 +648,7 @@ export function App() {
         <span className="clock mono" aria-label="Local time">
           {clockLabel(now)}
         </span>
-        <p
-          className="day-stats mono"
-          data-state={dayStats ? 'ready' : 'loading'}
-          aria-label={`Day: ${plannedLabel} planned, ${workedLabel} worked`}
-        >
+        <p className="day-stats mono" data-state={dayStats ? 'ready' : 'loading'}>
           <span>
             planned <span className="day-stats-value">{plannedLabel}</span>
           </span>

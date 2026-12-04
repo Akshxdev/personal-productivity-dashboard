@@ -49,14 +49,6 @@ export interface DayStats {
   workedMinutes: number;
 }
 
-/** Minutes accumulated across one task's blocks. Coverage stays per block. */
-export interface TaskTotal {
-  taskId: string | null;
-  title: string;
-  plannedMinutes: number;
-  workedMinutes: number;
-}
-
 /** One closed or open stretch of work on a block, derived by the service. */
 export interface SessionRecord {
   id: string;
@@ -92,8 +84,6 @@ export interface DayPayload {
    */
   openSessionInvalid?: true;
   stats: DayStats;
-  /** Per-task minute totals, derived from blocks. Empty for a day with no blocks. */
-  tasks: TaskTotal[];
   generatedAt: string;
 }
 
@@ -197,9 +187,9 @@ function parseBlock(value: unknown): DayBlock | null {
   if (ideaId !== null && ideaId !== undefined && typeof ideaId !== 'string') return null;
 
   // A snapshot written before conflict marks or idea ids existed is still
-  // readable: no mark, no idea.
-  // A snapshot written before coverage existed is still readable: its blocks
-  // keep their geometry and the coverage view stays unknown until a read lands.
+  // readable: no mark, no idea. Outcome null is a real answer too: the block is
+  // in progress or not due yet. A cached row from before coverage has both
+  // coverage and outcome null, so the page can leave it unmarked.
   const coverage = isFiniteNumber(value.coverage) ? clampCoverage(value.coverage) : null;
   const outcome = isOutcome(value.outcome) ? value.outcome : null;
 
@@ -220,18 +210,6 @@ function parseBlock(value: unknown): DayBlock | null {
     coverage,
     outcome,
   };
-}
-
-/** A per-task total read from the service or a cached snapshot. */
-function parseTask(value: unknown): TaskTotal | null {
-  if (!isRecord(value)) return null;
-
-  const { taskId, title, plannedMinutes, workedMinutes } = value;
-  if (typeof title !== 'string') return null;
-  if (taskId !== null && typeof taskId !== 'string') return null;
-  if (!isFiniteNumber(plannedMinutes) || !isFiniteNumber(workedMinutes)) return null;
-
-  return { taskId, title, plannedMinutes, workedMinutes };
 }
 
 /**
@@ -311,16 +289,6 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     }
   }
 
-  // A snapshot written before task totals existed has no tasks, not a lie
-  // about them: the array is empty until a read answers.
-  const parsedTasks: TaskTotal[] = [];
-  if (Array.isArray(value.tasks)) {
-    for (const item of value.tasks) {
-      const task = parseTask(item);
-      if (task) parsedTasks.push(task);
-    }
-  }
-
   const openSession = parseOpenSession(value.openSession);
   // A dropped open session is not the same fact as no open session: the page
   // must say its state is unknown rather than "nothing scheduled".
@@ -339,7 +307,6 @@ export function parseDayPayload(value: unknown): DayPayload | null {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,
     },
-    tasks: parsedTasks,
     generatedAt,
   };
 }

@@ -173,9 +173,6 @@ const todayPlan: DayPayload = {
   sessions: [],
   openSession: null,
   stats: { plannedMinutes: 60, workedMinutes: 0 },
-  tasks: [
-    { taskId: null, title: 'Today', plannedMinutes: 60, workedMinutes: 0 },
-  ],
   generatedAt: '2026-12-05T05:30:00.000Z',
 };
 
@@ -196,7 +193,6 @@ const yesterdayPlan: DayPayload = {
   ],
   openSession: null,
   stats: { plannedMinutes: 0, workedMinutes: 40 },
-  tasks: [],
   generatedAt: '2026-12-05T05:10:00.000Z',
 };
 

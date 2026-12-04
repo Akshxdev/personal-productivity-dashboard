@@ -135,12 +135,10 @@ export function readDaySessions(db, dayKey) {
 /**
  * Start a block. Refused while any session is open, because there is exactly
  * one current item; ticket 07 will offer the interruption choices instead of a
- * refusal. A new session is also refused when its start falls inside a session
- * that is already recorded: a minute cannot be worked twice, which keeps the
- * day's worked minutes and every block's coverage additive. The check, the
- * event and the projection row all sit in one write transaction, so two racing
- * starts cannot both pass the check. The database's one_open_session index is
- * the backstop: its violation answers exactly like the check does.
+ * refusal. The check, the event and the projection row all sit in one write
+ * transaction, so two racing starts cannot both pass the check. The database's
+ * one_open_session index is the backstop: its violation answers exactly like
+ * the check does.
  *
  * The session belongs to the block's day, not to today: a block on 2026-12-01
  * started today writes 2026-12-01 (ADR 0002).
@@ -170,22 +168,9 @@ export function startSession(db, blockId, now = new Date()) {
         );
       }
 
-      // A clock that moved backwards can ask to start inside a session that
-      // already ended later than now. That minute is recorded once; the second
-      // session would count it twice and make the day's minutes disagree with
-      // the blocks' coverage.
-      const covered = db
-        .prepare(
-          `SELECT stopped_at
-             FROM sessions
-            WHERE stopped_at IS NOT NULL AND stopped_at > ?
-            ORDER BY stopped_at DESC
-            LIMIT 1`,
-        )
-        .get(at);
-      if (covered) {
-        return invalid('session_overlap', 'That moment is already inside a recorded session.');
-      }
+      // One open session at a time is the whole overlap rule. The unique index
+      // below is the database's word on it; a clock that moves backwards can
+      // still record a corrected session, which is the point of the event log.
 
       appendEvent(db, {
         at,

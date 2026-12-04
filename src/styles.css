@@ -372,7 +372,7 @@ body {
 }
 
 .block[data-outcome='missed'] {
-  border-left-color: #3c423e;
+  border-left-color: var(--muted);
 }
 
 .block-outcome {
@@ -436,6 +436,32 @@ body {
   display: none;
 }
 
+/* A block whose time has not come carries its state in the compact caption. */
+.block-later {
+  color: var(--muted);
+}
+
+.block-later-mark {
+  display: none;
+}
+
+.block[data-compact='true'] .block-later-mark {
+  display: block;
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.block[data-compact='true'][data-later='true'] .block-title {
+  padding-right: 36px;
+}
+
 .block-overlap {
   position: absolute;
   top: 5px;
@@ -454,11 +480,22 @@ body {
   position: absolute;
   top: 5px;
   right: 8px;
+  text-align: right;
   font-size: 9px;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
   color: var(--accent);
+}
+
+/* The timer already marks the running block; the state sits under it so a
+   null outcome is spoken in words, not inferred from a missing band. */
+.block-timer-state {
+  display: block;
+  font-size: 8px;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  color: var(--muted);
 }
 
 .block-conflict .block-timer {

@@ -2,10 +2,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createBlock } from './blocks.mjs';
-import { coverageOf, outcomeOf, taskTotals } from './coverage.mjs';
+import { createBlock, readDayProjection, rebuildDay } from './blocks.mjs';
+import { coverageOf, outcomeForBlock, outcomeOf } from './coverage.mjs';
+import { dayOf } from './day.mjs';
 import { startServer } from './server.mjs';
-import { startSession, stopSession } from './sessions.mjs';
+import { rebuildSessions, startSession, stopSession } from './sessions.mjs';
 
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
 let app;
@@ -29,6 +30,11 @@ afterEach(async () => {
   }
 });
 
+/** A day that is never "today" relative to the clocks these tests inject. */
+const PAST_DAY = '2026-12-04';
+/** Reading that day from the next day: every block is judged by its coverage. */
+const AFTER_PAST_DAY = new Date(2026, 11, 5, 12, 0, 0, 0);
+
 /**
  * @param {Awaited<ReturnType<typeof boot>>} server
  * @param {Record<string, unknown>} [overrides]
@@ -38,7 +44,7 @@ async function create(server, overrides = {}) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      day: '2026-12-04',
+      day: PAST_DAY,
       startMin: 540,
       endMin: 600,
       title: 'Deep work',
@@ -66,28 +72,25 @@ function record(server, blockId, start, end) {
 }
 
 /**
+ * The service's derived day, with an injected clock so "today" and "not due
+ * yet" are facts the test chooses, never the machine's wall clock.
+ *
  * @param {Awaited<ReturnType<typeof boot>>} server
- * @param {string} [date]
+ * @param {string} day
+ * @param {Date} now
  */
-async function readDay(server, date = '2026-12-04') {
-  const response = await fetch(`${server.url}/api/day/${date}`);
-  expect(response.status).toBe(200);
-  return response.json();
+function derived(server, day, now) {
+  return readDayProjection(server.db, day, now);
 }
 
 /**
  * @param {Awaited<ReturnType<typeof boot>>} server
- * @param {string} type
+ * @param {string} [date]
  */
-function eventsOfType(server, type) {
-  return server.db
-    .prepare('SELECT day, type, payload FROM events WHERE type = ? ORDER BY rowid')
-    .all(type)
-    .map((row) => ({
-      day: String(row.day),
-      type: String(row.type),
-      payload: JSON.parse(String(row.payload)),
-    }));
+async function readDay(server, date = PAST_DAY) {
+  const response = await fetch(`${server.url}/api/day/${date}`);
+  expect(response.status).toBe(200);
+  return response.json();
 }
 
 describe('coverageOf', () => {
@@ -133,70 +136,71 @@ describe('outcomeOf', () => {
   });
 });
 
-describe('taskTotals', () => {
-  it('accumulates minutes across a task while coverage stays per block', () => {
-    const totals = taskTotals([
-      {
-        taskId: 'task-1',
-        title: 'Deep work',
-        plannedMinutes: 30,
-        workedMinutes: 30,
-      },
-      {
-        taskId: 'task-1',
-        title: 'Deep work',
-        plannedMinutes: 60,
-        workedMinutes: 0,
-      },
-    ]);
-
-    expect(totals).toEqual([
-      { taskId: 'task-1', title: 'Deep work', plannedMinutes: 90, workedMinutes: 30 },
-    ]);
-    // A task has minutes, not a coverage figure: the two blocks above are 100%
-    // and 0%, and there is no 50% block hiding behind the accumulated minutes.
-    expect(totals[0]).not.toHaveProperty('coverage');
+describe('outcomeForBlock', () => {
+  it('does not call a running or not-yet-due block missed', () => {
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 600,
+        hasOpenSession: true,
+        isToday: true,
+        nowMinutes: 540,
+      }),
+    ).toBeNull();
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 600,
+        hasOpenSession: false,
+        isToday: true,
+        nowMinutes: 540,
+      }),
+    ).toBeNull();
   });
 
-  it('uses the title as identity until a task id exists, without merging the two', () => {
-    const totals = taskTotals([
-      { taskId: null, title: 'Admin', plannedMinutes: 15, workedMinutes: 0 },
-      { taskId: null, title: 'Admin', plannedMinutes: 45, workedMinutes: 15 },
-      { taskId: null, title: 'Review', plannedMinutes: 30, workedMinutes: 30 },
-      { taskId: 'Admin', title: 'Admin', plannedMinutes: 60, workedMinutes: 60 },
-    ]);
-
-    expect(totals).toHaveLength(3);
-    expect(totals.find((task) => task.taskId === null && task.title === 'Admin')).toEqual({
-      taskId: null,
-      title: 'Admin',
-      plannedMinutes: 60,
-      workedMinutes: 15,
-    });
-    expect(totals.find((task) => task.taskId === 'Admin')).toEqual({
-      taskId: 'Admin',
-      title: 'Admin',
-      plannedMinutes: 60,
-      workedMinutes: 60,
-    });
+  it('judges a past block and a block on another day by coverage', () => {
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 600,
+        hasOpenSession: false,
+        isToday: true,
+        nowMinutes: 600,
+      }),
+    ).toBe('missed');
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 600,
+        hasOpenSession: false,
+        isToday: false,
+        nowMinutes: 0,
+      }),
+    ).toBe('missed');
+    expect(
+      outcomeForBlock({
+        coverage: 0.9,
+        endMin: 600,
+        hasOpenSession: false,
+        isToday: false,
+        nowMinutes: 0,
+      }),
+    ).toBe('done');
   });
 });
 
 describe('a day with planned but unworked blocks', () => {
-  it('reports planned against worked and marks every block missed', async () => {
+  it('reports planned against worked and marks every past block missed', async () => {
     const server = await boot();
     await create(server, { title: 'Deep work' });
     await create(server, { startMin: 660, endMin: 720, title: 'Review' });
 
-    const day = await readDay(server);
+    const day = derived(server, PAST_DAY, AFTER_PAST_DAY);
 
-    expect(day.stats).toEqual({ plannedMinutes: 120, workedMinutes: 0 });
     expect(day.blocks.map((block) => block.outcome)).toEqual(['missed', 'missed']);
     expect(day.blocks.map((block) => block.coverage)).toEqual([0, 0]);
-    expect(day.tasks).toEqual([
-      { taskId: null, title: 'Deep work', plannedMinutes: 60, workedMinutes: 0 },
-      { taskId: null, title: 'Review', plannedMinutes: 60, workedMinutes: 0 },
-    ]);
+    expect(day.plannedMinutes).toBe(120);
+    expect(day.workedMinutes).toBe(0);
   });
 
   it('calls a block with no session missed even when a sibling was worked', async () => {
@@ -215,7 +219,7 @@ describe('a day with planned but unworked blocks', () => {
       new Date(2026, 11, 4, 9, 30, 0),
     );
 
-    const day = await readDay(server);
+    const day = derived(server, PAST_DAY, AFTER_PAST_DAY);
     const byId = new Map(day.blocks.map((block) => [block.id, block]));
 
     // Coverage is per block: 30 work minutes in a 60-minute block is half,
@@ -232,7 +236,8 @@ describe('a day with planned but unworked blocks', () => {
       coverage: 0,
       outcome: 'missed',
     });
-    expect(day.stats).toEqual({ plannedMinutes: 120, workedMinutes: 30 });
+    expect(day.plannedMinutes).toBe(120);
+    expect(day.workedMinutes).toBe(30);
   });
 });
 
@@ -257,11 +262,109 @@ describe('the outcome bands through the day read', () => {
       );
     }
 
-    const day = await readDay(server);
+    const day = derived(server, PAST_DAY, AFTER_PAST_DAY);
     expect(day.blocks[0].workedMinutes).toBe(worked);
     expect(day.blocks[0].coverage).toBeCloseTo(coverage, 10);
     expect(day.blocks[0].outcome).toBe(outcome);
-    expect(day.stats.workedMinutes).toBe(worked);
+    expect(day.workedMinutes).toBe(worked);
+  });
+});
+
+describe('two sessions on one block', () => {
+  it('sums their minutes instead of keeping only the last writer', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    record(
+      server,
+      block.id,
+      new Date(2026, 11, 4, 9, 0, 0),
+      new Date(2026, 11, 4, 9, 15, 0),
+    );
+    record(
+      server,
+      block.id,
+      new Date(2026, 11, 4, 10, 0, 0),
+      new Date(2026, 11, 4, 10, 30, 0),
+    );
+
+    const day = derived(server, PAST_DAY, AFTER_PAST_DAY);
+    expect(day.blocks[0]).toMatchObject({
+      plannedMinutes: 60,
+      workedMinutes: 45,
+      coverage: 0.75,
+      outcome: 'partial',
+    });
+    expect(day.workedMinutes).toBe(45);
+  });
+});
+
+describe('a block with an open session', () => {
+  it('is in progress: outcome null and no stopped minutes yet', async () => {
+    const server = await boot();
+    const now = new Date();
+    const day = dayOf(now);
+    const created = createBlock(server.db, {
+      day,
+      startMin: 0,
+      endMin: 1440,
+      title: 'Working now',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const started = startSession(server.db, created.block.id, now);
+    expect(started?.ok).toBe(true);
+
+    const projection = derived(server, day, now);
+    expect(projection.blocks[0]).toMatchObject({
+      workedMinutes: 0,
+      coverage: 0,
+      outcome: null,
+    });
+    expect(projection.workedMinutes).toBe(0);
+  });
+});
+
+describe('a block whose time has not come', () => {
+  it('has no outcome yet when its day is today and its end is in the future', async () => {
+    const server = await boot();
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const created = createBlock(server.db, {
+      day: PAST_DAY,
+      startMin: 330,
+      endMin: 390,
+      title: 'Later',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const projection = derived(server, PAST_DAY, now);
+    expect(projection.blocks[0]).toMatchObject({
+      workedMinutes: 0,
+      coverage: 0,
+      outcome: null,
+    });
+  });
+
+  it('still calls a past untouched block missed', async () => {
+    const server = await boot();
+    const now = new Date(2026, 11, 4, 10, 0, 0);
+    const created = createBlock(server.db, {
+      day: PAST_DAY,
+      startMin: 0,
+      endMin: 60,
+      title: 'Morning',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const projection = derived(server, PAST_DAY, now);
+    expect(projection.blocks[0]).toMatchObject({
+      workedMinutes: 0,
+      coverage: 0,
+      outcome: 'missed',
+    });
   });
 });
 
@@ -283,21 +386,19 @@ describe('a session that crosses 05:00', () => {
       new Date(2026, 11, 5, 5, 10, 0),
     );
 
-    const before = await readDay(server, '2026-12-04');
-    expect(before.stats).toEqual({ plannedMinutes: 60, workedMinutes: 40 });
+    const before = derived(server, PAST_DAY, AFTER_PAST_DAY);
     expect(before.blocks[0]).toMatchObject({
       workedMinutes: 40,
       coverage: 40 / 60,
       outcome: 'partial',
     });
-    expect(before.tasks).toEqual([
-      { taskId: null, title: 'Late session', plannedMinutes: 60, workedMinutes: 40 },
-    ]);
+    expect(before.plannedMinutes).toBe(60);
+    expect(before.workedMinutes).toBe(40);
 
-    const after = await readDay(server, '2026-12-05');
+    const after = derived(server, '2026-12-05', AFTER_PAST_DAY);
     expect(after.blocks).toEqual([]);
-    expect(after.stats).toEqual({ plannedMinutes: 0, workedMinutes: 0 });
-    expect(after.tasks).toEqual([]);
+    expect(after.plannedMinutes).toBe(0);
+    expect(after.workedMinutes).toBe(0);
   });
 });
 
@@ -307,79 +408,39 @@ describe('a day with no blocks at all', () => {
     const day = await readDay(server);
 
     expect(day.blocks).toEqual([]);
-    expect(day.tasks).toEqual([]);
     expect(day.stats).toEqual({ plannedMinutes: 0, workedMinutes: 0 });
   });
 });
 
-describe('overlapping sessions', () => {
-  it('refuses a start inside a session already recorded', async () => {
+describe('coverage follows the event log, not a stored number', () => {
+  it('is identical after rebuilding both projections', async () => {
     const server = await boot();
-    const first = await create(server);
-    const second = await create(server, { startMin: 660, endMin: 720, title: 'Review' });
-
-    record(
-      server,
-      first.id,
-      new Date(2026, 11, 4, 9, 0, 0),
-      new Date(2026, 11, 4, 10, 0, 0),
-    );
-
-    // A clock that moved back asks to start at 09:30, inside the recorded hour.
-    const overlap = startSession(server.db, second.id, new Date(2026, 11, 4, 9, 30, 0));
-    expect(overlap).toMatchObject({ ok: false, error: 'session_overlap' });
-    expect(eventsOfType(server, 'session_started')).toHaveLength(1);
-
-    const day = await readDay(server);
-    expect(day.openSession).toBeNull();
-    expect(day.stats.workedMinutes).toBe(60);
-    expect(day.blocks.find((block) => block.id === second.id).outcome).toBe('missed');
-  });
-});
-
-describe('minutes accumulate per task across its blocks', () => {
-  it('sums a task while each block keeps its own coverage', async () => {
-    const server = await boot();
-    const first = await create(server, { title: 'Deep work' });
-    const second = await create(server, {
-      startMin: 660,
-      endMin: 720,
+    const block = await create(server, {
+      startMin: 540,
+      endMin: 600,
       title: 'Deep work',
     });
-    server.db.prepare('UPDATE blocks SET task_id = ? WHERE id IN (?, ?)').run(
-      'task-1',
-      first.id,
-      second.id,
-    );
-
     record(
       server,
-      first.id,
+      block.id,
       new Date(2026, 11, 4, 9, 0, 0),
-      new Date(2026, 11, 4, 9, 30, 0),
-    );
-    record(
-      server,
-      second.id,
-      new Date(2026, 11, 4, 11, 0, 0),
-      new Date(2026, 11, 4, 12, 0, 0),
+      new Date(2026, 11, 4, 9, 45, 0),
     );
 
-    const day = await readDay(server);
-    const byId = new Map(day.blocks.map((block) => [block.id, block]));
-    expect(byId.get(first.id)).toMatchObject({ coverage: 0.5, outcome: 'partial' });
-    expect(byId.get(second.id)).toMatchObject({ coverage: 1, outcome: 'done' });
-    expect(day.tasks).toEqual([
-      { taskId: 'task-1', title: 'Deep work', plannedMinutes: 120, workedMinutes: 90 },
-    ]);
+    const before = derived(server, PAST_DAY, AFTER_PAST_DAY);
+    rebuildSessions(server.db);
+    rebuildDay(server.db, PAST_DAY);
+    const after = derived(server, PAST_DAY, AFTER_PAST_DAY);
+
+    expect(after.blocks).toEqual(before.blocks);
+    expect(after.plannedMinutes).toBe(before.plannedMinutes);
+    expect(after.workedMinutes).toBe(before.workedMinutes);
   });
-});
 
-describe('coverage follows the event log, not a stored number', () => {
   it('changes when the block is resized after the session', async () => {
     const server = await boot();
     const created = createBlock(server.db, {
-      day: '2026-12-04',
+      day: PAST_DAY,
       startMin: 540,
       endMin: 600,
       title: 'Deep work',
@@ -393,7 +454,7 @@ describe('coverage follows the event log, not a stored number', () => {
       new Date(2026, 11, 4, 9, 0, 0),
       new Date(2026, 11, 4, 9, 30, 0),
     );
-    expect((await readDay(server)).blocks[0]).toMatchObject({
+    expect(derived(server, PAST_DAY, AFTER_PAST_DAY).blocks[0]).toMatchObject({
       coverage: 0.5,
       outcome: 'partial',
     });
@@ -404,10 +465,16 @@ describe('coverage follows the event log, not a stored number', () => {
       body: JSON.stringify({ endMin: 570 }),
     });
     expect(resized.status).toBe(200);
+    // The write answer carries the same derivation as a day read.
+    await expect(resized.json()).resolves.toMatchObject({
+      plannedMinutes: 30,
+      workedMinutes: 30,
+      coverage: 1,
+    });
 
     // The same 30 minutes are now all of a 30-minute block, without anyone
     // writing a coverage value.
-    expect((await readDay(server)).blocks[0]).toMatchObject({
+    expect(derived(server, PAST_DAY, AFTER_PAST_DAY).blocks[0]).toMatchObject({
       plannedMinutes: 30,
       workedMinutes: 30,
       coverage: 1,
