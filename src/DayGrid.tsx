@@ -521,8 +521,8 @@ export function DayGrid({
           const dragging = drag?.id === block.id;
           const unsaved = unsavedIds.has(block.id);
           const running = runningId === block.id;
-          // A block picked from an idea carries its idea id as taskId.
-          const fromIdea = block.taskId !== null;
+          // A block picked from an idea carries that idea's id, not a task id.
+          const fromIdea = block.ideaId !== null;
           // One pair of values drives both the spoken label and the drawn
           // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };

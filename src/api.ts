@@ -9,6 +9,8 @@ export const REQUEST_TIMEOUT_MS = 800;
 export interface DayBlock {
   id: string;
   taskId: string | null;
+  /** The idea this block was picked from, if any. Not a task. */
+  ideaId: string | null;
   day: string;
   startMin: number;
   endMin: number;
@@ -155,17 +157,20 @@ function isFiniteNumber(value: unknown): value is number {
 function parseBlock(value: unknown): DayBlock | null {
   if (!isRecord(value)) return null;
 
-  const { id, taskId, day, startMin, endMin, title, conflict } = value;
+  const { id, taskId, ideaId, day, startMin, endMin, title, conflict } = value;
   if (typeof id !== 'string' || typeof day !== 'string' || typeof title !== 'string') {
     return null;
   }
   if (!isFiniteNumber(startMin) || !isFiniteNumber(endMin)) return null;
   if (taskId !== null && typeof taskId !== 'string') return null;
+  if (ideaId !== null && ideaId !== undefined && typeof ideaId !== 'string') return null;
 
-  // A snapshot written before conflict marks existed is still readable.
+  // A snapshot written before conflict marks or idea ids existed is still
+  // readable: no mark, no idea.
   return {
     id,
     taskId,
+    ideaId: typeof ideaId === 'string' ? ideaId : null,
     day,
     startMin,
     endMin,
@@ -308,6 +313,18 @@ export async function fetchDay(
  * The service answers a rejected write with `{error, detail}`. Read the
  * detail without letting a malformed error body hide the status code.
  */
+/**
+ * Read a JSON body. A body that is not JSON is a bad answer, not a network
+ * failure: the service did answer, the page just cannot read it.
+ */
+async function readServiceJson(response: Response, what: string): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new DayRequestError(`Service answered with a malformed ${what}`);
+  }
+}
+
 async function readErrorDetail(response: Response): Promise<string | null> {
   try {
     const body: unknown = await response.json();
@@ -514,7 +531,7 @@ export async function fetchIdeas(options: FetchDayOptions = {}): Promise<IdeasPa
     );
   }
 
-  const payload = parseIdeasPayload(await response.json());
+  const payload = parseIdeasPayload(await readServiceJson(response, 'ideas payload'));
   if (!payload) {
     throw new DayRequestError('Service answered with a malformed ideas payload');
   }
@@ -543,7 +560,7 @@ async function requestIdea(
     );
   }
 
-  const idea = parseIdea(await response.json());
+  const idea = parseIdea(await readServiceJson(response, 'idea'));
   if (!idea) throw new DayRequestError('Service answered with a malformed idea');
   return idea;
 }
@@ -598,7 +615,7 @@ export async function pickIdea(
     );
   }
 
-  const result = parsePickResult(await response.json());
+  const result = parsePickResult(await readServiceJson(response, 'pick result'));
   if (!result) {
     throw new DayRequestError('Service answered with a malformed pick result');
   }

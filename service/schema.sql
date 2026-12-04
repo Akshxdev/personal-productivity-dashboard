@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 3.
+-- Personal Productivity schema, version 4.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -20,6 +20,11 @@ CREATE INDEX IF NOT EXISTS events_day_at ON events (day, at);
 CREATE TABLE IF NOT EXISTS blocks (
   id TEXT PRIMARY KEY,
   task_id TEXT,
+  -- The idea this block was picked from, if any. Separate from task_id on
+  -- purpose: a task and an idea are different things, and the backlog will
+  -- use task_id for tasks only. No foreign key: the projection can be rebuilt
+  -- in either order.
+  idea_id TEXT,
   day TEXT NOT NULL,
   start_min INTEGER NOT NULL,
   end_min INTEGER NOT NULL,
@@ -61,7 +66,7 @@ CREATE TABLE IF NOT EXISTS ideas (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('open', 'done', 'dropped')),
   action_taken TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -75,5 +80,5 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '3')
+INSERT INTO meta (key, value) VALUES ('schema_version', '4')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

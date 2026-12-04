@@ -19,7 +19,7 @@ export const MAX_TITLE_LENGTH = 200;
 
 /** @typedef {{ startMin: number, endMin: number }} MinuteRange */
 
-/** @typedef {{ id: string, taskId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
+/** @typedef {{ id: string, taskId: string | null, ideaId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
 
 /** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
 
@@ -175,6 +175,7 @@ function toProjectedBlock(row) {
   return {
     id: String(row.id),
     taskId: row.task_id === null || row.task_id === undefined ? null : String(row.task_id),
+    ideaId: row.idea_id === null || row.idea_id === undefined ? null : String(row.idea_id),
     day: String(row.day),
     startMin: Number(row.start_min),
     endMin: Number(row.end_min),
@@ -192,7 +193,7 @@ function toProjectedBlock(row) {
 export function readDayProjection(db, dayKey) {
   const rows = db
     .prepare(
-      `SELECT id, task_id, day, start_min, end_min, title
+      `SELECT id, task_id, idea_id, day, start_min, end_min, title
          FROM blocks
         WHERE day = ?
         ORDER BY start_min, id`,
@@ -245,7 +246,7 @@ export function readDayProjection(db, dayKey) {
  */
 export function findBlock(db, id) {
   const row = db
-    .prepare('SELECT id, task_id, day, start_min, end_min, title FROM blocks WHERE id = ?')
+    .prepare('SELECT id, task_id, idea_id, day, start_min, end_min, title FROM blocks WHERE id = ?')
     .get(id);
   if (!row) return null;
   return toProjectedBlock(/** @type {Record<string, unknown>} */ (row));
@@ -271,6 +272,7 @@ export function createBlock(db, input, now = new Date()) {
   const block = {
     id,
     taskId: null,
+    ideaId: null,
     day: fields.day,
     startMin: fields.startMin,
     endMin: fields.endMin,
@@ -291,8 +293,8 @@ export function createBlock(db, input, now = new Date()) {
       },
     });
     db.prepare(
-      `INSERT INTO blocks (id, task_id, day, start_min, end_min, title)
-       VALUES (?, NULL, ?, ?, ?, ?)`,
+      `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
+       VALUES (?, NULL, NULL, ?, ?, ?, ?)`,
     ).run(id, block.day, block.startMin, block.endMin, block.title);
   });
 
@@ -378,7 +380,7 @@ export function updateBlock(db, id, patch, now = new Date()) {
  * Only block-level events are replayed and counted; a session event that
  * happens to share the day is kept in the log but is not this function's
  * business. `idea_picked` is counted here because it is the event that put a
- * candidate block on the day; the idea it came from is stored as `task_id`.
+ * candidate block on the day; the idea it came from is stored as `idea_id`.
  * The row's day comes from the event row, never from the payload.
  *
  * @param {import('node:sqlite').DatabaseSync} db
@@ -404,8 +406,8 @@ export function rebuildDay(db, dayKey) {
       .all(day);
 
     const insert = db.prepare(
-      `INSERT OR REPLACE INTO blocks (id, task_id, day, start_min, end_min, title)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     const move = db.prepare('UPDATE blocks SET start_min = ?, end_min = ? WHERE id = ?');
     const rename = db.prepare('UPDATE blocks SET title = ? WHERE id = ?');
@@ -436,13 +438,13 @@ export function rebuildDay(db, dayKey) {
         const title = validateTitle(payload.title);
         if (!title.ok) continue;
 
-        insert.run(id, null, eventDay, range.value.startMin, range.value.endMin, title.value);
+        insert.run(id, null, null, eventDay, range.value.startMin, range.value.endMin, title.value);
         replayed += 1;
         continue;
       }
 
       // A candidate block created by picking an idea. The event row's day is
-      // the block's day and the payload's ideaId is the block's task_id.
+      // the block's day and the payload's ideaId is the block's idea_id.
       if (type === 'idea_picked') {
         const id = payload.blockId;
         const ideaId = payload.ideaId;
@@ -454,7 +456,7 @@ export function rebuildDay(db, dayKey) {
         const title = validateTitle(payload.title);
         if (!title.ok) continue;
 
-        insert.run(id, ideaId, eventDay, range.value.startMin, range.value.endMin, title.value);
+        insert.run(id, null, ideaId, eventDay, range.value.startMin, range.value.endMin, title.value);
         replayed += 1;
         continue;
       }

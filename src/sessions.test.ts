@@ -158,6 +158,7 @@ const todayPlan: DayPayload = {
     {
       id: 'today-block',
       taskId: null,
+      ideaId: null,
       day: '2026-12-05',
       startMin: 60,
       endMin: 120,

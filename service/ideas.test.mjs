@@ -1,11 +1,14 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rebuildDay } from './blocks.mjs';
+import { closeDb, openDb } from './db.mjs';
 import {
   createIdea,
   firstFreeCandidateStart,
+  readIdeas,
   rebuildIdeas,
   updateIdea,
 } from './ideas.mjs';
@@ -88,11 +91,12 @@ function events(server) {
  */
 function blocks(server) {
   return server.db
-    .prepare('SELECT id, task_id, day, start_min, end_min, title FROM blocks ORDER BY start_min')
+    .prepare('SELECT id, task_id, idea_id, day, start_min, end_min, title FROM blocks ORDER BY start_min')
     .all()
     .map((row) => ({
       id: String(row.id),
       taskId: row.task_id === null ? null : String(row.task_id),
+      ideaId: row.idea_id === null ? null : String(row.idea_id),
       day: String(row.day),
       startMin: Number(row.start_min),
       endMin: Number(row.end_min),
@@ -462,7 +466,8 @@ describe('POST /api/ideas/:id/pick', () => {
     expect(response.status).toBe(201);
     const picked = await response.json();
     expect(picked.block).toMatchObject({
-      taskId: idea.id,
+      taskId: null,
+      ideaId: idea.id,
       day: '2026-12-04',
       startMin: 240,
       endMin: 270,
@@ -480,7 +485,8 @@ describe('POST /api/ideas/:id/pick', () => {
 
     const day = await readDay(server);
     expect(day.blocks).toEqual([picked.block]);
-    expect(day.blocks[0].taskId).toBe(idea.id);
+    expect(day.blocks[0].ideaId).toBe(idea.id);
+    expect(day.blocks[0].taskId).toBeNull();
 
     const log = events(server);
     expect(log.map((event) => event.type)).toEqual(['idea_created', 'idea_picked']);
@@ -632,7 +638,8 @@ describe('POST /api/ideas/:id/pick', () => {
     expect(blocks(server)).toEqual([
       {
         id: picked.block.id,
-        taskId: idea.id,
+        taskId: null,
+        ideaId: idea.id,
         day: '2026-12-04',
         startMin: 240,
         endMin: 270,
@@ -772,5 +779,150 @@ describe('validation in the data layer', () => {
     ).toBe(330);
     expect(firstFreeCandidateStart([{ startMin: 240, endMin: 1440 }])).toBeNull();
     expect(firstFreeCandidateStart([{ startMin: 0, endMin: 240 }])).toBe(240);
+  });
+});
+
+describe('the schema holds the idea invariants', () => {
+  it('refuses a fourth status at the database', async () => {
+    const server = await boot();
+    const at = new Date().toISOString();
+
+    expect(() =>
+      server.db
+        .prepare(
+          `INSERT INTO ideas
+             (id, title, body, status, action_taken, created_at, updated_at, dropped_at)
+           VALUES (?, ?, '', ?, '', ?, ?, NULL)`,
+        )
+        .run('bad-status', 'Bad', 'archived', at, at),
+    ).toThrow(/CHECK constraint failed/i);
+    expect(server.db.prepare('SELECT COUNT(*) AS n FROM ideas').get().n).toBe(0);
+  });
+
+  it('fails a read loudly when a corrupt status reaches it', () => {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(
+        `CREATE TABLE ideas (
+           id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+           status TEXT NOT NULL, action_taken TEXT NOT NULL DEFAULT '',
+           created_at TEXT NOT NULL, updated_at TEXT NOT NULL, dropped_at TEXT)`,
+      );
+      db.exec(
+        `CREATE TABLE blocks (
+           id TEXT PRIMARY KEY, task_id TEXT, idea_id TEXT, day TEXT NOT NULL,
+           start_min INTEGER NOT NULL, end_min INTEGER NOT NULL, title TEXT NOT NULL)`,
+      );
+      const at = '2026-12-04T10:00:00.000Z';
+      db.prepare('INSERT INTO ideas VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+        'corrupt',
+        'Corrupt',
+        '',
+        'archived',
+        '',
+        at,
+        at,
+        null,
+      );
+
+      expect(() => readIdeas(db)).toThrow(/unknown status "archived"/i);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('adds blocks.idea_id and the status check to an older database', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ppd-migrate-'));
+    const path = join(dir, 'old.db');
+    const at = '2026-12-04T10:00:00.000Z';
+
+    const old = new DatabaseSync(path);
+    old.exec(
+      `CREATE TABLE blocks (
+         id TEXT PRIMARY KEY, task_id TEXT, day TEXT NOT NULL,
+         start_min INTEGER NOT NULL, end_min INTEGER NOT NULL, title TEXT NOT NULL)`,
+    );
+    old.exec(
+      `CREATE TABLE ideas (
+         id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+         status TEXT NOT NULL, action_taken TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, dropped_at TEXT)`,
+    );
+    old.prepare('INSERT INTO ideas VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      'old-idea',
+      'Old idea',
+      '',
+      'done',
+      'Sent it.',
+      at,
+      at,
+      null,
+    );
+    // The pre-fix pick stored the idea in task_id.
+    old.prepare(
+      `INSERT INTO blocks (id, task_id, day, start_min, end_min, title)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run('old-pick', 'old-idea', '2026-12-04', 240, 270, 'Old idea');
+    old.close();
+
+    const db = openDb(path);
+    try {
+      const columns = db
+        .prepare('PRAGMA table_info(blocks)')
+        .all()
+        .map((row) => String(row.name));
+      expect(columns).toContain('idea_id');
+
+      const kept = db.prepare('SELECT status, action_taken FROM ideas WHERE id = ?').get('old-idea');
+      expect(String(kept.status)).toBe('done');
+      expect(String(kept.action_taken)).toBe('Sent it.');
+
+      const moved = db
+        .prepare('SELECT task_id, idea_id FROM blocks WHERE id = ?')
+        .get('old-pick');
+      expect(moved.task_id).toBeNull();
+      expect(String(moved.idea_id)).toBe('old-idea');
+
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO ideas
+               (id, title, body, status, action_taken, created_at, updated_at, dropped_at)
+             VALUES (?, ?, '', ?, '', ?, ?, NULL)`,
+          )
+          .run('bad-status', 'Bad', 'archived', at, at),
+      ).toThrow(/CHECK constraint failed/i);
+    } finally {
+      closeDb(db);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a corrupt status during migration instead of reopening it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ppd-migrate-bad-'));
+    const path = join(dir, 'old.db');
+    const at = '2026-12-04T10:00:00.000Z';
+
+    const old = new DatabaseSync(path);
+    old.exec(
+      `CREATE TABLE ideas (
+         id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+         status TEXT NOT NULL, action_taken TEXT NOT NULL DEFAULT '',
+         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, dropped_at TEXT)`,
+    );
+    old.prepare('INSERT INTO ideas VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      'corrupt',
+      'Corrupt',
+      '',
+      'archived',
+      '',
+      at,
+      at,
+      null,
+    );
+    old.close();
+
+    expect(() => openDb(path)).toThrow(/CHECK constraint failed/i);
+    await rm(dir, { recursive: true, force: true });
   });
 });

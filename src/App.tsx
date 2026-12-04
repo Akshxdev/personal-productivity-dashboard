@@ -80,6 +80,16 @@ function failureDetail(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/**
+ * How a failed idea write is marked. A 4xx is a refusal; any other answer from
+ * the service is a bad answer; only a failed fetch is offline.
+ */
+function ideaFailureStatus(error: unknown): 'rejected' | 'bad-answer' | 'offline' {
+  if (isRefused(error)) return 'rejected';
+  if (error instanceof DayRequestError) return 'bad-answer';
+  return 'offline';
+}
+
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -149,6 +159,8 @@ export function App() {
   // Whether a full list has ever been read. A write that succeeds before that
   // happens must not leave a one-item screen marked as the whole list.
   const ideasRead = useRef(false);
+  // One sequence per idea: two fast writes must not let the older answer win.
+  const ideaWriteSeq = useRef(new Map<string, number>());
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
   // Every local write bumps this counter. A read that started before a write
@@ -243,10 +255,11 @@ export function App() {
         setIdeas(sortIdeas(payload.ideas));
         setIdeasStatus('ok');
       })
-      .catch(() => {
+      .catch((error) => {
         if (!active) return;
-        // The cached list, if there is one, stays on screen.
-        setIdeasStatus('offline');
+        // The service answering with something unreadable is not the service
+        // being away. The cached list, if there is one, stays on screen.
+        setIdeasStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
       });
 
     return () => {
@@ -258,10 +271,13 @@ export function App() {
   // Persist the confirmed list so the next cold start paints it with the
   // service down. Optimistic and failed writes are never stored.
   useEffect(() => {
-    if (!ideas || ideasStatus !== 'ok' || pendingIdeaWrites > 0) return;
+    // A full read is the only list worth caching. A write that landed before
+    // one would persist a one-item screen as the whole list.
+    if (!ideas || !ideasRead.current) return;
+    if (ideasStatus !== 'ok' || pendingIdeaWrites > 0) return;
 
     const payload: IdeasPayload = { ideas, generatedAt: new Date().toISOString() };
-    if (!writeIdeasSnapshot(payload)) setIdeasStatus('not-saved');
+    if (!writeIdeasSnapshot(payload)) setIdeasStatus('not-cached');
   }, [ideas, ideasStatus, pendingIdeaWrites]);
 
   const updateBlocks = useCallback(
@@ -496,7 +512,7 @@ export function App() {
         ensureIdeasRead();
         return { ok: true, value: created };
       } catch (error) {
-        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
+        setIdeasStatus(ideaFailureStatus(error));
         return {
           ok: false,
           detail: isRefused(error)
@@ -508,44 +524,69 @@ export function App() {
     [ensureIdeasRead],
   );
 
-  const handlePatchIdea = useCallback((id: string, patch: IdeaPatch) => {
-    // Show the change at once, then let the service's idea replace it.
-    setPendingIdeaWrites((count) => count + 1);
-    setIdeas((previous) => {
-      if (!previous) return previous;
-      const current = previous.find((idea) => idea.id === id);
-      if (!current) return previous;
-      return replaceIdea(previous, applyIdeaPatch(current, patch));
-    });
+  const handlePatchIdea = useCallback(
+    async (id: string, patch: IdeaPatch): Promise<IdeaWriteResult> => {
+      // Only the newest request for this idea may touch the screen. Two fast
+      // clicks would otherwise converge on whichever answer landed last.
+      const seq = (ideaWriteSeq.current.get(id) ?? 0) + 1;
+      ideaWriteSeq.current.set(id, seq);
 
-    patchIdeaRequest(id, patch)
-      .then((updated) => {
-        setIdeas((previous) => replaceIdea(previous ?? [], updated));
-        setUnsavedIdeaIds((previous) => {
-          if (!previous.has(id)) return previous;
-          const next = new Set(previous);
-          next.delete(id);
-          return next;
-        });
-        setIdeasStatus('ok');
-        setPendingIdeaWrites((count) => Math.max(0, count - 1));
-        ensureIdeasRead();
-      })
-      .catch((error) => {
-        // The change stays on screen, marked, until a later write succeeds.
-        setUnsavedIdeaIds((previous) => new Set(previous).add(id));
-        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
-        setPendingIdeaWrites((count) => Math.max(0, count - 1));
+      // Show the change at once, then let the service's idea replace it.
+      setPendingIdeaWrites((count) => count + 1);
+      setIdeas((previous) => {
+        if (!previous) return previous;
+        const current = previous.find((idea) => idea.id === id);
+        if (!current) return previous;
+        return replaceIdea(previous, applyIdeaPatch(current, patch));
       });
-  }, [ensureIdeasRead]);
+
+      try {
+        const updated = await patchIdeaRequest(id, patch);
+        if (ideaWriteSeq.current.get(id) === seq) {
+          setIdeas((previous) => replaceIdea(previous ?? [], updated));
+          setUnsavedIdeaIds((previous) => {
+            if (!previous.has(id)) return previous;
+            const next = new Set(previous);
+            next.delete(id);
+            return next;
+          });
+          setIdeasStatus('ok');
+          ensureIdeasRead();
+        }
+        return { ok: true, value: updated };
+      } catch (error) {
+        if (ideaWriteSeq.current.get(id) === seq) {
+          // The change stays on screen, marked, until a later write succeeds.
+          setUnsavedIdeaIds((previous) => new Set(previous).add(id));
+          setIdeasStatus(ideaFailureStatus(error));
+        }
+
+        const gone = error instanceof DayRequestError && error.status === 404;
+        return {
+          ok: false,
+          detail: gone
+            ? 'That idea no longer exists.'
+            : isRefused(error)
+              ? failureDetail(error, 'The change was refused.')
+              : 'The service did not answer. Nothing was saved.',
+        };
+      } finally {
+        setPendingIdeaWrites((count) => Math.max(0, count - 1));
+      }
+    },
+    [ensureIdeasRead],
+  );
 
   const handlePickIdea = useCallback(
     async (id: string): Promise<IdeaWriteResult> => {
       mutated.current = true;
       writeSeq.current += 1;
+      const ideaSeq = ideaWriteSeq.current.get(id) ?? 0;
       try {
         const picked = await pickIdeaRequest(id, { day: displayedDay });
-        setIdeas((previous) => replaceIdea(previous ?? [], picked.idea));
+        if ((ideaWriteSeq.current.get(id) ?? 0) === ideaSeq) {
+          setIdeas((previous) => replaceIdea(previous ?? [], picked.idea));
+        }
         updateBlocks((blocks) =>
           blocks.some((block) => block.id === picked.block.id)
             ? blocks
@@ -555,7 +596,7 @@ export function App() {
         ensureIdeasRead();
         return { ok: true, value: picked.idea };
       } catch (error) {
-        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
+        setIdeasStatus(ideaFailureStatus(error));
         return {
           ok: false,
           detail: isRefused(error)
@@ -611,15 +652,11 @@ export function App() {
             ref={ideasToggleRef}
             className="ideas-toggle"
             aria-expanded={ideasOpen}
-            aria-controls="ideas-panel"
+            aria-controls={ideasOpen ? 'ideas-panel' : undefined}
             onClick={() => setIdeasOpen((open) => !open)}
           >
             Ideas
-            {ideas ? (
-              <span className="ideas-toggle-count mono" aria-hidden="true">
-                {countOpen(ideas)}
-              </span>
-            ) : null}
+            {ideas ? ` · ${countOpen(ideas)} open` : ''}
           </button>
         </div>
       </header>

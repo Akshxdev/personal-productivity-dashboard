@@ -110,6 +110,7 @@ describe('POST /api/blocks', () => {
       {
         id: block.id,
         taskId: null,
+        ideaId: null,
         day: '2026-12-04',
         startMin: 540,
         endMin: 600,

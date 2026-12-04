@@ -19,16 +19,24 @@ import { STATUS_LABEL, type IdeaWriteResult } from './ideas';
  * blocks; dropping one records the time instead of deleting it.
  *
  * Every state the panel can be in is written: reading, no ideas yet, the
- * service down with and without a cached list, a refused change, and full.
+ * service down with and without a cached list, an answer the page cannot read,
+ * a refused change, an uncached list, and full.
  */
 
-export type IdeasStatus = 'loading' | 'ok' | 'offline' | 'rejected' | 'not-saved';
+export type IdeasStatus =
+  | 'loading'
+  | 'ok'
+  | 'offline'
+  | 'bad-answer'
+  | 'rejected'
+  | 'not-cached';
 
 const STATUS_MARK: Record<Exclude<IdeasStatus, 'ok'>, string> = {
   loading: 'reading ideas…',
   offline: 'offline · showing the last read',
+  'bad-answer': 'bad answer · showing the last read',
   rejected: 'change refused',
-  'not-saved': 'not saved · storage full',
+  'not-cached': 'not cached · storage full',
 };
 
 const STAMP = new Intl.DateTimeFormat('en-GB', {
@@ -52,7 +60,7 @@ export interface IdeasPanelProps {
   /** Ids whose last write was refused; each carries a 'not saved' mark. */
   unsavedIds: ReadonlySet<string>;
   onCreate: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
-  onPatch: (id: string, patch: IdeaPatch) => void;
+  onPatch: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
   onPick: (id: string) => Promise<IdeaWriteResult>;
   onRetry: () => void;
   onClose: () => void;
@@ -81,17 +89,54 @@ export function IdeasPanel({
   const [editError, setEditError] = useState<string | null>(null);
 
   const [pickingId, setPickingId] = useState<string | null>(null);
-  const [pickErrors, setPickErrors] = useState<Record<string, string>>({});
+  // One alert area per card. A refused patch and a refused pick both use it;
+  // the next attempt for that idea clears it.
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  // Per-idea write attempts. A slower, older answer must not put its error on
+  // a card that a newer attempt already answered.
+  const writeTokens = useRef(new Map<string, number>());
 
   const openCount = ideas ? ideas.filter((idea) => idea.status === 'open').length : 0;
   // While the first read is in flight, the body already says "Reading"; do not
-  // say it twice. An offline panel with no cache says so in the body instead.
+  // say it twice. A list-less panel says why in the body instead.
   const mark =
     status === 'ok' || (status === 'loading' && ideas === null)
       ? null
-      : status === 'offline' && ideas === null
-        ? 'offline · no cached ideas'
+      : ideas === null && (status === 'offline' || status === 'bad-answer')
+        ? status === 'offline'
+          ? 'offline · no cached ideas'
+          : 'bad answer · nothing cached'
         : STATUS_MARK[status];
+
+  const clearCardError = (id: string) => {
+    setCardErrors((previous) => {
+      if (!(id in previous)) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const showCardError = (id: string, detail: string) => {
+    setCardErrors((previous) => ({ ...previous, [id]: detail }));
+  };
+
+  const nextWriteToken = (id: string): number => {
+    const token = (writeTokens.current.get(id) ?? 0) + 1;
+    writeTokens.current.set(id, token);
+    return token;
+  };
+
+  const writeIdea = async (id: string, patch: IdeaPatch): Promise<IdeaWriteResult> => {
+    const token = nextWriteToken(id);
+    clearCardError(id);
+    const result = await onPatch(id, patch);
+    if (!result.ok && writeTokens.current.get(id) === token) {
+      showCardError(id, result.detail);
+    }
+    return result;
+  };
 
   const submitNew = async () => {
     const title = newTitle.trim();
@@ -127,6 +172,11 @@ export function IdeasPanel({
     }
   };
 
+  const focusEditButton = (id: string) => {
+    // The form unmounts this tick; the Edit button is back by the next frame.
+    requestAnimationFrame(() => editButtonRefs.current.get(id)?.focus());
+  };
+
   const startEditing = (idea: Idea) => {
     setEditingId(idea.id);
     setEditTitle(idea.title);
@@ -134,20 +184,21 @@ export function IdeasPanel({
     setEditError(null);
   };
 
-  const stopEditing = () => {
+  const stopEditing = (id: string) => {
     setEditingId(null);
     setEditError(null);
+    focusEditButton(id);
   };
 
-  const saveEdit = (event: FormEvent<HTMLFormElement>, idea: Idea) => {
+  const saveEdit = async (event: FormEvent<HTMLFormElement>, idea: Idea) => {
     event.preventDefault();
     const title = editTitle.trim();
     if (title.length === 0) {
       setEditError('An idea needs a title.');
       return;
     }
-    onPatch(idea.id, { title, body: editBody.trim() });
-    stopEditing();
+    stopEditing(idea.id);
+    await writeIdea(idea.id, { title, body: editBody.trim() });
   };
 
   const onEditBodyKeyDown = (
@@ -161,24 +212,20 @@ export function IdeasPanel({
         setEditError('An idea needs a title.');
         return;
       }
-      onPatch(idea.id, { title, body: editBody.trim() });
-      stopEditing();
+      stopEditing(idea.id);
+      void writeIdea(idea.id, { title, body: editBody.trim() });
     }
   };
 
   const pick = async (idea: Idea) => {
+    const token = nextWriteToken(idea.id);
     setPickingId(idea.id);
-    setPickErrors((previous) => {
-      if (!(idea.id in previous)) return previous;
-      const next = { ...previous };
-      delete next[idea.id];
-      return next;
-    });
+    clearCardError(idea.id);
 
     const result = await onPick(idea.id);
     setPickingId(null);
-    if (!result.ok) {
-      setPickErrors((previous) => ({ ...previous, [idea.id]: result.detail }));
+    if (!result.ok && writeTokens.current.get(idea.id) === token) {
+      showCardError(idea.id, result.detail);
     }
   };
 
@@ -186,12 +233,7 @@ export function IdeasPanel({
     <aside className="ideas-rail" id="ideas-panel" aria-labelledby="ideas-heading">
       <header className="ideas-head">
         <h2 id="ideas-heading" className="ideas-heading">
-          Ideas
-          {ideas ? (
-            <span className="ideas-open-count mono" aria-hidden="true">
-              {openCount}
-            </span>
-          ) : null}
+          {ideas === null ? 'Ideas' : `Ideas · ${openCount} open`}
         </h2>
         <button type="button" className="ideas-close" onClick={onClose} aria-label="Hide ideas">
           <span aria-hidden="true">×</span>
@@ -205,7 +247,7 @@ export function IdeasPanel({
         </p>
       ) : null}
 
-      {status === 'offline' ? (
+      {status === 'offline' || status === 'bad-answer' ? (
         <button type="button" className="panel-button panel-retry" onClick={onRetry}>
           Try again
         </button>
@@ -256,20 +298,24 @@ export function IdeasPanel({
         <p className="ideas-empty">
           {status === 'offline'
             ? 'The service is not answering. Ideas will appear here when it does.'
-            : 'Reading ideas…'}
+            : status === 'bad-answer'
+              ? 'The service answered with something unreadable. Ideas will appear after a good read.'
+              : 'Reading ideas…'}
         </p>
       ) : ideas.length === 0 ? (
         <p className="ideas-empty">
           {status === 'offline'
             ? 'The last read had no ideas, and the service is not answering.'
-            : 'No ideas yet. Write one down; an idea does not need a time until it is picked.'}
+            : status === 'bad-answer'
+              ? 'The last read had no ideas, and the newest answer was unreadable.'
+              : 'No ideas yet. Write one down; an idea does not need a time until it is picked.'}
         </p>
       ) : (
         <ul className="idea-list">
           {ideas.map((idea) => {
             const editing = editingId === idea.id;
             const unsaved = unsavedIds.has(idea.id);
-            const pickError = pickErrors[idea.id];
+            const cardError = cardErrors[idea.id];
             const titleId = `idea-title-${idea.id}`;
 
             return (
@@ -281,7 +327,7 @@ export function IdeasPanel({
                   data-unsaved={unsaved ? 'true' : undefined}
                 >
                   {editing ? (
-                    <form className="idea-edit" onSubmit={(event) => saveEdit(event, idea)}>
+                    <form className="idea-edit" onSubmit={(event) => void saveEdit(event, idea)}>
                       <label className="visually-hidden" htmlFor={`idea-edit-title-${idea.id}`}>
                         Title
                       </label>
@@ -294,7 +340,7 @@ export function IdeasPanel({
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') {
                             event.preventDefault();
-                            stopEditing();
+                            stopEditing(idea.id);
                           }
                         }}
                       />
@@ -310,7 +356,7 @@ export function IdeasPanel({
                         onKeyDown={(event) => {
                           if (event.key === 'Escape') {
                             event.preventDefault();
-                            stopEditing();
+                            stopEditing(idea.id);
                             return;
                           }
                           onEditBodyKeyDown(event, idea);
@@ -325,7 +371,11 @@ export function IdeasPanel({
                         <button type="submit" className="panel-button">
                           Save
                         </button>
-                        <button type="button" className="panel-link" onClick={stopEditing}>
+                        <button
+                          type="button"
+                          className="panel-link"
+                          onClick={() => stopEditing(idea.id)}
+                        >
                           Cancel
                         </button>
                       </div>
@@ -338,6 +388,10 @@ export function IdeasPanel({
                         </h3>
                         <button
                           type="button"
+                          ref={(element) => {
+                            if (element) editButtonRefs.current.set(idea.id, element);
+                            else editButtonRefs.current.delete(idea.id);
+                          }}
                           className="panel-link idea-edit-open"
                           onClick={() => startEditing(idea)}
                         >
@@ -359,7 +413,9 @@ export function IdeasPanel({
                               value={value}
                               checked={idea.status === value}
                               onChange={() => {
-                                if (idea.status !== value) onPatch(idea.id, { status: value });
+                                if (idea.status !== value) {
+                                  void writeIdea(idea.id, { status: value });
+                                }
                               }}
                             />
                             <span>{STATUS_LABEL[value]}</span>
@@ -375,7 +431,7 @@ export function IdeasPanel({
                         </p>
                       ) : null}
 
-                      <ActionLine idea={idea} onPatch={onPatch} />
+                      <ActionLine idea={idea} onPatch={writeIdea} />
 
                       {idea.picks.length > 0 ? (
                         <p className="idea-picks mono">
@@ -411,9 +467,9 @@ export function IdeasPanel({
                         ) : null}
                       </div>
 
-                      {pickError ? (
+                      {cardError ? (
                         <p className="idea-error" role="alert">
-                          {pickError}
+                          {cardError}
                         </p>
                       ) : null}
                     </>
@@ -437,7 +493,7 @@ function ActionLine({
   onPatch,
 }: {
   idea: Idea;
-  onPatch: (id: string, patch: IdeaPatch) => void;
+  onPatch: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
 }) {
   const [draft, setDraft] = useState(idea.actionTaken);
   const canceled = useRef(false);
@@ -449,7 +505,7 @@ function ActionLine({
 
   const commit = () => {
     const next = draft.trim();
-    if (next !== idea.actionTaken) onPatch(idea.id, { actionTaken: next });
+    if (next !== idea.actionTaken) void onPatch(idea.id, { actionTaken: next });
   };
 
   const onBlur = () => {

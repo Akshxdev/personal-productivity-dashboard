@@ -275,12 +275,19 @@ export function firstFreeCandidateStart(
 }
 
 /**
+ * A status the database should never hold. The CHECK constraint is the first
+ * line of defence; if one still reaches the read path, the read fails loudly
+ * instead of quietly reopening the idea.
+ *
  * @param {Record<string, unknown>} row
  * @returns {IdeaStatus}
  */
 function toStatus(row) {
   const status = String(row.status);
-  return STATUS_SET.has(status) ? /** @type {IdeaStatus} */ (status) : 'open';
+  if (!STATUS_SET.has(status)) {
+    throw new Error(`Corrupt idea ${String(row.id)}: unknown status "${status}"`);
+  }
+  return /** @type {IdeaStatus} */ (status);
 }
 
 /**
@@ -312,7 +319,7 @@ function readPicks(db, ideaId) {
     .prepare(
       `SELECT id, day, start_min, end_min
          FROM blocks
-        WHERE task_id = ?
+        WHERE idea_id = ?
         ORDER BY day, start_min, id`,
     )
     .all(ideaId);
@@ -512,7 +519,7 @@ export function updateIdea(db, id, patch, now = new Date()) {
  * @returns {{
  *   ok: true,
  *   idea: Idea,
- *   block: { id: string, taskId: string, day: string, startMin: number, endMin: number, title: string, conflict: boolean },
+ *   block: { id: string, taskId: null, ideaId: string, day: string, startMin: number, endMin: number, title: string, conflict: boolean },
  * } | { ok: false, error: string, detail: string, status?: number } | null}
  */
 export function pickIdea(db, id, input, now = new Date()) {
@@ -569,8 +576,8 @@ export function pickIdea(db, id, input, now = new Date()) {
       },
     });
     db.prepare(
-      `INSERT INTO blocks (id, task_id, day, start_min, end_min, title)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
+       VALUES (?, NULL, ?, ?, ?, ?, ?)`,
     ).run(blockId, idea.id, day, range.value.startMin, range.value.endMin, idea.title);
   });
 
@@ -579,7 +586,8 @@ export function pickIdea(db, id, input, now = new Date()) {
     idea: findIdea(db, idea.id) ?? idea,
     block: {
       id: blockId,
-      taskId: idea.id,
+      taskId: null,
+      ideaId: idea.id,
       day,
       startMin: range.value.startMin,
       endMin: range.value.endMin,

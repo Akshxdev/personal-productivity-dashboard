@@ -24,6 +24,7 @@ const payload: DayPayload = {
     {
       id: 'block-1',
       taskId: null,
+      ideaId: null,
       day: '2026-12-04',
       startMin: 1080,
       endMin: 1200,
@@ -110,6 +111,7 @@ describe('createBlock', () => {
   const created = {
     id: 'block-2',
     taskId: null,
+    ideaId: null,
     day: '2026-12-04',
     startMin: 540,
     endMin: 570,
@@ -163,6 +165,7 @@ describe('patchBlock', () => {
   const moved = {
     id: 'block-1',
     taskId: null,
+    ideaId: null,
     day: '2026-12-04',
     startMin: 555,
     endMin: 615,
@@ -370,7 +373,8 @@ const idea: Idea = {
 
 const pickedBlock = {
   id: 'block-9',
-  taskId: idea.id,
+  taskId: null,
+  ideaId: idea.id,
   day: '2026-12-04',
   startMin: 240,
   endMin: 270,
@@ -559,6 +563,59 @@ describe('pickIdea', () => {
     await expect(pickIdea('idea-1', { day: '2026-12-04' })).rejects.toMatchObject({
       name: 'DayRequestError',
       message: 'Service answered with a malformed pick result',
+    });
+  });
+});
+
+describe('parseDayPayload with a block from before idea ids', () => {
+  it('reads the block as not picked from an idea', () => {
+    const parsed = parseDayPayload({
+      ...payload,
+      blocks: [
+        {
+          id: 'from-before-idea-ids',
+          taskId: null,
+          day: '2026-12-04',
+          startMin: 240,
+          endMin: 270,
+          title: 'Older block',
+          conflict: false,
+        },
+      ],
+    });
+
+    expect(parsed?.blocks[0]?.ideaId).toBeNull();
+  });
+});
+
+describe('a service answer that is not JSON', () => {
+  function brokenResponse() {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token');
+      },
+    };
+  }
+
+  it('is a bad answer for the ideas read, not offline', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(brokenResponse()));
+
+    await expect(fetchIdeas()).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: null,
+      message: 'Service answered with a malformed ideas payload',
+    });
+  });
+
+  it('is a bad answer for an idea write, not offline', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(brokenResponse()));
+
+    await expect(createIdea({ title: 'x' })).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: null,
+      message: 'Service answered with a malformed idea',
     });
   });
 });

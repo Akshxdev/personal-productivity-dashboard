@@ -267,11 +267,6 @@ body {
   outline-offset: 2px;
 }
 
-.ideas-toggle-count {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---------- the day ---------- */
 
 .page-body {
@@ -609,12 +604,6 @@ body {
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--muted);
-}
-
-.ideas-open-count {
-  color: var(--accent);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
 }
 
 .ideas-close {
