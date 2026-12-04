@@ -3,14 +3,15 @@ import type { CurrentState } from './sessions';
 /**
  * The pinned strip: one sentence about the present, always the same sentence
  * shape, so a glance is enough. It says CURRENT when a session runs,
- * SCHEDULED when a block covers this moment, and NOTHING SCHEDULED when
- * neither is true. It never guesses.
+ * SCHEDULED when a block covers this moment, NOTHING SCHEDULED when neither is
+ * true, and STATE UNKNOWN when it has nothing to answer from. It never guesses.
  */
 
 const STATE_LABEL: Record<CurrentState, string> = {
   current: 'Current',
   scheduled: 'Scheduled',
   nothing: 'Nothing scheduled',
+  unknown: 'state unknown · service unreachable',
 };
 
 export type SessionBusy = 'start' | 'stop' | null;
@@ -68,6 +69,18 @@ export function CurrentStrip({
   }
 
   const running = state === 'current';
+  // A block's window may be known while the session state is not; only a
+  // certain "nothing is running" can offer Start.
+  const actionable = running || (state !== 'unknown' && canStart);
+  const busyNow = busy !== null;
+  // The write in flight ignores a second press without being `disabled`:
+  // disabling a focused button drops focus to the body, which is the bug this
+  // button exists to avoid.
+  const act = () => {
+    if (busyNow) return;
+    if (running) onStop();
+    else onStart();
+  };
 
   return (
     <section className="current-strip" data-state={state} aria-label="Current block">
@@ -88,25 +101,24 @@ export function CurrentStrip({
       {error ? <span className="strip-error">{error}</span> : null}
 
       <span className="strip-actions">
-        {running ? (
+        {/* One button for both directions: Start becomes Stop in place, so the
+            focus that landed on it stays on the same control after the swap. */}
+        {actionable ? (
           <button
             type="button"
             className="strip-button"
-            onClick={onStop}
-            disabled={busy !== null}
+            onClick={act}
+            aria-disabled={busyNow ? true : undefined}
+            aria-busy={busyNow ? true : undefined}
             aria-keyshortcuts="S"
           >
-            {busy === 'stop' ? 'Stopping…' : 'Stop'}
-          </button>
-        ) : canStart ? (
-          <button
-            type="button"
-            className="strip-button"
-            onClick={onStart}
-            disabled={busy !== null}
-            aria-keyshortcuts="S"
-          >
-            {busy === 'start' ? 'Starting…' : 'Start'}
+            {busy === 'stop'
+              ? 'Stopping…'
+              : busy === 'start'
+                ? 'Starting…'
+                : running
+                  ? 'Stop'
+                  : 'Start'}
           </button>
         ) : null}
       </span>

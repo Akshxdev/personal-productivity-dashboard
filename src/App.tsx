@@ -16,7 +16,7 @@ import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
-import { elapsedSeconds, formatElapsed, resolveCurrentState } from './sessions';
+import { elapsedSeconds, formatElapsed, mergeSessionWrite, resolveCurrentState } from './sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -100,6 +100,11 @@ export function App() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
+  // Every local write bumps this counter. A read that started before a write
+  // answers with older state than the page holds, so its answer is dropped.
+  const writeSeq = useRef(0);
+  // The reload in flight, so a newer one can abort it and the day can drop it.
+  const reloadRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -188,14 +193,35 @@ export function App() {
   );
 
   // A refusal means the service knows something this page does not, such as a
-  // session running on another day. Ask again instead of guessing.
+  // session running on another day. Ask again instead of guessing, but never
+  // let that answer land on top of a newer write: it was read before it.
   const reload = useCallback(() => {
-    fetchDay(displayedDay, { timeoutMs: REQUEST_TIMEOUT_MS })
+    reloadRef.current?.abort();
+    const controller = new AbortController();
+    reloadRef.current = controller;
+    const seq = writeSeq.current;
+
+    fetchDay(displayedDay, { signal: controller.signal, timeoutMs: REQUEST_TIMEOUT_MS })
       .then((payload) => {
+        if (seq !== writeSeq.current) return;
         setPlan(payload);
         setStatus('ok');
       })
-      .catch(() => setStatus('offline'));
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setStatus('offline');
+      })
+      .finally(() => {
+        if (reloadRef.current === controller) reloadRef.current = null;
+      });
+  }, [displayedDay]);
+
+  // A reload must not outlive the day it was asking about, or the page.
+  useEffect(() => {
+    return () => {
+      reloadRef.current?.abort();
+      reloadRef.current = null;
+    };
   }, [displayedDay]);
 
   const runSessionWrite = useCallback(
@@ -203,11 +229,21 @@ export function App() {
       setSessionBusy(action);
       setSessionError(null);
       mutated.current = true;
+      writeSeq.current += 1;
 
       const write = action === 'start' ? startSession(blockId) : stopSession(blockId);
       write
         .then((payload) => {
-          setPlan(payload);
+          // A stop answers for the day the session began, which may not be the
+          // day on screen. Adopting that payload would replace today's grid with
+          // yesterday's; merge the one fact that crosses days instead.
+          setPlan((previous) => {
+            const base =
+              previous && previous.date === displayedDay
+                ? previous
+                : (cachedPlan ?? emptyPlan(displayedDay));
+            return mergeSessionWrite(base, payload);
+          });
           setStatus('ok');
           setSessionError(null);
         })
@@ -221,7 +257,7 @@ export function App() {
         })
         .finally(() => setSessionBusy(null));
     },
-    [reload],
+    [cachedPlan, displayedDay, reload],
   );
 
   // The strip's whole world: the state and the one block it names. Derived
@@ -230,7 +266,10 @@ export function App() {
   const present = useMemo(() => {
     const blocks = visiblePlan?.blocks ?? [];
     const openSession = visiblePlan?.openSession ?? null;
-    const resolved = resolveCurrentState(blocks, openSession, nowMinutes);
+    // No plan and no cache, or an open session the service sent that failed
+    // validation: the page cannot answer, and says so instead of guessing.
+    const known = visiblePlan !== null && visiblePlan.openSessionInvalid !== true;
+    const resolved = resolveCurrentState(blocks, openSession, nowMinutes, known);
     const named = blocks.find((block) => block.id === resolved.blockId) ?? null;
 
     return {
@@ -255,9 +294,47 @@ export function App() {
     [runSessionWrite, present.openSession, sessionBusy],
   );
 
+  // The strip's keyboard path: stop what is running, or start the block that
+  // covers this moment. It says nothing about a block it cannot name.
+  const toggleCurrent = useCallback(() => {
+    if (sessionBusy !== null) return;
+    if (present.openSession) {
+      runSessionWrite('stop', present.openSession.blockId);
+      return;
+    }
+    if (present.named) runSessionWrite('start', present.named.id);
+  }, [present.named, present.openSession, runSessionWrite, sessionBusy]);
+
+  // S anywhere on the page, so the strip's advertised shortcut exists. A title
+  // being typed owns the key, and a block inside the grid handles it itself and
+  // marks the event handled before it reaches here.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 's' && event.key !== 'S') return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented) return;
+
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (target.isContentEditable) return;
+      }
+
+      // Nothing the strip can act on: the key does nothing at all.
+      if (!present.openSession && !present.named) return;
+      event.preventDefault();
+      toggleCurrent();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [present.named, present.openSession, toggleCurrent]);
+
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
       mutated.current = true;
+      writeSeq.current += 1;
       try {
         const created = await createBlock({
           day: displayedDay,
@@ -280,6 +357,7 @@ export function App() {
   const handlePatch = useCallback(
     (id: string, patch: BlockPatch) => {
       mutated.current = true;
+      writeSeq.current += 1;
       updateBlocks((blocks) =>
         blocks.map((block) => {
           if (block.id !== id) return block;

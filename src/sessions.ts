@@ -1,4 +1,4 @@
-import type { OpenSession } from './api';
+import type { DayPayload, OpenSession } from './api';
 
 /**
  * The strip's rule, as one pure function (GLOSSARY: Current, Scheduled).
@@ -6,12 +6,14 @@ import type { OpenSession } from './api';
  * - current: a session is open, so one item has been explicitly started.
  * - scheduled: nothing is running and a block's window contains this moment.
  * - nothing: neither is true.
+ * - unknown: the page has nothing trustworthy to resolve against — no plan and
+ *   no cache, or an open session the service sent that failed validation.
  *
  * A pointer click and the ticking clock both go through here, so the strip
  * cannot disagree with itself.
  */
 
-export type CurrentState = 'current' | 'scheduled' | 'nothing';
+export type CurrentState = 'current' | 'scheduled' | 'nothing' | 'unknown';
 
 export interface CurrentResolution {
   state: CurrentState;
@@ -48,7 +50,13 @@ export function resolveCurrentState(
   blocks: readonly BlockWindow[],
   openSession: Pick<OpenSession, 'blockId'> | null,
   nowMinutes: number,
+  known = true,
 ): CurrentResolution {
+  // Nothing trustworthy to answer from: no plan and no cache, or an open
+  // session that failed validation. "Nothing scheduled" here would be a claim
+  // the page cannot support.
+  if (!known) return { state: 'unknown', blockId: null };
+
   // An open session is a fact, even when its block belongs to another day: the
   // strip says CURRENT rather than pretending nothing is happening.
   if (openSession) return { state: 'current', blockId: openSession.blockId };
@@ -57,6 +65,26 @@ export function resolveCurrentState(
   if (covering) return { state: 'scheduled', blockId: covering.id };
 
   return { state: 'nothing', blockId: null };
+}
+
+/**
+ * Apply a start or stop answer to the plan the page is showing.
+ *
+ * A stop answers with the day the *session* belongs to, which is the day the
+ * session began — not the day on screen. A session started at 04:30 and stopped
+ * at 05:10 answers for yesterday while the page shows today, and adopting that
+ * payload as the page's plan would empty the grid or leave CURRENT on screen
+ * with nothing behind it. Only the open session crosses days, so only the open
+ * session is taken from a payload for another day.
+ */
+export function mergeSessionWrite(plan: DayPayload, payload: DayPayload): DayPayload {
+  if (payload.date === plan.date) return payload;
+
+  return {
+    ...plan,
+    openSession: payload.openSession,
+    generatedAt: payload.generatedAt,
+  };
 }
 
 /** Whole seconds since a session started. A clock that jumps back reads zero. */

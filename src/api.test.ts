@@ -293,3 +293,59 @@ describe('stopSession', () => {
     await expect(stopSession('block-1')).rejects.toThrow('Failed to fetch');
   });
 });
+
+describe('a day whose open session cannot be read', () => {
+  it('marks the payload instead of pretending nothing is running', () => {
+    const parsed = parseDayPayload({ ...payload, openSession: { blockId: 42 } });
+
+    expect(parsed).toMatchObject({ openSession: null, openSessionInvalid: true });
+    expect(parsed?.blocks).toHaveLength(1);
+  });
+
+  it('does not mark a day that plainly has nothing running', () => {
+    expect(parseDayPayload({ ...payload, openSession: null })?.openSessionInvalid).toBeUndefined();
+    expect(parseDayPayload(payload)?.openSessionInvalid).toBeUndefined();
+  });
+
+  it('survives the trip through stopSession', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ ...payload, openSession: { startedAt: 7 } })),
+    );
+
+    await expect(stopSession('block-1')).resolves.toMatchObject({
+      openSession: null,
+      openSessionInvalid: true,
+    });
+  });
+});
+
+describe('stopSession after the 05:00 rollover', () => {
+  const yesterday: DayPayload = {
+    ...payload,
+    date: '2026-12-04',
+    sessions: [
+      {
+        id: 'session-1',
+        blockId: 'block-1',
+        day: '2026-12-04',
+        startedAt: '2026-12-05T04:30:00.000Z',
+        stoppedAt: '2026-12-05T05:10:00.000Z',
+        minutes: 40,
+      },
+    ],
+    openSession: null,
+    stats: { plannedMinutes: 120, workedMinutes: 40 },
+  };
+
+  it('answers for the day the session began, not the day it stopped', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(yesterday)));
+
+    // The page shows 2026-12-05; the answer is 2026-12-04. Parsing must keep
+    // that date so the caller can tell the two apart and merge.
+    const answer = await stopSession('block-1');
+    expect(answer.date).toBe('2026-12-04');
+    expect(answer.sessions[0]).toMatchObject({ day: '2026-12-04', minutes: 40 });
+    expect(answer.openSession).toBeNull();
+  });
+});

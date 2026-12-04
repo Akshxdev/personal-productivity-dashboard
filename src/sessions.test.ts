@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import type { DayPayload } from './api';
 import {
   blockCovering,
   elapsedSeconds,
   formatElapsed,
+  mergeSessionWrite,
   resolveCurrentState,
 } from './sessions';
 
@@ -111,5 +113,122 @@ describe('formatElapsed', () => {
     expect(formatElapsed(-30)).toBe('00:00:00');
     expect(formatElapsed(59.9)).toBe('00:00:59');
     expect(formatElapsed(Number.NaN)).toBe('00:00:00');
+  });
+});
+
+describe('resolveCurrentState with nothing to resolve against', () => {
+  it('reads unknown when the page has no plan and no cache', () => {
+    expect(resolveCurrentState([], null, 0, false)).toEqual({
+      state: 'unknown',
+      blockId: null,
+    });
+  });
+
+  it('reads unknown even when a block would otherwise cover the moment', () => {
+    // The blocks are known but the session state is not: saying SCHEDULED would
+    // claim nothing is running, and the page cannot know that.
+    expect(resolveCurrentState(blocks, null, 570, false)).toEqual({
+      state: 'unknown',
+      blockId: null,
+    });
+  });
+
+  it('reads unknown when an open session failed validation', () => {
+    // parseDayPayload dropped it, so the rule is handed null and no trust.
+    expect(resolveCurrentState(blocks, null, 570, false).blockId).toBeNull();
+    expect(resolveCurrentState(blocks, { blockId: 'morning' }, 1000, false)).toEqual({
+      state: 'unknown',
+      blockId: null,
+    });
+  });
+
+  it('tells all four states apart', () => {
+    expect(resolveCurrentState(blocks, null, 570, false).state).toBe('unknown');
+    expect(resolveCurrentState(blocks, { blockId: 'morning' }, 1000).state).toBe('current');
+    expect(resolveCurrentState(blocks, null, 570).state).toBe('scheduled');
+    expect(resolveCurrentState(blocks, null, 630).state).toBe('nothing');
+  });
+});
+
+const todayPlan: DayPayload = {
+  date: '2026-12-05',
+  dayStart: '2026-12-05T05:00:00.000Z',
+  dayEnd: '2026-12-06T05:00:00.000Z',
+  blocks: [
+    {
+      id: 'today-block',
+      taskId: null,
+      day: '2026-12-05',
+      startMin: 60,
+      endMin: 120,
+      title: 'Today',
+      conflict: false,
+    },
+  ],
+  sessions: [],
+  openSession: null,
+  stats: { plannedMinutes: 60, workedMinutes: 0 },
+  generatedAt: '2026-12-05T05:30:00.000Z',
+};
+
+const yesterdayPlan: DayPayload = {
+  date: '2026-12-04',
+  dayStart: '2026-12-04T05:00:00.000Z',
+  dayEnd: '2026-12-05T05:00:00.000Z',
+  blocks: [],
+  sessions: [
+    {
+      id: 'session-1',
+      blockId: 'late-block',
+      day: '2026-12-04',
+      startedAt: '2026-12-05T04:30:00.000Z',
+      stoppedAt: '2026-12-05T05:10:00.000Z',
+      minutes: 40,
+    },
+  ],
+  openSession: null,
+  stats: { plannedMinutes: 0, workedMinutes: 40 },
+  generatedAt: '2026-12-05T05:10:00.000Z',
+};
+
+describe('mergeSessionWrite', () => {
+  it('takes the answer whole when it is for the day on screen', () => {
+    expect(mergeSessionWrite(todayPlan, { ...todayPlan, generatedAt: 'later' })).toMatchObject({
+      date: '2026-12-05',
+      generatedAt: 'later',
+    });
+  });
+
+  it('keeps today’s plan when a stop answers for the day the session began', () => {
+    // 04:30 on the 5th is still the 4th's day; the stop at 05:10 answers for
+    // 2026-12-04 while the page shows 2026-12-05. Adopting that payload would
+    // replace today's grid with yesterday's.
+    const merged = mergeSessionWrite(todayPlan, yesterdayPlan);
+
+    expect(merged.date).toBe('2026-12-05');
+    expect(merged.blocks).toEqual(todayPlan.blocks);
+    expect(merged.sessions).toEqual([]);
+    expect(merged.stats).toEqual(todayPlan.stats);
+    // The one fact that crosses days is the open session.
+    expect(merged.openSession).toBeNull();
+  });
+
+  it('carries a running session on another day into today’s strip', () => {
+    const running: DayPayload = {
+      ...yesterdayPlan,
+      openSession: {
+        id: 'session-2',
+        blockId: 'late-block',
+        day: '2026-12-04',
+        startedAt: '2026-12-05T04:30:00.000Z',
+        title: 'Late',
+      },
+    };
+
+    const merged = mergeSessionWrite(todayPlan, running);
+    expect(merged.date).toBe('2026-12-05');
+    expect(merged.openSession).toMatchObject({ blockId: 'late-block', day: '2026-12-04' });
+    // And the strip reads CURRENT rather than NOTHING SCHEDULED.
+    expect(resolveCurrentState(merged.blocks, merged.openSession, 0).state).toBe('current');
   });
 });

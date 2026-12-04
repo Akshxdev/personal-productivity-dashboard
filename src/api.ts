@@ -62,6 +62,12 @@ export interface DayPayload {
   sessions: SessionRecord[];
   /** The open session for the whole system, or null when nothing runs. */
   openSession: OpenSession | null;
+  /**
+   * Present and true when the service sent an open session that could not be
+   * read and was dropped. Absent otherwise, so a payload read from a snapshot
+   * written before this flag existed still compares equal to itself.
+   */
+  openSessionInvalid?: true;
   stats: DayStats;
   generatedAt: string;
 }
@@ -190,13 +196,20 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     }
   }
 
+  const openSession = parseOpenSession(value.openSession);
+  // A dropped open session is not the same fact as no open session: the page
+  // must say its state is unknown rather than "nothing scheduled".
+  const openSessionInvalid =
+    openSession === null && value.openSession !== null && value.openSession !== undefined;
+
   return {
     date,
     dayStart,
     dayEnd,
     blocks: parsedBlocks,
     sessions: parsedSessions,
-    openSession: parseOpenSession(value.openSession),
+    openSession,
+    ...(openSessionInvalid ? { openSessionInvalid: /** @type {true} */ (true) } : {}),
     stats: {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,

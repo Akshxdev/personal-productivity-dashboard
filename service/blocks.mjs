@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
+import { sessionMinutes } from './sessions.mjs';
 
 /**
  * Blocks are a projection of the event log (ADR 0001). Every mutation appends
@@ -216,9 +217,23 @@ export function readDayProjection(db, dayKey) {
     0,
   );
 
-  // Worked minutes and coverage are derived from the sessions projection in
-  // ticket 05; the day's sessions are served beside the blocks today.
-  return { blocks, plannedMinutes, workedMinutes: 0 };
+  // Worked minutes are the day's stopped sessions, floored like every other
+  // session duration. A running session has not finished, so it counts nothing
+  // yet; the open session's live number belongs to the strip's timer.
+  const stopped = db
+    .prepare(
+      `SELECT started_at, stopped_at
+         FROM sessions
+        WHERE day = ? AND stopped_at IS NOT NULL`,
+    )
+    .all(dayKey);
+  const workedMinutes = stopped.reduce(
+    (total, row) =>
+      total + sessionMinutes(String(row.started_at), String(row.stopped_at)),
+    0,
+  );
+
+  return { blocks, plannedMinutes, workedMinutes };
 }
 
 /**

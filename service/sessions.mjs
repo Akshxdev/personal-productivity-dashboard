@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { findBlock } from './blocks.mjs';
-import { dayOf } from './day.mjs';
+import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 
 /**
@@ -30,10 +30,11 @@ function invalid(error, detail) {
 }
 
 /**
- * Whole minutes between two absolute timestamps. Rounded, because minutes are
- * the unit the rest of the system counts in; the absolute timestamps stay in
- * the event, so the exact span is never lost. A clock that jumps backwards
- * yields zero rather than a negative session.
+ * Whole minutes between two absolute timestamps. Floored, because a minute
+ * that has not finished has not been worked: a 40-second session records 0
+ * minutes, never 1. The absolute timestamps stay in the event, so the exact
+ * span is never lost. A clock that jumps backwards yields zero rather than a
+ * negative session.
  *
  * @param {string} startedAt
  * @param {string} stoppedAt
@@ -43,7 +44,20 @@ export function sessionMinutes(startedAt, stoppedAt) {
   const started = Date.parse(startedAt);
   const stopped = Date.parse(stoppedAt);
   if (!Number.isFinite(started) || !Number.isFinite(stopped)) return 0;
-  return Math.max(0, Math.round((stopped - started) / 60_000));
+  return Math.max(0, Math.floor((stopped - started) / 60_000));
+}
+
+/**
+ * The database refusing a second open session. The partial unique index is the
+ * last word on the one-current-item invariant; a violation is the same refusal
+ * the write path would have given, not a 500.
+ *
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isOpenSessionConflict(error) {
+  if (!(error instanceof Error)) return false;
+  return /UNIQUE constraint failed.*one_open_session/.test(error.message);
 }
 
 /**
@@ -121,7 +135,13 @@ export function readDaySessions(db, dayKey) {
 /**
  * Start a block. Refused while any session is open, because there is exactly
  * one current item; ticket 07 will offer the interruption choices instead of a
- * refusal. The event and the projection row land in one transaction.
+ * refusal. The check, the event and the projection row all sit in one write
+ * transaction, so two racing starts cannot both pass the check. The database's
+ * one_open_session index is the backstop: its violation answers exactly like
+ * the check does.
+ *
+ * The session belongs to the block's day, not to today: a block on 2026-12-01
+ * started today writes 2026-12-01 (ADR 0002).
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} blockId
@@ -132,38 +152,47 @@ export function startSession(db, blockId, now = new Date()) {
   const block = findBlock(db, blockId);
   if (!block) return null;
 
-  const running = findOpenSession(db);
-  if (running) {
-    return invalid(
-      'session_running',
-      running.blockId === blockId
-        ? 'That block is already running.'
-        : `"${running.title ?? 'Another block'}" is already running.`,
-    );
-  }
-
   const at = now.toISOString();
-  const day = dayOf(now);
+  const day = block.day;
   const sessionId = randomUUID();
 
-  transact(db, () => {
-    appendEvent(db, {
-      at,
-      day,
-      type: 'session_started',
-      payload: { sessionId, blockId, startedAt: at },
-    });
-    db.prepare(
-      `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
-       VALUES (?, ?, ?, ?, NULL)`,
-    ).run(sessionId, blockId, day, at);
-  });
+  try {
+    return transact(db, () => {
+      const running = findOpenSession(db);
+      if (running) {
+        return invalid(
+          'session_running',
+          running.blockId === blockId
+            ? 'That block is already running.'
+            : `"${running.title ?? 'Another block'}" is already running.`,
+        );
+      }
 
-  return {
-    ok: true,
-    day,
-    session: { id: sessionId, blockId, day, startedAt: at, stoppedAt: null, minutes: null },
-  };
+      appendEvent(db, {
+        at,
+        // The started event states the session's day, so a rebuild can restore
+        // the row's day from the log alone.
+        day,
+        type: 'session_started',
+        payload: { sessionId, blockId, startedAt: at },
+      });
+      db.prepare(
+        `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
+         VALUES (?, ?, ?, ?, NULL)`,
+      ).run(sessionId, blockId, day, at);
+
+      return {
+        ok: /** @type {true} */ (true),
+        day,
+        session: { id: sessionId, blockId, day, startedAt: at, stoppedAt: null, minutes: null },
+      };
+    });
+  } catch (error) {
+    if (isOpenSessionConflict(error)) {
+      return invalid('session_running', 'Another block is already running.');
+    }
+    throw error;
+  }
 }
 
 /**
@@ -223,4 +252,80 @@ export function stopSession(db, blockId, now = new Date()) {
       minutes: durationMinutes,
     },
   };
+}
+
+/**
+ * Rebuild the whole sessions projection from the event log alone. The
+ * projection is a cache (ADR 0001): emptying it and calling this must produce
+ * the same rows — the stopped ones and the open one — so a corrupted view is a
+ * rebuild rather than a loss.
+ *
+ * `session_started` opens a row with the day the event states, which is the day
+ * the session belongs to. `session_stopped` closes the row with its own
+ * timestamp. An event that names no session, or names one that was never
+ * started, cannot be replayed and is skipped; the rest of the log still can.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {{ ok: true, value: number }}
+ */
+export function rebuildSessions(db) {
+  return transact(db, () => {
+    db.prepare('DELETE FROM sessions').run();
+
+    const events = db
+      .prepare(
+        `SELECT day, type, payload
+           FROM events
+          WHERE type IN ('session_started', 'session_stopped')
+          ORDER BY at, rowid`,
+      )
+      .all();
+
+    const open = db.prepare(
+      `INSERT OR REPLACE INTO sessions (id, block_id, day, started_at, stopped_at)
+       VALUES (?, ?, ?, ?, NULL)`,
+    );
+    const close = db.prepare(
+      'UPDATE sessions SET stopped_at = ? WHERE id = ? AND stopped_at IS NULL',
+    );
+
+    let replayed = 0;
+
+    for (const event of events) {
+      const type = String(event.type);
+      const eventDay = String(event.day);
+      /** @type {Record<string, unknown>} */
+      let payload;
+      try {
+        payload = JSON.parse(String(event.payload));
+      } catch {
+        // A malformed event cannot be replayed; the rest of the log still can.
+        continue;
+      }
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+
+      const sessionId = payload.sessionId;
+      const blockId = payload.blockId;
+      if (typeof sessionId !== 'string' || typeof blockId !== 'string') continue;
+      // The row's day comes from the event row, never from the payload.
+      if (!isDayKey(eventDay)) continue;
+
+      if (type === 'session_started') {
+        const startedAt = payload.startedAt;
+        if (typeof startedAt !== 'string') continue;
+        // The log orders by `at`, but the row states the moment itself.
+        if (!Number.isFinite(Date.parse(startedAt))) continue;
+        open.run(sessionId, blockId, eventDay, startedAt);
+        replayed += 1;
+        continue;
+      }
+
+      const stoppedAt = payload.stoppedAt;
+      if (typeof stoppedAt !== 'string' || !Number.isFinite(Date.parse(stoppedAt))) continue;
+      const result = close.run(stoppedAt, sessionId);
+      if (Number(result.changes) > 0) replayed += 1;
+    }
+
+    return { ok: /** @type {true} */ (true), value: replayed };
+  });
 }

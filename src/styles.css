@@ -141,6 +141,11 @@ body {
   color: var(--muted);
 }
 
+/* Unknown is not nothing: the state could not be read, and the mark says so. */
+.current-strip[data-state='unknown'] .strip-state {
+  color: var(--warning);
+}
+
 .strip-title {
   flex: 0 1 auto;
   min-width: 0;
@@ -195,12 +200,13 @@ body {
     border-color 140ms ease-out;
 }
 
-.strip-button:hover:not(:disabled) {
+.strip-button:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--panel);
   border-color: var(--muted);
 }
 
-.strip-button:disabled {
+.strip-button:disabled,
+.strip-button[aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
 }

@@ -10,7 +10,7 @@ import {
   rebuildDay,
   updateBlock,
 } from './blocks.mjs';
-import { readDaySessions, startSession, stopSession } from './sessions.mjs';
+import { readDaySessions, rebuildSessions, startSession, stopSession } from './sessions.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -20,6 +20,7 @@ const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
+const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
 const MAX_BODY_BYTES = 64 * 1024;
@@ -271,6 +272,18 @@ function handleRebuildDay(req, res, db, dayKey) {
 }
 
 /**
+ * Answer POST /api/sessions/rebuild. The sessions projection is a cache too:
+ * emptying it and replaying the log must give the same rows back.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+function handleRebuildSessions(res, db) {
+  const rebuilt = rebuildSessions(db);
+  sendJson(res, 200, { rebuilt: rebuilt.value });
+}
+
+/**
  * Answer POST /api/blocks/:id/start and /stop. Both answer with the day the
  * session belongs to, so the page re-renders from the service's derived state
  * rather than from its own guess.
@@ -330,6 +343,16 @@ async function handleRequest(req, res, db) {
       version: SERVICE_VERSION,
       db: readSchemaVersion(db) !== null,
     });
+    return;
+  }
+
+  if (pathname === SESSIONS_REBUILD_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    handleRebuildSessions(res, db);
     return;
   }
 

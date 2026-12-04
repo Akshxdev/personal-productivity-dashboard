@@ -32,7 +32,8 @@ CREATE INDEX IF NOT EXISTS blocks_day_start ON blocks (day, start_min);
 -- session_stopped are the facts, this row is the derived span. `day` is the day
 -- the session began, so a session that crosses 05:00 stays on one day.
 -- stopped_at NULL means the session is open, which is what makes a block
--- current. At most one row may be open at a time; the write path enforces it.
+-- current. At most one row may be open at a time, and the database holds that
+-- invariant, not the write path alone.
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   block_id TEXT NOT NULL,
@@ -43,6 +44,14 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS sessions_day_start ON sessions (day, started_at);
 CREATE INDEX IF NOT EXISTS sessions_block_open ON sessions (block_id, stopped_at);
+
+-- One open session. A partial unique index on `stopped_at` (WHERE stopped_at
+-- IS NULL) is accepted by SQLite but enforces nothing: NULLs are distinct in a
+-- unique index, so two open rows never collide. Indexing an expression that is
+-- 1 while the session is open and NULL once it stopped does enforce it: every
+-- open row shares one key, and stopped rows stay unconstrained.
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_session
+  ON sessions ((CASE WHEN stopped_at IS NULL THEN 1 END));
 
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
