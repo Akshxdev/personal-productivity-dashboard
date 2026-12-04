@@ -1,4 +1,4 @@
-# Brave Home Tab Dashboard
+# Personal Productivity Browser Dashboard
 
 A replacement for the browser's new tab page: a local-first dashboard for one person.
 
