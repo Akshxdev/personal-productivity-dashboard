@@ -46,7 +46,7 @@ import {
   mergeSessionWrite,
   resolveCurrentState,
 } from './sessions';
-import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
+import { dayBounds, dayOf, minutesSinceDayStart, DAY_START_HOUR } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
@@ -110,6 +110,7 @@ function emptyPlan(day: string): DayPayload {
     blocks: [],
     sessions: [],
     openSession: null,
+    sealed: false,
     stats: { plannedMinutes: 0, workedMinutes: 0 },
     generatedAt: new Date().toISOString(),
   };
@@ -636,6 +637,11 @@ export function App() {
     return { weekday: WEEKDAY.format(start), rest: DAY_MONTH.format(start) };
   }, [displayedDay]);
 
+  // Between 00:00 and 05:00 the wall clock names the next calendar date while
+  // the page is still on yesterday's day. The header says which day it is.
+  const ambiguousDay = now.getHours() < DAY_START_HOUR;
+  const sealed = visiblePlan?.sealed === true;
+
   const stripTitle =
     present.openSession && present.state === 'current'
       ? (present.named?.title ?? present.openSession.title ?? 'This block')
@@ -647,7 +653,7 @@ export function App() {
     present.state === 'current' && present.openSession && present.openSession.day !== displayedDay
       ? `on ${present.openSession.day}`
       : null;
-  const canStart = present.state !== 'current' && present.named !== null;
+  const canStart = present.state !== 'current' && present.named !== null && !sealed;
 
   // Planned against worked, from the same plan the grid draws. Before the first
   // read (and with no cache) the day is unknown, and the stat says so instead of
@@ -662,6 +668,11 @@ export function App() {
         <h1 className="page-title">
           {label.weekday} <span>{label.rest}</span>
         </h1>
+        {ambiguousDay ? (
+          <p className="day-note">
+            past midnight · still {label.weekday} {label.rest} until 05:00
+          </p>
+        ) : null}
         <span className="clock mono" aria-label="Local time">
           {clockLabel(now)}
         </span>
@@ -674,6 +685,12 @@ export function App() {
           </span>
         </p>
         <div className="header-actions">
+          {sealed ? (
+            <p className="status-mark sealed-mark" role="status">
+              <span className="status-dot" aria-hidden="true" />
+              sealed · read only
+            </p>
+          ) : null}
           {status !== 'ok' ? (
             <p className="status-mark" role="status">
               <span className="status-dot" aria-hidden="true" />
@@ -735,6 +752,7 @@ export function App() {
             unsavedIds={unsavedIds}
             runningId={present.openSession?.blockId ?? null}
             elapsed={present.elapsed}
+            sealed={sealed}
             onToggleSession={toggleSession}
             onCreate={handleCreate}
             onPatch={handlePatch}
@@ -746,6 +764,7 @@ export function App() {
         {ideasOpen ? (
           <IdeasPanel
             day={displayedDay}
+            sealed={sealed}
             ideas={ideas}
             status={ideasStatus}
             unsavedIds={unsavedIdeaIds}

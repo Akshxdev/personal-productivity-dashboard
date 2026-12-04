@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { DAY_MINUTES, GRID_MINUTES, validateRange, validateTitle } from './blocks.mjs';
 import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
+import { isDaySealed, sealedDayFailure } from './seal.mjs';
 
 /**
  * Ideas are a standing surface: a title, a body, a status and an action-taken
@@ -538,6 +539,10 @@ export function pickIdea(db, id, input, now = new Date()) {
   if (!validated.ok) return validated;
 
   const { day, startMin: requestedStart } = validated.value;
+  // Refuse before looking for a slot: a sealed day is the reason, not "no
+  // room", even when it happens to be full.
+  if (isDaySealed(db, day)) return sealedDayFailure(day);
+
   const existing = db
     .prepare('SELECT start_min, end_min FROM blocks WHERE day = ?')
     .all(day)
@@ -561,7 +566,10 @@ export function pickIdea(db, id, input, now = new Date()) {
   const blockId = randomUUID();
   const at = now.toISOString();
 
-  transact(db, () => {
+  const written = transact(db, () => {
+    // Picking an idea puts a block on the day, so a sealed day refuses it.
+    if (isDaySealed(db, day)) return sealedDayFailure(day);
+
     appendEvent(db, {
       at,
       day,
@@ -579,7 +587,10 @@ export function pickIdea(db, id, input, now = new Date()) {
       `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
        VALUES (?, NULL, ?, ?, ?, ?, ?)`,
     ).run(blockId, idea.id, day, range.value.startMin, range.value.endMin, idea.title);
+
+    return { ok: /** @type {true} */ (true) };
   });
+  if (!written.ok) return written;
 
   return {
     ok: true,

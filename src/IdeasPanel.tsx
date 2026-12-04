@@ -54,6 +54,8 @@ function formatStamp(iso: string): string {
 export interface IdeasPanelProps {
   /** The day a picked idea lands on. */
   day: string;
+  /** A sealed day cannot take a candidate block. */
+  sealed: boolean;
   /** `null` means nothing has been read and nothing was cached. */
   ideas: readonly Idea[] | null;
   status: IdeasStatus;
@@ -68,6 +70,7 @@ export interface IdeasPanelProps {
 
 export function IdeasPanel({
   day,
+  sealed,
   ideas,
   status,
   unsavedIds,
@@ -218,6 +221,7 @@ export function IdeasPanel({
   };
 
   const pick = async (idea: Idea) => {
+    if (sealed) return;
     const token = nextWriteToken(idea.id);
     setPickingId(idea.id);
     clearCardError(idea.id);
@@ -449,11 +453,13 @@ export function IdeasPanel({
                         <button
                           type="button"
                           className="panel-button"
-                          disabled={idea.status !== 'open' || pickingId === idea.id}
+                          disabled={idea.status !== 'open' || pickingId === idea.id || sealed}
                           title={
-                            idea.status === 'open'
-                              ? 'Place this idea on the day at the first free slot from 09:00.'
-                              : 'Only open ideas can be picked into the day.'
+                            sealed
+                              ? 'This day is sealed and cannot take a new block.'
+                              : idea.status === 'open'
+                                ? 'Place this idea on the day at the first free slot from 09:00.'
+                                : 'Only open ideas can be picked into the day.'
                           }
                           onClick={() => void pick(idea)}
                         >
@@ -461,6 +467,8 @@ export function IdeasPanel({
                         </button>
                         {idea.status !== 'open' ? (
                           <span className="idea-hint">Only open ideas can be picked.</span>
+                        ) : sealed ? (
+                          <span className="idea-hint">This day is sealed.</span>
                         ) : null}
                         {unsaved ? (
                           <span className="idea-unsaved-mark mono">not saved</span>

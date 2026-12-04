@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
 import { coverageOf, outcomeForBlock, plannedMinutesOf } from './coverage.mjs';
 import { appendEvent, transact } from './events.mjs';
+import { isDaySealed, sealedDayFailure } from './seal.mjs';
 import { sessionMinutes } from './sessions.mjs';
 
 /**
@@ -247,6 +248,9 @@ export function readDayProjection(db, dayKey, now = new Date()) {
 
   const isToday = dayKey === dayOf(now);
   const nowMinutes = minutesSinceDayStart(now);
+  // A sealed day is over. Every block gets its band from the work it did; an
+  // open session no longer makes its block unknowable.
+  const sealed = isDaySealed(db, dayKey);
 
   /** @type {DayBlock[]} */
   const blocks = projected.map((block) => {
@@ -270,6 +274,7 @@ export function readDayProjection(db, dayKey, now = new Date()) {
         hasOpenSession: openBlockId === block.id,
         isToday,
         nowMinutes,
+        sealed,
       }),
     };
   });
@@ -340,7 +345,12 @@ export function createBlock(db, input, now = new Date()) {
     title: fields.title,
   };
 
-  transact(db, () => {
+  return transact(db, () => {
+    // A sealed day is immutable. The check sits beside the write, in the same
+    // transaction, so the client cannot create a block the service would then
+    // have to pretend it accepted.
+    if (isDaySealed(db, block.day)) return sealedDayFailure(block.day);
+
     appendEvent(db, {
       at,
       day: block.day,
@@ -357,9 +367,9 @@ export function createBlock(db, input, now = new Date()) {
       `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
        VALUES (?, NULL, NULL, ?, ?, ?, ?)`,
     ).run(id, block.day, block.startMin, block.endMin, block.title);
-  });
 
-  return { ok: true, block };
+    return { ok: /** @type {true} */ (true), block };
+  });
 }
 
 /**
@@ -391,7 +401,10 @@ export function updateBlock(db, id, patch, now = new Date()) {
   const endDelta = next.endMin - current.endMin;
   const isMove = startDelta !== 0 && endDelta === startDelta;
 
-  transact(db, () => {
+  return transact(db, () => {
+    // No move, resize or rename on a sealed day, whatever the client asked.
+    if (isDaySealed(db, current.day)) return sealedDayFailure(current.day);
+
     if (next.timesChanged) {
       appendEvent(db, {
         at,
@@ -421,17 +434,17 @@ export function updateBlock(db, id, patch, now = new Date()) {
           SET start_min = ?, end_min = ?, title = ?
         WHERE id = ?`,
     ).run(next.startMin, next.endMin, next.title, current.id);
-  });
 
-  return {
-    ok: true,
-    block: {
-      ...current,
-      startMin: next.startMin,
-      endMin: next.endMin,
-      title: next.title,
-    },
-  };
+    return {
+      ok: /** @type {true} */ (true),
+      block: {
+        ...current,
+        startMin: next.startMin,
+        endMin: next.endMin,
+        title: next.title,
+      },
+    };
+  });
 }
 
 /**

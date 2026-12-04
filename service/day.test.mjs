@@ -12,6 +12,10 @@ describe('dayOf', () => {
     expect(dayOf(new Date(2026, 11, 4, 5, 0, 0))).toBe('2026-12-04');
   });
 
+  it('stays on the new day at 05:01', () => {
+    expect(dayOf(new Date(2026, 11, 4, 5, 1, 0))).toBe('2026-12-04');
+  });
+
   it('handles 23:59', () => {
     expect(dayOf(new Date(2026, 11, 4, 23, 59, 0))).toBe('2026-12-04');
   });

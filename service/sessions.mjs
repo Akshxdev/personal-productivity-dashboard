@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { findBlock } from './blocks.mjs';
 import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
+import { isDaySealed, sealedDayFailure } from './seal.mjs';
 
 /**
  * Sessions are a projection of the event log (ADR 0001): `session_started`
@@ -158,6 +159,10 @@ export function startSession(db, blockId, now = new Date()) {
 
   try {
     return transact(db, () => {
+      // A sealed day is over: nothing new starts on it. Stopping is still
+      // allowed, or a session open at 05:00 could never be closed.
+      if (isDaySealed(db, day)) return sealedDayFailure(day);
+
       const running = findOpenSession(db);
       if (running) {
         return invalid(

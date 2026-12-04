@@ -83,6 +83,12 @@ export interface DayPayload {
    * written before this flag existed still compares equal to itself.
    */
   openSessionInvalid?: true;
+  /**
+   * True when the day is sealed: it is over and its plan cannot change. The
+   * service refuses writes; the page disables the controls. A snapshot read
+   * from before sealing existed has no flag and is treated as unsealed.
+   */
+  sealed: boolean;
   stats: DayStats;
   generatedAt: string;
 }
@@ -318,6 +324,7 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     sessions: parsedSessions,
     openSession,
     ...(openSessionInvalid ? { openSessionInvalid: /** @type {true} */ (true) } : {}),
+    sealed: value.sealed === true,
     stats: {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,

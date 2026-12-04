@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createBlock, readDayProjection, rebuildDay } from './blocks.mjs';
 import { coverageOf, outcomeForBlock, outcomeOf } from './coverage.mjs';
 import { dayOf } from './day.mjs';
+import { sealDay } from './seal.mjs';
 import { startServer } from './server.mjs';
 import { rebuildSessions, startSession, stopSession } from './sessions.mjs';
 
@@ -145,6 +146,7 @@ describe('outcomeForBlock', () => {
         hasOpenSession: true,
         isToday: true,
         nowMinutes: 540,
+        sealed: false,
       }),
     ).toBeNull();
     expect(
@@ -154,6 +156,7 @@ describe('outcomeForBlock', () => {
         hasOpenSession: false,
         isToday: true,
         nowMinutes: 540,
+        sealed: false,
       }),
     ).toBeNull();
   });
@@ -166,6 +169,7 @@ describe('outcomeForBlock', () => {
         hasOpenSession: false,
         isToday: true,
         nowMinutes: 600,
+        sealed: false,
       }),
     ).toBe('missed');
     expect(
@@ -175,6 +179,7 @@ describe('outcomeForBlock', () => {
         hasOpenSession: false,
         isToday: false,
         nowMinutes: 0,
+        sealed: false,
       }),
     ).toBe('missed');
     expect(
@@ -184,8 +189,32 @@ describe('outcomeForBlock', () => {
         hasOpenSession: false,
         isToday: false,
         nowMinutes: 0,
+        sealed: false,
       }),
     ).toBe('done');
+  });
+
+  it('gives every block a band on a sealed day, even an open or not-yet-due one', () => {
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 600,
+        hasOpenSession: true,
+        isToday: true,
+        nowMinutes: 540,
+        sealed: true,
+      }),
+    ).toBe('missed');
+    expect(
+      outcomeForBlock({
+        coverage: 0.5,
+        endMin: 600,
+        hasOpenSession: false,
+        isToday: true,
+        nowMinutes: 540,
+        sealed: true,
+      }),
+    ).toBe('partial');
   });
 });
 
@@ -323,6 +352,35 @@ describe('a block with an open session', () => {
       outcome: null,
     });
     expect(projection.workedMinutes).toBe(0);
+  });
+
+  it('still gets a band once the day is sealed, open session or not', async () => {
+    const server = await boot();
+    const running = createBlock(server.db, {
+      day: PAST_DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Running at the boundary',
+    });
+    const later = createBlock(server.db, {
+      day: PAST_DAY,
+      startMin: 660,
+      endMin: 720,
+      title: 'Not due yet',
+    });
+    expect(running.ok && later.ok).toBe(true);
+    if (!running.ok || !later.ok) return;
+
+    expect(startSession(server.db, running.block.id, new Date(2026, 11, 4, 9, 0, 0)).ok).toBe(
+      true,
+    );
+    // The day ended at 05:00 the next morning; the running session is still
+    // open across the seam, and the later block was never due.
+    expect(sealDay(server.db, PAST_DAY, AFTER_PAST_DAY).ok).toBe(true);
+
+    const projection = derived(server, PAST_DAY, new Date(2026, 11, 4, 10, 0, 0));
+    expect(projection.blocks.map((block) => block.outcome)).toEqual(['missed', 'missed']);
+    expect(projection.blocks.some((block) => block.outcome === null)).toBe(false);
   });
 });
 

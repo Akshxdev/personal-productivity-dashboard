@@ -42,6 +42,7 @@ const payload: DayPayload = {
   ],
   sessions: [],
   openSession: null,
+  sealed: false,
   stats: { plannedMinutes: 120, workedMinutes: 0 },
   generatedAt: '2026-12-04T20:00:00.000Z',
 };
@@ -268,6 +269,14 @@ describe('parseDayPayload', () => {
       coverage: null,
       outcome: null,
     });
+  });
+
+  it('reads a sealed day and treats an older snapshot as unsealed', () => {
+    expect(parseDayPayload({ ...payload, sealed: true })?.sealed).toBe(true);
+
+    const older: Record<string, unknown> = { ...payload };
+    delete older.sealed;
+    expect(parseDayPayload(older)?.sealed).toBe(false);
   });
 
   it('drops a session row it cannot read instead of hiding the day', () => {

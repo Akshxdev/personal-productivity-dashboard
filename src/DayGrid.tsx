@@ -74,6 +74,8 @@ export interface DayGridProps {
   runningId: string | null;
   /** hh:mm:ss of the open session, or null when nothing runs. */
   elapsed: string | null;
+  /** A sealed day is over and immutable: every write is refused. */
+  sealed: boolean;
   /** Start or stop the block's session; the caller decides which. */
   onToggleSession: (block: DayBlock) => void;
   /** Persist a new block; resolves with it, or null when the write failed. */
@@ -96,6 +98,7 @@ export function DayGrid({
   unsavedIds,
   runningId,
   elapsed,
+  sealed,
   onToggleSession,
   onCreate,
   onPatch,
@@ -160,6 +163,7 @@ export function DayGrid({
 
   const applyRange = useCallback(
     (block: DayBlock, range: MinuteRange) => {
+      if (sealed) return;
       if (range.startMin === block.startMin && range.endMin === block.endMin) return;
 
       if (range.startMin !== block.startMin) {
@@ -170,17 +174,21 @@ export function DayGrid({
       // Only the bottom edge moved; the service records block_resized.
       onPatch(block.id, { endMin: range.endMin });
     },
-    [onPatch],
+    [onPatch, sealed],
   );
 
   // ---------------- title editing (existing blocks) ----------------
 
-  const startEditing = useCallback((block: DayBlock) => {
-    editFinished.current = false;
-    setSelectedId(block.id);
-    setEditingId(block.id);
-    setEditTitle(block.title);
-  }, []);
+  const startEditing = useCallback(
+    (block: DayBlock) => {
+      if (sealed) return;
+      editFinished.current = false;
+      setSelectedId(block.id);
+      setEditingId(block.id);
+      setEditTitle(block.title);
+    },
+    [sealed],
+  );
 
   const finishEditing = useCallback(
     (commit: boolean) => {
@@ -190,14 +198,14 @@ export function DayGrid({
       const id = editingId;
       const block = blocks.find((candidate) => candidate.id === id);
       setEditingId(null);
-      if (!commit || !id || !block) return;
+      if (!commit || sealed || !id || !block) return;
 
       const title = editTitle.trim();
       if (title.length > 0 && title !== block.title) {
         onPatch(id, { title });
       }
     },
-    [blocks, editTitle, editingId, onPatch],
+    [blocks, editTitle, editingId, onPatch, sealed],
   );
 
   const onEditKeyDown = useCallback(
@@ -241,6 +249,7 @@ export function DayGrid({
       }
 
       if (event.key === 's' || event.key === 'S') {
+        if (sealed) return;
         if (event.metaKey || event.ctrlKey || event.altKey) return;
         event.preventDefault();
         onToggleSession(block);
@@ -252,13 +261,14 @@ export function DayGrid({
         startEditing(block);
       }
     },
-    [applyRange, editingId, moveSelection, onToggleSession, startEditing],
+    [applyRange, editingId, moveSelection, onToggleSession, sealed, startEditing],
   );
 
   // ---------------- pointer drag (SDK bindDrag) ----------------
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, block: DayBlock, mode: 'move' | 'resize') => {
+      if (sealed) return;
       if (event.button !== 0) return;
       if (editingId === block.id) return;
 
@@ -296,7 +306,7 @@ export function DayGrid({
         },
       });
     },
-    [applyRange, editingId],
+    [applyRange, editingId, sealed],
   );
 
   // ---------------- creation ----------------
@@ -380,6 +390,7 @@ export function DayGrid({
 
       if (event.key === 'Enter') {
         event.preventDefault();
+        if (sealed) return;
         const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
         const now = Math.min(Math.max(nowMinutes, 0), latest);
         const nextQuarter = Math.min(
@@ -399,11 +410,12 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [moveSelection, nowMinutes, startDraft],
+    [moveSelection, nowMinutes, sealed, startDraft],
   );
 
   const onGridClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (sealed) return;
       const target = event.target;
       if (target instanceof Element && target.closest('.block')) return;
       // While a title is open, the click only blurs it (which commits or
@@ -422,7 +434,7 @@ export function DayGrid({
       }
       startDraft(minute);
     },
-    [blocks, select, startDraft],
+    [blocks, sealed, select, startDraft],
   );
 
   // ---------------- render ----------------
@@ -490,6 +502,8 @@ export function DayGrid({
       style={{ height: GRID_HEIGHT }}
       role="grid"
       aria-label="Day schedule"
+      aria-readonly={sealed ? true : undefined}
+      data-sealed={sealed ? 'true' : undefined}
       tabIndex={0}
       onKeyDown={onGridKeyDown}
     >
@@ -663,7 +677,13 @@ export function DayGrid({
 
         {isEmpty ? (
           <p className="grid-empty">
-            No blocks yet. Click an hour, or focus the grid and press Enter.
+            {sealed
+              ? 'This day is sealed. Its plan cannot change.'
+              : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
+          </p>
+        ) : sealed ? (
+          <p className="grid-sealed" role="status">
+            Sealed · this plan cannot change
           </p>
         ) : null}
       </div>

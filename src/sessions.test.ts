@@ -172,6 +172,7 @@ const todayPlan: DayPayload = {
   ],
   sessions: [],
   openSession: null,
+  sealed: false,
   stats: { plannedMinutes: 60, workedMinutes: 0 },
   generatedAt: '2026-12-05T05:30:00.000Z',
 };
@@ -192,6 +193,7 @@ const yesterdayPlan: DayPayload = {
     },
   ],
   openSession: null,
+  sealed: false,
   stats: { plannedMinutes: 0, workedMinutes: 40 },
   generatedAt: '2026-12-05T05:10:00.000Z',
 };

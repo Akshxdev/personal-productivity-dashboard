@@ -12,6 +12,7 @@ import {
   updateBlock,
 } from './blocks.mjs';
 import { readDaySessions, rebuildSessions, startSession, stopSession } from './sessions.mjs';
+import { isDaySealed, recordInstallDay, sealDay, sealDueDays } from './seal.mjs';
 import {
   IDEA_STATUSES,
   createIdea,
@@ -30,6 +31,7 @@ export const DEFAULT_PORT = 4317;
 const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
+const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
@@ -189,6 +191,9 @@ function sendDay(res, db, dayKey) {
     blocks,
     sessions,
     openSession,
+    // A sealed day is read-only. The page needs the fact to disable its
+    // controls; the service refuses writes either way.
+    sealed: isDaySealed(db, dayKey),
     stats: { plannedMinutes, workedMinutes },
     generatedAt: new Date().toISOString(),
   });
@@ -376,6 +381,33 @@ function handleRebuildDay(req, res, db, dayKey) {
 }
 
 /**
+ * Answer POST /api/day/:date/seal. Sealing is idempotent: the second call
+ * answers with the same sealed day and writes nothing. The day must have
+ * ended; there is no unsealing.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {Date} now
+ */
+function handleSealDay(res, db, dayKey, now) {
+  const result = sealDay(db, dayKey, now);
+  if (!result.ok) {
+    sendJson(res, result.status ?? 400, {
+      error: result.error,
+      detail: result.detail,
+    });
+    return;
+  }
+
+  sendJson(res, 200, {
+    day: result.day,
+    sealed: true,
+    alreadySealed: result.alreadySealed,
+  });
+}
+
+/**
  * Answer POST /api/sessions/rebuild. The sessions projection is a cache too:
  * emptying it and replaying the log must give the same rows back.
  *
@@ -406,8 +438,11 @@ function handleSessionWrite(res, db, id, action) {
   }
   if (!result.ok) {
     // A refusal is the service answering, not the service failing: one current
-    // item at a time, and a stop needs something running.
-    const refusals = ['session_running', 'not_running'];
+    // A refusal is the service answering, not the service failing: one current
+    // item at a time, a stop needs something running, and a sealed day cannot
+    // be started. All three are conflicts with the current state, not a bad
+    // request.
+    const refusals = ['session_running', 'not_running', 'day_sealed'];
     sendJson(res, refusals.includes(result.error) ? 409 : 400, {
       error: result.error,
       detail: result.detail,
@@ -555,7 +590,7 @@ async function handlePickIdea(req, res, db, id) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-async function handleRequest(req, res, db) {
+async function handleRequest(req, res, db, context) {
   const origin = req.headers.origin;
   corsHeaders(res, origin);
 
@@ -564,6 +599,11 @@ async function handleRequest(req, res, db) {
     res.end();
     return;
   }
+
+  // Sealing is a fact about the clock, not a client action. Sweep before the
+  // request is read: a page opening at 05:01 seals the day that ended while
+  // the service was down, and a write cannot slip into the sealed day.
+  context.sweep();
 
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const pathname = url.pathname;
@@ -601,6 +641,17 @@ async function handleRequest(req, res, db) {
       return;
     }
     handleRebuildDay(req, res, db, /** @type {string} */ (rebuildMatch[1]));
+    return;
+  }
+
+  const sealMatch = SEAL_PATH.exec(pathname);
+  if (sealMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    handleSealDay(res, db, /** @type {string} */ (sealMatch[1]), context.now());
     return;
   }
 
@@ -660,7 +711,7 @@ async function handleRequest(req, res, db) {
     if (req.method === 'GET') {
       // The collection read is the day read for the requested day, or today.
       const requested = url.searchParams.get('day');
-      sendDay(res, db, requested ?? dayOf(new Date()));
+      sendDay(res, db, requested ?? dayOf(context.now()));
       return;
     }
     if (req.method !== 'POST') {
@@ -812,7 +863,7 @@ async function handleRequest(req, res, db) {
 /**
  * Boot the service on a loopback address. Tests pass port 0 and a temp db.
  *
- * @param {{ dbPath?: string, port?: number, host?: string }} [options]
+ * @param {{ dbPath?: string, port?: number, host?: string, now?: () => Date }} [options]
  * @returns {Promise<{
  *   server: import('node:http').Server,
  *   db: import('node:sqlite').DatabaseSync,
@@ -827,10 +878,22 @@ export function startServer(options = {}) {
   const dbPath = options.dbPath ?? process.env.PPD_DB ?? DEFAULT_DB_PATH;
   const port = options.port ?? DEFAULT_PORT;
   const host = options.host ?? DEFAULT_HOST;
+  // Tests pass a fixed clock; the page always uses the machine's.
+  const now = typeof options.now === 'function' ? options.now : () => new Date();
 
   const db = openDb(dbPath);
+  recordInstallDay(db, now());
+
+  // The service may have been down at 05:00. Seal every day that ended while
+  // it was away, then re-check on every request so a write cannot slip into a
+  // day that has since sealed and a day that gains history still gets sealed.
+  const sweep = () => {
+    sealDueDays(db, now());
+  };
+  sweep();
+
   const server = createServer((req, res) => {
-    handleRequest(req, res, db).catch((error) => {
+    handleRequest(req, res, db, { now, sweep }).catch((error) => {
       console.error('[ppd] request failed:', error);
       if (!res.headersSent) sendJson(res, 500, { error: 'internal_error' });
       else res.end();

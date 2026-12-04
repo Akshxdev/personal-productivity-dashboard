@@ -92,6 +92,17 @@ body {
   font-weight: 400;
 }
 
+/* The wall clock is ambiguous between 00:00 and 05:00; the header names the
+   day that is actually on screen. */
+.day-note {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .clock {
   font-size: 13px;
   letter-spacing: 0.04em;
@@ -171,6 +182,11 @@ body {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+/* A sealed day is a fact like the offline mark, not an alert. */
+.sealed-mark .status-dot {
+  background: var(--sage);
 }
 
 /* ---------- the current strip ---------- */
@@ -726,7 +742,6 @@ body {
   pointer-events: none;
 }
 
-
 /* ---------- the note drawer ---------- */
 
 /* The drawer sits beside the schedule and takes its own width: the day never
@@ -1036,6 +1051,28 @@ body {
 .note-body a {
   color: var(--accent);
   text-underline-offset: 2px;
+}
+
+.grid-sealed {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Read-only means read-only: no grab cursor, no resize handle. */
+.day-grid[data-sealed='true'] .block {
+  cursor: default;
+}
+
+.day-grid[data-sealed='true'] .block-handle {
+  display: none;
 }
 
 /* ---------- the now line ---------- */
