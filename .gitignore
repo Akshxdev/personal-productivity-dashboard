@@ -30,7 +30,7 @@ test-results/
 # agent scratch space and local tool state
 .scratch/
 .hermes/
-.agents/local/
+.agents/
 
 # editor and OS
 .DS_Store
