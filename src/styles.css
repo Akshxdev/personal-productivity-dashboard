@@ -191,6 +191,24 @@ body {
   padding-right: 54px;
 }
 
+/* A 15- or 30-minute block is 13–27px tall: padding plus a caption do not fit,
+   so a short block drops the size of its type and hides the caption. The dashed
+   edge and the aria-label still carry the overlap. */
+.block[data-compact='true'] {
+  padding: 0 8px;
+}
+
+.block[data-compact='true'] .block-title {
+  font-size: 11px;
+  line-height: 1.4;
+  padding-right: 0;
+}
+
+.block[data-compact='true'] .block-time,
+.block[data-compact='true'] .block-overlap {
+  display: none;
+}
+
 .block-overlap {
   position: absolute;
   top: 5px;

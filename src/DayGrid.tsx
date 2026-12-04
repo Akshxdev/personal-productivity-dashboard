@@ -449,6 +449,7 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
               data-selected={selected ? 'true' : undefined}
               data-conflict={conflict ? 'true' : undefined}
               data-dragging={dragging ? 'true' : undefined}
+              data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
@@ -491,6 +492,7 @@ export function DayGrid({ day, blocks, onCreate, onPatch, children }: DayGridPro
             }}
             data-conflict={conflicts.has(draft.id) ? 'true' : undefined}
             data-draft-status={draft.status}
+            data-compact={blockHeight(draftRange, HOUR_HEIGHT) < 44 ? 'true' : undefined}
             aria-label={`New block, ${formatDayMinutes(draftRange.startMin)} to ${formatDayMinutes(draftRange.endMin)}`}
           >
             {draft.status === 'editing' ? (
