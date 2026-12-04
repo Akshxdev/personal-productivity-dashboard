@@ -377,7 +377,9 @@ export function updateBlock(db, id, patch, now = new Date()) {
  *
  * Only block-level events are replayed and counted; a session event that
  * happens to share the day is kept in the log but is not this function's
- * business. The row's day comes from the event row, never from the payload.
+ * business. `idea_picked` is counted here because it is the event that put a
+ * candidate block on the day; the idea it came from is stored as `task_id`.
+ * The row's day comes from the event row, never from the payload.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {unknown} dayKey
@@ -403,7 +405,7 @@ export function rebuildDay(db, dayKey) {
 
     const insert = db.prepare(
       `INSERT OR REPLACE INTO blocks (id, task_id, day, start_min, end_min, title)
-       VALUES (?, NULL, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?)`,
     );
     const move = db.prepare('UPDATE blocks SET start_min = ?, end_min = ? WHERE id = ?');
     const rename = db.prepare('UPDATE blocks SET title = ? WHERE id = ?');
@@ -434,7 +436,25 @@ export function rebuildDay(db, dayKey) {
         const title = validateTitle(payload.title);
         if (!title.ok) continue;
 
-        insert.run(id, eventDay, range.value.startMin, range.value.endMin, title.value);
+        insert.run(id, null, eventDay, range.value.startMin, range.value.endMin, title.value);
+        replayed += 1;
+        continue;
+      }
+
+      // A candidate block created by picking an idea. The event row's day is
+      // the block's day and the payload's ideaId is the block's task_id.
+      if (type === 'idea_picked') {
+        const id = payload.blockId;
+        const ideaId = payload.ideaId;
+        if (typeof id !== 'string' || typeof ideaId !== 'string') continue;
+        if (!isDayKey(eventDay)) continue;
+
+        const range = validateRange(payload.startMin, payload.endMin);
+        if (!range.ok) continue;
+        const title = validateTitle(payload.title);
+        if (!title.ok) continue;
+
+        insert.run(id, ideaId, eventDay, range.value.startMin, range.value.endMin, title.value);
         replayed += 1;
         continue;
       }

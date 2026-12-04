@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 2.
+-- Personal Productivity schema, version 3.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -53,10 +53,27 @@ CREATE INDEX IF NOT EXISTS sessions_block_open ON sessions (block_id, stopped_at
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_session
   ON sessions ((CASE WHEN stopped_at IS NULL THEN 1 END));
 
+-- ideas is also a PROJECTION of the event log, never an authored record. The
+-- idea events are `idea_created`, `idea_edited`, `idea_status_changed`,
+-- `idea_action_taken` and `idea_picked`. Dropping an idea changes its status
+-- and records `dropped_at`; no row is ever deleted here.
+CREATE TABLE IF NOT EXISTS ideas (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  action_taken TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  dropped_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ideas_status_created ON ideas (status, created_at);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '2')
+INSERT INTO meta (key, value) VALUES ('schema_version', '3')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

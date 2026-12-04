@@ -26,6 +26,19 @@
   box-sizing: border-box;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 html,
 body,
 #root {
@@ -90,8 +103,7 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 0 0 0 auto;
-  align-self: center;
+  margin: 0;
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.05em;
@@ -216,10 +228,61 @@ body {
   outline-offset: 2px;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  align-self: center;
+}
+
+/* A quiet disclosure for a standing surface, not a loud tab bar. */
+.ideas-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    color 140ms ease-out;
+}
+
+.ideas-toggle:hover,
+.ideas-toggle[aria-expanded='true'] {
+  color: var(--ink);
+  border-color: #3a423d;
+}
+
+.ideas-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ideas-toggle-count {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- the day ---------- */
+
+.page-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 
 .day-scroll {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -461,6 +524,11 @@ body {
   color: var(--muted);
 }
 
+/* A candidate block picked from an idea. The mark is a fact, not a status. */
+.block[data-candidate='true'] {
+  border-left: 2px solid var(--sage);
+}
+
 /* The first run is a sentence, not a screen: quiet, and never a click target. */
 .grid-empty {
   position: absolute;
@@ -503,18 +571,414 @@ body {
   box-shadow: 0 0 0 2px var(--ground);
 }
 
+/* ---------- ideas ---------- */
+
+/*
+ * The standing surface. It is a column of the page, not a dialog: it opens
+ * with the new tab and stays there. Motion is only on hover and focus, the
+ * states a person causes; nothing animates on load.
+ */
+.ideas-rail {
+  display: flex;
+  flex: 0 0 344px;
+  flex-direction: column;
+  gap: 10px;
+  width: 344px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 20px 40px;
+  border-left: 1px solid var(--hairline);
+  background: #121513;
+}
+
+.ideas-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ideas-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ideas-open-count {
+  color: var(--accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ideas-close {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+.ideas-close:hover {
+  color: var(--ink);
+}
+
+.ideas-close:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.panel-mark {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.panel-button {
+  align-self: flex-start;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.panel-button:hover:not(:disabled) {
+  border-color: var(--muted);
+  background: #171b19;
+}
+
+.panel-button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.panel-button:focus-visible,
+.panel-link:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.panel-retry {
+  align-self: flex-start;
+}
+
+.panel-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color 140ms ease-out;
+}
+
+.panel-link:hover {
+  color: var(--ink);
+}
+
+/* ---------- new idea ---------- */
+
+.idea-new {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.idea-input {
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: #101312;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: border-color 140ms ease-out;
+}
+
+.idea-input::placeholder {
+  color: var(--muted);
+}
+
+.idea-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.idea-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.idea-input-title {
+  font-size: 13px;
+}
+
+.idea-input-body {
+  resize: vertical;
+  min-height: 40px;
+}
+
+.idea-new-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--warning);
+}
+
+/* ---------- the list ---------- */
+
+.idea-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.idea-card {
+  padding: 11px 0 13px;
+  border-bottom: 1px solid var(--hairline);
+  transition: background-color 160ms ease-out;
+}
+
+.idea-card:hover {
+  background: #141816;
+}
+
+.idea-card[data-unsaved='true'] {
+  border-left: 2px solid var(--warning);
+  padding-left: 9px;
+}
+
+.idea-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.idea-card-title {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.idea-body {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.idea-status {
+  display: flex;
+  gap: 2px;
+  margin: 9px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.idea-status-option {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
+}
+
+/* The radio stays focusable; only its paint is gone. */
+.idea-status-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.idea-status-option span {
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.idea-status-option:hover span {
+  color: var(--ink);
+}
+
+.idea-status-option input:checked + span {
+  color: var(--ink);
+  border-color: var(--hairline);
+  background: var(--panel);
+}
+
+.idea-status-option input[value='done']:checked + span {
+  color: var(--sage);
+}
+
+.idea-status-option input[value='dropped']:checked + span {
+  color: var(--warning);
+}
+
+.idea-status-option input:focus-visible + span {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.idea-when,
+.idea-picks {
+  margin: 7px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.idea-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.idea-pick {
+  color: var(--sage);
+  white-space: nowrap;
+}
+
+.idea-action {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 9px;
+}
+
+.idea-action-label {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.idea-action-input {
+  font-size: 12px;
+}
+
+.idea-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.idea-hint,
+.idea-unsaved-mark {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.idea-unsaved-mark {
+  color: var(--warning);
+}
+
+.idea-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.idea-edit-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ideas-empty {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/*
+ * Narrow windows: the rail becomes an overlay on the right. It is still a
+ * disclosure opened from the header, so it never covers the page on load.
+ */
+@media (max-width: 900px) {
+  .ideas-rail {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    width: min(360px, 92vw);
+    background: var(--ground);
+    box-shadow: -12px 0 28px rgb(0 0 0 / 38%);
+  }
+}
+
 /* ---------- scrollbars ---------- */
 
-.day-scroll::-webkit-scrollbar {
+.day-scroll::-webkit-scrollbar,
+.ideas-rail::-webkit-scrollbar {
   width: 6px;
 }
 
-.day-scroll::-webkit-scrollbar-thumb {
+.day-scroll::-webkit-scrollbar-thumb,
+.ideas-rail::-webkit-scrollbar-thumb {
   background: #2c332f;
   border-radius: 3px;
 }
 
-.day-scroll::-webkit-scrollbar-track {
+.day-scroll::-webkit-scrollbar-track,
+.ideas-rail::-webkit-scrollbar-track {
   background: transparent;
 }
 

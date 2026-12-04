@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 /**
- * The write path for the event log (ADR 0001). Every mutation appends one
- * immutable event, and does it inside the same transaction as the projection
- * it changes: either both land or neither does.
+ * The append-only write path for the event log (ADR 0001). Every mutation
+ * appends its immutable event and updates the projection it changes inside the
+ * same transaction: either both land, or neither does. Nothing here updates or
+ * deletes an event.
  */
 
 /**
- * Run `work` inside one write transaction. Either the event and the
- * projection land together, or neither does.
+ * Run `work` inside one write transaction. Either every event and every
+ * projection row lands, or none does.
  *
  * @template T
  * @param {import('node:sqlite').DatabaseSync} db
@@ -32,14 +33,17 @@ export function transact(db, work) {
 }
 
 /**
- * Append one event. Append-only: nothing here updates or deletes.
+ * Append one immutable event. Nothing in the system updates or deletes it.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {{ at: string, day: string, type: string, payload: unknown }} event
+ * @returns {string} the event id
  */
 export function appendEvent(db, event) {
+  const id = randomUUID();
   db.prepare(
     `INSERT INTO events (id, at, day, type, payload)
      VALUES (?, ?, ?, ?, ?)`,
-  ).run(randomUUID(), event.at, event.day, event.type, JSON.stringify(event.payload));
+  ).run(id, event.at, event.day, event.type, JSON.stringify(event.payload));
+  return id;
 }

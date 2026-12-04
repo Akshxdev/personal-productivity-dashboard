@@ -77,6 +77,61 @@ export interface FetchDayOptions {
   timeoutMs?: number;
 }
 
+export const IDEA_STATUSES = ['open', 'done', 'dropped'] as const;
+export type IdeaStatus = (typeof IDEA_STATUSES)[number];
+
+/** A candidate block that an idea produced on a day. */
+export interface IdeaPick {
+  blockId: string;
+  day: string;
+  startMin: number;
+  endMin: number;
+}
+
+/**
+ * An idea is not scheduled: a title, a body, a status and the action-taken
+ * line that stays blank until something is actually done. Dropped ideas stay
+ * in the list, with the time they were dropped.
+ */
+export interface Idea {
+  id: string;
+  title: string;
+  body: string;
+  status: IdeaStatus;
+  actionTaken: string;
+  createdAt: string;
+  updatedAt: string;
+  droppedAt: string | null;
+  picks: IdeaPick[];
+}
+
+export interface IdeasPayload {
+  ideas: Idea[];
+  generatedAt: string;
+}
+
+export interface NewIdeaInput {
+  title: string;
+  body?: string;
+}
+
+export interface IdeaPatch {
+  title?: string;
+  body?: string;
+  status?: IdeaStatus;
+  actionTaken?: string;
+}
+
+export interface PickIdeaInput {
+  day: string;
+  startMin?: number;
+}
+
+export interface PickIdeaResult {
+  idea: Idea;
+  block: DayBlock;
+}
+
 export class DayRequestError extends Error {
   readonly status: number | null;
   readonly detail: string | null;
@@ -368,4 +423,184 @@ export function stopSession(
   options: FetchDayOptions = {},
 ): Promise<DayPayload> {
   return requestSession(id, 'stop', options);
+}
+
+/**
+ * Validate an idea read from the service or from the snapshot. A status
+ * outside the allowed set makes the whole idea unusable; the page would
+ * otherwise draw a fourth state it has no words for.
+ */
+export function parseIdea(value: unknown): Idea | null {
+  if (!isRecord(value)) return null;
+
+  const { id, title, body, status, actionTaken, createdAt, updatedAt, droppedAt, picks } =
+    value;
+  if (
+    typeof id !== 'string' ||
+    typeof title !== 'string' ||
+    typeof body !== 'string' ||
+    typeof actionTaken !== 'string' ||
+    typeof createdAt !== 'string' ||
+    typeof updatedAt !== 'string'
+  ) {
+    return null;
+  }
+  if (status !== 'open' && status !== 'done' && status !== 'dropped') return null;
+  if (droppedAt !== null && typeof droppedAt !== 'string') return null;
+
+  const parsedPicks: IdeaPick[] = [];
+  if (picks !== undefined) {
+    if (!Array.isArray(picks)) return null;
+    for (const entry of picks) {
+      if (!isRecord(entry)) return null;
+      const { blockId, day, startMin, endMin } = entry;
+      if (typeof blockId !== 'string' || typeof day !== 'string') return null;
+      if (!isFiniteNumber(startMin) || !isFiniteNumber(endMin)) return null;
+      parsedPicks.push({ blockId, day, startMin, endMin });
+    }
+  }
+
+  return {
+    id,
+    title,
+    body,
+    status,
+    actionTaken,
+    createdAt,
+    updatedAt,
+    droppedAt,
+    picks: parsedPicks,
+  };
+}
+
+export function parseIdeasPayload(value: unknown): IdeasPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { ideas, generatedAt } = value;
+  if (!Array.isArray(ideas) || typeof generatedAt !== 'string') return null;
+
+  const parsed: Idea[] = [];
+  for (const entry of ideas) {
+    const idea = parseIdea(entry);
+    if (!idea) return null;
+    parsed.push(idea);
+  }
+
+  return { ideas: parsed, generatedAt };
+}
+
+function parsePickResult(value: unknown): PickIdeaResult | null {
+  if (!isRecord(value)) return null;
+  const idea = parseIdea(value.idea);
+  const block = parseBlock(value.block);
+  if (!idea || !block) return null;
+  return { idea, block };
+}
+
+/** Read every idea, dropped ones included. The panel sorts them for display. */
+export async function fetchIdeas(options: FetchDayOptions = {}): Promise<IdeasPayload> {
+  const response = await fetch(`${SERVICE_BASE}/api/ideas`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseIdeasPayload(await response.json());
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed ideas payload');
+  }
+  return payload;
+}
+
+async function requestIdea(
+  url: string,
+  method: 'POST' | 'PATCH',
+  body: NewIdeaInput | IdeaPatch,
+  options: FetchDayOptions,
+): Promise<Idea> {
+  const response = await fetch(url, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const idea = parseIdea(await response.json());
+  if (!idea) throw new DayRequestError('Service answered with a malformed idea');
+  return idea;
+}
+
+/** Create an idea. The service writes idea_created and returns the projection. */
+export function createIdea(
+  input: NewIdeaInput,
+  options: FetchDayOptions = {},
+): Promise<Idea> {
+  return requestIdea(`${SERVICE_BASE}/api/ideas`, 'POST', input, options);
+}
+
+/** Edit the text, the status or the action-taken line of one idea. */
+export function patchIdea(
+  id: string,
+  patch: IdeaPatch,
+  options: FetchDayOptions = {},
+): Promise<Idea> {
+  return requestIdea(
+    `${SERVICE_BASE}/api/ideas/${encodeURIComponent(id)}`,
+    'PATCH',
+    patch,
+    options,
+  );
+}
+
+/**
+ * Pick an open idea into a day as a candidate block. Without `startMin` the
+ * service chooses the first free 30-minute slot from 09:00.
+ */
+export async function pickIdea(
+  id: string,
+  input: PickIdeaInput,
+  options: FetchDayOptions = {},
+): Promise<PickIdeaResult> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/ideas/${encodeURIComponent(id)}/pick`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const result = parsePickResult(await response.json());
+  if (!result) {
+    throw new DayRequestError('Service answered with a malformed pick result');
+  }
+  return result;
 }

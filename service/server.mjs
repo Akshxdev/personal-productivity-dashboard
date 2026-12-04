@@ -11,6 +11,15 @@ import {
   updateBlock,
 } from './blocks.mjs';
 import { readDaySessions, rebuildSessions, startSession, stopSession } from './sessions.mjs';
+import {
+  IDEA_STATUSES,
+  createIdea,
+  findIdea,
+  pickIdea,
+  readIdeas,
+  rebuildIdeas,
+  updateIdea,
+} from './ideas.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -23,6 +32,9 @@ const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
 const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
+const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
+const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/;
+const IDEAS_REBUILD_PATH = '/api/ideas/rebuild';
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
@@ -69,11 +81,13 @@ function sendJson(res, status, body) {
 
 /**
  * A rejected write. A body over the limit gets its own status, written before
- * the socket is dropped: answering is the point, closing is only cleanup.
+ * the socket is dropped: answering is the point, closing is only cleanup. A
+ * data-layer failure may name its own status (409 for a slot that is taken or
+ * an idea that is not open); everything else is a 400.
  *
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:http').IncomingMessage} req
- * @param {{ error: string, detail: string }} failure
+ * @param {{ error: string, detail: string, status?: number }} failure
  */
 function sendFailure(res, req, failure) {
   if (failure.error === 'body_too_large') {
@@ -90,7 +104,10 @@ function sendFailure(res, req, failure) {
     res.end(text, () => req.destroy());
     return;
   }
-  sendJson(res, 400, { error: failure.error, detail: failure.detail });
+  sendJson(res, typeof failure.status === 'number' ? failure.status : 400, {
+    error: failure.error,
+    detail: failure.detail,
+  });
 }
 
 /**
@@ -314,6 +331,130 @@ function handleSessionWrite(res, db, id, action) {
 }
 
 /**
+ * Answer GET /api/ideas. `status` is optional; `all` is the same as omitting
+ * it. A status outside the allowed set is a client error, not an empty list.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string | null} requested
+ */
+function sendIdeas(res, db, requested) {
+  /** @type {string | null} */
+  let status = null;
+
+  if (requested !== null && requested !== 'all') {
+    if (!IDEA_STATUSES.includes(requested)) {
+      sendJson(res, 400, {
+        error: 'invalid_status',
+        detail: 'status must be open, done, dropped or all.',
+      });
+      return;
+    }
+    status = requested;
+  }
+
+  sendJson(res, 200, {
+    ideas: readIdeas(db, { status }),
+    generatedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Answer POST /api/ideas: validate, append idea_created and insert the
+ * projection row, then return the created idea.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+async function handleCreateIdea(req, res, db) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  // The rules live in service/ideas.mjs; the HTTP layer only moves bytes.
+  const created = createIdea(db, body.value);
+  if (!created.ok) {
+    sendFailure(res, req, created);
+    return;
+  }
+
+  sendJson(res, 201, created.idea);
+}
+
+/**
+ * Answer PATCH /api/ideas/:id. Text, status and the action line each write
+ * their own event, in one transaction.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleUpdateIdea(req, res, db, id) {
+  const current = findIdea(db, id);
+  if (!current) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const updated = updateIdea(db, id, body.value);
+  if (updated === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
+    return;
+  }
+  if (!updated.ok) {
+    sendFailure(res, req, updated);
+    return;
+  }
+
+  sendJson(res, 200, updated.idea);
+}
+
+/**
+ * Answer POST /api/ideas/:id/pick: put an open idea on the day as a candidate
+ * block and answer with the idea and the block it produced.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handlePickIdea(req, res, db, id) {
+  const current = findIdea(db, id);
+  if (!current) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const picked = pickIdea(db, id, body.value);
+  if (picked === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
+    return;
+  }
+  if (!picked.ok) {
+    sendFailure(res, req, picked);
+    return;
+  }
+
+  sendJson(res, 201, { idea: picked.idea, block: picked.block });
+}
+
+/**
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
@@ -447,6 +588,85 @@ async function handleRequest(req, res, db) {
       return;
     }
     await handleUpdateBlock(req, res, db, id);
+    return;
+  }
+
+  // The ideas rebuild is an exact path, checked before the :id route so it is
+  // never read as an id.
+  if (pathname === IDEAS_REBUILD_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const rebuilt = rebuildIdeas(db);
+    sendJson(res, 200, { rebuilt: rebuilt.value });
+    return;
+  }
+
+  if (pathname === '/api/ideas') {
+    if (req.method === 'GET') {
+      sendIdeas(res, db, url.searchParams.get('status'));
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleCreateIdea(req, res, db);
+    return;
+  }
+
+  const ideaPickMatch = IDEA_PICK_PATH.exec(pathname);
+  if (ideaPickMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (ideaPickMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The idea id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handlePickIdea(req, res, db, id);
+    return;
+  }
+
+  const ideaMatch = IDEA_PATH.exec(pathname);
+  if (ideaMatch) {
+    // An idea is dropped, never deleted. A DELETE is a miss, not a method.
+    if (req.method === 'DELETE') {
+      sendJson(res, 404, {
+        error: 'not_found',
+        detail: 'An idea is dropped, never deleted.',
+      });
+      return;
+    }
+    if (req.method !== 'PATCH') {
+      res.setHeader('Allow', 'PATCH, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (ideaMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The idea id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handleUpdateIdea(req, res, db, id);
     return;
   }
 

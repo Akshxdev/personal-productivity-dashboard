@@ -2,12 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DayRequestError,
   createBlock,
+  createIdea,
   fetchDay,
+  fetchIdeas,
   parseDayPayload,
+  parseIdeasPayload,
   patchBlock,
+  patchIdea,
+  pickIdea,
   startSession,
   stopSession,
   type DayPayload,
+  type Idea,
 } from './api';
 
 const payload: DayPayload = {
@@ -347,5 +353,212 @@ describe('stopSession after the 05:00 rollover', () => {
     expect(answer.date).toBe('2026-12-04');
     expect(answer.sessions[0]).toMatchObject({ day: '2026-12-04', minutes: 40 });
     expect(answer.openSession).toBeNull();
+  });
+});
+
+const idea: Idea = {
+  id: 'idea-1',
+  title: 'A standing idea',
+  body: 'Not scheduled.',
+  status: 'open',
+  actionTaken: '',
+  createdAt: '2026-12-04T10:00:00.000Z',
+  updatedAt: '2026-12-04T10:00:00.000Z',
+  droppedAt: null,
+  picks: [],
+};
+
+const pickedBlock = {
+  id: 'block-9',
+  taskId: idea.id,
+  day: '2026-12-04',
+  startMin: 240,
+  endMin: 270,
+  title: idea.title,
+  conflict: false,
+};
+
+describe('parseIdeasPayload', () => {
+  it('reads an empty list, which is a valid read', () => {
+    expect(
+      parseIdeasPayload({ ideas: [], generatedAt: '2026-12-04T20:00:00.000Z' }),
+    ).toEqual({ ideas: [], generatedAt: '2026-12-04T20:00:00.000Z' });
+  });
+
+  it('refuses a status outside the allowed set', () => {
+    expect(
+      parseIdeasPayload({
+        ideas: [{ ...idea, status: 'archived' }],
+        generatedAt: '2026-12-04T20:00:00.000Z',
+      }),
+    ).toBeNull();
+  });
+
+  it('refuses a malformed pick', () => {
+    expect(
+      parseIdeasPayload({
+        ideas: [{ ...idea, picks: [{ blockId: 'block-9' }] }],
+        generatedAt: '2026-12-04T20:00:00.000Z',
+      }),
+    ).toBeNull();
+  });
+
+  it('defaults the picks of a payload written before picks existed', () => {
+    const { picks: _picks, ...withoutPicks } = idea;
+    expect(
+      parseIdeasPayload({
+        ideas: [withoutPicks],
+        generatedAt: '2026-12-04T20:00:00.000Z',
+      }),
+    ).toMatchObject({ ideas: [{ id: idea.id, picks: [] }] });
+  });
+});
+
+describe('fetchIdeas', () => {
+  it('reads the list and returns the parsed payload', async () => {
+    const payload = { ideas: [idea], generatedAt: '2026-12-04T20:00:00.000Z' };
+    const fetchMock = vi.fn().mockResolvedValue(response(payload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchIdeas()).resolves.toEqual(payload);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/ideas');
+    expect(init.method).toBe('GET');
+    expect(init.cache).toBe('no-store');
+  });
+
+  it('rejects a malformed payload instead of rendering it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response({
+          ideas: [{ ...idea, status: 'archived' }],
+          generatedAt: '2026-12-04T20:00:00.000Z',
+        }),
+      ),
+    );
+
+    await expect(fetchIdeas()).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: 'Service answered with a malformed ideas payload',
+    });
+  });
+
+  it('rejects when the service is down', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(fetchIdeas()).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('createIdea', () => {
+  it('posts the title and body and returns the idea', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(idea, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      createIdea({ title: idea.title, body: idea.body }),
+    ).resolves.toEqual(idea);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/ideas');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({
+      title: idea.title,
+      body: idea.body,
+    });
+  });
+
+  it('carries the service detail of a refused idea', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response({ error: 'invalid_title', detail: 'title must be 1..200 characters after trim.' }, 400),
+      ),
+    );
+
+    await expect(createIdea({ title: '   ' })).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 400,
+      detail: 'title must be 1..200 characters after trim.',
+    });
+  });
+});
+
+describe('patchIdea', () => {
+  it('patches the idea and returns the projection', async () => {
+    const done = { ...idea, status: 'done' as const, actionTaken: 'Sent it.' };
+    const fetchMock = vi.fn().mockResolvedValue(response(done));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      patchIdea('idea-1', { status: 'done', actionTaken: 'Sent it.' }),
+    ).resolves.toEqual(done);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/ideas/idea-1');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(String(init.body))).toEqual({
+      status: 'done',
+      actionTaken: 'Sent it.',
+    });
+  });
+
+  it('rejects when the service cannot be reached', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    await expect(patchIdea('idea-1', { title: 'x' })).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('pickIdea', () => {
+  it('posts the day and returns the idea and the candidate block', async () => {
+    const pickedIdea = {
+      ...idea,
+      picks: [{ blockId: pickedBlock.id, day: '2026-12-04', startMin: 240, endMin: 270 }],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({ idea: pickedIdea, block: pickedBlock }, 201),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(pickIdea('idea-1', { day: '2026-12-04' })).resolves.toEqual({
+      idea: pickedIdea,
+      block: pickedBlock,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/ideas/idea-1/pick');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ day: '2026-12-04' });
+  });
+
+  it('carries the detail of a day with no free slot', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response(
+          { error: 'no_slot', detail: 'No free 30-minute slot from 09:00. Move a block, then pick again.' },
+          409,
+        ),
+      ),
+    );
+
+    await expect(pickIdea('idea-1', { day: '2026-12-04' })).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      detail: 'No free 30-minute slot from 09:00. Move a block, then pick again.',
+    });
+  });
+
+  it('rejects a pick result whose block is malformed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(response({ idea, block: { id: 'block-9' } }, 201)),
+    );
+
+    await expect(pickIdea('idea-1', { day: '2026-12-04' })).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: 'Service answered with a malformed pick result',
+    });
   });
 });

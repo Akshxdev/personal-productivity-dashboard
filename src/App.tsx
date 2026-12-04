@@ -3,20 +3,47 @@ import {
   DayRequestError,
   REQUEST_TIMEOUT_MS,
   createBlock,
+  createIdea,
   fetchDay,
+  fetchIdeas,
   patchBlock,
+  patchIdea as patchIdeaRequest,
+  pickIdea as pickIdeaRequest,
   startSession,
   stopSession,
   type BlockPatch,
   type DayBlock,
   type DayPayload,
+  type Idea,
+  type IdeaPatch,
+  type IdeasPayload,
 } from './api';
-import { readSnapshot, writeSnapshot, type Snapshot } from './cache';
+import {
+  readIdeasSnapshot,
+  readSnapshot,
+  writeIdeasSnapshot,
+  writeSnapshot,
+  type IdeasSnapshot,
+  type Snapshot,
+} from './cache';
 import { CurrentStrip, type SessionBusy } from './CurrentStrip';
 import { DayGrid, formatDayMinutes } from './DayGrid';
+import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
 import { NowLine } from './NowLine';
 import type { MinuteRange } from './blocks';
-import { elapsedSeconds, formatElapsed, mergeSessionWrite, resolveCurrentState } from './sessions';
+import {
+  applyIdeaPatch,
+  countOpen,
+  replaceIdea,
+  sortIdeas,
+  type IdeaWriteResult,
+} from './ideas';
+import {
+  elapsedSeconds,
+  formatElapsed,
+  mergeSessionWrite,
+  resolveCurrentState,
+} from './sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../service/day.mjs';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -45,6 +72,12 @@ function isRefused(error: unknown): boolean {
     error.status >= 400 &&
     error.status < 500
   );
+}
+
+/** The service's own sentence when it gave one; a plain fallback otherwise. */
+function failureDetail(error: unknown, fallback: string): string {
+  if (error instanceof DayRequestError && error.detail) return error.detail;
+  return fallback;
 }
 
 function pad2(value: number): string {
@@ -84,20 +117,38 @@ function withBlocks(plan: DayPayload, blocks: DayBlock[]): DayPayload {
 }
 
 export function App() {
-  // Read the snapshot in the state initializer: it runs during the first
-  // render, so the grid is painted before the service has answered.
+  // Read both snapshots in the state initializers: they run during the first
+  // render, so the grid and the ideas list are painted before the service has
+  // answered. With the service down, this is the whole page.
   const [snapshot] = useState<Snapshot | null>(() => readSnapshot());
+  const [ideasSnapshot] = useState<IdeasSnapshot | null>(() => readIdeasSnapshot());
   const [plan, setPlan] = useState<DayPayload | null>(null);
   const [status, setStatus] = useState<DayStatus>('ok');
   // Blocks whose last write was refused. Each keeps the change on screen and
   // carries a mark until a later write for that block succeeds.
   const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [ideas, setIdeas] = useState<Idea[] | null>(() =>
+    ideasSnapshot ? sortIdeas(ideasSnapshot.payload.ideas) : null,
+  );
+  const [ideasStatus, setIdeasStatus] = useState<IdeasStatus>('loading');
+  const [unsavedIdeaIds, setUnsavedIdeaIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [ideasOpen, setIdeasOpen] = useState(true);
+  const [ideasReload, setIdeasReload] = useState(0);
+  // Writes on screen but not yet confirmed. The snapshot must not remember
+  // them: a refused change would come back after a reload as if it were true.
+  const [pendingIdeaWrites, setPendingIdeaWrites] = useState(0);
   const [now, setNow] = useState<Date>(() => new Date());
   const [sessionBusy, setSessionBusy] = useState<SessionBusy>(null);
   // The last start or stop that the service refused, cleared by the next one
   // that works. The strip says it once and keeps the state it had.
   const [sessionError, setSessionError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
+  // Whether a full list has ever been read. A write that succeeds before that
+  // happens must not leave a one-item screen marked as the whole list.
+  const ideasRead = useRef(false);
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
   // Every local write bumps this counter. A read that started before a write
@@ -178,6 +229,40 @@ export function App() {
       setStatus('not-saved');
     }
   }, [displayedDay, plan, status]);
+
+  // The ideas list is not tied to a day. It reads once on mount, and again
+  // only when the person asks, so an idle new tab does not poll.
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+
+    fetchIdeas({ signal: controller.signal, timeoutMs: REQUEST_TIMEOUT_MS })
+      .then((payload) => {
+        if (!active) return;
+        ideasRead.current = true;
+        setIdeas(sortIdeas(payload.ideas));
+        setIdeasStatus('ok');
+      })
+      .catch(() => {
+        if (!active) return;
+        // The cached list, if there is one, stays on screen.
+        setIdeasStatus('offline');
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [ideasReload]);
+
+  // Persist the confirmed list so the next cold start paints it with the
+  // service down. Optimistic and failed writes are never stored.
+  useEffect(() => {
+    if (!ideas || ideasStatus !== 'ok' || pendingIdeaWrites > 0) return;
+
+    const payload: IdeasPayload = { ideas, generatedAt: new Date().toISOString() };
+    if (!writeIdeasSnapshot(payload)) setIdeasStatus('not-saved');
+  }, [ideas, ideasStatus, pendingIdeaWrites]);
 
   const updateBlocks = useCallback(
     (update: (blocks: DayBlock[]) => DayBlock[]) => {
@@ -392,6 +477,101 @@ export function App() {
     [updateBlocks],
   );
 
+  const retryIdeas = useCallback(() => {
+    ideasRead.current = false;
+    setIdeasStatus('loading');
+    setIdeasReload((count) => count + 1);
+  }, []);
+
+  const ensureIdeasRead = useCallback(() => {
+    if (!ideasRead.current) setIdeasReload((count) => count + 1);
+  }, []);
+
+  const handleCreateIdea = useCallback(
+    async (input: { title: string; body: string }): Promise<IdeaWriteResult> => {
+      try {
+        const created = await createIdea(input);
+        setIdeas((previous) => replaceIdea(previous ?? [], created));
+        setIdeasStatus('ok');
+        ensureIdeasRead();
+        return { ok: true, value: created };
+      } catch (error) {
+        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The change was refused.')
+            : 'The service did not answer. Nothing was saved.',
+        };
+      }
+    },
+    [ensureIdeasRead],
+  );
+
+  const handlePatchIdea = useCallback((id: string, patch: IdeaPatch) => {
+    // Show the change at once, then let the service's idea replace it.
+    setPendingIdeaWrites((count) => count + 1);
+    setIdeas((previous) => {
+      if (!previous) return previous;
+      const current = previous.find((idea) => idea.id === id);
+      if (!current) return previous;
+      return replaceIdea(previous, applyIdeaPatch(current, patch));
+    });
+
+    patchIdeaRequest(id, patch)
+      .then((updated) => {
+        setIdeas((previous) => replaceIdea(previous ?? [], updated));
+        setUnsavedIdeaIds((previous) => {
+          if (!previous.has(id)) return previous;
+          const next = new Set(previous);
+          next.delete(id);
+          return next;
+        });
+        setIdeasStatus('ok');
+        setPendingIdeaWrites((count) => Math.max(0, count - 1));
+        ensureIdeasRead();
+      })
+      .catch((error) => {
+        // The change stays on screen, marked, until a later write succeeds.
+        setUnsavedIdeaIds((previous) => new Set(previous).add(id));
+        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
+        setPendingIdeaWrites((count) => Math.max(0, count - 1));
+      });
+  }, [ensureIdeasRead]);
+
+  const handlePickIdea = useCallback(
+    async (id: string): Promise<IdeaWriteResult> => {
+      mutated.current = true;
+      writeSeq.current += 1;
+      try {
+        const picked = await pickIdeaRequest(id, { day: displayedDay });
+        setIdeas((previous) => replaceIdea(previous ?? [], picked.idea));
+        updateBlocks((blocks) =>
+          blocks.some((block) => block.id === picked.block.id)
+            ? blocks
+            : [...blocks, picked.block],
+        );
+        setIdeasStatus('ok');
+        ensureIdeasRead();
+        return { ok: true, value: picked.idea };
+      } catch (error) {
+        setIdeasStatus(isRefused(error) ? 'rejected' : 'offline');
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The idea could not be picked.')
+            : 'The service did not answer. Nothing was picked.',
+        };
+      }
+    },
+    [displayedDay, ensureIdeasRead, updateBlocks],
+  );
+
+  const closeIdeas = useCallback(() => {
+    setIdeasOpen(false);
+    ideasToggleRef.current?.focus();
+  }, []);
+
   const label = useMemo(() => {
     const { start } = dayBounds(displayedDay);
     return { weekday: WEEKDAY.format(start), rest: DAY_MONTH.format(start) };
@@ -419,12 +599,29 @@ export function App() {
         <span className="clock mono" aria-label="Local time">
           {clockLabel(now)}
         </span>
-        {status !== 'ok' ? (
-          <p className="status-mark" role="status">
-            <span className="status-dot" aria-hidden="true" />
-            {STATUS_MARK[status]}
-          </p>
-        ) : null}
+        <div className="header-actions">
+          {status !== 'ok' ? (
+            <p className="status-mark" role="status">
+              <span className="status-dot" aria-hidden="true" />
+              {STATUS_MARK[status]}
+            </p>
+          ) : null}
+          <button
+            type="button"
+            ref={ideasToggleRef}
+            className="ideas-toggle"
+            aria-expanded={ideasOpen}
+            aria-controls="ideas-panel"
+            onClick={() => setIdeasOpen((open) => !open)}
+          >
+            Ideas
+            {ideas ? (
+              <span className="ideas-toggle-count mono" aria-hidden="true">
+                {countOpen(ideas)}
+              </span>
+            ) : null}
+          </button>
+        </div>
       </header>
 
       <CurrentStrip
@@ -446,20 +643,36 @@ export function App() {
         }}
       />
 
-      <div className="day-scroll" ref={scrollRef}>
-        <DayGrid
-          day={displayedDay}
-          blocks={visiblePlan?.blocks ?? []}
-          nowMinutes={nowMinutes}
-          unsavedIds={unsavedIds}
-          runningId={present.openSession?.blockId ?? null}
-          elapsed={present.elapsed}
-          onToggleSession={toggleSession}
-          onCreate={handleCreate}
-          onPatch={handlePatch}
-        >
-          <NowLine minutes={nowMinutes} />
-        </DayGrid>
+      <div className="page-body">
+        <div className="day-scroll" ref={scrollRef}>
+          <DayGrid
+            day={displayedDay}
+            blocks={visiblePlan?.blocks ?? []}
+            nowMinutes={nowMinutes}
+            unsavedIds={unsavedIds}
+            runningId={present.openSession?.blockId ?? null}
+            elapsed={present.elapsed}
+            onToggleSession={toggleSession}
+            onCreate={handleCreate}
+            onPatch={handlePatch}
+          >
+            <NowLine minutes={nowMinutes} />
+          </DayGrid>
+        </div>
+
+        {ideasOpen ? (
+          <IdeasPanel
+            day={displayedDay}
+            ideas={ideas}
+            status={ideasStatus}
+            unsavedIds={unsavedIdeaIds}
+            onCreate={handleCreateIdea}
+            onPatch={handlePatchIdea}
+            onPick={handlePickIdea}
+            onRetry={retryIdeas}
+            onClose={closeIdeas}
+          />
+        ) : null}
       </div>
     </main>
   );

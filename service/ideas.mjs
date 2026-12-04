@@ -1,0 +1,698 @@
+import { randomUUID } from 'node:crypto';
+import { DAY_MINUTES, GRID_MINUTES, validateRange, validateTitle } from './blocks.mjs';
+import { dayOf, isDayKey } from './day.mjs';
+import { appendEvent, transact } from './events.mjs';
+
+/**
+ * Ideas are a standing surface: a title, a body, a status and an action-taken
+ * line that stays blank until something is actually done. They are not
+ * scheduled, so they carry no day of their own.
+ *
+ * Like blocks, `ideas` is a projection of the event log (ADR 0001). Every
+ * mutation appends its event and updates the projection in one transaction.
+ * Dropping an idea writes `idea_status_changed` with `to: 'dropped'`; nothing
+ * is ever deleted, and the drop time is the event's timestamp.
+ */
+
+export const IDEA_STATUSES = /** @type {const} */ (['open', 'done', 'dropped']);
+const STATUS_SET = new Set(IDEA_STATUSES);
+
+export const MAX_IDEA_BODY_LENGTH = 4000;
+export const MAX_ACTION_LENGTH = 200;
+/** The length of a candidate block picked into the day. */
+export const CANDIDATE_DURATION_MINUTES = 30;
+/** 09:00 local, in minutes since the 05:00 day start (ADR 0002). */
+export const CANDIDATE_FIRST_START_MIN = 4 * 60;
+
+/**
+ * @template T
+ * @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string, status?: number }} Result
+ */
+
+/** @typedef {'open' | 'done' | 'dropped'} IdeaStatus */
+
+/** @typedef {{ blockId: string, day: string, startMin: number, endMin: number }} IdeaPick */
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   title: string,
+ *   body: string,
+ *   status: IdeaStatus,
+ *   actionTaken: string,
+ *   createdAt: string,
+ *   updatedAt: string,
+ *   droppedAt: string | null,
+ *   picks: IdeaPick[],
+ * }} Idea
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * @param {string} error
+ * @param {string} detail
+ * @param {number} [status]
+ * @returns {{ ok: false, error: string, detail: string, status?: number }}
+ */
+function invalid(error, detail, status) {
+  return status === undefined
+    ? { ok: false, error, detail }
+    : { ok: false, error, detail, status };
+}
+
+/**
+ * Body text is free markdown, so empty is a valid value. It is trimmed at the
+ * edges to keep a list tidy; the inside is untouched.
+ *
+ * @param {unknown} value
+ * @returns {Result<string>}
+ */
+export function validateBody(value) {
+  if (typeof value !== 'string') {
+    return invalid('invalid_body', 'body must be a string.');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_IDEA_BODY_LENGTH) {
+    return invalid('invalid_body', `body must be at most ${MAX_IDEA_BODY_LENGTH} characters.`);
+  }
+  return { ok: true, value: trimmed };
+}
+
+/**
+ * The action-taken line is one line, blank until it is written.
+ *
+ * @param {unknown} value
+ * @returns {Result<string>}
+ */
+export function validateActionTaken(value) {
+  if (typeof value !== 'string') {
+    return invalid('invalid_action', 'actionTaken must be a string.');
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_ACTION_LENGTH) {
+    return invalid(
+      'invalid_action',
+      `actionTaken must be at most ${MAX_ACTION_LENGTH} characters.`,
+    );
+  }
+  return { ok: true, value: trimmed };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {Result<IdeaStatus>}
+ */
+export function validateStatus(value) {
+  if (typeof value !== 'string' || !STATUS_SET.has(value)) {
+    return invalid('invalid_status', 'status must be open, done or dropped.');
+  }
+  return { ok: true, value: /** @type {IdeaStatus} */ (value) };
+}
+
+/**
+ * Validate a POST /api/ideas body.
+ *
+ * @param {unknown} input
+ * @returns {Result<{ title: string, body: string }>}
+ */
+export function validateCreate(input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+
+  const title = validateTitle(input.title);
+  if (!title.ok) return title;
+
+  let body = '';
+  if (Object.prototype.hasOwnProperty.call(input, 'body')) {
+    const validated = validateBody(input.body);
+    if (!validated.ok) return validated;
+    body = validated.value;
+  }
+
+  return { ok: true, value: { title: title.value, body } };
+}
+
+/**
+ * Apply a PATCH /api/ideas/:id body to the idea's current values.
+ *
+ * @param {Idea} current
+ * @param {unknown} input
+ * @returns {Result<{
+ *   title: string,
+ *   body: string,
+ *   status: IdeaStatus,
+ *   actionTaken: string,
+ *   titleChanged: boolean,
+ *   bodyChanged: boolean,
+ *   statusChanged: boolean,
+ *   actionChanged: boolean,
+ * }>}
+ */
+export function validatePatch(current, input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+
+  const has = (key) => Object.prototype.hasOwnProperty.call(input, key);
+  const hasTitle = has('title');
+  const hasBody = has('body');
+  const hasStatus = has('status');
+  const hasAction = has('actionTaken');
+  if (!hasTitle && !hasBody && !hasStatus && !hasAction) {
+    return invalid('invalid_patch', 'Send title, body, status or actionTaken.');
+  }
+
+  let title = current.title;
+  if (hasTitle) {
+    const validated = validateTitle(input.title);
+    if (!validated.ok) return validated;
+    title = validated.value;
+  }
+
+  let body = current.body;
+  if (hasBody) {
+    const validated = validateBody(input.body);
+    if (!validated.ok) return validated;
+    body = validated.value;
+  }
+
+  let status = current.status;
+  if (hasStatus) {
+    const validated = validateStatus(input.status);
+    if (!validated.ok) return validated;
+    status = validated.value;
+  }
+
+  let actionTaken = current.actionTaken;
+  if (hasAction) {
+    const validated = validateActionTaken(input.actionTaken);
+    if (!validated.ok) return validated;
+    actionTaken = validated.value;
+  }
+
+  return {
+    ok: true,
+    value: {
+      title,
+      body,
+      status,
+      actionTaken,
+      titleChanged: title !== current.title,
+      bodyChanged: body !== current.body,
+      statusChanged: status !== current.status,
+      actionChanged: actionTaken !== current.actionTaken,
+    },
+  };
+}
+
+/**
+ * Validate a POST /api/ideas/:id/pick body. `startMin` is optional: without
+ * it the service chooses the first free slot, which is what the panel asks for.
+ *
+ * @param {unknown} input
+ * @returns {Result<{ day: string, startMin: number | null }>}
+ */
+export function validatePick(input) {
+  if (!isRecord(input)) {
+    return invalid('invalid_body', 'Expected a JSON object.');
+  }
+  if (!isDayKey(input.day)) {
+    return invalid('invalid_day', 'day must be a day key such as 2026-12-04.');
+  }
+
+  const hasStart = Object.prototype.hasOwnProperty.call(input, 'startMin');
+  if (!hasStart) {
+    return { ok: true, value: { day: /** @type {string} */ (input.day), startMin: null } };
+  }
+
+  const startMin = input.startMin;
+  if (typeof startMin !== 'number' || !Number.isInteger(startMin)) {
+    return invalid('invalid_range', 'startMin must be a whole number.');
+  }
+  const range = validateRange(startMin, startMin + CANDIDATE_DURATION_MINUTES);
+  if (!range.ok) return range;
+
+  return {
+    ok: true,
+    value: { day: /** @type {string} */ (input.day), startMin: range.value.startMin },
+  };
+}
+
+/**
+ * The first free candidate slot: a 30-minute window on the fifteen-minute
+ * grid, starting at 09:00 at the earliest. Returns null when the day is full.
+ *
+ * @param {ReadonlyArray<{ startMin: number, endMin: number }>} blocks
+ * @param {number} [fromMin]
+ * @param {number} [durationMinutes]
+ * @returns {number | null}
+ */
+export function firstFreeCandidateStart(
+  blocks,
+  fromMin = CANDIDATE_FIRST_START_MIN,
+  durationMinutes = CANDIDATE_DURATION_MINUTES,
+) {
+  const ordered = [...blocks].sort((a, b) => a.startMin - b.startMin);
+  const latest = DAY_MINUTES - durationMinutes;
+  const first = Math.ceil(fromMin / GRID_MINUTES) * GRID_MINUTES;
+
+  for (let start = first; start <= latest; start += GRID_MINUTES) {
+    const end = start + durationMinutes;
+    const overlaps = ordered.some(
+      (block) => block.startMin < end && start < block.endMin,
+    );
+    if (!overlaps) return start;
+  }
+  return null;
+}
+
+/**
+ * @param {Record<string, unknown>} row
+ * @returns {IdeaStatus}
+ */
+function toStatus(row) {
+  const status = String(row.status);
+  return STATUS_SET.has(status) ? /** @type {IdeaStatus} */ (status) : 'open';
+}
+
+/**
+ * @param {Record<string, unknown>} row
+ * @param {IdeaPick[]} picks
+ * @returns {Idea}
+ */
+function toIdea(row, picks) {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    body: String(row.body),
+    status: toStatus(row),
+    actionTaken: String(row.action_taken),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    droppedAt: row.dropped_at === null || row.dropped_at === undefined ? null : String(row.dropped_at),
+    picks,
+  };
+}
+
+/**
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} ideaId
+ * @returns {IdeaPick[]}
+ */
+function readPicks(db, ideaId) {
+  const rows = db
+    .prepare(
+      `SELECT id, day, start_min, end_min
+         FROM blocks
+        WHERE task_id = ?
+        ORDER BY day, start_min, id`,
+    )
+    .all(ideaId);
+
+  return rows.map((row) => ({
+    blockId: String(row.id),
+    day: String(row.day),
+    startMin: Number(row.start_min),
+    endMin: Number(row.end_min),
+  }));
+}
+
+const SELECT_IDEA = `SELECT id, title, body, status, action_taken, created_at, updated_at, dropped_at
+                       FROM ideas`;
+
+/**
+ * Read ideas, open first, then done, then dropped; newest first inside each.
+ * `status: null` reads every idea, including dropped ones.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{ status?: IdeaStatus | null }} [options]
+ * @returns {Idea[]}
+ */
+export function readIdeas(db, options = {}) {
+  const status = options.status ?? null;
+  const rows = db
+    .prepare(
+      `${SELECT_IDEA}
+        WHERE (? IS NULL OR status = ?)
+        ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END,
+                 created_at DESC, id`,
+    )
+    .all(status, status);
+
+  return rows.map((row) =>
+    toIdea(
+      /** @type {Record<string, unknown>} */ (row),
+      readPicks(db, String(row.id)),
+    ),
+  );
+}
+
+/**
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @returns {Idea | null}
+ */
+export function findIdea(db, id) {
+  const row = db.prepare(`${SELECT_IDEA} WHERE id = ?`).get(id);
+  if (!row) return null;
+  return toIdea(/** @type {Record<string, unknown>} */ (row), readPicks(db, id));
+}
+
+/**
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {string} title
+ * @param {string} body
+ * @param {string} status
+ * @param {string} actionTaken
+ * @param {string} createdAt
+ * @param {string} updatedAt
+ * @param {string | null} droppedAt
+ */
+function insertIdeaRow(db, id, title, body, status, actionTaken, createdAt, updatedAt, droppedAt) {
+  db.prepare(
+    `INSERT INTO ideas
+       (id, title, body, status, action_taken, created_at, updated_at, dropped_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(id, title, body, status, actionTaken, createdAt, updatedAt, droppedAt);
+}
+
+/**
+ * Append idea_created and insert the projection row in one transaction.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {unknown} input
+ * @param {Date} [now]
+ * @returns {{ ok: true, idea: Idea } | { ok: false, error: string, detail: string, status?: number }}
+ */
+export function createIdea(db, input, now = new Date()) {
+  const validated = validateCreate(input);
+  if (!validated.ok) return validated;
+
+  const id = randomUUID();
+  const at = now.toISOString();
+  const { title, body } = validated.value;
+
+  transact(db, () => {
+    appendEvent(db, {
+      at,
+      day: dayOf(now),
+      type: 'idea_created',
+      payload: { ideaId: id, title, body },
+    });
+    insertIdeaRow(db, id, title, body, 'open', '', at, at, null);
+  });
+
+  const idea = findIdea(db, id);
+  if (!idea) return invalid('not_found', 'The idea was written but cannot be read.');
+  return { ok: true, idea };
+}
+
+/**
+ * Edit an idea. A patch that changes text, status and the action line writes
+ * one event per kind of fact, all in the same transaction. Dropping records
+ * the event's timestamp as `droppedAt`; reopening clears it, and the log keeps
+ * both facts.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {unknown} patch
+ * @param {Date} [now]
+ * @returns {{ ok: true, idea: Idea } | { ok: false, error: string, detail: string, status?: number } | null}
+ */
+export function updateIdea(db, id, patch, now = new Date()) {
+  const current = findIdea(db, id);
+  if (!current) return null;
+
+  const validated = validatePatch(current, patch);
+  if (!validated.ok) return validated;
+
+  const next = validated.value;
+  if (
+    !next.titleChanged &&
+    !next.bodyChanged &&
+    !next.statusChanged &&
+    !next.actionChanged
+  ) {
+    return { ok: true, idea: current };
+  }
+
+  const at = now.toISOString();
+  const day = dayOf(now);
+
+  transact(db, () => {
+    if (next.titleChanged || next.bodyChanged) {
+      appendEvent(db, {
+        at,
+        day,
+        type: 'idea_edited',
+        payload: {
+          ideaId: current.id,
+          from: { title: current.title, body: current.body },
+          to: { title: next.title, body: next.body },
+        },
+      });
+    }
+
+    if (next.statusChanged) {
+      appendEvent(db, {
+        at,
+        day,
+        type: 'idea_status_changed',
+        payload: { ideaId: current.id, from: current.status, to: next.status },
+      });
+    }
+
+    if (next.actionChanged) {
+      appendEvent(db, {
+        at,
+        day,
+        type: 'idea_action_taken',
+        payload: { ideaId: current.id, from: current.actionTaken, to: next.actionTaken },
+      });
+    }
+
+    const droppedAt =
+      next.status === 'dropped'
+        ? next.statusChanged
+          ? at
+          : current.droppedAt
+        : null;
+
+    db.prepare(
+      `UPDATE ideas
+          SET title = ?, body = ?, status = ?, action_taken = ?,
+              updated_at = ?, dropped_at = ?
+        WHERE id = ?`,
+    ).run(next.title, next.body, next.status, next.actionTaken, at, droppedAt, current.id);
+  });
+
+  const idea = findIdea(db, id);
+  if (!idea) return invalid('not_found', 'The idea was updated but cannot be read.');
+  return { ok: true, idea };
+}
+
+/**
+ * Pick an open idea into a day as a candidate block. One event
+ * (`idea_picked`) carries the block and the idea it came from, so the day
+ * projection and the idea's picks are rebuilt from the same fact.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {unknown} input
+ * @param {Date} [now]
+ * @returns {{
+ *   ok: true,
+ *   idea: Idea,
+ *   block: { id: string, taskId: string, day: string, startMin: number, endMin: number, title: string, conflict: boolean },
+ * } | { ok: false, error: string, detail: string, status?: number } | null}
+ */
+export function pickIdea(db, id, input, now = new Date()) {
+  const idea = findIdea(db, id);
+  if (!idea) return null;
+
+  if (idea.status !== 'open') {
+    return invalid(
+      'idea_not_open',
+      'Only an open idea can be picked into the day.',
+      409,
+    );
+  }
+
+  const validated = validatePick(input);
+  if (!validated.ok) return validated;
+
+  const { day, startMin: requestedStart } = validated.value;
+  const existing = db
+    .prepare('SELECT start_min, end_min FROM blocks WHERE day = ?')
+    .all(day)
+    .map((row) => ({ startMin: Number(row.start_min), endMin: Number(row.end_min) }));
+
+  let startMin = requestedStart;
+  if (startMin === null) {
+    startMin = firstFreeCandidateStart(existing);
+    if (startMin === null) {
+      return invalid(
+        'no_slot',
+        'No free 30-minute slot from 09:00. Move a block, then pick again.',
+        409,
+      );
+    }
+  }
+
+  const range = validateRange(startMin, startMin + CANDIDATE_DURATION_MINUTES);
+  if (!range.ok) return range;
+
+  const blockId = randomUUID();
+  const at = now.toISOString();
+
+  transact(db, () => {
+    appendEvent(db, {
+      at,
+      day,
+      type: 'idea_picked',
+      payload: {
+        ideaId: idea.id,
+        blockId,
+        day,
+        startMin: range.value.startMin,
+        endMin: range.value.endMin,
+        title: idea.title,
+      },
+    });
+    db.prepare(
+      `INSERT INTO blocks (id, task_id, day, start_min, end_min, title)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(blockId, idea.id, day, range.value.startMin, range.value.endMin, idea.title);
+  });
+
+  return {
+    ok: true,
+    idea: findIdea(db, idea.id) ?? idea,
+    block: {
+      id: blockId,
+      taskId: idea.id,
+      day,
+      startMin: range.value.startMin,
+      endMin: range.value.endMin,
+      title: idea.title,
+      conflict: existing.some(
+        (block) => block.startMin < range.value.endMin && range.value.startMin < block.endMin,
+      ),
+    },
+  };
+}
+
+/**
+ * Rebuild the whole ideas projection from the log. The projection is a cache:
+ * emptying it and replaying must restore every idea, including dropped ones
+ * and their drop times. Candidate blocks belong to the day projection, so
+ * `idea_picked` is understood here but does not touch `ideas`.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {{ ok: true, value: number }}
+ */
+export function rebuildIdeas(db) {
+  return transact(db, () => {
+    db.prepare('DELETE FROM ideas').run();
+
+    const events = db
+      .prepare(
+        `SELECT at, type, payload
+           FROM events
+          WHERE type IN (
+            'idea_created',
+            'idea_edited',
+            'idea_status_changed',
+            'idea_action_taken'
+          )
+          ORDER BY at, rowid`,
+      )
+      .all();
+
+    const updateText = db.prepare(
+      'UPDATE ideas SET title = ?, body = ?, updated_at = ? WHERE id = ?',
+    );
+    const updateStatus = db.prepare(
+      'UPDATE ideas SET status = ?, updated_at = ?, dropped_at = ? WHERE id = ?',
+    );
+    const updateAction = db.prepare(
+      'UPDATE ideas SET action_taken = ?, updated_at = ? WHERE id = ?',
+    );
+
+    let replayed = 0;
+
+    for (const event of events) {
+      const at = String(event.at);
+      const type = String(event.type);
+
+      /** @type {Record<string, unknown>} */
+      let payload;
+      try {
+        payload = JSON.parse(String(event.payload));
+      } catch {
+        // A malformed event cannot be replayed; the rest of the log still can.
+        continue;
+      }
+      if (!isRecord(payload)) continue;
+
+      const ideaId = payload.ideaId;
+      if (typeof ideaId !== 'string') continue;
+
+      if (type === 'idea_created') {
+        const title = validateTitle(payload.title);
+        if (!title.ok) continue;
+        const body = validateBody(payload.body);
+        if (!body.ok) continue;
+
+        db.prepare(
+          `INSERT OR REPLACE INTO ideas
+             (id, title, body, status, action_taken, created_at, updated_at, dropped_at)
+           VALUES (?, ?, ?, 'open', '', ?, ?, NULL)`,
+        ).run(ideaId, title.value, body.value, at, at);
+        replayed += 1;
+        continue;
+      }
+
+      if (type === 'idea_edited') {
+        const to = payload.to;
+        if (!isRecord(to)) continue;
+        const title = validateTitle(to.title);
+        if (!title.ok) continue;
+        const body = validateBody(to.body);
+        if (!body.ok) continue;
+
+        updateText.run(title.value, body.value, at, ideaId);
+        replayed += 1;
+        continue;
+      }
+
+      if (type === 'idea_status_changed') {
+        const status = validateStatus(payload.to);
+        if (!status.ok) continue;
+
+        updateStatus.run(status.value, at, status.value === 'dropped' ? at : null, ideaId);
+        replayed += 1;
+        continue;
+      }
+
+      if (type === 'idea_action_taken') {
+        const action = validateActionTaken(payload.to);
+        if (!action.ok) continue;
+
+        updateAction.run(action.value, at, ideaId);
+        replayed += 1;
+      }
+    }
+
+    return { ok: true, value: replayed };
+  });
+}

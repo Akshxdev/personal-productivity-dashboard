@@ -1,4 +1,4 @@
-import { parseDayPayload, type DayPayload } from './api';
+import { parseDayPayload, parseIdeasPayload, type DayPayload, type IdeasPayload } from './api';
 
 /**
  * The snapshot is the page's memory. It is read synchronously on load so the
@@ -9,8 +9,16 @@ import { parseDayPayload, type DayPayload } from './api';
 
 export const SNAPSHOT_KEY = 'ppd.snapshot';
 
+/** The ideas read has its own key: it is a standing list, not one day. */
+export const IDEAS_SNAPSHOT_KEY = 'ppd.ideas';
+
 export interface Snapshot {
   payload: DayPayload;
+  fetchedAt: string;
+}
+
+export interface IdeasSnapshot {
+  payload: IdeasPayload;
   fetchedAt: string;
 }
 
@@ -34,6 +42,41 @@ export function readSnapshot(): Snapshot | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return parseSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @returns true when the ideas snapshot reached disk, false when storage
+ * refused it. The failure is quiet, never an error screen.
+ */
+export function writeIdeasSnapshot(payload: IdeasPayload): boolean {
+  try {
+    const snapshot: IdeasSnapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(IDEAS_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseIdeasSnapshot(value: unknown): IdeasSnapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseIdeasPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
+export function readIdeasSnapshot(): IdeasSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(IDEAS_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseIdeasSnapshot(parsed);
   } catch {
     return null;
   }

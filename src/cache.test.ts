@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DayPayload } from './api';
-import { SNAPSHOT_KEY, readSnapshot, writeSnapshot } from './cache';
+import type { DayPayload, IdeasPayload } from './api';
+import {
+  IDEAS_SNAPSHOT_KEY,
+  SNAPSHOT_KEY,
+  readIdeasSnapshot,
+  readSnapshot,
+  writeIdeasSnapshot,
+  writeSnapshot,
+} from './cache';
 
 const payload: DayPayload = {
   date: '2026-12-04',
@@ -77,5 +84,64 @@ describe('writeSnapshot', () => {
     mount(storage);
 
     expect(writeSnapshot(payload)).toBe(false);
+  });
+});
+
+const ideasPayload: IdeasPayload = {
+  ideas: [
+    {
+      id: 'idea-1',
+      title: 'A standing idea',
+      body: 'Not scheduled.',
+      status: 'open',
+      actionTaken: '',
+      createdAt: '2026-12-04T10:00:00.000Z',
+      updatedAt: '2026-12-04T10:00:00.000Z',
+      droppedAt: null,
+      picks: [],
+    },
+  ],
+  generatedAt: '2026-12-04T20:00:00.000Z',
+};
+
+describe('ideas snapshot', () => {
+  it('returns null when nothing was cached and round-trips a written list', () => {
+    const { storage } = fakeStorage();
+    mount(storage);
+
+    expect(readIdeasSnapshot()).toBeNull();
+    expect(writeIdeasSnapshot(ideasPayload)).toBe(true);
+    expect(readIdeasSnapshot()).toEqual({
+      payload: ideasPayload,
+      fetchedAt: expect.any(String),
+    });
+  });
+
+  it('returns null for a corrupt or malformed ideas snapshot', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+
+    data.set(IDEAS_SNAPSHOT_KEY, '{not json');
+    expect(readIdeasSnapshot()).toBeNull();
+
+    data.set(
+      IDEAS_SNAPSHOT_KEY,
+      JSON.stringify({
+        payload: { ideas: [{ ...ideasPayload.ideas[0], status: 'archived' }], generatedAt: 'x' },
+        fetchedAt: 'x',
+      }),
+    );
+    expect(readIdeasSnapshot()).toBeNull();
+  });
+
+  it('returns false when storage refuses the ideas write', () => {
+    const { storage } = fakeStorage({
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    });
+    mount(storage);
+
+    expect(writeIdeasSnapshot(ideasPayload)).toBe(false);
   });
 });

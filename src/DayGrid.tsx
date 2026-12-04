@@ -521,6 +521,8 @@ export function DayGrid({
           const dragging = drag?.id === block.id;
           const unsaved = unsavedIds.has(block.id);
           const running = runningId === block.id;
+          // A block picked from an idea carries its idea id as taskId.
+          const fromIdea = block.taskId !== null;
           // One pair of values drives both the spoken label and the drawn
           // times, including while a drag previews a new position.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
@@ -543,11 +545,12 @@ export function DayGrid({
               data-dragging={dragging ? 'true' : undefined}
               data-unsaved={unsaved ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
+              data-candidate={fromIdea ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               aria-selected={selected}
               aria-keyshortcuts="S"
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}`}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
