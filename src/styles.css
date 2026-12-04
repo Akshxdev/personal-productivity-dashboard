@@ -201,6 +201,8 @@ body {
   color: var(--ground);
   background: var(--accent);
   border-radius: 2px;
+  /* The tab sits in the same gutter as the hour labels; the ring cuts it clear. */
+  box-shadow: 0 0 0 2px var(--ground);
 }
 
 /* ---------- scrollbars ---------- */
