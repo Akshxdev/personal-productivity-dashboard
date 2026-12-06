@@ -129,15 +129,9 @@ async function readTiming(socket, nextId) {
   throw new Error('Timed out waiting for the document timing entries');
 }
 
-async function main() {
-  execFileSync('npm', ['run', 'build'], {
-    cwd: root,
-    stdio: ['ignore', 'ignore', process.stderr],
-  });
-
+async function measureOnce(pageUrl) {
   const port = await freePort();
   const profile = await mkdtemp(join(tmpdir(), 'ppd-measure-'));
-  const pageUrl = pathToFileURL(indexHtml).href;
   let braveStderr = '';
 
   const brave = spawn(
@@ -169,8 +163,7 @@ async function main() {
   try {
     const webSocketDebuggerUrl = await waitForPageTarget(port);
     socket = await connect(webSocketDebuggerUrl);
-    const timing = await readTiming(socket, { value: 1 });
-    console.log(JSON.stringify(timing));
+    return await readTiming(socket, { value: 1 });
   } catch (error) {
     if (braveStderr.trim()) process.stderr.write(braveStderr);
     throw error;
@@ -184,6 +177,67 @@ async function main() {
       }
     }
     await rm(profile, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The nearest-rank percentile. Used instead of a mean because the number that
+ * matters is the slow page, not the average one: a cold disk or a busy machine
+ * must show up in the figure the budget is judged against.
+ */
+function percentile(values, fraction) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const rank = Math.ceil(fraction * sorted.length);
+  const index = Math.min(sorted.length - 1, Math.max(0, rank - 1));
+  return sorted[index];
+}
+
+async function main() {
+  execFileSync('npm', ['run', 'build'], {
+    cwd: root,
+    stdio: ['ignore', 'ignore', process.stderr],
+  });
+
+  // `npm run measure-newtab -- 20` runs twenty pages and prints the p95.
+  const runs = Math.max(1, Number(process.argv[2] ?? 1) || 1);
+  const pageUrl = pathToFileURL(indexHtml).href;
+  const results = [];
+
+  for (let run = 0; run < runs; run += 1) {
+    const timing = await measureOnce(pageUrl);
+    results.push(timing);
+    console.log(JSON.stringify(timing));
+  }
+
+  if (runs > 1) {
+    // The first page pays the cold disk and the first browser start. It is
+    // reported, then excluded: a budget about how the page feels on the
+    // hundredth open must not be decided by the first one after a boot.
+    const warmup = results.shift();
+    console.log(
+      JSON.stringify({
+        discardedWarmupFirstPaintMs: warmup.firstPaintMs,
+        measuredRuns: results.length,
+      }),
+    );
+
+    const firstPaints = results.map((entry) => entry.firstPaintMs);
+    console.log(
+      JSON.stringify({
+        runs: results.length,
+        medianFirstPaintMs: percentile(firstPaints, 0.5),
+        p95FirstPaintMs: percentile(firstPaints, 0.95),
+        p95DomContentLoadedMs: percentile(
+          results.map((entry) => entry.domContentLoadedMs),
+          0.95,
+        ),
+        p95LoadMs: percentile(
+          results.map((entry) => entry.loadMs),
+          0.95,
+        ),
+        maxFirstPaintMs: Math.max(...firstPaints),
+      }),
+    );
   }
 }
 
