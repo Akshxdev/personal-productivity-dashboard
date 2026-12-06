@@ -11,6 +11,7 @@ import {
   fetchDay,
   fetchHabits,
   fetchIdeas,
+  fetchMonth,
   fetchWeek,
   moveBlockToDay as moveBlockToDayRequest,
   patchBlock,
@@ -34,6 +35,7 @@ import {
   type IdeasPayload,
   type InterruptResolution,
   type InterruptionPrompt,
+  type MonthPayload,
   type QueuedStart,
   type UrgentResult,
   type WeekPayload,
@@ -42,11 +44,13 @@ import {
   readBacklogSnapshot,
   readHabitsSnapshot,
   readIdeasSnapshot,
+  readMonthSnapshot,
   readSnapshot,
   readWeekSnapshot,
   writeBacklogSnapshot,
   writeHabitsSnapshot,
   writeIdeasSnapshot,
+  writeMonthSnapshot,
   writeSnapshot,
   writeWeekSnapshot,
   type HabitsSnapshot,
@@ -68,6 +72,7 @@ import { LogDrawer } from './LogDrawer';
 import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
 import { WeekBoard, type WeekStatus } from './WeekBoard';
+import { MonthBoard, type MonthStatus } from './MonthBoard';
 import type { MinuteRange } from './blocks';
 import {
   applyIdeaPatch,
@@ -91,6 +96,12 @@ import {
   shiftWeek,
   type WeekWriteResult,
 } from './week';
+import {
+  emptyMonth,
+  monthKeyOf,
+  shiftMonth,
+  withUnknownCells,
+} from './month';
 import {
   elapsedSeconds,
   formatElapsed,
@@ -276,8 +287,9 @@ export function App() {
   const [logOpen, setLogOpen] = useState(false);
   // The week is a second view of the same facts, never a second store: it reads
   // seven day projections and draws them side by side. It reads only when the
-  // tab is open, so the new tab's first paint never waits on seven days.
-  const [view, setView] = useState<'day' | 'week'>('day');
+  // tab is open, so the new tab's first paint never waits on seven days. The
+  // month is a third view over the same day projections, read the same way.
+  const [view, setView] = useState<'day' | 'week' | 'month'>('day');
   const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
   const [weekSnapshot] = useState(() => readWeekSnapshot());
   const [week, setWeek] = useState<WeekPayload | null>(null);
@@ -286,8 +298,17 @@ export function App() {
   // Every week write bumps this. A week read that started before a write
   // answers with older state than the board holds, so its answer is dropped.
   const weekSeq = useRef(0);
+  // The month is a read like the week: one month of day projections, cached as
+  // a whole. A payload for another month is never drawn under this header.
+  const [monthAnchor, setMonthAnchor] = useState<string>(() => dayOf(new Date()));
+  const [monthSnapshot] = useState(() => readMonthSnapshot());
+  const [month, setMonth] = useState<MonthPayload | null>(null);
+  const [monthStatus, setMonthStatus] = useState<MonthStatus>('loading');
+  const [monthReload, setMonthReload] = useState(0);
+  const monthSeq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const weekRef = useRef<HTMLElement | null>(null);
+  const monthRef = useRef<HTMLElement | null>(null);
   // The view that had focus before a switch, so the day returns to the tab that
   // asked for it rather than to the top of the document.
   const viewTabsRef = useRef<HTMLDivElement | null>(null);
@@ -352,13 +373,29 @@ export function App() {
   // week was not read instead of claiming a week with nothing planned.
   const boardWeek = readWeek ?? emptyWeek(weekStartKey);
 
+  // The month grid follows the day on screen the same way, and every cell is a
+  // day key from the same 05:00 rule (ADR 0002).
+  const monthKey = monthKeyOf(monthAnchor);
+  const cachedMonth =
+    monthSnapshot && monthSnapshot.payload.month === monthKey
+      ? monthSnapshot.payload
+      : null;
+  const readMonth = month && month.month === monthKey ? month : cachedMonth;
+  // A cached or live read fills the cells it knows; the rest stay unknown, so
+  // a month the service answered for only in part never claims the rest was
+  // quiet. With nothing read at all, every cell is unknown.
+  const boardMonth = readMonth
+    ? withUnknownCells(readMonth)
+    : emptyMonth(monthKey);
+
   useEffect(() => {
     setWeekAnchor(displayedDay);
+    setMonthAnchor(displayedDay);
   }, [displayedDay]);
 
   // Switching views is a change the person made, so focus follows it: the
-  // board's range heading when the week opens, and the Day tab when the day
-  // comes back. `w` and the two header tabs share this path.
+  // board's range heading when the week or the month opens, and the Day tab
+  // when the day comes back. `w`, `m` and the header tabs share this path.
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
@@ -366,6 +403,7 @@ export function App() {
       return;
     }
     if (view === 'week') weekRef.current?.focus();
+    else if (view === 'month') monthRef.current?.focus();
     else viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
   }, [view]);
 
@@ -593,6 +631,43 @@ export function App() {
     if (weekStatus !== 'ok') return;
     if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
   }, [week, weekStartKey, weekStatus]);
+
+  // The month reads only while its tab is open, one read for the whole grid.
+  // Like the week, a read that started before a write is dropped.
+  useEffect(() => {
+    if (view !== 'month') return;
+    let active = true;
+    const controller = new AbortController();
+    const seq = monthSeq.current;
+    setMonthStatus('loading');
+
+    fetchMonth(monthKey, {
+      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
+      .then((payload) => {
+        if (!active) return;
+        if (seq !== monthSeq.current) return;
+        setMonth(payload);
+        setMonthStatus('ok');
+      })
+      .catch((error) => {
+        if (!active) return;
+        setMonthStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [view, monthKey, monthReload]);
+
+  // A month is cached whole, keyed by its own month, so a cold start draws it.
+  useEffect(() => {
+    if (!month || month.month !== monthKey) return;
+    if (monthStatus !== 'ok') return;
+    if (!writeMonthSnapshot(month)) setMonthStatus('not-cached');
+  }, [month, monthKey, monthStatus]);
 
   const updateBlocks = useCallback(
     (update: (blocks: DayBlock[]) => DayBlock[]) => {
@@ -887,6 +962,13 @@ export function App() {
       if (event.key === 'w' || event.key === 'W') {
         event.preventDefault();
         setView((current) => (current === 'week' ? 'day' : 'week'));
+        return;
+      }
+
+      // M reaches the month grid the same way.
+      if (event.key === 'm' || event.key === 'M') {
+        event.preventDefault();
+        setView((current) => (current === 'month' ? 'day' : 'month'));
         return;
       }
 
@@ -1502,6 +1584,16 @@ export function App() {
             >
               Week
             </button>
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === 'month'}
+              aria-keyshortcuts="m"
+              title="The month at a glance (m)"
+              onClick={() => setView('month')}
+            >
+              Month
+            </button>
           </div>
           {sealed ? (
             <p className="status-mark sealed-mark" role="status">
@@ -1669,6 +1761,26 @@ export function App() {
       {/* The week: seven columns of the same day projections, the twin bar
           planned against worked, and the backlog pinned beside them. The day
           view stays mounted above, so its scroll and its draft survive. */}
+      {view === 'month' ? (
+        <MonthBoard
+          boardRef={monthRef}
+          month={boardMonth}
+          hasRead={readMonth !== null}
+          status={monthStatus}
+          today={displayedDay}
+          currentWeekStart={weekStartKey}
+          onPrevMonth={() => setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
+          onNextMonth={() => setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
+          onThisMonth={() => setMonthAnchor(displayedDay)}
+          onBackToDay={() => setView('day')}
+          onRetry={() => setMonthReload((count) => count + 1)}
+          onOpenDay={(day) => {
+            setView('day');
+            openNote(day);
+          }}
+        />
+      ) : null}
+
       {view === 'week' ? (
         <div className="page-body week-body">
           <WeekBoard

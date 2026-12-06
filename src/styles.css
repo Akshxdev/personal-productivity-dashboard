@@ -3246,6 +3246,318 @@ body {
   background: transparent;
 }
 
+
+/* ---------- the month ---------- */
+
+/* Whole Monday-to-Sunday weeks around a month. Every cell is one 05:00 day
+   drawn as a twin bar, so a month of honesty is scannable without opening it.
+   Nothing animates on arrival: the grid is a read, not a change a person made.
+   Only hover and focus move, at 150 ms ease-out, and reduced motion turns even
+   those off. */
+.month-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 30px 18px;
+  overflow: hidden;
+}
+
+.month-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.month-nav {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.month-range {
+  margin: 0;
+  min-width: 10ch;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.month-back {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.month-total {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.month-total-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.month-total[data-known='false'] .month-total-value {
+  color: var(--muted);
+}
+
+.month-retry {
+  margin-top: 8px;
+}
+
+/* One line for the month's own sentence, never a banner. */
+.month-sentence {
+  min-height: 17px;
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.month-range-note {
+  margin: 0 0 6px;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.month-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.month-grid {
+  width: 100%;
+  border-spacing: 4px;
+  border-collapse: separate;
+  table-layout: fixed;
+}
+
+.month-weekday-head {
+  padding: 0 0 4px;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--muted);
+}
+
+.month-cell {
+  padding: 0;
+  vertical-align: top;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: #121513;
+  transition:
+    border-color 150ms ease-out,
+    background-color 150ms ease-out;
+}
+
+/* A cell in the current week says so, so the place is never lost. */
+.month-cell[data-current-week='true'] {
+  background: #151a17;
+}
+
+/* A neighbouring month's day is readable but quiet: the month on screen is
+   the subject, and its padding is not. */
+.month-cell[data-in-month='false'] {
+  opacity: 0.45;
+}
+
+/* Today is outlined, and only today. */
+.month-cell[data-today='true'] {
+  border-color: var(--accent);
+}
+
+.month-cell[data-slip='true'] {
+  border-color: #3a423d;
+}
+
+.month-cell:hover {
+  border-color: var(--muted);
+}
+
+.month-cell[data-today='true']:hover {
+  border-color: var(--accent);
+}
+
+.month-cell-button {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-height: 52px;
+  padding: 5px 6px 6px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.month-cell-button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.month-cell-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.month-cell-day {
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.month-cell[data-today='true'] .month-cell-day {
+  color: var(--accent);
+}
+
+/* A day before the record begins has no bar at all: an empty bar would claim it
+   planned nothing. `monthCells` marks it `data-before`. */
+.month-cell[data-before='true'] .month-cell-day {
+  color: var(--muted);
+}
+
+/* The slip dot: one filled dot when any block that day ran short or not at
+   all. It is a fact from the day's own outcomes, never a count the page made. */
+.month-slip-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.month-cell-sealed,
+.month-cell-note {
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.month-cell-sealed {
+  text-transform: uppercase;
+}
+
+.month-cell-note {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--sage);
+}
+
+/* Planned is the outline, worked is the fill. One scale for the whole month. */
+.month-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+}
+
+.month-bar {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #1d221f;
+}
+
+.month-bar > span {
+  display: block;
+  height: 100%;
+  transition: width 160ms ease-out;
+}
+
+.month-bar-planned > span {
+  background: #3d453f;
+}
+
+.month-bar-worked > span {
+  background: var(--sage);
+}
+
+/* A day the read did not answer for draws no bar and no fill, and its track is
+   dashed so "not read" never looks like "nothing planned". */
+.month-bar[data-known='false'] {
+  background: transparent;
+  border-top: 1px dashed #2c332f;
+  border-radius: 0;
+}
+
+.month-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.month-key {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  background: #3d453f;
+}
+
+.month-key[data-kind='planned'] {
+  background: #3d453f;
+}
+
+.month-key[data-kind='worked'] {
+  background: var(--sage);
+}
+
+.month-key[data-kind='slip'] {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.month-key[data-kind='sealed'] {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  background: transparent;
+  border: 1px solid var(--hairline);
+}
+
+@media (max-width: 720px) {
+  .month-board {
+    padding: 0 14px 14px;
+  }
+
+  .month-total {
+    margin-left: 0;
+  }
+
+  .month-cell-button {
+    min-height: 44px;
+  }
+}
+
 /* Motion is limited to changes a person caused; this page animates nothing. */
 @media (prefers-reduced-motion: reduce) {
   *,

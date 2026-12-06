@@ -45,6 +45,7 @@ import {
 import { startUrgent } from './interrupt.mjs';
 import { rebuildUrgentQueue, readQueuedUrgent } from './urgent-queue.mjs';
 import { copyDayPlan, moveBlockToDay, readWeekProjection } from './week.mjs';
+import { monthKeyFrom, readMonthProjection } from './month.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -54,6 +55,7 @@ const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
 const WEEK_PATH = /^\/api\/week\/([^/]+)$/;
+const MONTH_PATH = /^\/api\/month\/([^/]+)$/;
 const COPY_DAY_PATH = /^\/api\/day\/([^/]+)\/copy$/;
 const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/;
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
@@ -326,6 +328,37 @@ function sendWeek(res, db, dayKey, now = new Date()) {
     return;
   }
   sendJson(res, 200, week.value);
+}
+
+/**
+ * Answer GET /api/month/:month. The segment names a month (`2026-12`) or any
+ * day in it; the answer is always the whole Monday-to-Sunday weeks around that
+ * month, each cell the same projection the day read uses.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {unknown} requested
+ * @param {Date} [now]
+ */
+function sendMonth(res, db, requested, now = new Date()) {
+  const month = monthKeyFrom(requested);
+  if (month === null) {
+    sendJson(res, 400, {
+      error: 'invalid_month',
+      detail: 'month must be a month key such as 2026-12.',
+    });
+    return;
+  }
+
+  const projection = readMonthProjection(db, month, now);
+  if (!projection.ok) {
+    sendJson(res, projection.status ?? 400, {
+      error: projection.error,
+      detail: projection.detail,
+    });
+    return;
+  }
+  sendJson(res, 200, projection.value);
 }
 
 /**
@@ -1286,6 +1319,27 @@ async function handleRequest(req, res, db, context) {
       return;
     }
     sendWeek(res, db, /** @type {string} */ (weekMatch[1]), context.now());
+    return;
+  }
+
+  const monthMatch = MONTH_PATH.exec(pathname);
+  if (monthMatch) {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let requested;
+    try {
+      requested = decodeURIComponent(/** @type {string} */ (monthMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'invalid_month',
+        detail: 'month must be a month key such as 2026-12.',
+      });
+      return;
+    }
+    sendMonth(res, db, requested, context.now());
     return;
   }
 

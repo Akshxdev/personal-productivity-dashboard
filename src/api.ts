@@ -128,6 +128,43 @@ export interface WeekPayload {
   generatedAt: string;
 }
 
+/**
+ * One day on the month grid. It is the same planned and worked derivation the
+ * week board draws, summed for one 05:00 day (ADR 0002), plus the two facts a
+ * month needs: whether the day is sealed, and whether it has a note.
+ *
+ * `known` is the page's own distinction: a day the read did not answer for is
+ * not a day with nothing planned. The service never sends it; a parsed day is
+ * known, and `unknownMonthDay` in `month.ts` marks the rest.
+ */
+export interface MonthDay {
+  day: string;
+  known: boolean;
+  sealed: boolean;
+  hasNote: boolean;
+  /** Blocks on the day whose outcome was `slip` or `missed`. */
+  slips: number;
+  stats: DayStats;
+}
+
+/**
+ * One month, as the grid draws it: whole Monday-to-Sunday weeks around the
+ * month, each cell a day projection. There is no months table and no stored
+ * total: the twin bars are recomputed from the same blocks and sessions the
+ * day view and the week board read.
+ */
+export interface MonthPayload {
+  /** `YYYY-MM`. A payload for another month is never drawn under this header. */
+  month: string;
+  days: MonthDay[];
+  stats: { plannedMinutes: number; workedMinutes: number; slips: number; plannedDays: number };
+  /** The first day the system has any fact about, or null when it has none. */
+  firstRecordedDay: string | null;
+  generatedAt: string;
+  /** False when no read has answered for this month yet. */
+  known: boolean;
+}
+
 /** The answer to copying a plan: the copies are fresh blocks with new ids. */
 export interface CopyDayResult {
   from: string;
@@ -932,6 +969,102 @@ export async function fetchWeek(
   const payload = parseWeekPayload(await readServiceJson(response, 'week payload'));
   if (!payload) {
     throw new DayRequestError('Service answered with a malformed week payload');
+  }
+  return payload;
+}
+
+/**
+ * Validate a month read from the service or from the snapshot. A month whose
+ * shape cannot be read is rejected whole rather than drawn half: a grid the page
+ * cannot trust is a grid that would lie about a day.
+ */
+export function parseMonthPayload(value: unknown): MonthPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { month, days, stats, generatedAt } = value;
+  if (typeof month !== 'string' || typeof generatedAt !== 'string') return null;
+  if (!Array.isArray(days) || days.length === 0 || days.length % 7 !== 0) return null;
+  if (!isRecord(stats)) return null;
+  if (
+    !isFiniteNumber(stats.plannedMinutes) ||
+    !isFiniteNumber(stats.workedMinutes) ||
+    !isFiniteNumber(stats.slips) ||
+    !isFiniteNumber(stats.plannedDays)
+  ) {
+    return null;
+  }
+
+  const firstRecordedDay =
+    value.firstRecordedDay === null || value.firstRecordedDay === undefined
+      ? null
+      : typeof value.firstRecordedDay === 'string'
+        ? value.firstRecordedDay
+        : undefined;
+  if (firstRecordedDay === undefined) return null;
+
+  const parsedDays: MonthDay[] = [];
+  for (const entry of days) {
+    if (!isRecord(entry)) return null;
+    const { sealed, hasNote, slips, stats: dayStats } = entry;
+    if (typeof entry.day !== 'string') return null;
+    if (typeof sealed !== 'boolean' || typeof hasNote !== 'boolean') return null;
+    if (!isFiniteNumber(slips) || !isRecord(dayStats)) return null;
+    if (!isFiniteNumber(dayStats.plannedMinutes) || !isFiniteNumber(dayStats.workedMinutes)) {
+      return null;
+    }
+
+    parsedDays.push({
+      day: entry.day,
+      // A day the service answered for is known; the page marks the rest.
+      known: true,
+      sealed,
+      hasNote,
+      slips,
+      stats: {
+        plannedMinutes: dayStats.plannedMinutes,
+        workedMinutes: dayStats.workedMinutes,
+      },
+    });
+  }
+
+  return {
+    month,
+    days: parsedDays,
+    stats: {
+      plannedMinutes: stats.plannedMinutes,
+      workedMinutes: stats.workedMinutes,
+      slips: stats.slips,
+      plannedDays: stats.plannedDays,
+    },
+    firstRecordedDay,
+    generatedAt,
+    known: true,
+  };
+}
+
+/** Read the month that contains `dayKey`; the answer is whole weeks around it. */
+export async function fetchMonth(
+  dayKey: string,
+  options: FetchDayOptions = {},
+): Promise<MonthPayload> {
+  const response = await fetch(`${SERVICE_BASE}/api/month/${encodeURIComponent(dayKey)}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseMonthPayload(await readServiceJson(response, 'month payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed month payload');
   }
   return payload;
 }

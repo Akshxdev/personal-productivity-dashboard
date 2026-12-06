@@ -4,12 +4,14 @@ import {
   parseDayPayload,
   parseHabitsPayload,
   parseIdeasPayload,
+  parseMonthPayload,
   parseWeekPayload,
   type BacklogPayload,
   type DayLogPayload,
   type DayPayload,
   type HabitsPayload,
   type IdeasPayload,
+  type MonthPayload,
   type WeekPayload,
 } from './api';
 
@@ -46,6 +48,13 @@ export const LOG_SNAPSHOT_KEY = 'ppd.log';
  */
 export const WEEK_SNAPSHOT_KEY = 'ppd.week';
 
+/**
+ * The month read is one month. A snapshot for another month is ignored rather
+ * than drawn under the selected header, and the grid opens with the service
+ * down from whatever month was last read.
+ */
+export const MONTH_SNAPSHOT_KEY = 'ppd.month';
+
 export interface Snapshot {
   payload: DayPayload;
   fetchedAt: string;
@@ -74,6 +83,12 @@ export interface WeekSnapshot {
 /** The habits are standing: their last confirmed read draws a cold start. */
 export interface HabitsSnapshot {
   payload: HabitsPayload;
+  fetchedAt: string;
+}
+
+/** The month read is one month, Monday-first whole weeks around it. */
+export interface MonthSnapshot {
+  payload: MonthPayload;
   fetchedAt: string;
 }
 
@@ -180,6 +195,42 @@ export function writeWeekSnapshot(payload: WeekPayload): boolean {
   try {
     const snapshot: WeekSnapshot = { payload, fetchedAt: new Date().toISOString() };
     window.localStorage.setItem(WEEK_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The month is standing for its range, so a cold start can draw it offline. */
+export function readMonthSnapshot(): MonthSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(MONTH_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseMonthSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function parseMonthSnapshot(value: unknown): MonthSnapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseMonthPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
+/**
+ * @returns true when the month snapshot reached disk, false when storage refused
+ * it. The month is still readable; the next open simply has nothing cached.
+ */
+export function writeMonthSnapshot(payload: MonthPayload): boolean {
+  try {
+    const snapshot: MonthSnapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(MONTH_SNAPSHOT_KEY, JSON.stringify(snapshot));
     return true;
   } catch {
     return false;
