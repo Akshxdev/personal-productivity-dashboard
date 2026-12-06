@@ -203,6 +203,7 @@ function fallbackSentence(type) {
  *   blocks: Map<string, string>,
  *   ideas: Map<string, string>,
  *   backlog: Map<string, string>,
+ *   habits: Map<string, string>,
  * }} Lookups
  */
 
@@ -383,6 +384,40 @@ export function describeEvent(type, payload, lookups) {
         : `Dropped ${title}: ${clip(reason, 100)}`;
     }
 
+    case 'habit_created': {
+      return `Added the habit ${named(str(facts.title), 'without a name')}`;
+    }
+
+    case 'habit_renamed': {
+      const from = named(str(facts.from), 'an unnamed habit');
+      const to = named(str(facts.to), 'an unnamed habit');
+      return `Renamed the habit ${from} to ${to}`;
+    }
+
+    case 'habit_retired': {
+      const title = named(
+        lookups.habits.get(String(facts.habitId)) ?? null,
+        'a habit',
+      );
+      return `Retired the habit ${title}`;
+    }
+
+    case 'habit_ticked': {
+      const title = named(
+        lookups.habits.get(String(facts.habitId)) ?? null,
+        'a habit',
+      );
+      return `Ticked ${title}`;
+    }
+
+    case 'habit_unticked': {
+      const title = named(
+        lookups.habits.get(String(facts.habitId)) ?? null,
+        'a habit',
+      );
+      return `Unticked ${title}`;
+    }
+
     case 'event_annotated': {
       const text = str(facts.text);
       return text === null ? 'Added a note' : clip(text, MAX_ANNOTATION_LENGTH);
@@ -525,8 +560,16 @@ export function readDayLog(db, dayKey, now = new Date()) {
     backlog.set(String(row.block_id), String(row.title));
   }
 
+  // A habit tick names a habit id, and a retired habit is still a habit with a
+  // history. The projection keeps the name the log's sentence needs.
+  /** @type {Map<string, string>} */
+  const habits = new Map();
+  for (const row of db.prepare('SELECT id, title FROM habits').all()) {
+    habits.set(String(row.id), String(row.title));
+  }
+
   /** @type {Lookups} */
-  const lookups = { blocks, ideas, backlog };
+  const lookups = { blocks, ideas, backlog, habits };
 
   /** @type {Array<any>} */
   const entries = [];

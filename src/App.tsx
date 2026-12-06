@@ -4,11 +4,14 @@ import {
   REQUEST_TIMEOUT_MS,
   completeBacklogItemLate,
   createBlock,
+  createHabit,
   createIdea,
   dropBacklogItem,
   fetchDay,
+  fetchHabits,
   fetchIdeas,
   patchBlock,
+  patchHabit as patchHabitRequest,
   patchIdea as patchIdeaRequest,
   pickIdea as pickIdeaRequest,
   rescheduleBacklogItem,
@@ -17,12 +20,14 @@ import {
   startUrgent,
   stopSession,
   sweepBacklog,
+  tickHabit,
   type BacklogItem,
   type BlockPatch,
   type DayBlock,
   type DayPayload,
   type Idea,
   type IdeaPatch,
+  type HabitsPayload,
   type IdeasPayload,
   type InterruptResolution,
   type InterruptionPrompt,
@@ -31,11 +36,14 @@ import {
 } from './api';
 import {
   readBacklogSnapshot,
+  readHabitsSnapshot,
   readIdeasSnapshot,
   readSnapshot,
   writeBacklogSnapshot,
+  writeHabitsSnapshot,
   writeIdeasSnapshot,
   writeSnapshot,
+  type HabitsSnapshot,
   type IdeasSnapshot,
   type Snapshot,
 } from './cache';
@@ -44,6 +52,8 @@ import { AlertBanner, AlertsPanel } from './AlertsPanel';
 import { useAlerts } from './useAlerts';
 import { DayGrid, formatDayMinutes } from './DayGrid';
 import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
+import { HabitsPanel, type HabitsStatus } from './HabitsPanel';
+import { applyTick, replaceHabit, type HabitWriteResult } from './habits';
 import { BacklogPanel, type BacklogFeedStatus } from './BacklogPanel';
 import { InterruptSheet } from './InterruptSheet';
 import { QuickStart } from './QuickStart';
@@ -186,6 +196,24 @@ export function App() {
   );
   const [ideasOpen, setIdeasOpen] = useState(true);
   const [ideasReload, setIdeasReload] = useState(0);
+  // Habits are standing like ideas, and the streak is a history, so the panel
+  // has its own cached surface and its own read. The window follows the day on
+  // screen; a cached window for another day is still shown, marked as old.
+  const [habitsSnapshot] = useState<HabitsSnapshot | null>(() => readHabitsSnapshot());
+  const [habits, setHabits] = useState<HabitsPayload | null>(() =>
+    habitsSnapshot ? habitsSnapshot.payload : null,
+  );
+  const [habitsStatus, setHabitsStatus] = useState<HabitsStatus>('loading');
+  // A tick or a habit write is on screen but unconfirmed. The cells wait for
+  // the answer, so one press cannot become two contradictory facts.
+  const [habitsWriting, setHabitsWriting] = useState(false);
+  const [habitsOpen, setHabitsOpen] = useState(true);
+  const [habitsReload, setHabitsReload] = useState(0);
+  // Ticks on screen the service has not confirmed. The snapshot must not
+  // remember them, and each carries a "not saved" mark until it does.
+  const [unsavedHabitDays, setUnsavedHabitDays] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // The backlog is standing and cached like the ideas list, so the collapsed
   // pill can state a real count with the service down. It is collapsed to a
   // count and the oldest age, and it stays that way until asked.
@@ -233,10 +261,15 @@ export function App() {
   const [logOpen, setLogOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
+  const habitsToggleRef = useRef<HTMLButtonElement | null>(null);
   const logToggleRef = useRef<HTMLButtonElement | null>(null);
   // Whether a full list has ever been read. A write that succeeds before that
   // happens must not leave a one-item screen marked as the whole list.
   const ideasRead = useRef(false);
+  // A full habits surface has been read: a tick that lands before one must not
+  // cache a one-row grid as the whole history.
+  const habitsRead = useRef(false);
+  const habitsWrites = useRef(0);
   // The backlog's write-in-flight count: a sweep that started before a verb
   // answers with older state and must not put the item back in the queue.
   const backlogRead = useRef(false);
@@ -277,6 +310,13 @@ export function App() {
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
+  }, []);
+
+  // Closing the habits rail by the key, the button or the header puts focus
+  // back on the control that opened it, the same way the log does.
+  const closeHabits = useCallback(() => {
+    setHabitsOpen(false);
+    habitsToggleRef.current?.focus();
   }, []);
 
   // Closing the log puts focus back on the button that opened it, whether the
@@ -334,6 +374,44 @@ export function App() {
       setStatus('not-saved');
     }
   }, [displayedDay, plan, status]);
+
+  // The habits read follows the day on screen, because its window ends there.
+  // It is cached like the ideas list, so a cold start with the service down
+  // still paints the grid, the ticks and the streak it last confirmed.
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+
+    fetchHabits(displayedDay, {
+      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
+      .then((payload) => {
+        if (!active) return;
+        // A tick landed while the read was in flight; its answer is newer.
+        if (habitsWrites.current > 0) return;
+        habitsRead.current = true;
+        setHabits(payload);
+        setHabitsStatus('ok');
+      })
+      .catch((error) => {
+        if (!active) return;
+        setHabitsStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [displayedDay, habitsReload]);
+
+  // Persist the confirmed surface, ticks and streak together. A tick still in
+  // flight is not cached: it might be refused.
+  useEffect(() => {
+    if (!habits || !habitsRead.current) return;
+    if (habitsStatus !== 'ok' || unsavedHabitDays.size > 0) return;
+    if (!writeHabitsSnapshot(habits)) setHabitsStatus('not-cached');
+  }, [habits, habitsStatus, unsavedHabitDays]);
 
   // The ideas list is not tied to a day. It reads once on mount, and again
   // only when the person asks, so an idle new tab does not poll.
@@ -710,6 +788,14 @@ export function App() {
         return;
       }
 
+      // H is the habits rail's way in and out, like B and L for their panels.
+      if (event.key === 'h' || event.key === 'H') {
+        event.preventDefault();
+        if (habitsOpen) closeHabits();
+        else setHabitsOpen(true);
+        return;
+      }
+
       // L is the log's way in from anywhere the page is not being typed on.
       // Closing by the same key puts focus back on the button, like the x.
       if (event.key === 'l' || event.key === 'L') {
@@ -729,7 +815,17 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeLog, displayedDay, logOpen, openNote, present.named, present.openSession, toggleCurrent]);
+  }, [
+    closeHabits,
+    closeLog,
+    displayedDay,
+    habitsOpen,
+    logOpen,
+    openNote,
+    present.named,
+    present.openSession,
+    toggleCurrent,
+  ]);
 
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
@@ -791,6 +887,94 @@ export function App() {
     },
     [updateBlocks],
   );
+
+  // One tick at a time in appearance, but each cell is independent: the flip is
+  // local at once, and the service's own surface replaces it. A refused tick
+  // stays on screen, marked, exactly like a refused block move.
+  const handleHabitTick = useCallback((habitId: string, day: string, ticked: boolean) => {
+    habitsWrites.current += 1;
+    setHabitsWriting(true);
+    setUnsavedHabitDays((previous) => new Set(previous).add(day));
+    setHabits((previous) => (previous ? applyTick(previous, habitId, day, ticked) : previous));
+
+    tickHabit({ habitId, day, ticked })
+      .then((payload) => {
+        setHabits(payload);
+        setHabitsStatus('ok');
+        setUnsavedHabitDays((previous) => {
+          if (!previous.has(day)) return previous;
+          const next = new Set(previous);
+          next.delete(day);
+          return next;
+        });
+      })
+      .catch((error) => {
+        setHabitsStatus(ideaFailureStatus(error));
+        // The flip stays on screen, marked: the service refused or did not
+        // answer, and pretending it saved would be a lie about the record.
+      })
+      .finally(() => {
+        habitsWrites.current = Math.max(0, habitsWrites.current - 1);
+        setHabitsWriting(false);
+      });
+  }, []);
+
+  const handleCreateHabit = useCallback(
+    async (title: string): Promise<HabitWriteResult> => {
+      setHabitsWriting(true);
+      try {
+        const created = await createHabit({ title });
+        setHabits((previous) =>
+          previous
+            ? { ...previous, habits: replaceHabit(previous.habits, created) }
+            : previous,
+        );
+        setHabitsStatus('ok');
+        return { ok: true, value: created };
+      } catch (error) {
+        setHabitsStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The habit was refused.')
+            : 'The service did not answer. Nothing was saved.',
+        };
+      } finally {
+        setHabitsWriting(false);
+      }
+    },
+    [],
+  );
+
+  const handleRetireHabit = useCallback(async (id: string): Promise<HabitWriteResult> => {
+    setHabitsWriting(true);
+    try {
+      const retired = await patchHabitRequest(id, { retire: true });
+      setHabits((previous) =>
+        previous
+          ? { ...previous, habits: replaceHabit(previous.habits, retired) }
+          : previous,
+      );
+      setHabitsStatus('ok');
+      return { ok: true, value: retired };
+    } catch (error) {
+      setHabitsStatus(ideaFailureStatus(error));
+      return {
+        ok: false,
+        detail: isRefused(error)
+          ? failureDetail(error, 'The habit was not retired.')
+          : 'The service did not answer. Nothing changed.',
+      };
+    } finally {
+      setHabitsWriting(false);
+    }
+  }, []);
+
+  const retryHabits = useCallback(() => {
+    habitsRead.current = false;
+    setHabitsStatus('loading');
+    setHabitsReload((count) => count + 1);
+  }, []);
 
   const retryIdeas = useCallback(() => {
     ideasRead.current = false;
@@ -1110,6 +1294,19 @@ export function App() {
             Ideas
             {ideas ? ` · ${countOpen(ideas)} open` : ''}
           </button>
+          <button
+            type="button"
+            ref={habitsToggleRef}
+            className="habits-toggle"
+            aria-expanded={habitsOpen}
+            aria-controls={habitsOpen ? 'habits-panel' : undefined}
+            aria-keyshortcuts="h"
+            title="Habits and the streak (h)"
+            onClick={() => (habitsOpen ? closeHabits() : setHabitsOpen(true))}
+          >
+            Habits
+            {habits && habits.streak.current > 0 ? ` · ${habits.streak.current}` : ''}
+          </button>
         </div>
       </header>
 
@@ -1167,6 +1364,19 @@ export function App() {
             <NowLine minutes={nowMinutes} />
           </DayGrid>
         </div>
+
+        {habitsOpen ? (
+          <HabitsPanel
+            payload={habits}
+            status={habitsStatus}
+            unsavedDays={unsavedHabitDays}
+            busy={habitsWriting}
+            onTick={handleHabitTick}
+            onCreate={handleCreateHabit}
+            onRetire={handleRetireHabit}
+            onRetry={retryHabits}
+          />
+        ) : null}
 
         {ideasOpen ? (
           <IdeasPanel

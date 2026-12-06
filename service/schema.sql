@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 7.
+-- Personal Productivity schema, version 8.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -175,5 +175,35 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '7')
+-- habits is a PROJECTION of the event log, like blocks and ideas. A habit is a
+-- standing commitment a person ticks on a day; a tick is its own fact and is
+-- never faked with a zero-length block. The events are `habit_created`,
+-- `habit_renamed`, `habit_retired`, `habit_ticked` and `habit_unticked`.
+--
+-- Nothing is deleted here: retiring a habit keeps it and its ticks, because the
+-- history is the point. `sort_order` is a display fact, not a fact about time.
+CREATE TABLE IF NOT EXISTS habits (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  retired_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS habits_order ON habits (sort_order, id);
+
+-- habit_ticks is a PROJECTION of the event log too. One row per (habit, day):
+-- the primary key is what makes a repeated tick harmless, so a double click has
+-- one fact, not two. An untick is recorded as an event and removes its row; the
+-- log keeps both, and the pair's absence is the state "not ticked".
+CREATE TABLE IF NOT EXISTS habit_ticks (
+  habit_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  ticked_at TEXT NOT NULL,
+  PRIMARY KEY (habit_id, day)
+);
+
+CREATE INDEX IF NOT EXISTS habit_ticks_day ON habit_ticks (day);
+
+INSERT INTO meta (key, value) VALUES ('schema_version', '8')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

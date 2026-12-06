@@ -1,0 +1,332 @@
+import { useCallback, useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { HabitsPayload } from './api';
+import {
+  activeHabits,
+  VERDICT_LABEL,
+  verdictOf,
+  streakNote,
+  type HabitWriteResult,
+} from './habits';
+
+/**
+ * The habits surface: three (or as many as are standing) habits across the
+ * seven-day window ending today, the clean-day verdict under each day, and the
+ * streak the service derived.
+ *
+ * Every state is written: reading, no habits yet, the service down with and
+ * without a cached surface, an unreadable answer, a refused tick, a sealed day
+ * and full. A tick is a button, so the whole grid is reachable by keyboard:
+ * arrow keys move between cells, Space/Enter presses.
+ *
+ * A sealed day is read-only. Its cells stay focusable and are marked
+ * `aria-disabled`, so the week can still be walked with the arrow keys; a press
+ * on one changes nothing. The service refuses the write either way.
+ */
+
+export type HabitsStatus =
+  | 'loading'
+  | 'ok'
+  | 'offline'
+  | 'bad-answer'
+  | 'rejected'
+  | 'not-cached';
+
+const STATUS_MARK: Record<Exclude<HabitsStatus, 'ok'>, string> = {
+  loading: 'reading habits…',
+  offline: 'offline · showing the last read',
+  'bad-answer': 'bad answer · showing the last read',
+  rejected: 'change refused',
+  'not-cached': 'not cached · storage full',
+};
+
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'narrow' });
+
+function weekdayLetter(day: string): string {
+  const date = new Date(`${day}T12:00:00`);
+  return Number.isNaN(date.getTime()) ? '?' : WEEKDAY.format(date).slice(0, 1);
+}
+
+function dayNumber(day: string): string {
+  const last = day.slice(8, 10);
+  return last.startsWith('0') ? last.slice(1) : last;
+}
+
+export interface HabitsPanelProps {
+  /** `null` means nothing has been read and nothing was cached. */
+  payload: HabitsPayload | null;
+  status: HabitsStatus;
+  /** The days whose last write is unconfirmed. */
+  unsavedDays: ReadonlySet<string>;
+  /**
+   * True while a write this panel started is unconfirmed. The cells wait, so a
+   * second press cannot queue a contradictory tick before the first answers.
+   */
+  busy: boolean;
+  onTick: (habitId: string, day: string, ticked: boolean) => void;
+  onCreate: (title: string) => Promise<HabitWriteResult>;
+  onRetire: (habitId: string) => Promise<HabitWriteResult>;
+  onRetry: () => void;
+}
+
+export function HabitsPanel({
+  payload,
+  status,
+  unsavedDays,
+  busy,
+  onTick,
+  onCreate,
+  onRetire,
+  onRetry,
+}: HabitsPanelProps) {
+  const [newTitle, setNewTitle] = useState('');
+  const [newError, setNewError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [retiringId, setRetiringId] = useState<string | null>(null);
+  const gridRef = useRef<HTMLTableElement | null>(null);
+
+  const habits = payload ? activeHabits(payload.habits) : [];
+  const days = payload?.days ?? [];
+  const today = payload?.today ?? days[days.length - 1]?.day ?? null;
+
+  const mark =
+    status === 'ok' || (status === 'loading' && payload === null)
+      ? null
+      : payload === null && (status === 'offline' || status === 'bad-answer')
+        ? status === 'offline'
+          ? 'offline · no cached habits'
+          : 'bad answer · nothing cached'
+        : STATUS_MARK[status];
+
+  const submitNew = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = newTitle.trim();
+    if (title.length === 0) {
+      setNewError('A habit needs a name.');
+      return;
+    }
+    setSaving(true);
+    setNewError(null);
+    const result = await onCreate(title);
+    setSaving(false);
+    if (result.ok) {
+      setNewTitle('');
+      return;
+    }
+    setNewError(result.detail);
+  };
+
+  const retire = async (habitId: string) => {
+    setRetiringId(habitId);
+    const result = await onRetire(habitId);
+    setRetiringId(null);
+    if (!result.ok) setNewError(result.detail);
+  };
+
+  /**
+   * Arrow keys move between the days of one habit; Up/Down move between habits
+   * on the same day. The grid is a table, so the cells are focusable buttons in
+   * document order and nothing traps focus.
+   */
+  const onGridKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLTableElement>) => {
+      if (habits.length === 0 || days.length === 0) return;
+      // The cell is a button with a mark inside it, so the event target may be
+      // the mark. Walk up to the cell the key was pressed on.
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const cell = target.closest('button.habits-tick');
+      if (!(cell instanceof HTMLButtonElement)) return;
+
+      const habitIndex = Number(cell.dataset.habitIndex);
+      const dayIndex = Number(cell.dataset.dayIndex);
+      if (!Number.isInteger(habitIndex) || !Number.isInteger(dayIndex)) return;
+
+      let nextHabit = habitIndex;
+      let nextDay = dayIndex;
+      if (event.key === 'ArrowRight') nextDay = Math.min(days.length - 1, dayIndex + 1);
+      else if (event.key === 'ArrowLeft') nextDay = Math.max(0, dayIndex - 1);
+      else if (event.key === 'ArrowDown') nextHabit = Math.min(habits.length - 1, habitIndex + 1);
+      else if (event.key === 'ArrowUp') nextHabit = Math.max(0, habitIndex - 1);
+      else if (event.key === 'Home') nextDay = 0;
+      else if (event.key === 'End') nextDay = days.length - 1;
+      else return;
+
+      event.preventDefault();
+      const selector = `button[data-habit-index="${nextHabit}"][data-day-index="${nextDay}"]`;
+      gridRef.current?.querySelector<HTMLButtonElement>(selector)?.focus();
+    },
+    [days.length, habits.length],
+  );
+
+  return (
+    <aside className="habits-rail" id="habits-panel" aria-labelledby="habits-heading">
+      <header className="habits-head">
+        <h2 id="habits-heading" className="habits-heading">
+          Habits
+        </h2>
+        <p className="habits-streak mono" title="Clean days in a row">
+          <span className="habits-streak-value" data-zero={payload?.streak.current === 0}>
+            {payload ? payload.streak.current : '—'}
+          </span>
+          <span className="habits-streak-unit">
+            {payload ? (payload.streak.current === 1 ? 'day' : 'days') : ''}
+          </span>
+        </p>
+      </header>
+
+      {payload ? (
+        <p className="habits-best mono">{streakNote(payload.streak.best)}</p>
+      ) : null}
+
+      {mark ? (
+        <p className="panel-mark" role="status">
+          <span className="status-dot" aria-hidden="true" />
+          {mark}
+        </p>
+      ) : null}
+
+      {status === 'offline' || status === 'bad-answer' ? (
+        <button type="button" className="panel-button panel-retry" onClick={onRetry}>
+          Try again
+        </button>
+      ) : null}
+
+      {newError ? (
+        <p className="habits-error" role="alert">
+          {newError}
+        </p>
+      ) : null}
+
+      {payload === null ? (
+        <p className="habits-empty">
+          {status === 'offline'
+            ? 'The service is not answering. Habits will appear here when it does.'
+            : status === 'bad-answer'
+              ? 'The service answered with something unreadable. Habits will appear after a good read.'
+              : 'Reading habits…'}
+        </p>
+      ) : habits.length === 0 ? (
+        <p className="habits-empty">
+          {status === 'offline'
+            ? 'The last read had no habits, and the service is not answering.'
+            : status === 'bad-answer'
+              ? 'The last read had no habits, and the newest answer was unreadable.'
+              : 'No habits yet. Add one below; a habit is a standing commitment, ticked by the day.'}
+        </p>
+      ) : (
+        <table className="habits-grid" ref={gridRef} onKeyDown={onGridKeyDown}>
+          <caption className="visually-hidden">
+            Habits across the last seven days. Each cell is a tick for that habit on that day.
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col" className="habits-corner">
+                <span className="visually-hidden">Habit</span>
+              </th>
+              {days.map((entry) => {
+                const verdict = verdictOf(entry);
+                return (
+                  <th
+                    key={entry.day}
+                    scope="col"
+                    className="habits-day-head"
+                    data-today={entry.day === today}
+                    data-verdict={verdict}
+                    title={`${entry.day} · ${VERDICT_LABEL[verdict]}${
+                      verdict === 'failed' && entry.misses > 0
+                        ? ` (${entry.misses} missed)`
+                        : ''
+                    }`}
+                  >
+                    <span className="habits-weekday">{weekdayLetter(entry.day)}</span>
+                    <span className="habits-daynum mono">{dayNumber(entry.day)}</span>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {habits.map((habit, habitIndex) => (
+              <tr key={habit.id} className="habits-row" data-habit={habit.id}>
+                <th scope="row" className="habits-name">
+                  <span className="habits-name-text">{habit.title}</span>
+                  <button
+                    type="button"
+                    className="habits-retire"
+                    onClick={() => retire(habit.id)}
+                    disabled={retiringId === habit.id || busy}
+                    title="Retire this habit. Its ticks are kept."
+                  >
+                    {retiringId === habit.id ? '…' : 'retire'}
+                  </button>
+                </th>
+                {days.map((entry, dayIndex) => {
+                  const ticked = entry.ticks[habit.id] === true;
+                  const locked = entry.sealed;
+                  const unsaved = unsavedDays.has(entry.day);
+                  const label = `${habit.title} on ${entry.day}: ${
+                    ticked ? 'ticked' : 'not ticked'
+                  }${locked ? ', sealed day' : ''}`;
+                  return (
+                    <td key={entry.day} className="habits-cell">
+                      <button
+                        type="button"
+                        className="habits-tick"
+                        data-habit-index={habitIndex}
+                        data-day-index={dayIndex}
+                        data-ticked={ticked}
+                        data-unsaved={unsaved}
+                        data-today={entry.day === today}
+                        aria-pressed={ticked}
+                        aria-label={label}
+                        // A sealed day is history: it is readable and it can
+                        // hold focus, so the arrow keys still walk the week,
+                        // but pressing it changes nothing. `disabled` would
+                        // drop it from the tab order and strand focus on the
+                        // last live cell.
+                        aria-disabled={locked || busy ? true : undefined}
+                        onClick={() => {
+                          if (locked || busy) return;
+                          onTick(habit.id, entry.day, !ticked);
+                        }}
+                      >
+                        <span aria-hidden="true" className="habits-tick-mark" />
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <form className="habits-new" onSubmit={submitNew}>
+        <label className="visually-hidden" htmlFor="habit-new-title">
+          New habit
+        </label>
+        <input
+          id="habit-new-title"
+          className="habits-input"
+          value={newTitle}
+          placeholder="New habit"
+          autoComplete="off"
+          maxLength={80}
+          onChange={(event) => setNewTitle(event.target.value)}
+        />
+        <button type="submit" className="panel-button" disabled={saving || busy}>
+          {saving ? 'Saving…' : 'Add habit'}
+        </button>
+      </form>
+
+      {payload ? (
+        <p className="habits-legend mono">
+          <span className="habits-key" data-verdict="clean" aria-hidden="true" /> clean
+          <span className="habits-key" data-verdict="failed" aria-hidden="true" /> failed
+          <span className="habits-key" data-verdict="off" aria-hidden="true" /> off · neutral
+        </p>
+      ) : null}
+    </aside>
+  );
+}

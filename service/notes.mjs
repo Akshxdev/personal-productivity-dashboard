@@ -171,6 +171,14 @@ export function writeNote(db, dayKey, input, now = new Date()) {
  * @param {unknown} input
  * @returns {{ ok: true, note: ReturnType<typeof readNote> } | { ok: false, error: string, detail: string }}
  */
+/**
+ * Tick or untick one `- [ ]` line of a note. A tick is state beside the text,
+ * not an event, so it carries no timestamp of its own and takes no clock.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {unknown} input
+ */
 export function writeCheck(db, dayKey, input) {
   const validated = validateCheck(input);
   if (!validated.ok) return validated;

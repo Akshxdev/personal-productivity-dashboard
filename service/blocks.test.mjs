@@ -5,6 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createBlock, rebuildDay } from './blocks.mjs';
 import { startServer } from './server.mjs';
 
+/**
+ * The service clock is fixed at noon on 2026-12-04, the day these tests build
+ * on. They are about blocks, not about time passing: a suite that reads the
+ * machine's clock would start refusing its own writes the day after its
+ * fixtures, because a past day is sealed and a sealed day is read-only.
+ */
+const NOW = new Date(2026, 11, 4, 12, 0, 0, 0);
+
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
 let app;
 /** @type {string | undefined} */
@@ -12,7 +20,14 @@ let dir;
 
 async function boot() {
   dir = await mkdtemp(join(tmpdir(), 'ppd-blocks-'));
-  app = await startServer({ dbPath: join(dir, 'test.db'), port: 0 });
+  // A fixed clock. The fixture days are 2026-12-04; once the machine's clock
+  // passes them the 05:00 seal makes them read-only and every write is refused,
+  // so the suite names the day it is working on instead of waiting for it.
+  app = await startServer({
+    dbPath: join(dir, 'test.db'),
+    port: 0,
+    now: () => new Date(NOW),
+  });
   return app;
 }
 

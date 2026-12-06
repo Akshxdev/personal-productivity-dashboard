@@ -3,18 +3,22 @@ import type {
   BacklogPayload,
   DayLogPayload,
   DayPayload,
+  HabitsPayload,
   IdeasPayload,
 } from './api';
 import {
   BACKLOG_SNAPSHOT_KEY,
+  HABITS_SNAPSHOT_KEY,
   IDEAS_SNAPSHOT_KEY,
   LOG_SNAPSHOT_KEY,
   SNAPSHOT_KEY,
   readBacklogSnapshot,
+  readHabitsSnapshot,
   readIdeasSnapshot,
   readLogSnapshot,
   readSnapshot,
   writeBacklogSnapshot,
+  writeHabitsSnapshot,
   writeIdeasSnapshot,
   writeLogSnapshot,
   writeSnapshot,
@@ -326,5 +330,66 @@ describe('log snapshot', () => {
     mount(storage);
 
     expect(writeLogSnapshot(logPayload)).toBe(false);
+  });
+});
+
+const habitsPayload: HabitsPayload = {
+  today: '2026-12-10',
+  window: { from: '2026-12-04', to: '2026-12-10' },
+  habits: [{ id: 'h1', title: 'Read', order: 0, retiredAt: null, ticks: ['2026-12-09'] }],
+  days: [
+    {
+      day: '2026-12-09',
+      scheduled: true,
+      sealed: true,
+      clean: true,
+      judged: true,
+      misses: 0,
+      ticks: { h1: true },
+    },
+  ],
+  streak: { current: 1, best: 2 },
+  generatedAt: '2026-12-10T12:00:00.000Z',
+};
+
+describe('habits snapshot', () => {
+  it('returns null when nothing was cached and round-trips a written surface', () => {
+    const { storage } = fakeStorage();
+    mount(storage);
+
+    expect(readHabitsSnapshot()).toBeNull();
+    expect(writeHabitsSnapshot(habitsPayload)).toBe(true);
+    expect(readHabitsSnapshot()).toEqual({
+      payload: habitsPayload,
+      fetchedAt: expect.any(String),
+    });
+  });
+
+  it('returns null for a corrupt or malformed habits snapshot', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+
+    data.set(HABITS_SNAPSHOT_KEY, '{not json');
+    expect(readHabitsSnapshot()).toBeNull();
+
+    data.set(
+      HABITS_SNAPSHOT_KEY,
+      JSON.stringify({
+        payload: { ...habitsPayload, streak: { current: 'one' } },
+        fetchedAt: 'x',
+      }),
+    );
+    expect(readHabitsSnapshot()).toBeNull();
+  });
+
+  it('reports a refused write instead of throwing', () => {
+    const { storage } = fakeStorage();
+    mount({
+      ...storage,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    });
+    expect(writeHabitsSnapshot(habitsPayload)).toBe(false);
   });
 });

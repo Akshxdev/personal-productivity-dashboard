@@ -14,9 +14,20 @@ let app;
 /** @type {string | undefined} */
 let dir;
 
+/**
+ * The suite's clock. The fixture day is 2026-12-04, which these tests read from
+ * the next day; a suite on the machine's clock would seal that day and refuse
+ * the writes it needs the moment the calendar passed it.
+ */
+const NOW = new Date(2026, 11, 4, 12, 0, 0, 0);
+
 async function boot() {
   dir = await mkdtemp(join(tmpdir(), 'ppd-coverage-'));
-  app = await startServer({ dbPath: join(dir, 'test.db'), port: 0 });
+  app = await startServer({
+    dbPath: join(dir, 'test.db'),
+    port: 0,
+    now: () => new Date(NOW),
+  });
   return app;
 }
 

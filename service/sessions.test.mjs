@@ -8,6 +8,9 @@ import { dayOf } from './day.mjs';
 import { startServer } from './server.mjs';
 import { rebuildSessions, startSession, stopSession } from './sessions.mjs';
 
+/** Noon on the fixture day: the day is current, so its writes are accepted. */
+const NOW = new Date(2026, 11, 4, 12, 0, 0, 0);
+
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
 let app;
 /** @type {string | undefined} */
@@ -15,7 +18,13 @@ let dir;
 
 async function boot() {
   dir = await mkdtemp(join(tmpdir(), 'ppd-sessions-'));
-  app = await startServer({ dbPath: join(dir, 'test.db'), port: 0 });
+  // A fixed clock: the fixtures are 2026-12-04, and a past day is sealed and
+  // read-only, so the suite must not depend on the machine's wall clock.
+  app = await startServer({
+    dbPath: join(dir, 'test.db'),
+    port: 0,
+    now: () => new Date(NOW),
+  });
   return app;
 }
 
@@ -137,10 +146,8 @@ describe('POST /api/blocks/:id/start', () => {
     const day = await response.json();
 
     // The page computes the timer from startedAt; it must be the moment of the
-    // write, not the moment of the read.
-    const elapsed = Date.now() - Date.parse(day.openSession.startedAt);
-    expect(elapsed).toBeGreaterThanOrEqual(0);
-    expect(elapsed).toBeLessThan(5_000);
+    // write, not the moment of the read. The suite's clock is the fact here.
+    expect(Date.parse(day.openSession.startedAt)).toBe(NOW.getTime());
   });
 
   it('refuses to start the same block twice', async () => {
@@ -544,8 +551,8 @@ describe('the session day comes from the block, not from the clock', () => {
 
     // The page on the next morning shows today; the session it stops belongs to
     // the day before. A payload for that day must not be adopted as the page's.
-    const today = dayOf(new Date());
-    const yesterday = dayOf(new Date(Date.now() - 48 * 60 * 60 * 1000));
+    const today = dayOf(NOW);
+    const yesterday = dayOf(new Date(NOW.getTime() - 48 * 60 * 60 * 1000));
     expect(yesterday).not.toBe(today);
 
     server.db
@@ -553,7 +560,7 @@ describe('the session day comes from the block, not from the clock', () => {
         `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
          VALUES (?, ?, ?, ?, NULL)`,
       )
-      .run('crosses-05:00', block.id, yesterday, new Date(Date.now() - 60 * 60 * 1000).toISOString());
+      .run('crosses-05:00', block.id, yesterday, new Date(NOW.getTime() - 60 * 60 * 1000).toISOString());
 
     const response = await write(server, block.id, 'stop');
     expect(response.status).toBe(200);

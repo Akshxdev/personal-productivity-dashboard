@@ -14,6 +14,9 @@ import {
 } from './ideas.mjs';
 import { startServer } from './server.mjs';
 
+/** Noon on the fixture day: current, so its plan can still be changed. */
+const NOW = new Date(2026, 11, 4, 12, 0, 0, 0);
+
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
 let app;
 /** @type {string | undefined} */
@@ -21,7 +24,13 @@ let dir;
 
 async function boot() {
   dir = await mkdtemp(join(tmpdir(), 'ppd-ideas-'));
-  app = await startServer({ dbPath: join(dir, 'test.db'), port: 0 });
+  // A fixed clock on the fixture day, so the seal cannot turn the suite's own
+  // writes into refusals once the calendar has moved past it.
+  app = await startServer({
+    dbPath: join(dir, 'test.db'),
+    port: 0,
+    now: () => new Date(NOW),
+  });
   return app;
 }
 

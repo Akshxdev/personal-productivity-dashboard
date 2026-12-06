@@ -2,10 +2,12 @@ import {
   parseBacklogPayload,
   parseDayLogPayload,
   parseDayPayload,
+  parseHabitsPayload,
   parseIdeasPayload,
   type BacklogPayload,
   type DayLogPayload,
   type DayPayload,
+  type HabitsPayload,
   type IdeasPayload,
 } from './api';
 
@@ -23,6 +25,9 @@ export const IDEAS_SNAPSHOT_KEY = 'ppd.ideas';
 
 /** The backlog is standing too: it crosses days, so it gets its own key. */
 export const BACKLOG_SNAPSHOT_KEY = 'ppd.backlog';
+
+/** Habits are standing: their ticks and the streak outlive one day's read. */
+export const HABITS_SNAPSHOT_KEY = 'ppd.habits';
 
 /**
  * The log's snapshot is one day, not a history: the new tab opens on today, and
@@ -49,6 +54,17 @@ export interface BacklogSnapshot {
 
 export interface LogSnapshot {
   payload: DayLogPayload;
+  fetchedAt: string;
+}
+
+/**
+ * The habits are standing, like the ideas: the grid, the ticks and the streak
+ * are the last confirmed read, so a cold start with the service down still
+ * shows them. The window is part of the payload, so a stale window is drawn as
+ * the last week it knew rather than pretending to be this week.
+ */
+export interface HabitsSnapshot {
+  payload: HabitsPayload;
   fetchedAt: string;
 }
 
@@ -186,6 +202,40 @@ export function writeBacklogSnapshot(payload: BacklogPayload): boolean {
  * @returns true when the log snapshot reached disk, false when storage refused
  * it. The log is still readable; the next open simply has nothing cached.
  */
+function parseHabitsSnapshot(value: unknown): HabitsSnapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseHabitsPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
+export function readHabitsSnapshot(): HabitsSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(HABITS_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseHabitsSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @returns true when the snapshot reached disk, false when storage refused it.
+ */
+export function writeHabitsSnapshot(payload: HabitsPayload): boolean {
+  try {
+    const snapshot: HabitsSnapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(HABITS_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function writeLogSnapshot(payload: DayLogPayload): boolean {
   try {
     const snapshot: LogSnapshot = { payload, fetchedAt: new Date().toISOString() };

@@ -35,6 +35,13 @@ import {
   writeBacklogNote,
 } from './backlog.mjs';
 import { annotateEvent, readDayLog } from './log.mjs';
+import {
+  createHabit,
+  readHabitsSurface,
+  rebuildHabits,
+  updateHabit,
+  writeHabitTick,
+} from './habits.mjs';
 import { startUrgent } from './interrupt.mjs';
 import { rebuildUrgentQueue, readQueuedUrgent } from './urgent-queue.mjs';
 
@@ -65,6 +72,10 @@ const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/;
 const BACKLOG_PATH = '/api/backlog';
 const BACKLOG_REBUILD_PATH = '/api/backlog/rebuild';
 const BACKLOG_ITEM_PATH = /^\/api\/backlog\/([^/]+)$/;
+const HABITS_PATH = '/api/habits';
+const HABITS_REBUILD_PATH = '/api/habits/rebuild';
+const HABIT_TICKS_PATH = '/api/habits/ticks';
+const HABIT_PATH = /^\/api\/habits\/([^/]+)$/;
 const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -301,7 +312,7 @@ async function handleUrgent(req, res, db, now) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-async function handleCreateBlock(req, res, db) {
+async function handleCreateBlock(req, res, db, now) {
   const body = await readJsonBody(req);
   if (!body.ok) {
     sendFailure(res, req, body);
@@ -309,7 +320,7 @@ async function handleCreateBlock(req, res, db) {
   }
 
   // The rules live in service/blocks.mjs; the HTTP layer only moves bytes.
-  const created = createBlock(db, body.value);
+  const created = createBlock(db, body.value, now);
   if (!created.ok) {
     sendFailure(res, req, created);
     return;
@@ -335,7 +346,7 @@ async function handleCreateBlock(req, res, db) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleUpdateBlock(req, res, db, id) {
+async function handleUpdateBlock(req, res, db, id, now) {
   const current = findBlock(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
@@ -348,7 +359,7 @@ async function handleUpdateBlock(req, res, db, id) {
     return;
   }
 
-  const updated = updateBlock(db, id, body.value);
+  const updated = updateBlock(db, id, body.value, now);
   if (updated === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
     return;
@@ -444,7 +455,7 @@ function sendNote(res, db, dayKey) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-async function handleWriteNote(req, res, db, dayKey) {
+async function handleWriteNote(req, res, db, dayKey, now) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
     return;
@@ -456,7 +467,7 @@ async function handleWriteNote(req, res, db, dayKey) {
     return;
   }
 
-  const written = writeNote(db, dayKey, body.value);
+  const written = writeNote(db, dayKey, body.value, now);
   if (!written.ok) {
     sendFailure(res, req, written);
     return;
@@ -576,7 +587,11 @@ function handleRebuildSessions(res, db) {
  * @param {Date} now
  */
 function handleSessionWrite(res, db, id, action, now = new Date()) {
-  const result = action === 'start' ? startSession(db, id) : stopSession(db, id, now);
+  // Both writes use the service's clock. A start stamped with the wall clock
+  // while its row keeps the block's day is two different claims about the same
+  // moment; the injected clock exists so a test (and a catch-up run) can say
+  // when "now" is.
+  const result = action === 'start' ? startSession(db, id, now) : stopSession(db, id, now);
 
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
@@ -596,7 +611,7 @@ function handleSessionWrite(res, db, id, action, now = new Date()) {
     return;
   }
 
-  const payload = dayPayload(db, result.day);
+  const payload = dayPayload(db, result.day, now);
   if (result.queuedStart) {
     // The answer says what happened to the work that was waiting: it started,
     // or it did not and why. The day payload alone cannot say that.
@@ -653,7 +668,7 @@ function sendIdeas(res, db, requested) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-async function handleCreateIdea(req, res, db) {
+async function handleCreateIdea(req, res, db, now) {
   const body = await readJsonBody(req);
   if (!body.ok) {
     sendFailure(res, req, body);
@@ -661,7 +676,7 @@ async function handleCreateIdea(req, res, db) {
   }
 
   // The rules live in service/ideas.mjs; the HTTP layer only moves bytes.
-  const created = createIdea(db, body.value);
+  const created = createIdea(db, body.value, now);
   if (!created.ok) {
     sendFailure(res, req, created);
     return;
@@ -679,7 +694,7 @@ async function handleCreateIdea(req, res, db) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleUpdateIdea(req, res, db, id) {
+async function handleUpdateIdea(req, res, db, id, now) {
   const current = findIdea(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
@@ -692,7 +707,7 @@ async function handleUpdateIdea(req, res, db, id) {
     return;
   }
 
-  const updated = updateIdea(db, id, body.value);
+  const updated = updateIdea(db, id, body.value, now);
   if (updated === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
     return;
@@ -714,7 +729,7 @@ async function handleUpdateIdea(req, res, db, id) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handlePickIdea(req, res, db, id) {
+async function handlePickIdea(req, res, db, id, now) {
   const current = findIdea(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
@@ -727,7 +742,7 @@ async function handlePickIdea(req, res, db, id) {
     return;
   }
 
-  const picked = pickIdea(db, id, body.value);
+  const picked = pickIdea(db, id, body.value, now);
   if (picked === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
     return;
@@ -770,13 +785,13 @@ function sendBacklog(res, db) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-function handleBacklogSweep(req, res, db, dayKey) {
+function handleBacklogSweep(req, res, db, dayKey, now) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', detail: 'Expected a YYYY-MM-DD date.' });
     return;
   }
 
-  const swept = sweepMissedBacklog(db, dayKey);
+  const swept = sweepMissedBacklog(db, dayKey, now);
   if (!swept.ok) {
     sendFailure(res, req, swept);
     return;
@@ -797,7 +812,7 @@ function handleBacklogSweep(req, res, db, dayKey) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogNote(req, res, db, id) {
+async function handleBacklogNote(req, res, db, id, now) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -809,7 +824,7 @@ async function handleBacklogNote(req, res, db, id) {
     return;
   }
 
-  const written = writeBacklogNote(db, id, body.value);
+  const written = writeBacklogNote(db, id, body.value, now);
   if (written === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -830,7 +845,7 @@ async function handleBacklogNote(req, res, db, id) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogReschedule(req, res, db, id) {
+async function handleBacklogReschedule(req, res, db, id, now) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -842,7 +857,7 @@ async function handleBacklogReschedule(req, res, db, id) {
     return;
   }
 
-  const result = rescheduleBacklogItem(db, id, body.value);
+  const result = rescheduleBacklogItem(db, id, body.value, now);
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -870,8 +885,8 @@ async function handleBacklogReschedule(req, res, db, id) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-function handleBacklogDone(req, res, db, id) {
-  const result = completeBacklogItemLate(db, id);
+function handleBacklogDone(req, res, db, id, now) {
+  const result = completeBacklogItemLate(db, id, now);
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -892,7 +907,7 @@ function handleBacklogDone(req, res, db, id) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogDrop(req, res, db, id) {
+async function handleBacklogDrop(req, res, db, id, now) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -904,7 +919,7 @@ async function handleBacklogDrop(req, res, db, id) {
     return;
   }
 
-  const result = dropBacklogItem(db, id, body.value);
+  const result = dropBacklogItem(db, id, body.value, now);
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -926,6 +941,105 @@ async function handleBacklogDrop(req, res, db, id) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
+/**
+ * Answer GET /api/habits: the standing surface — the habits, their seven-day
+ * ticks, the clean-day verdict per day and the streak. Everything is derived
+ * from the log and the schedule; the read writes nothing.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Date} now
+ * @param {string | null} requested
+ */
+function sendHabits(res, db, now, requested) {
+  const today = requested ?? dayOf(now);
+  if (!isDayKey(today)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+  sendJson(res, 200, readHabitsSurface(db, today, now));
+}
+
+/**
+ * Answer POST /api/habits: add one habit. A habit is a standing record, not a
+ * fact about one day, so no seal guards it.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Date} now
+ */
+async function handleCreateHabit(req, res, db, now) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const created = createHabit(db, body.value, now);
+  if (!created.ok) {
+    sendFailure(res, req, created);
+    return;
+  }
+  sendJson(res, 201, created.habit);
+}
+
+/**
+ * Answer PATCH /api/habits/:id: rename, or retire. A retired habit keeps every
+ * tick; retiring is the "delete" this system offers.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+async function handleUpdateHabit(req, res, db, id, now) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const updated = updateHabit(db, id, body.value, now);
+  if (updated === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No habit with that id.' });
+    return;
+  }
+  if (!updated.ok) {
+    sendFailure(res, req, updated);
+    return;
+  }
+  sendJson(res, 200, updated.habit);
+}
+
+/**
+ * Answer POST /api/habits/ticks: tick or untick one habit on one day. The
+ * answer is the whole surface, so the page re-renders from the service's
+ * derived streak instead of its own arithmetic.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Date} now
+ */
+async function handleHabitTick(req, res, db, now) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const written = writeHabitTick(db, body.value, now);
+  if (!written.ok) {
+    sendFailure(res, req, written);
+    return;
+  }
+  // A repeat tick and a first tick answer the same surface: neither is an
+  // error, and the page draws what the service derived either way.
+  sendJson(res, 200, written.surface);
+}
+
 function handleBlockInterrupt(req, res, db, id) {
   const result = enterInterruptedBlock(db, id);
   if (!result.ok) {
@@ -1033,7 +1147,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    handleBacklogSweep(req, res, db, /** @type {string} */ (backlogSweepMatch[1]));
+    handleBacklogSweep(req, res, db, /** @type {string} */ (backlogSweepMatch[1]), context.now());
     return;
   }
 
@@ -1129,7 +1243,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    await handleWriteNote(req, res, db, dayKey);
+    await handleWriteNote(req, res, db, dayKey, context.now());
     return;
   }
 
@@ -1145,7 +1259,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    await handleCreateBlock(req, res, db);
+    await handleCreateBlock(req, res, db, context.now());
     return;
   }
 
@@ -1222,13 +1336,78 @@ async function handleRequest(req, res, db, context) {
       });
       return;
     }
-    await handleUpdateBlock(req, res, db, id);
+    await handleUpdateBlock(req, res, db, id, context.now());
     return;
   }
 
   // The ideas rebuild is an exact path, checked before the :id route so it is
   // never read as an id.
   // The backlog's rebuild is an exact path, checked before the :id routes.
+  if (pathname === HABITS_REBUILD_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    const rebuilt = rebuildHabits(db);
+    sendJson(res, 200, { rebuilt: rebuilt.value });
+    return;
+  }
+
+  if (pathname === HABIT_TICKS_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleHabitTick(req, res, db, context.now());
+    return;
+  }
+
+  if (pathname === HABITS_PATH) {
+    if (req.method === 'GET') {
+      sendHabits(res, db, context.now(), url.searchParams.get('day'));
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleCreateHabit(req, res, db, context.now());
+    return;
+  }
+
+  const habitMatch = HABIT_PATH.exec(pathname);
+  if (habitMatch) {
+    // A habit is retired, never deleted: its ticks are the history.
+    if (req.method === 'DELETE') {
+      sendJson(res, 404, {
+        error: 'not_found',
+        detail: 'A habit is retired, never deleted.',
+      });
+      return;
+    }
+    if (req.method !== 'PATCH') {
+      res.setHeader('Allow', 'PATCH, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (habitMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The habit id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handleUpdateHabit(req, res, db, id, context.now());
+    return;
+  }
+
   if (pathname === BACKLOG_REBUILD_PATH) {
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST, OPTIONS');
@@ -1273,14 +1452,14 @@ async function handleRequest(req, res, db, context) {
 
     const verb = backlogVerbMatch[2];
     if (verb === 'reschedule') {
-      await handleBacklogReschedule(req, res, db, id);
+      await handleBacklogReschedule(req, res, db, id, context.now());
       return;
     }
     if (verb === 'done') {
-      handleBacklogDone(req, res, db, id);
+      handleBacklogDone(req, res, db, id, context.now());
       return;
     }
-    await handleBacklogDrop(req, res, db, id);
+    await handleBacklogDrop(req, res, db, id, context.now());
     return;
   }
 
@@ -1311,7 +1490,7 @@ async function handleRequest(req, res, db, context) {
       });
       return;
     }
-    await handleBacklogNote(req, res, db, id);
+    await handleBacklogNote(req, res, db, id, context.now());
     return;
   }
 
@@ -1336,7 +1515,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    await handleCreateIdea(req, res, db);
+    await handleCreateIdea(req, res, db, context.now());
     return;
   }
 
@@ -1358,7 +1537,7 @@ async function handleRequest(req, res, db, context) {
       });
       return;
     }
-    await handlePickIdea(req, res, db, id);
+    await handlePickIdea(req, res, db, id, context.now());
     return;
   }
 
@@ -1388,7 +1567,7 @@ async function handleRequest(req, res, db, context) {
       });
       return;
     }
-    await handleUpdateIdea(req, res, db, id);
+    await handleUpdateIdea(req, res, db, id, context.now());
     return;
   }
 

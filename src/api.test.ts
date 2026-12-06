@@ -8,8 +8,10 @@ import {
   fetchDayLog,
   fetchIdeas,
   fetchNote,
+  fetchHabits,
   parseDayLogPayload,
   parseDayPayload,
+  parseHabitsPayload,
   parseIdeasPayload,
   parseLogEntry,
   parseNotePayload,
@@ -933,5 +935,115 @@ describe('parseDayLogPayload', () => {
 
   it('rejects a non-object entry', () => {
     expect(parseLogEntry('not an event')).toBeNull();
+  });
+});
+
+describe('parseHabitsPayload', () => {
+  const surface = {
+    today: '2026-12-10',
+    window: { from: '2026-12-04', to: '2026-12-10' },
+    habits: [
+      { id: 'h1', title: 'Read', order: 0, retiredAt: null, ticks: ['2026-12-09'] },
+    ],
+    days: [
+      {
+        day: '2026-12-09',
+        scheduled: true,
+        sealed: true,
+        clean: true,
+        judged: true,
+        misses: 0,
+        ticks: { h1: true },
+      },
+    ],
+    streak: { current: 1, best: 3 },
+    generatedAt: '2026-12-10T12:00:00.000Z',
+  };
+
+  it('reads a well-formed surface', () => {
+    expect(parseHabitsPayload(surface)).toMatchObject({
+      today: '2026-12-10',
+      streak: { current: 1, best: 3 },
+    });
+  });
+
+  it('refuses a payload that cannot name its window or its streak', () => {
+    expect(parseHabitsPayload({ ...surface, window: null })).toBeNull();
+    expect(parseHabitsPayload({ ...surface, streak: { current: 'x' } })).toBeNull();
+    expect(parseHabitsPayload({ ...surface, today: 4 })).toBeNull();
+  });
+
+  it('drops a malformed habit rather than drawing a nameless square', () => {
+    const parsed = parseHabitsPayload({
+      ...surface,
+      habits: [{ id: 'h1' }, ...surface.habits],
+    });
+    expect(parsed?.habits).toHaveLength(1);
+  });
+
+  it('drops a malformed day rather than claiming a verdict', () => {
+    const parsed = parseHabitsPayload({
+      ...surface,
+      days: [{ day: '2026-12-08' }, ...surface.days],
+    });
+    expect(parsed?.days).toHaveLength(1);
+  });
+
+  it('reduces ticks to the ids that are true', () => {
+    const parsed = parseHabitsPayload({
+      ...surface,
+      days: [{ ...surface.days[0], ticks: { h1: true, h2: false } }],
+    });
+    expect(parsed?.days[0]?.ticks).toEqual({ h1: true });
+  });
+
+  it('reads an empty surface as a real answer, not a failure', () => {
+    const parsed = parseHabitsPayload({
+      ...surface,
+      habits: [],
+      days: [],
+      streak: { current: 0, best: 0 },
+    });
+    expect(parsed?.habits).toEqual([]);
+    expect(parsed?.streak).toEqual({ current: 0, best: 0 });
+  });
+});
+
+describe('fetchHabits', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('asks for the window ending on the requested day', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      calls.push(url);
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            today: '2026-12-10',
+            window: { from: '2026-12-04', to: '2026-12-10' },
+            habits: [],
+            days: [],
+            streak: { current: 0, best: 0 },
+            generatedAt: '2026-12-10T12:00:00.000Z',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+
+    await fetchHabits('2026-12-10');
+    expect(calls[0]).toContain('/api/habits?day=2026-12-10');
+  });
+
+  it('turns a refused read into a request error with its status', async () => {
+    vi.stubGlobal('fetch', () =>
+      Promise.resolve(
+        new Response(JSON.stringify({ error: 'invalid_date' }), { status: 400 }),
+      ),
+    );
+
+    await expect(fetchHabits('nope')).rejects.toBeInstanceOf(DayRequestError);
   });
 });

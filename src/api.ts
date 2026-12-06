@@ -289,6 +289,65 @@ export interface RescheduleBacklogResult {
 }
 
 /**
+ * A habit is a standing commitment, ticked per day. A tick is its own event,
+ * never a block: the habit grid and the day's own bars are different facts and
+ * one never moves the other.
+ */
+export interface Habit {
+  id: string;
+  title: string;
+  order: number;
+  /** Set when the habit was retired. A retired habit keeps its ticks. */
+  retiredAt: string | null;
+  /** The days this habit is ticked on inside the surface's window. */
+  ticks: string[];
+}
+
+/**
+ * One day on the habit grid. `scheduled` is what the streak judges: a day with
+ * no blocks is off, and an off day is neither clean nor a failure.
+ */
+export interface HabitDay {
+  day: string;
+  scheduled: boolean;
+  sealed: boolean;
+  clean: boolean;
+  /** False when the day has not ended and still has blocks ahead of it. */
+  judged: boolean;
+  misses: number;
+  /** Only ticked habits appear; an absent id is unticked. */
+  ticks: Record<string, boolean>;
+}
+
+/**
+ * The standing habit surface. The streak is derived by the service, not by the
+ * page, so a cached read and a live read state the same number.
+ */
+export interface HabitsPayload {
+  today: string;
+  window: { from: string; to: string };
+  habits: Habit[];
+  days: HabitDay[];
+  streak: { current: number; best: number };
+  generatedAt: string;
+}
+
+export interface NewHabitInput {
+  title: string;
+}
+
+export interface HabitPatch {
+  title?: string;
+  retire?: true;
+}
+
+export interface HabitTickInput {
+  habitId: string;
+  day: string;
+  ticked: boolean;
+}
+
+/**
  * The four answers the interruption sheet offers:
  *
  * - `reschedule` moves the running block to another slot;
@@ -1649,4 +1708,223 @@ export async function annotateEvent(
     throw new DayRequestError('Service answered with a malformed log payload');
   }
   return payload;
+}
+
+/**
+ * Validate a habit read from the service or from a cached snapshot. A habit
+ * without a usable id or title is dropped rather than drawn as a nameless
+ * square, and a tick list is reduced to well-formed day keys.
+ */
+function parseHabit(value: unknown): Habit | null {
+  if (!isRecord(value)) return null;
+
+  const { id, title, order, retiredAt } = value;
+  if (typeof id !== 'string' || typeof title !== 'string') return null;
+  if (retiredAt !== null && retiredAt !== undefined && typeof retiredAt !== 'string') {
+    return null;
+  }
+
+  const ticks: string[] = [];
+  if (Array.isArray(value.ticks)) {
+    for (const day of value.ticks) {
+      if (typeof day === 'string') ticks.push(day);
+    }
+  }
+
+  return {
+    id,
+    title,
+    order: isFiniteNumber(order) ? order : 0,
+    retiredAt: typeof retiredAt === 'string' ? retiredAt : null,
+    ticks,
+  };
+}
+
+function parseHabitDay(value: unknown): HabitDay | null {
+  if (!isRecord(value)) return null;
+
+  const { day, scheduled, sealed, clean, judged, misses } = value;
+  if (typeof day !== 'string') return null;
+  if (typeof scheduled !== 'boolean' || typeof sealed !== 'boolean') return null;
+  if (typeof clean !== 'boolean' || typeof judged !== 'boolean') return null;
+
+  const ticks: Record<string, boolean> = {};
+  if (isRecord(value.ticks)) {
+    for (const [habitId, ticked] of Object.entries(value.ticks)) {
+      if (ticked === true) ticks[habitId] = true;
+    }
+  }
+
+  return {
+    day,
+    scheduled,
+    sealed,
+    clean,
+    judged,
+    misses: isFiniteNumber(misses) ? misses : 0,
+    ticks,
+  };
+}
+
+export function parseHabitPayload(value: unknown): Habit | null {
+  return parseHabit(value);
+}
+
+export function parseHabitDayPayload(value: unknown): HabitDay | null {
+  return parseHabitDay(value);
+}
+
+/**
+ * Validate the whole habits surface before it is drawn. A payload missing its
+ * days or its streak is not a surface: the page would show a grid that claims
+ * a day it cannot name.
+ */
+export function parseHabitsPayload(value: unknown): HabitsPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { today, window, generatedAt } = value;
+  if (typeof today !== 'string' || typeof generatedAt !== 'string') return null;
+
+  const habits: Habit[] = [];
+  if (Array.isArray(value.habits)) {
+    for (const item of value.habits) {
+      const habit = parseHabit(item);
+      if (habit) habits.push(habit);
+    }
+  }
+
+  const days: HabitDay[] = [];
+  if (Array.isArray(value.days)) {
+    for (const item of value.days) {
+      const day = parseHabitDay(item);
+      if (day) days.push(day);
+    }
+  }
+
+  if (!isRecord(window)) return null;
+  const { from, to } = window;
+  if (typeof from !== 'string' || typeof to !== 'string') return null;
+
+  if (!isRecord(value.streak)) return null;
+  const { current, best } = value.streak;
+  if (!isFiniteNumber(current) || !isFiniteNumber(best)) return null;
+
+  return {
+    today,
+    window: { from, to },
+    habits,
+    days,
+    streak: { current, best },
+    generatedAt,
+  };
+}
+
+/** Read the habit surface for the window ending on `today`. */
+export async function fetchHabits(
+  today: string,
+  options: FetchDayOptions = {},
+): Promise<HabitsPayload> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/habits?day=${encodeURIComponent(today)}`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseHabitsPayload(await readServiceJson(response, 'habits payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed habits payload');
+  }
+  return payload;
+}
+
+/**
+ * Tick or untick one habit on one day. The answer is the whole surface, so the
+ * page draws the service's derived streak rather than its own arithmetic.
+ */
+export async function tickHabit(
+  input: HabitTickInput,
+  options: FetchDayOptions = {},
+): Promise<HabitsPayload> {
+  const response = await fetch(`${SERVICE_BASE}/api/habits/ticks`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseHabitsPayload(await readServiceJson(response, 'habits payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed habits payload');
+  }
+  return payload;
+}
+
+async function requestHabit(
+  url: string,
+  method: 'POST' | 'PATCH',
+  body: NewHabitInput | HabitPatch,
+  options: FetchDayOptions,
+): Promise<Habit> {
+  const response = await fetch(url, {
+    method,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const habit = parseHabitPayload(await readServiceJson(response, 'habit'));
+  if (!habit) throw new DayRequestError('Service answered with a malformed habit');
+  return habit;
+}
+
+/** Add one habit. */
+export function createHabit(
+  input: NewHabitInput,
+  options: FetchDayOptions = {},
+): Promise<Habit> {
+  return requestHabit(`${SERVICE_BASE}/api/habits`, 'POST', input, options);
+}
+
+/** Rename a habit, or retire it. Retiring keeps every tick. */
+export function patchHabit(
+  id: string,
+  patch: HabitPatch,
+  options: FetchDayOptions = {},
+): Promise<Habit> {
+  return requestHabit(
+    `${SERVICE_BASE}/api/habits/${encodeURIComponent(id)}`,
+    'PATCH',
+    patch,
+    options,
+  );
 }
