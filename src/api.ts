@@ -105,7 +105,38 @@ export interface DayPayload {
 }
 
 /**
- * One date's note (ADR 0003): a single markdown field plus the tick state that
+ * One column of the week board. It is the same block shape the day grid draws,
+ * because a week is seven day projections, never a second model.
+ */
+export interface WeekDay {
+  day: string;
+  sealed: boolean;
+  blocks: DayBlock[];
+  stats: DayStats;
+}
+
+/**
+ * Seven columns, Monday to Sunday, plus the week's totals. Planned and worked
+ * minutes are derived by the service from the same blocks and sessions; the
+ * twin bar only draws them.
+ */
+export interface WeekPayload {
+  start: string;
+  end: string;
+  days: WeekDay[];
+  stats: DayStats;
+  generatedAt: string;
+}
+
+/** The answer to copying a plan: the copies are fresh blocks with new ids. */
+export interface CopyDayResult {
+  from: string;
+  day: string;
+  blocks: DayBlock[];
+  copied: number;
+}
+
+/** One date's note (ADR 0003): a single markdown field plus the tick state that
  * markdown cannot hold. `saved: false` means nobody has written that date yet;
  * it is not an error, and the drawer says so.
  */
@@ -658,6 +689,72 @@ export function parseDayPayload(value: unknown): DayPayload | null {
 }
 
 /**
+ * Validate a week read from the service or from the snapshot. A week is exactly
+ * seven days, Monday first; a payload with a different count is not a week the
+ * board can draw, so it is rejected rather than padded or truncated.
+ */
+export function parseWeekPayload(value: unknown): WeekPayload | null {
+  if (!isRecord(value)) return null;
+
+  const { start, end, days, stats, generatedAt } = value;
+  if (
+    typeof start !== 'string' ||
+    typeof end !== 'string' ||
+    typeof generatedAt !== 'string' ||
+    !Array.isArray(days) ||
+    days.length !== 7 ||
+    !isRecord(stats)
+  ) {
+    return null;
+  }
+  if (!isFiniteNumber(stats.plannedMinutes) || !isFiniteNumber(stats.workedMinutes)) {
+    return null;
+  }
+
+  const parsedDays: WeekDay[] = [];
+  for (const entry of days) {
+    if (!isRecord(entry)) return null;
+    const { day, sealed, blocks, stats: dayStats } = entry;
+    if (typeof day !== 'string' || typeof sealed !== 'boolean') return null;
+    if (!Array.isArray(blocks) || !isRecord(dayStats)) return null;
+    if (
+      !isFiniteNumber(dayStats.plannedMinutes) ||
+      !isFiniteNumber(dayStats.workedMinutes)
+    ) {
+      return null;
+    }
+
+    const parsedBlocks: DayBlock[] = [];
+    for (const item of blocks) {
+      const block = parseBlock(item);
+      if (!block) return null;
+      parsedBlocks.push(block);
+    }
+
+    parsedDays.push({
+      day,
+      sealed,
+      blocks: parsedBlocks,
+      stats: {
+        plannedMinutes: dayStats.plannedMinutes,
+        workedMinutes: dayStats.workedMinutes,
+      },
+    });
+  }
+
+  return {
+    start,
+    end,
+    days: parsedDays,
+    stats: {
+      plannedMinutes: stats.plannedMinutes,
+      workedMinutes: stats.workedMinutes,
+    },
+    generatedAt,
+  };
+}
+
+/**
  * Validate a note read from the service or from a cached draft. Tick state is
  * reduced to the keys that are true, so a malformed entry cannot tick a box.
  */
@@ -810,6 +907,120 @@ export function patchBlock(
     patch,
     options,
   );
+}
+
+/** Read the week that contains `date`; the answer is always Monday to Sunday. */
+export async function fetchWeek(
+  date: string,
+  options: FetchDayOptions = {},
+): Promise<WeekPayload> {
+  const response = await fetch(`${SERVICE_BASE}/api/week/${encodeURIComponent(date)}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseWeekPayload(await readServiceJson(response, 'week payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed week payload');
+  }
+  return payload;
+}
+
+/**
+ * Copy one day's plan onto another as fresh, editable blocks. The service
+ * writes one `block_created` per copy and refuses a sealed or identical day.
+ */
+export async function copyDayPlan(
+  from: string,
+  to: string,
+  options: FetchDayOptions = {},
+): Promise<CopyDayResult> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/day/${encodeURIComponent(from)}/copy`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to }),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'copy result');
+  if (!isRecord(body) || !Array.isArray(body.blocks)) {
+    throw new DayRequestError('Service answered with a malformed copy result');
+  }
+  if (
+    typeof body.from !== 'string' ||
+    typeof body.day !== 'string' ||
+    !isFiniteNumber(body.copied)
+  ) {
+    throw new DayRequestError('Service answered with a malformed copy result');
+  }
+
+  const blocks: DayBlock[] = [];
+  for (const entry of body.blocks) {
+    const block = parseBlock(entry);
+    if (!block) {
+      throw new DayRequestError('Service answered with a malformed copy result');
+    }
+    blocks.push(block);
+  }
+
+  return { from: body.from, day: body.day, blocks, copied: body.copied };
+}
+
+/**
+ * Move one block to another day, keeping its window. The service records the
+ * move as `block_moved` on both days it touches.
+ */
+export async function moveBlockToDay(
+  id: string,
+  day: string,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  const response = await fetch(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/move`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ day }),
+      cache: 'no-store',
+      signal: signalFor(options),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const block = parseBlock(await readServiceJson(response, 'moved block'));
+  if (!block) {
+    throw new DayRequestError('Service answered with a malformed moved block');
+  }
+  return block;
 }
 
 /**

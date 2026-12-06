@@ -356,12 +356,60 @@ body {
   outline-offset: 2px;
 }
 
+/* Day and Week are two views of one set of facts, so they read as one
+   segmented control rather than two separate buttons. */
+.view-tabs {
+  display: inline-flex;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.view-tab {
+  padding: 3px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    color 140ms ease-out;
+}
+
+.view-tab + .view-tab {
+  border-left: 1px solid var(--hairline);
+}
+
+.view-tab:hover {
+  color: var(--ink);
+}
+
+.view-tab[aria-pressed='true'] {
+  background: var(--panel);
+  color: var(--accent);
+}
+
+.view-tab:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 /* ---------- the day ---------- */
 
 .page-body {
   display: flex;
   flex: 1;
   min-height: 0;
+}
+
+/* The day stays mounted behind the week, so its scroll and its draft survive a
+   switch. A display rule on the class would beat [hidden] without this. */
+.page-body[hidden] {
+  display: none;
 }
 
 .day-scroll {
@@ -2595,355 +2643,565 @@ body {
   }
 }
 
-/* ---------- habits, clean days and the streak ---------- */
+/* ---------- the week ---------- */
 
-/*
- * The standing rail for habits. A seven-day grid is the whole surface: the
- * habits down the side, the days across the top, one tick per cell. It is a
- * column of the page beside the ideas rail, and it does not animate in.
- */
-.habits-rail {
-  display: flex;
-  flex: 0 0 300px;
-  flex-direction: column;
-  gap: 8px;
-  width: 300px;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 18px 40px;
-  border-left: 1px solid var(--hairline);
-  background: #121513;
+/* Seven columns of the same day projections the grid draws, with the backlog
+   pinned beside them. Nothing here is a second model: the bars are the service's
+   planned and worked minutes, drawn against the week's own scale. */
+.week-body {
+  overflow: hidden;
 }
 
-.habits-head {
+.week-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 30px 18px;
+}
+
+.week-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.week-nav {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 9px;
 }
 
-.habits-heading {
+.week-range {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.week-total {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.week-total-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.week-total[data-known='false'] .week-total-value {
+  color: var(--muted);
+}
+
+.week-copy {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.week-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.week-select {
+  padding: 2px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: #101312;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11px;
+  transition: border-color 140ms ease-out;
+}
+
+.week-select:hover {
+  border-color: #3a423d;
+}
+
+.week-select:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.week-retry {
+  margin-top: 8px;
+}
+
+/* The way back to the day sits with the week controls, so it is never scrolled
+   away with the columns. It reads as the last link in the nav, not a button. */
+.week-back {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+/* One line for the last fact the board recorded, never a banner. */
+.week-sentence {
+  min-height: 17px;
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.week-main {
+  display: flex;
+  flex: 1;
+  gap: 16px;
+  min-height: 0;
+  margin-top: 10px;
+}
+
+.week-columns {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 10px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.week-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: #121513;
+  transition:
+    border-color 150ms ease-out,
+    background-color 150ms ease-out;
+}
+
+.week-column[data-today='true'] {
+  border-color: #3a423d;
+}
+
+.week-column[data-sealed='true'] {
+  opacity: 0.7;
+}
+
+/* The column a drag would land on, marked before the drop. */
+.week-column[data-drop-target='true'] {
+  border-color: var(--accent);
+  background: #171b16;
+}
+
+.week-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.week-column-day {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.25;
+}
+
+.week-column-weekday {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.week-column[data-today='true'] .week-column-weekday {
+  color: var(--accent);
+}
+
+.week-today,
+.week-sealed {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.week-today {
+  color: var(--accent);
+}
+
+/* Planned against worked, on one scale, so a day that worked more than it
+   planned reads longer instead of being capped at full. */
+.week-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.week-bar {
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #1d221f;
+}
+
+.week-bar > span {
+  display: block;
+  height: 100%;
+  transition: width 160ms ease-out;
+}
+
+.week-bar-planned > span {
+  background: #3d453f;
+}
+
+.week-bar-worked > span {
+  background: var(--sage);
+}
+
+.week-bar-figures {
+  margin: 1px 0 0;
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.week-bars[data-known='false'] .week-bar-figures {
+  color: var(--warning);
+}
+
+.week-column-empty {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.week-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--panel);
+  font-size: 11px;
+  line-height: 1.35;
+  cursor: grab;
+  touch-action: none;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.week-block:hover {
+  border-color: var(--muted);
+}
+
+.week-block:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.week-block[data-dragging='true'] {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+
+.week-block[data-unsaved='true'] {
+  border-left: 2px solid var(--warning);
+  padding-left: 5px;
+}
+
+.week-block-title {
+  overflow-wrap: anywhere;
+}
+
+.week-block-time {
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.week-block-flag {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.week-block-flag[data-outcome='done'] {
+  color: var(--sage);
+}
+
+.week-block-flag[data-outcome='partial'],
+.week-block-flag[data-outcome='slip'] {
+  color: var(--accent);
+}
+
+.week-block-flag[data-outcome='missed'] {
+  color: var(--warning);
+}
+
+/* The hint sits at the foot of the column so it never covers a block. */
+.week-drop-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  left: 8px;
+  padding: 2px 0;
+  border-top: 1px dashed var(--accent);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  text-align: center;
+  color: var(--accent);
+}
+
+/* The queue, pinned beside the columns so a slip is one reach away while the
+   week is being planned. */
+.week-backlog {
+  display: flex;
+  flex: 0 0 268px;
+  flex-direction: column;
+  gap: 8px;
+  width: 268px;
+  min-height: 0;
+  padding: 0 0 10px 14px;
+  overflow-y: auto;
+  border-left: 1px solid var(--hairline);
+}
+
+.week-backlog-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.week-backlog-heading {
   margin: 0;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 500;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--muted);
 }
 
-/* The streak is the one number this rail leads with. A zero is muted, not
-   alarming: a broken streak is a fact, not a fault. */
-.habits-streak {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  margin: 0;
-}
-
-.habits-streak-value {
-  font-size: 17px;
-  line-height: 1;
-  color: var(--ink);
-}
-
-.habits-streak-value[data-zero='true'] {
-  color: var(--muted);
-}
-
-.habits-streak-unit {
+.week-backlog-count {
+  margin-left: auto;
   font-size: 10px;
-  letter-spacing: 0.05em;
   color: var(--muted);
 }
 
-.habits-best {
+.week-backlog-empty {
   margin: 0;
   font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.habits-empty {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.habits-error {
-  margin: 0;
-  font-size: 11px;
   line-height: 1.45;
+  color: var(--muted);
+}
+
+.week-backlog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week-backlog-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.week-backlog-grip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.week-backlog-grip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.week-backlog-item[data-dragging='true'] .week-backlog-grip {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+
+.week-backlog-title {
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* The cause and the age, in the order a person asks: why, how long. */
+.week-backlog-meta {
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.week-backlog-cause {
   color: var(--warning);
 }
 
-/* The grid. Fixed columns so a tick sits under its day as the week moves. */
-.habits-grid {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
-  margin-top: 2px;
+.week-backlog-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
 }
 
-.habits-corner {
-  width: 40%;
-  padding: 0;
+/* The picker is a disclosure under the toolbar, not a modal: the columns stay
+   visible so the person can see where the idea will land. */
+.week-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: #121513;
 }
 
-.habits-day-head {
-  padding: 0 0 4px;
-  text-align: center;
+.week-picker-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.week-picker-heading {
+  margin: 0;
   font-family: var(--mono);
   font-size: 9px;
   font-weight: 500;
-  letter-spacing: 0.06em;
-  color: var(--muted);
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-}
-
-.habits-day-head[data-today='true'] {
-  color: var(--accent);
-}
-
-/* The day's verdict under its letter: one mark, four states. Shape, not only
-   colour, so it survives a colour-blind reader. */
-.habits-day-head[data-verdict='clean'] .habits-daynum,
-.habits-day-head[data-verdict='failed'] .habits-daynum,
-.habits-day-head[data-verdict='off'] .habits-daynum,
-.habits-day-head[data-verdict='pending'] .habits-daynum {
-  display: block;
-  margin-top: 2px;
-  font-size: 10px;
-}
-
-.habits-weekday,
-.habits-daynum {
-  display: block;
-  line-height: 1.3;
-}
-
-.habits-day-head[data-verdict='clean']::after,
-.habits-day-head[data-verdict='failed']::after,
-.habits-day-head[data-verdict='off']::after,
-.habits-day-head[data-verdict='pending']::after {
-  display: block;
-  width: 4px;
-  height: 4px;
-  margin: 2px auto 0;
-  border-radius: 50%;
-  content: '';
-}
-
-.habits-day-head[data-verdict='clean']::after {
-  background: var(--sage);
-}
-
-.habits-day-head[data-verdict='failed']::after {
-  background: var(--warning);
-}
-
-.habits-day-head[data-verdict='off']::after {
-  border: 1px solid var(--hairline);
-}
-
-.habits-day-head[data-verdict='pending']::after {
-  background: var(--accent);
-  opacity: 0.5;
-}
-
-.habits-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px 3px 0;
-  text-align: left;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--ink);
-}
-
-.habits-name-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.habits-retire {
-  flex: 0 0 auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  opacity: 0;
-  cursor: pointer;
-  transition: opacity 140ms ease-out, color 140ms ease-out;
 }
 
-.habits-row:hover .habits-retire,
-.habits-retire:focus-visible {
-  opacity: 1;
+.week-picker-head .week-field {
+  margin-left: auto;
 }
 
-.habits-retire:hover {
-  color: var(--ink);
+.week-picker-empty {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
 }
 
-.habits-retire:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.habits-cell {
-  padding: 2px;
-  text-align: center;
-}
-
-/* One tick. The pressed state is the fact, and it is the only thing that
-   changes colour; nothing animates on load. */
-.habits-tick {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  max-width: 26px;
-  margin: 0 auto;
+.week-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
   padding: 0;
-  border: 1px solid #2c332f;
+  list-style: none;
+}
+
+.week-picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
-  cursor: pointer;
-  transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
-}
-
-.habits-tick:hover:not(:disabled) {
-  border-color: #4c564f;
-}
-
-.habits-tick[data-ticked='true'] {
-  border-color: var(--sage);
-  background: rgb(127 169 138 / 20%);
-}
-
-.habits-tick[data-today='true'] {
-  box-shadow: 0 0 0 1px rgb(216 166 87 / 30%);
-}
-
-.habits-tick[aria-disabled='true'] {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.habits-tick:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* The check itself: two borders, no icon font, no SVG. */
-.habits-tick-mark {
-  width: 8px;
-  height: 4px;
-  border-bottom: 1.5px solid var(--sage);
-  border-left: 1.5px solid var(--sage);
-  opacity: 0;
-  transform: rotate(-45deg) translateY(-1px);
-  transition: opacity 120ms ease-out;
-}
-
-.habits-tick[data-ticked='true'] .habits-tick-mark {
-  opacity: 1;
-}
-
-/* An unconfirmed tick keeps its state and says so, like a refused block. */
-.habits-tick[data-unsaved='true'] {
-  border-style: dashed;
-  border-color: var(--warning);
-}
-
-.habits-new {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--hairline);
-}
-
-.habits-input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid var(--hairline);
-  border-radius: 3px;
-  background: #101312;
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
-  transition: border-color 140ms ease-out;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out;
 }
 
-.habits-input::placeholder {
+.week-picker-item:hover:not(:disabled) {
+  border-color: var(--hairline);
+  background: #171b19;
+}
+
+.week-picker-item:disabled {
   color: var(--muted);
+  cursor: not-allowed;
 }
 
-.habits-input:focus {
-  outline: none;
-  border-color: var(--accent);
+.week-picker-item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
-.habits-legend {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0 0;
-  font-size: 9px;
-  letter-spacing: 0.04em;
+.week-picker-title {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.week-picker-body {
+  font-size: 10px;
+  line-height: 1.4;
   color: var(--muted);
-}
-
-.habits-key {
-  display: inline-block;
-  width: 4px;
-  height: 4px;
-  margin-left: 4px;
-  border-radius: 50%;
-}
-
-.habits-key[data-verdict='clean'] {
-  background: var(--sage);
-}
-
-.habits-key[data-verdict='failed'] {
-  background: var(--warning);
-}
-
-.habits-key[data-verdict='off'] {
-  border: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1100px) {
-  /* Two standing rails plus the grid is too much for a narrow window: the
-     habits rail becomes an overlay, like the ideas rail. */
-  .habits-rail {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 20;
-    width: min(320px, 92vw);
-    background: var(--ground);
-    box-shadow: -12px 0 28px rgb(0 0 0 / 38%);
+  .week-main {
+    flex-direction: column;
+    overflow-y: auto;
   }
 
-  .habits-legend {
-    display: none;
+  .week-columns {
+    flex: 0 0 auto;
+    min-height: 260px;
+  }
+
+  .week-backlog {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 10px 0 0;
+    border-top: 1px solid var(--hairline);
+    border-left: 0;
   }
 }
 
@@ -2969,6 +3227,22 @@ body {
 .backlog-panel::-webkit-scrollbar-track,
 .ideas-rail::-webkit-scrollbar-track,
 .log-drawer::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.week-columns::-webkit-scrollbar,
+.week-backlog::-webkit-scrollbar {
+  width: 6px;
+}
+
+.week-columns::-webkit-scrollbar-thumb,
+.week-backlog::-webkit-scrollbar-thumb {
+  background: #2c332f;
+  border-radius: 3px;
+}
+
+.week-columns::-webkit-scrollbar-track,
+.week-backlog::-webkit-scrollbar-track {
   background: transparent;
 }
 

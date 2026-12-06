@@ -1,0 +1,774 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  Ref,
+} from 'react';
+import { bindDrag, dragThreshold } from '@ui-sdk/core';
+import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
+import type { BacklogWriteResult } from './backlog';
+import type { BacklogFeedStatus } from './BacklogPanel';
+import { ageDays, formatAge } from './backlog';
+import { formatDuration } from './coverage';
+import { formatDayMinutes } from './DayGrid';
+import type { IdeasStatus } from './IdeasPanel';
+import type { IdeaWriteResult } from './ideas';
+import {
+  barRatio,
+  columnLabel,
+  copyPlanRefusal,
+  dayMonthLabel,
+  isWeekEmpty,
+  openBacklogItems,
+  weekBarScale,
+  weekRangeLabel,
+  weekdayLabel,
+  type WeekWriteResult,
+} from './week';
+
+/**
+ * The week board: seven day columns, a pinned backlog strip and the two week
+ * verbs. It reads one week of the same day projection the grid draws, so the
+ * twin bars and the columns cannot disagree with the day view (ADR 0002).
+ *
+ * Every state is written: reading, a week with nothing planned, a full week,
+ * the service down with and without a cached week, an unreadable answer, a
+ * refused move or copy, storage full, and a sealed column. Nothing here writes
+ * a total; planned and worked minutes arrive from the service and the board
+ * only draws them.
+ */
+
+export type WeekStatus =
+  | 'loading'
+  | 'ok'
+  | 'offline'
+  | 'bad-answer'
+  | 'rejected'
+  | 'not-cached';
+
+const STATUS_MARK: Record<Exclude<WeekStatus, 'ok'>, string> = {
+  loading: 'reading the week…',
+  offline: 'offline · showing the last read',
+  'bad-answer': 'bad answer · showing the last read',
+  rejected: 'change refused',
+  'not-cached': 'not cached · storage full',
+};
+
+export interface WeekBoardProps {
+  /** The board surface, so a view switch can move focus into it. */
+  boardRef?: Ref<HTMLElement>;
+  week: WeekPayload;
+  /** False when no read or cache has answered for this week yet. */
+  hasRead: boolean;
+  status: WeekStatus;
+  today: string;
+  now: Date;
+  ideas: readonly Idea[] | null;
+  ideasStatus: IdeasStatus;
+  backlog: readonly BacklogItem[] | null;
+  backlogStatus: BacklogFeedStatus;
+  onBackToDay: () => void;
+  onPrevWeek: () => void;
+  onNextWeek: () => void;
+  onThisWeek: () => void;
+  onRetry: () => void;
+  onMoveBlock: (id: string, toDay: string) => Promise<WeekWriteResult>;
+  onCopyPlan: (from: string, to: string) => Promise<WeekWriteResult>;
+  onRescheduleBacklog: (id: string, day: string) => Promise<BacklogWriteResult>;
+  onRetryBacklog: () => void;
+  onPickIdea: (ideaId: string, day: string) => Promise<IdeaWriteResult>;
+}
+
+type Dragged =
+  | { kind: 'block'; id: string; fromDay: string; targetDay: string | null }
+  | { kind: 'backlog'; id: string; fromDay: null; targetDay: string | null };
+
+/**
+ * `Omit` collapses the union into one shape and loses the link between `kind`
+ * and `fromDay`, so the mapped type is distributed over the union instead.
+ */
+type WithoutTarget<T> = T extends unknown ? Omit<T, 'targetDay'> : never;
+type DraggedStart = WithoutTarget<Dragged>;
+
+/** The day column under a viewport point, or null when the drag is elsewhere. */
+function dayAtPoint(x: number, y: number): string | null {
+  const element = document.elementFromPoint(x, y);
+  const column = element?.closest<HTMLElement>('[data-week-day]');
+  return column?.dataset.weekDay ?? null;
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+export function WeekBoard({
+  boardRef,
+  week,
+  hasRead,
+  status,
+  today,
+  now,
+  ideas,
+  ideasStatus,
+  backlog,
+  backlogStatus,
+  onBackToDay,
+  onPrevWeek,
+  onNextWeek,
+  onThisWeek,
+  onRetry,
+  onMoveBlock,
+  onCopyPlan,
+  onRescheduleBacklog,
+  onRetryBacklog,
+  onPickIdea,
+}: WeekBoardProps) {
+  const [drag, setDrag] = useState<Dragged | null>(null);
+  const dragCleanup = useRef<(() => void) | null>(null);
+  const [sentence, setSentence] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [copyFrom, setCopyFrom] = useState(week.start);
+  const [copyTo, setCopyTo] = useState(week.days[1]?.day ?? week.start);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickDay, setPickDay] = useState(
+    week.days.some((day) => day.day === today) ? today : week.start,
+  );
+
+  // A new week is a new set of columns: the chosen copy days, the picker target
+  // and the last sentence all belong to the week that was on screen.
+  useEffect(() => {
+    setCopyFrom(week.start);
+    setCopyTo(week.days[1]?.day ?? week.start);
+    setPickDay(week.days.some((day) => day.day === today) ? today : week.start);
+    setSentence(null);
+  }, [today, week.start, week.days]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanup.current?.();
+    };
+  }, []);
+
+  const scale = weekBarScale(week.days);
+  const emptyWeek = hasRead && isWeekEmpty(week);
+  const mark =
+    status === 'ok' || (status === 'loading' && hasRead)
+      ? null
+      : !hasRead && (status === 'offline' || status === 'bad-answer')
+        ? status === 'offline'
+          ? 'offline · nothing cached for this week'
+          : 'bad answer · nothing cached for this week'
+        : STATUS_MARK[status];
+
+  const beginDrag = useCallback(
+    (
+      event: ReactPointerEvent<HTMLElement>,
+      dragged: DraggedStart,
+    ) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+
+      dragCleanup.current?.();
+      let next: Dragged =
+        dragged.kind === 'block'
+          ? { ...dragged, targetDay: null }
+          : { ...dragged, targetDay: null };
+      const element = event.currentTarget;
+
+      dragCleanup.current = bindDrag(element, event.nativeEvent, {
+        threshold: dragThreshold,
+        cancelOnEscape: true,
+        onStart: () => {
+          setSentence(null);
+          setDrag(next);
+          return true;
+        },
+        onMove: (sample) => {
+          const targetDay = dayAtPoint(sample.x, sample.y);
+          next = { ...next, targetDay };
+          setDrag(next);
+        },
+        onEnd: (_up, canceled) => {
+          dragCleanup.current = null;
+          setDrag(null);
+          if (canceled) return;
+          const targetDay = next.targetDay;
+          if (!targetDay) return;
+
+          if (next.kind === 'block') {
+            if (targetDay === next.fromDay) return;
+            setBusy(true);
+            void onMoveBlock(next.id, targetDay).then((result) => {
+              setBusy(false);
+              setSentence(
+                result.ok
+                  ? `Moved the block to ${columnLabel(targetDay)}.`
+                  : result.detail,
+              );
+            });
+            return;
+          }
+
+          setBusy(true);
+          void onRescheduleBacklog(next.id, targetDay).then((result) => {
+            setBusy(false);
+            setSentence(
+              result.ok
+                ? `Rescheduled ${result.value.title} to ${columnLabel(targetDay)}.`
+                : result.detail,
+            );
+          });
+        },
+      });
+    },
+    [onMoveBlock, onRescheduleBacklog],
+  );
+
+  const onBlockKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>, block: DayBlock, fromDay: string) => {
+      if (!event.altKey) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const direction = event.key === 'ArrowRight' ? 1 : -1;
+      const index = week.days.findIndex((day) => day.day === fromDay);
+      const target = week.days[index + direction];
+      if (!target || target.sealed) {
+        setSentence(
+          target
+            ? `${columnLabel(target.day)} is sealed. A sealed day cannot be changed.`
+            : 'That block is already on the edge of the week.',
+        );
+        return;
+      }
+      setBusy(true);
+      void onMoveBlock(block.id, target.day).then((result) => {
+        setBusy(false);
+        setSentence(
+          result.ok
+            ? `Moved ${result.value?.title ?? block.title} to ${columnLabel(target.day)}.`
+            : result.detail,
+        );
+      });
+    },
+    [onMoveBlock, week.days],
+  );
+
+  // The two refusals the service would give are answered here first, so the
+  // sentence is instant and the button says why it is off.
+  const copyRefusal = copyPlanRefusal(copyFrom, copyTo, week.days);
+
+  const submitCopy = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    if (copyRefusal) {
+      setSentence(copyRefusal);
+      return;
+    }
+    setBusy(true);
+    setSentence(null);
+    const result = await onCopyPlan(copyFrom, copyTo);
+    setBusy(false);
+    setSentence(
+      result.ok
+        ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(copyFrom)} to ${columnLabel(copyTo)}. The copies are editable; no session or outcome came with them.`
+        : result.detail,
+    );
+  };
+
+  const pick = async (idea: Idea) => {
+    if (busy) return;
+    setBusy(true);
+    setSentence(null);
+    const result = await onPickIdea(idea.id, pickDay);
+    setBusy(false);
+    if (result.ok) {
+      setPickerOpen(false);
+      setSentence(`Placed ${idea.title} on ${columnLabel(pickDay)}.`);
+    } else {
+      setSentence(result.detail);
+    }
+  };
+
+  const openIdeas = ideas ? ideas.filter((idea) => idea.status === 'open') : null;
+  // Oldest first: the wait is the reason the strip is pinned beside the week.
+  const openBacklog = backlog ? openBacklogItems(backlog) : null;
+
+  return (
+    <section
+      className="week-board"
+      ref={boardRef}
+      tabIndex={-1}
+      aria-label="Week plan"
+    >
+      <div className="week-toolbar">
+        <div className="week-nav" role="group" aria-label="Choose the week">
+          <button type="button" className="panel-button" onClick={onPrevWeek}>
+            ‹ Previous
+          </button>
+          <h2 className="week-range">{weekRangeLabel(week.start, week.end)}</h2>
+          <button type="button" className="panel-button" onClick={onNextWeek}>
+            Next ›
+          </button>
+          <button type="button" className="panel-link" onClick={onThisWeek}>
+            This week
+          </button>
+          {/* The day is the work surface; the week is a second view of it. The
+              header tabs and `w` do the same thing, and this is the one control
+              beside the columns, so the way back is never off screen. */}
+          <button
+            type="button"
+            className="panel-link week-back"
+            onClick={onBackToDay}
+            aria-keyshortcuts="w"
+            title="Back to the day (w)"
+          >
+            Back to the day
+          </button>
+        </div>
+
+        <p className="week-total mono" data-known={hasRead ? 'true' : 'false'}>
+          <span>
+            planned{' '}
+            <span className="week-total-value">
+              {hasRead ? formatDuration(week.stats.plannedMinutes) : '—'}
+            </span>
+          </span>
+          <span>
+            worked{' '}
+            <span className="week-total-value">
+              {hasRead ? formatDuration(week.stats.workedMinutes) : '—'}
+            </span>
+          </span>
+        </p>
+
+        <form className="week-copy" onSubmit={submitCopy}>
+          <label className="week-field">
+            <span>Copy</span>
+            <select
+              className="week-select"
+              value={copyFrom}
+              onChange={(event) => setCopyFrom(event.target.value)}
+            >
+              {week.days.map((day) => (
+                <option key={day.day} value={day.day}>
+                  {columnLabel(day.day)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="week-field">
+            <span>to</span>
+            <select
+              className="week-select"
+              value={copyTo}
+              onChange={(event) => setCopyTo(event.target.value)}
+            >
+              {week.days.map((day) => (
+                <option key={day.day} value={day.day}>
+                  {columnLabel(day.day)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="submit"
+            className="panel-button"
+            disabled={busy || copyRefusal !== null}
+            title={copyRefusal ?? undefined}
+          >
+            Copy plan
+          </button>
+        </form>
+
+        <button
+          type="button"
+          className="panel-button"
+          aria-expanded={pickerOpen}
+          aria-controls={pickerOpen ? 'week-idea-picker' : undefined}
+          onClick={() => {
+            setPickerOpen((open) => !open);
+            setSentence(null);
+          }}
+        >
+          Pull from ideas
+        </button>
+      </div>
+
+      {mark ? (
+        <p className="panel-mark" role="status">
+          <span className="status-dot" aria-hidden="true" />
+          {mark}
+        </p>
+      ) : null}
+
+      {status === 'offline' || status === 'bad-answer' ? (
+        <button type="button" className="panel-button week-retry" onClick={onRetry}>
+          Try again
+        </button>
+      ) : null}
+
+      <p className="week-sentence" role="status" aria-live="polite">
+        {sentence ??
+          (emptyWeek
+            ? 'Nothing planned this week yet. Drag a block from another day, copy a plan, or pull an idea.'
+            : '')}
+      </p>
+
+      {pickerOpen ? (
+        <div className="week-picker" id="week-idea-picker">
+          <div className="week-picker-head">
+            <h3 className="week-picker-heading">Pull an open idea in</h3>
+            <label className="week-field">
+              <span>onto</span>
+              <select
+                className="week-select"
+                value={pickDay}
+                onChange={(event) => setPickDay(event.target.value)}
+              >
+                {week.days.map((day) => (
+                  <option key={day.day} value={day.day}>
+                    {columnLabel(day.day)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className="panel-link"
+              onClick={() => setPickerOpen(false)}
+            >
+              Close
+            </button>
+          </div>
+          {openIdeas === null ? (
+            <p className="week-picker-empty">
+              {ideasStatus === 'offline'
+                ? 'The service is not answering and no ideas are cached.'
+                : ideasStatus === 'bad-answer'
+                  ? 'The ideas answer could not be read.'
+                  : 'Reading ideas…'}
+            </p>
+          ) : openIdeas.length === 0 ? (
+            <p className="week-picker-empty">
+              No open ideas. An idea with status open can be placed here.
+            </p>
+          ) : (
+            <ul className="week-picker-list">
+              {openIdeas.map((idea) => (
+                <li key={idea.id}>
+                  <button
+                    type="button"
+                    className="week-picker-item"
+                    disabled={busy}
+                    onClick={() => void pick(idea)}
+                  >
+                    <span className="week-picker-title">{idea.title}</span>
+                    {idea.body ? (
+                      <span className="week-picker-body">{idea.body}</span>
+                    ) : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+
+      <div className="week-main">
+        <ol className="week-columns">
+          {week.days.map((day) => (
+            <WeekColumn
+              key={day.day}
+              day={day}
+              today={today}
+              hasRead={hasRead}
+              scale={scale}
+              drag={drag}
+              busy={busy}
+              onBlockPointerDown={beginDrag}
+              onBlockKeyDown={onBlockKeyDown}
+            />
+          ))}
+        </ol>
+
+        <aside className="week-backlog" aria-label="Backlog strip">
+          <header className="week-backlog-head">
+            <h3 className="week-backlog-heading">Backlog</h3>
+            <span className="week-backlog-count mono">
+              {openBacklog ? `${openBacklog.length} open` : '—'}
+            </span>
+          </header>
+
+          {backlogStatus !== 'ok' ? (
+            <p className="panel-mark" role="status">
+              <span className="status-dot" aria-hidden="true" />
+              {backlogStatus === 'offline'
+                ? 'offline · showing the last read'
+                : backlogStatus === 'bad-answer'
+                  ? 'bad answer · showing the last read'
+                  : backlogStatus === 'not-cached'
+                    ? 'not cached · storage full'
+                    : backlogStatus === 'rejected'
+                      ? 'change refused · showing the last read'
+                      : 'reading the backlog…'}
+            </p>
+          ) : null}
+
+          {backlogStatus === 'offline' || backlogStatus === 'bad-answer' ? (
+            <button type="button" className="panel-button" onClick={onRetryBacklog}>
+              Try again
+            </button>
+          ) : null}
+
+          {openBacklog === null ? (
+            <p className="week-backlog-empty">
+              {backlogStatus === 'offline'
+                ? 'The service is not answering and nothing is cached. The queue will appear when it does.'
+                : backlogStatus === 'bad-answer'
+                  ? 'The queue answer could not be read.'
+                  : 'Reading the backlog…'}
+            </p>
+          ) : openBacklog.length === 0 ? (
+            <p className="week-backlog-empty">
+              Nothing waiting. Drag an item here onto a day to reschedule it.
+            </p>
+          ) : (
+            <ul className="week-backlog-list">
+              {openBacklog.map((item) => (
+                <WeekBacklogRow
+                  key={item.id}
+                  item={item}
+                  now={now}
+                  days={week.days}
+                  busy={busy}
+                  dragging={drag?.kind === 'backlog' && drag.id === item.id}
+                  onPointerDown={beginDrag}
+                  onReschedule={onRescheduleBacklog}
+                  onSentence={setSentence}
+                  onBusy={setBusy}
+                />
+              ))}
+            </ul>
+          )}
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+function WeekColumn({
+  day,
+  today,
+  hasRead,
+  scale,
+  drag,
+  busy,
+  onBlockPointerDown,
+  onBlockKeyDown,
+}: {
+  day: WeekDay;
+  today: string;
+  hasRead: boolean;
+  scale: number;
+  drag: Dragged | null;
+  busy: boolean;
+  onBlockPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    dragged: DraggedStart,
+  ) => void;
+  onBlockKeyDown: (
+    event: ReactKeyboardEvent<HTMLElement>,
+    block: DayBlock,
+    fromDay: string,
+  ) => void;
+}) {
+  const bars = barRatio(day.stats, scale);
+  const target = drag?.targetDay === day.day;
+  const isToday = day.day === today;
+
+  return (
+    <li
+      className="week-column"
+      data-week-day={day.day}
+      data-today={isToday ? 'true' : undefined}
+      data-sealed={day.sealed ? 'true' : undefined}
+      data-drop-target={target ? 'true' : undefined}
+      data-dragging={drag !== null ? 'true' : undefined}
+    >
+      <header className="week-column-head">
+        <h3 className="week-column-day">
+          <span className="week-column-weekday">{weekdayLabel(day.day)}</span>{' '}
+          <span className="week-column-date">{dayMonthLabel(day.day)}</span>
+        </h3>
+        {isToday ? <span className="week-today">today</span> : null}
+        {day.sealed ? <span className="week-sealed">sealed</span> : null}
+      </header>
+
+      <div className="week-bars" data-known={hasRead ? 'true' : 'false'}>
+        <span className="week-bar week-bar-planned" aria-hidden="true">
+          <span style={{ width: `${hasRead ? bars.plannedPct : 0}%` }} />
+        </span>
+        <span className="week-bar week-bar-worked" aria-hidden="true">
+          <span style={{ width: `${hasRead ? bars.workedPct : 0}%` }} />
+        </span>
+        <p className="week-bar-figures mono">
+          {hasRead
+            ? `${formatDuration(day.stats.plannedMinutes)} planned · ${formatDuration(day.stats.workedMinutes)} worked`
+            : 'not read'}
+        </p>
+      </div>
+
+      {day.blocks.length === 0 ? (
+        <p className="week-column-empty">
+          {!hasRead
+            ? 'Nothing read.'
+            : day.sealed
+              ? 'Sealed. Its plan cannot change.'
+              : 'No blocks.'}
+        </p>
+      ) : (
+        <ul className="week-blocks">
+          {day.blocks.map((block) => (
+            <li key={block.id}>
+              <article
+                className="week-block"
+                tabIndex={0}
+                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed' : ''}. Alt left or right moves it to another day.`}
+                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                data-dragging={drag?.kind === 'block' && drag.id === block.id ? 'true' : undefined}
+                data-unsaved={block.conflict ? 'true' : undefined}
+                onPointerDown={(event) =>
+                  onBlockPointerDown(event, {
+                    kind: 'block',
+                    id: block.id,
+                    fromDay: day.day,
+                  })
+                }
+                onKeyDown={(event) => onBlockKeyDown(event, block, day.day)}
+              >
+                <span className="week-block-title">{block.title}</span>
+                <span className="week-block-time mono">
+                  {formatDayMinutes(block.startMin)}–{formatDayMinutes(block.endMin)}
+                </span>
+                {block.conflict ? (
+                  <span className="week-block-flag">overlap</span>
+                ) : null}
+                {block.outcome ? (
+                  <span className="week-block-flag" data-outcome={block.outcome}>
+                    {block.outcome}
+                  </span>
+                ) : null}
+              </article>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {busy || !drag ? null : target ? (
+        <span className="week-drop-hint" aria-hidden="true">
+          Drop here
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+function WeekBacklogRow({
+  item,
+  now,
+  days,
+  busy,
+  dragging,
+  onPointerDown,
+  onReschedule,
+  onSentence,
+  onBusy,
+}: {
+  item: BacklogItem;
+  now: Date;
+  days: readonly WeekDay[];
+  busy: boolean;
+  dragging: boolean;
+  onPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    dragged: DraggedStart,
+  ) => void;
+  onReschedule: (id: string, day: string) => Promise<BacklogWriteResult>;
+  onSentence: (text: string | null) => void;
+  onBusy: (busy: boolean) => void;
+}) {
+  const firstDay = days.find((day) => !day.sealed)?.day ?? days[0]?.day ?? item.day;
+  const [day, setDay] = useState(firstDay);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDay((current) => (days.some((entry) => entry.day === current) ? current : firstDay));
+  }, [days, firstDay]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    setError(null);
+    onBusy(true);
+    const result = await onReschedule(item.id, day);
+    onBusy(false);
+    if (!result.ok) {
+      setError(result.detail);
+      onSentence(result.detail);
+      return;
+    }
+    onSentence(`Rescheduled ${result.value.title} to ${columnLabel(day)}.`);
+  };
+
+  return (
+    <li className="week-backlog-item" data-dragging={dragging ? 'true' : undefined}>
+      <div
+        className="week-backlog-grip"
+        role="button"
+        tabIndex={0}
+        aria-label={`${item.title}, ${item.cause}, waiting ${formatAge(ageDays(item.enteredAt, now))}. Drag it onto a day, or choose a day below.`}
+        onPointerDown={(event) =>
+          onPointerDown(event, { kind: 'backlog', id: item.id, fromDay: null })
+        }
+      >
+        <span className="week-backlog-title">{item.title}</span>
+        <span className="week-backlog-meta mono">
+          <span className="week-backlog-cause">{item.cause}</span>
+          {' · '}
+          {formatAge(ageDays(item.enteredAt, now))}
+          {' · '}
+          {formatDayMinutes(item.startMin)}–{formatDayMinutes(item.endMin)}
+        </span>
+      </div>
+
+      <form className="week-backlog-form" onSubmit={submit}>
+        <label className="week-field">
+          <span>Day</span>
+          <select
+            className="week-select"
+            value={day}
+            onChange={(event) => setDay(event.target.value)}
+          >
+            {days.map((entry) => (
+              <option key={entry.day} value={entry.day} disabled={entry.sealed}>
+                {columnLabel(entry.day)}
+                {entry.sealed ? ' · sealed' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" className="panel-button" disabled={busy}>
+          Reschedule
+        </button>
+      </form>
+
+      {error ? (
+        <p className="idea-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </li>
+  );
+}

@@ -44,6 +44,7 @@ import {
 } from './habits.mjs';
 import { startUrgent } from './interrupt.mjs';
 import { rebuildUrgentQueue, readQueuedUrgent } from './urgent-queue.mjs';
+import { copyDayPlan, moveBlockToDay, readWeekProjection } from './week.mjs';
 
 export const SERVICE_VERSION = '0.1.0';
 export const DEFAULT_HOST = '127.0.0.1';
@@ -52,6 +53,8 @@ export const DEFAULT_PORT = 4317;
 const DEV_ORIGIN = 'http://localhost:5173';
 const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
+const WEEK_PATH = /^\/api\/week\/([^/]+)$/;
+const COPY_DAY_PATH = /^\/api\/day\/([^/]+)\/copy$/;
 const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/;
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
 const EVENT_ANNOTATION_PATH = /^\/api\/events\/([^/]+)\/annotation$/;
@@ -62,6 +65,7 @@ const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild';
 const URGENT_PATH = '/api/urgent';
 const URGENT_QUEUE_REBUILD_PATH = '/api/urgent/queue/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
+const BLOCK_MOVE_PATH = /^\/api\/blocks\/([^/]+)\/move$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
 const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/;
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
@@ -250,13 +254,13 @@ function dayPayload(db, dayKey, now = new Date()) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-function sendDay(res, db, dayKey) {
+function sendDay(res, db, dayKey, now = new Date()) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
     return;
   }
 
-  sendJson(res, 200, dayPayload(db, dayKey));
+  sendJson(res, 200, dayPayload(db, dayKey, now));
 }
 
 /**
@@ -305,6 +309,112 @@ async function handleUrgent(req, res, db, now) {
 }
 
 /**
+ * Answer GET /api/week/:date. Any day in the week names it; the answer is
+ * always Monday to Sunday, each column the same projection the day read uses.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ */
+function sendWeek(res, db, dayKey, now = new Date()) {
+  const week = readWeekProjection(db, dayKey, now);
+  if (!week.ok) {
+    sendJson(res, week.status ?? 400, {
+      error: week.error,
+      detail: week.detail,
+    });
+    return;
+  }
+  sendJson(res, 200, week.value);
+}
+
+/**
+ * Answer POST /api/day/:date/copy. The body names the target day. The source
+ * plan is read, not changed; the target receives one `block_created` per copy.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} fromDay
+ */
+async function handleCopyDay(req, res, db, fromDay, now = new Date()) {
+  if (!isDayKey(fromDay)) {
+    sendJson(res, 400, {
+      error: 'invalid_day',
+      detail: 'day must be a day key such as 2026-12-04.',
+    });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+  const input = body.value;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    sendFailure(res, req, {
+      error: 'invalid_body',
+      detail: 'Expected a JSON object.',
+    });
+    return;
+  }
+
+  const result = copyDayPlan(
+    db,
+    fromDay,
+    /** @type {Record<string, unknown>} */ (input).to,
+    now,
+  );
+  if (!result.ok) {
+    sendFailure(res, req, result);
+    return;
+  }
+
+  sendJson(res, 201, {
+    from: result.from,
+    day: result.day,
+    blocks: result.blocks,
+    copied: result.copied,
+  });
+}
+
+/**
+ * Answer POST /api/blocks/:id/move. The week board names the target day; the
+ * block keeps its window and id unless `startMin` is sent. The event type is
+ * `block_moved`, on each day the move touches.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleMoveBlock(req, res, db, id, now = new Date()) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const moved = moveBlockToDay(db, id, body.value, now);
+  if (moved === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!moved.ok) {
+    sendFailure(res, req, moved);
+    return;
+  }
+
+  const written = readDayBlock(db, moved.block.day, moved.block.id, now);
+  if (!written) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
+  sendJson(res, 200, written);
+}
+
+/**
  * Answer POST /api/blocks: validate, append block_created and insert the
  * projection row, then return the created block with its conflict mark.
  *
@@ -312,7 +422,7 @@ async function handleUrgent(req, res, db, now) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-async function handleCreateBlock(req, res, db, now) {
+async function handleCreateBlock(req, res, db, now = new Date()) {
   const body = await readJsonBody(req);
   if (!body.ok) {
     sendFailure(res, req, body);
@@ -328,7 +438,7 @@ async function handleCreateBlock(req, res, db, now) {
 
   // The derivation lives in service/blocks.mjs; the HTTP layer only moves
   // bytes. Answer with the same projected block a day read would return.
-  const written = readDayBlock(db, created.block.day, created.block.id);
+  const written = readDayBlock(db, created.block.day, created.block.id, now);
   if (!written) {
     sendJson(res, 500, { error: 'internal_error' });
     return;
@@ -346,7 +456,7 @@ async function handleCreateBlock(req, res, db, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleUpdateBlock(req, res, db, id, now) {
+async function handleUpdateBlock(req, res, db, id, now = new Date()) {
   const current = findBlock(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
@@ -369,7 +479,7 @@ async function handleUpdateBlock(req, res, db, id, now) {
     return;
   }
 
-  const written = readDayBlock(db, updated.block.day, updated.block.id);
+  const written = readDayBlock(db, updated.block.day, updated.block.id, now);
   if (!written) {
     sendJson(res, 500, { error: 'internal_error' });
     return;
@@ -455,7 +565,7 @@ function sendNote(res, db, dayKey) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-async function handleWriteNote(req, res, db, dayKey, now) {
+async function handleWriteNote(req, res, db, dayKey, now = new Date()) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
     return;
@@ -668,7 +778,7 @@ function sendIdeas(res, db, requested) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-async function handleCreateIdea(req, res, db, now) {
+async function handleCreateIdea(req, res, db, now = new Date()) {
   const body = await readJsonBody(req);
   if (!body.ok) {
     sendFailure(res, req, body);
@@ -694,7 +804,7 @@ async function handleCreateIdea(req, res, db, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleUpdateIdea(req, res, db, id, now) {
+async function handleUpdateIdea(req, res, db, id, now = new Date()) {
   const current = findIdea(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
@@ -729,7 +839,7 @@ async function handleUpdateIdea(req, res, db, id, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handlePickIdea(req, res, db, id, now) {
+async function handlePickIdea(req, res, db, id, now = new Date()) {
   const current = findIdea(db, id);
   if (!current) {
     sendJson(res, 404, { error: 'not_found', detail: 'No idea with that id.' });
@@ -754,7 +864,7 @@ async function handlePickIdea(req, res, db, id, now) {
 
   // Answer with the derived block, not the raw row: the page adopts it into
   // the grid, so it must carry the same coverage and outcome a day read gives.
-  const block = readDayBlock(db, picked.block.day, picked.block.id);
+  const block = readDayBlock(db, picked.block.day, picked.block.id, now);
   if (!block) {
     sendJson(res, 500, { error: 'internal_error' });
     return;
@@ -771,8 +881,8 @@ async function handlePickIdea(req, res, db, id, now) {
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
  */
-function sendBacklog(res, db) {
-  sendJson(res, 200, readBacklogPayload(db));
+function sendBacklog(res, db, now = new Date()) {
+  sendJson(res, 200, readBacklogPayload(db, now));
 }
 
 /**
@@ -785,7 +895,7 @@ function sendBacklog(res, db) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-function handleBacklogSweep(req, res, db, dayKey, now) {
+function handleBacklogSweep(req, res, db, dayKey, now = new Date()) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', detail: 'Expected a YYYY-MM-DD date.' });
     return;
@@ -798,7 +908,7 @@ function handleBacklogSweep(req, res, db, dayKey, now) {
   }
 
   sendJson(res, 200, {
-    ...readBacklogPayload(db),
+    ...readBacklogPayload(db, now),
     swept: { day: dayKey, entered: swept.entered, existing: swept.existing },
   });
 }
@@ -812,7 +922,7 @@ function handleBacklogSweep(req, res, db, dayKey, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogNote(req, res, db, id, now) {
+async function handleBacklogNote(req, res, db, id, now = new Date()) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -845,7 +955,7 @@ async function handleBacklogNote(req, res, db, id, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogReschedule(req, res, db, id, now) {
+async function handleBacklogReschedule(req, res, db, id, now = new Date()) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -867,7 +977,7 @@ async function handleBacklogReschedule(req, res, db, id, now) {
     return;
   }
 
-  const block = readDayBlock(db, result.block.day, result.block.id);
+  const block = readDayBlock(db, result.block.day, result.block.id, now);
   if (!block) {
     sendJson(res, 500, { error: 'internal_error' });
     return;
@@ -885,7 +995,7 @@ async function handleBacklogReschedule(req, res, db, id, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-function handleBacklogDone(req, res, db, id, now) {
+function handleBacklogDone(req, res, db, id, now = new Date()) {
   const result = completeBacklogItemLate(db, id, now);
   if (result === null) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
@@ -907,7 +1017,7 @@ function handleBacklogDone(req, res, db, id, now) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleBacklogDrop(req, res, db, id, now) {
+async function handleBacklogDrop(req, res, db, id, now = new Date()) {
   if (!findBacklogItem(db, id)) {
     sendJson(res, 404, { error: 'not_found', detail: 'No backlog item with that id.' });
     return;
@@ -1040,8 +1150,8 @@ async function handleHabitTick(req, res, db, now) {
   sendJson(res, 200, written.surface);
 }
 
-function handleBlockInterrupt(req, res, db, id) {
-  const result = enterInterruptedBlock(db, id);
+function handleBlockInterrupt(req, res, db, id, now = new Date()) {
+  const result = enterInterruptedBlock(db, id, now);
   if (!result.ok) {
     sendFailure(res, req, result);
     return;
@@ -1147,7 +1257,35 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    handleBacklogSweep(req, res, db, /** @type {string} */ (backlogSweepMatch[1]), context.now());
+    handleBacklogSweep(
+      req,
+      res,
+      db,
+      /** @type {string} */ (backlogSweepMatch[1]),
+      context.now(),
+    );
+    return;
+  }
+
+  const copyDayMatch = COPY_DAY_PATH.exec(pathname);
+  if (copyDayMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleCopyDay(req, res, db, /** @type {string} */ (copyDayMatch[1]), context.now());
+    return;
+  }
+
+  const weekMatch = WEEK_PATH.exec(pathname);
+  if (weekMatch) {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    sendWeek(res, db, /** @type {string} */ (weekMatch[1]), context.now());
     return;
   }
 
@@ -1251,7 +1389,7 @@ async function handleRequest(req, res, db, context) {
     if (req.method === 'GET') {
       // The collection read is the day read for the requested day, or today.
       const requested = url.searchParams.get('day');
-      sendDay(res, db, requested ?? dayOf(context.now()));
+      sendDay(res, db, requested ?? dayOf(context.now()), context.now());
       return;
     }
     if (req.method !== 'POST') {
@@ -1280,7 +1418,7 @@ async function handleRequest(req, res, db, context) {
       });
       return;
     }
-    handleBlockInterrupt(req, res, db, id);
+    handleBlockInterrupt(req, res, db, id, context.now());
     return;
   }
 
@@ -1308,6 +1446,28 @@ async function handleRequest(req, res, db, context) {
       /** @type {'start' | 'stop'} */ (sessionMatch[2]),
       context.now(),
     );
+    return;
+  }
+
+  const blockMoveMatch = BLOCK_MOVE_PATH.exec(pathname);
+  if (blockMoveMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (blockMoveMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'bad_id',
+        detail: 'The block id is not valid URL encoding.',
+      });
+      return;
+    }
+    await handleMoveBlock(req, res, db, id, context.now());
     return;
   }
 
@@ -1427,7 +1587,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
-    sendBacklog(res, db);
+    sendBacklog(res, db, context.now());
     return;
   }
 

@@ -22,14 +22,18 @@ let app;
 /** @type {string | undefined} */
 let dir;
 
+/** The fixtures are dated 2026-12-04; that is "today" for this suite. */
+const FIXTURE_NOW = new Date(2026, 11, 4, 20, 0, 0, 0);
+
 async function boot() {
   dir = await mkdtemp(join(tmpdir(), 'ppd-ideas-'));
-  // A fixed clock on the fixture day, so the seal cannot turn the suite's own
-  // writes into refusals once the calendar has moved past it.
   app = await startServer({
     dbPath: join(dir, 'test.db'),
     port: 0,
-    now: () => new Date(NOW),
+    // The fixtures are dated 2026-12-04. Pin the clock so the fixtures are
+    // "today" no matter when the suite runs, and so the seal sweep does not
+    // reject writes into a day the wall clock has since left behind.
+    now: () => new Date(FIXTURE_NOW),
   });
   return app;
 }

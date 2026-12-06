@@ -3,26 +3,26 @@ import type {
   BacklogPayload,
   DayLogPayload,
   DayPayload,
-  HabitsPayload,
   IdeasPayload,
 } from './api';
 import {
   BACKLOG_SNAPSHOT_KEY,
-  HABITS_SNAPSHOT_KEY,
   IDEAS_SNAPSHOT_KEY,
   LOG_SNAPSHOT_KEY,
   SNAPSHOT_KEY,
+  WEEK_SNAPSHOT_KEY,
   readBacklogSnapshot,
-  readHabitsSnapshot,
   readIdeasSnapshot,
   readLogSnapshot,
   readSnapshot,
+  readWeekSnapshot,
   writeBacklogSnapshot,
-  writeHabitsSnapshot,
   writeIdeasSnapshot,
   writeLogSnapshot,
   writeSnapshot,
+  writeWeekSnapshot,
 } from './cache';
+import type { WeekPayload } from './api';
 
 const payload: DayPayload = {
   date: '2026-12-04',
@@ -333,63 +333,85 @@ describe('log snapshot', () => {
   });
 });
 
-const habitsPayload: HabitsPayload = {
-  today: '2026-12-10',
-  window: { from: '2026-12-04', to: '2026-12-10' },
-  habits: [{ id: 'h1', title: 'Read', order: 0, retiredAt: null, ticks: ['2026-12-09'] }],
-  days: [
-    {
-      day: '2026-12-09',
-      scheduled: true,
-      sealed: true,
-      clean: true,
-      judged: true,
-      misses: 0,
-      ticks: { h1: true },
-    },
-  ],
-  streak: { current: 1, best: 2 },
-  generatedAt: '2026-12-10T12:00:00.000Z',
+/**
+ * One week as the service answers it: seven columns Monday to Sunday, the
+ * totals derived from them. The board caches this whole answer, so the next
+ * open draws the week with the service down.
+ */
+const weekPayload: WeekPayload = {
+  start: '2026-11-30',
+  end: '2026-12-06',
+  days: ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'].map(
+    (day) => ({
+      day,
+      sealed: false,
+      blocks: [],
+      stats: { plannedMinutes: 0, workedMinutes: 0 },
+    }),
+  ),
+  stats: { plannedMinutes: 0, workedMinutes: 0 },
+  generatedAt: '2026-12-04T20:00:00.000Z',
 };
 
-describe('habits snapshot', () => {
-  it('returns null when nothing was cached and round-trips a written surface', () => {
+describe('week snapshot', () => {
+  it('returns null before the first read and round-trips a written week', () => {
     const { storage } = fakeStorage();
     mount(storage);
 
-    expect(readHabitsSnapshot()).toBeNull();
-    expect(writeHabitsSnapshot(habitsPayload)).toBe(true);
-    expect(readHabitsSnapshot()).toEqual({
-      payload: habitsPayload,
+    expect(readWeekSnapshot()).toBeNull();
+    expect(writeWeekSnapshot(weekPayload)).toBe(true);
+    expect(readWeekSnapshot()).toEqual({
+      payload: weekPayload,
       fetchedAt: expect.any(String),
     });
   });
 
-  it('returns null for a corrupt or malformed habits snapshot', () => {
+  it('rejects a week that is not seven days, rather than padding it', () => {
     const { storage, data } = fakeStorage();
     mount(storage);
 
-    data.set(HABITS_SNAPSHOT_KEY, '{not json');
-    expect(readHabitsSnapshot()).toBeNull();
-
     data.set(
-      HABITS_SNAPSHOT_KEY,
+      WEEK_SNAPSHOT_KEY,
       JSON.stringify({
-        payload: { ...habitsPayload, streak: { current: 'one' } },
+        payload: { ...weekPayload, days: weekPayload.days.slice(0, 6) },
         fetchedAt: 'x',
       }),
     );
-    expect(readHabitsSnapshot()).toBeNull();
+    expect(readWeekSnapshot()).toBeNull();
   });
 
-  it('reports a refused write instead of throwing', () => {
-    const { storage } = fakeStorage();
-    mount({
-      ...storage,
+  it('rejects a corrupt week and a column with no stats', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+
+    data.set(WEEK_SNAPSHOT_KEY, '{not json');
+    expect(readWeekSnapshot()).toBeNull();
+
+    data.set(
+      WEEK_SNAPSHOT_KEY,
+      JSON.stringify({
+        payload: {
+          ...weekPayload,
+          days: weekPayload.days.map((day, index) =>
+            index === 0 ? { ...day, stats: { plannedMinutes: 'many' } } : day,
+          ),
+        },
+        fetchedAt: 'x',
+      }),
+    );
+    expect(readWeekSnapshot()).toBeNull();
+  });
+
+  it('returns false when storage refuses the week write', () => {
+    const { storage } = fakeStorage({
       setItem: () => {
         throw new Error('QuotaExceededError');
       },
     });
-    expect(writeHabitsSnapshot(habitsPayload)).toBe(false);
+    mount(storage);
+
+    expect(writeWeekSnapshot(weekPayload)).toBe(false);
+    // The read still works: nothing was written, so nothing is claimed.
+    expect(readWeekSnapshot()).toBeNull();
   });
 });

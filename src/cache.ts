@@ -4,11 +4,13 @@ import {
   parseDayPayload,
   parseHabitsPayload,
   parseIdeasPayload,
+  parseWeekPayload,
   type BacklogPayload,
   type DayLogPayload,
   type DayPayload,
   type HabitsPayload,
   type IdeasPayload,
+  type WeekPayload,
 } from './api';
 
 /**
@@ -37,6 +39,13 @@ export const HABITS_SNAPSHOT_KEY = 'ppd.habits';
  */
 export const LOG_SNAPSHOT_KEY = 'ppd.log';
 
+/**
+ * The week read is one week, Monday to Sunday. A snapshot for another week is
+ * ignored rather than drawn under the selected week's header, and the board
+ * opens with the service down from whatever week was last read.
+ */
+export const WEEK_SNAPSHOT_KEY = 'ppd.week';
+
 export interface Snapshot {
   payload: DayPayload;
   fetchedAt: string;
@@ -57,12 +66,12 @@ export interface LogSnapshot {
   fetchedAt: string;
 }
 
-/**
- * The habits are standing, like the ideas: the grid, the ticks and the streak
- * are the last confirmed read, so a cold start with the service down still
- * shows them. The window is part of the payload, so a stale window is drawn as
- * the last week it knew rather than pretending to be this week.
- */
+export interface WeekSnapshot {
+  payload: WeekPayload;
+  fetchedAt: string;
+}
+
+/** The habits are standing: their last confirmed read draws a cold start. */
 export interface HabitsSnapshot {
   payload: HabitsPayload;
   fetchedAt: string;
@@ -135,6 +144,42 @@ export function writeSnapshot(payload: DayPayload): boolean {
   try {
     const snapshot: Snapshot = { payload, fetchedAt: new Date().toISOString() };
     window.localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The week is standing for its range, so a cold start can draw it offline. */
+export function readWeekSnapshot(): WeekSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(WEEK_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return parseWeekSnapshot(parsed);
+  } catch {
+    return null;
+  }
+}
+
+function parseWeekSnapshot(value: unknown): WeekSnapshot | null {
+  if (!isRecord(value)) return null;
+
+  const payload = parseWeekPayload(value.payload);
+  if (!payload) return null;
+
+  const fetchedAt = typeof value.fetchedAt === 'string' ? value.fetchedAt : payload.generatedAt;
+  return { payload, fetchedAt };
+}
+
+/**
+ * @returns true when the week snapshot reached disk, false when storage refused
+ * it. The week is still readable; the next open simply has nothing cached.
+ */
+export function writeWeekSnapshot(payload: WeekPayload): boolean {
+  try {
+    const snapshot: WeekSnapshot = { payload, fetchedAt: new Date().toISOString() };
+    window.localStorage.setItem(WEEK_SNAPSHOT_KEY, JSON.stringify(snapshot));
     return true;
   } catch {
     return false;

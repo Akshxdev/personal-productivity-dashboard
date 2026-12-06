@@ -484,6 +484,7 @@ export function rebuildDay(db, dayKey) {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     const move = db.prepare('UPDATE blocks SET start_min = ?, end_min = ? WHERE id = ?');
+    const remove = db.prepare('DELETE FROM blocks WHERE id = ? AND day = ?');
     const rename = db.prepare('UPDATE blocks SET title = ? WHERE id = ?');
 
     let replayed = 0;
@@ -560,6 +561,35 @@ export function rebuildDay(db, dayKey) {
         if (!isRecord(to)) continue;
         const range = validateRange(to.startMin, to.endMin);
         if (!range.ok) continue;
+
+        // A cross-day move writes the same fact on each day's log. The event's
+        // row day says which side this row is: the day the block left, or the
+        // day it arrived on. A day-local move names neither day, so both fall
+        // back to the event's own day.
+        const fromDay =
+          isRecord(payload.from) && isDayKey(payload.from.day)
+            ? String(payload.from.day)
+            : eventDay;
+        const toDay = isDayKey(to.day) ? String(to.day) : eventDay;
+
+        if (toDay !== eventDay) {
+          // The block left this day. Remove it only if this day still holds it;
+          // a replay after the target day rebuilt first must stay harmless.
+          remove.run(blockId, eventDay);
+          replayed += 1;
+          continue;
+        }
+
+        if (fromDay !== eventDay) {
+          // The block arrived from another day, and this day never saw its
+          // `block_created`; the move carries the title for exactly this case.
+          const title = validateTitle(payload.title);
+          if (!title.ok) continue;
+          insert.run(blockId, null, null, eventDay, range.value.startMin, range.value.endMin, title.value);
+          replayed += 1;
+          continue;
+        }
+
         move.run(range.value.startMin, range.value.endMin, blockId);
         replayed += 1;
         continue;

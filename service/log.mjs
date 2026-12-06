@@ -215,9 +215,12 @@ function fallbackSentence(type) {
  * @param {string} type
  * @param {unknown} payload
  * @param {Lookups} lookups
+ * @param {string | null} [eventDay] The day whose log holds this row. A
+ *   cross-day move appends the same payload to both days; the row day is what
+ *   tells the two sentences apart.
  * @returns {string}
  */
-export function describeEvent(type, payload, lookups) {
+export function describeEvent(type, payload, lookups, eventDay = null) {
   const facts = isRecord(payload) ? payload : {};
 
   switch (type) {
@@ -230,7 +233,7 @@ export function describeEvent(type, payload, lookups) {
     case 'block_moved':
     case 'block_resized': {
       const title = named(
-        lookups.blocks.get(String(facts.blockId)) ?? null,
+        lookups.blocks.get(String(facts.blockId)) ?? str(facts.title),
         'a block',
       );
       const from = isRecord(facts.from)
@@ -238,6 +241,31 @@ export function describeEvent(type, payload, lookups) {
         : null;
       const to = isRecord(facts.to) ? windowLabel(facts.to.startMin, facts.to.endMin) : null;
       const verb = type === 'block_moved' ? 'Moved' : 'Resized';
+
+      // A cross-day move is written on both days. The source log reads as a
+      // departure and the target log as an arrival, so neither page claims a
+      // block left or landed on the wrong day.
+      const fromDay =
+        isRecord(facts.from) && isDayKey(facts.from.day) ? String(facts.from.day) : null;
+      const toDay = isRecord(facts.to) && isDayKey(facts.to.day) ? String(facts.to.day) : null;
+      if (
+        type === 'block_moved' &&
+        fromDay !== null &&
+        toDay !== null &&
+        fromDay !== toDay
+      ) {
+        const fromLabel = dayLabel(fromDay) ?? fromDay;
+        const toLabel = dayLabel(toDay) ?? toDay;
+        if (eventDay === fromDay) {
+          return to === null
+            ? `Moved ${title} to ${toLabel}`
+            : `Moved ${title} to ${toLabel}, ${to}`;
+        }
+        return to === null
+          ? `Moved ${title} in from ${fromLabel}`
+          : `Moved ${title} in from ${fromLabel}, ${to}`;
+      }
+
       if (from === null || to === null) return `${verb} ${title}`;
       return `${verb} ${title} from ${from} to ${to}`;
     }
@@ -590,7 +618,7 @@ export function readDayLog(db, dayKey, now = new Date()) {
       timeLabel: info.timeLabel,
       afterMidnight: info.afterMidnight,
       outOfDay: info.outOfDay,
-      sentence: describeEvent(type, payload, lookups),
+      sentence: describeEvent(type, payload, lookups, String(row.day)),
       annotation: null,
       // Only an annotation names another event; a system fact names a block,
       // a session or an idea, not a log row.

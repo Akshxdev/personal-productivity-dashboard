@@ -3,6 +3,7 @@ import {
   DayRequestError,
   REQUEST_TIMEOUT_MS,
   completeBacklogItemLate,
+  copyDayPlan as copyDayPlanRequest,
   createBlock,
   createHabit,
   createIdea,
@@ -10,6 +11,8 @@ import {
   fetchDay,
   fetchHabits,
   fetchIdeas,
+  fetchWeek,
+  moveBlockToDay as moveBlockToDayRequest,
   patchBlock,
   patchHabit as patchHabitRequest,
   patchIdea as patchIdeaRequest,
@@ -33,16 +36,19 @@ import {
   type InterruptionPrompt,
   type QueuedStart,
   type UrgentResult,
+  type WeekPayload,
 } from './api';
 import {
   readBacklogSnapshot,
   readHabitsSnapshot,
   readIdeasSnapshot,
   readSnapshot,
+  readWeekSnapshot,
   writeBacklogSnapshot,
   writeHabitsSnapshot,
   writeIdeasSnapshot,
   writeSnapshot,
+  writeWeekSnapshot,
   type HabitsSnapshot,
   type IdeasSnapshot,
   type Snapshot,
@@ -61,6 +67,7 @@ import { newInterruptId } from './interrupt';
 import { LogDrawer } from './LogDrawer';
 import { NoteDrawer } from './NoteDrawer';
 import { NowLine } from './NowLine';
+import { WeekBoard, type WeekStatus } from './WeekBoard';
 import type { MinuteRange } from './blocks';
 import {
   applyIdeaPatch,
@@ -76,6 +83,14 @@ import {
   type BacklogWriteResult,
 } from './backlog';
 import { formatDuration } from './coverage';
+import {
+  applyBlockMove,
+  applyCopiedBlocks,
+  emptyWeek,
+  mondayOf,
+  shiftWeek,
+  type WeekWriteResult,
+} from './week';
 import {
   elapsedSeconds,
   formatElapsed,
@@ -259,7 +274,23 @@ export function App() {
   const [noteDay, setNoteDay] = useState<string | null>(null);
   // The log is a disclosure, closed by default: the day is the work surface.
   const [logOpen, setLogOpen] = useState(false);
+  // The week is a second view of the same facts, never a second store: it reads
+  // seven day projections and draws them side by side. It reads only when the
+  // tab is open, so the new tab's first paint never waits on seven days.
+  const [view, setView] = useState<'day' | 'week'>('day');
+  const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
+  const [weekSnapshot] = useState(() => readWeekSnapshot());
+  const [week, setWeek] = useState<WeekPayload | null>(null);
+  const [weekStatus, setWeekStatus] = useState<WeekStatus>('loading');
+  const [weekReload, setWeekReload] = useState(0);
+  // Every week write bumps this. A week read that started before a write
+  // answers with older state than the board holds, so its answer is dropped.
+  const weekSeq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const weekRef = useRef<HTMLElement | null>(null);
+  // The view that had focus before a switch, so the day returns to the tab that
+  // asked for it rather than to the top of the document.
+  const viewTabsRef = useRef<HTMLDivElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
   const habitsToggleRef = useRef<HTMLButtonElement | null>(null);
   const logToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -307,6 +338,36 @@ export function App() {
   }, []);
 
   const displayedDay = dayOf(now);
+
+  // The selected week is always Monday to Sunday, and every column is a day key
+  // from the same 05:00 rule as the day view (ADR 0002). At 05:00 the day rolls,
+  // so the board follows it back to the current week.
+  const weekStartKey = mondayOf(weekAnchor);
+  const cachedWeek =
+    weekSnapshot && weekSnapshot.payload.start === weekStartKey
+      ? weekSnapshot.payload
+      : null;
+  const readWeek = week && week.start === weekStartKey ? week : cachedWeek;
+  // Before any read the board still draws seven empty columns, but it says the
+  // week was not read instead of claiming a week with nothing planned.
+  const boardWeek = readWeek ?? emptyWeek(weekStartKey);
+
+  useEffect(() => {
+    setWeekAnchor(displayedDay);
+  }, [displayedDay]);
+
+  // Switching views is a change the person made, so focus follows it: the
+  // board's range heading when the week opens, and the Day tab when the day
+  // comes back. `w` and the two header tabs share this path.
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    if (view === 'week') weekRef.current?.focus();
+    else viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [view]);
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
@@ -491,6 +552,47 @@ export function App() {
       setBacklogStatus('not-cached');
     }
   }, [backlog, backlogStatus]);
+
+  // The week reads when its tab is open, and again when the week changes. One
+  // read for seven days: the columns are day projections, so nothing here
+  // polls and nothing is stored as a total.
+  useEffect(() => {
+    if (view !== 'week') return;
+    let active = true;
+    const controller = new AbortController();
+    const seq = weekSeq.current;
+    setWeekStatus('loading');
+
+    fetchWeek(weekStartKey, {
+      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+    })
+      .then((payload) => {
+        if (!active) return;
+        // A write landed while the read was in flight; its result is newer.
+        if (seq !== weekSeq.current) return;
+        setWeek(payload);
+        setWeekStatus('ok');
+      })
+      .catch((error) => {
+        if (!active) return;
+        // The cached week stays on screen; only the board's mark changes.
+        setWeekStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [view, weekStartKey, weekReload]);
+
+  // The week is cached as a whole, so the next open draws it with the service
+  // down. A week for another range is never written under this one's key.
+  useEffect(() => {
+    if (!week || week.start !== weekStartKey) return;
+    if (weekStatus !== 'ok') return;
+    if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
+  }, [week, weekStartKey, weekStatus]);
 
   const updateBlocks = useCallback(
     (update: (blocks: DayBlock[]) => DayBlock[]) => {
@@ -780,6 +882,14 @@ export function App() {
         return;
       }
 
+      // W switches between the day and the week. The header tabs are buttons, so
+      // the keyboard path exists without the shortcut; this only saves the reach.
+      if (event.key === 'w' || event.key === 'W') {
+        event.preventDefault();
+        setView((current) => (current === 'week' ? 'day' : 'week'));
+        return;
+      }
+
       // The backlog is a disclosure, so its toggle is a button; B reaches the
       // same button without a mouse. The panel moves focus itself.
       if (event.key === 'b' || event.key === 'B') {
@@ -1060,21 +1170,25 @@ export function App() {
     [ensureIdeasRead],
   );
 
-  const handlePickIdea = useCallback(
-    async (id: string): Promise<IdeaWriteResult> => {
+  // Picking an idea names the day it lands on. The day view always picks onto
+  // the day it shows; the week board picks onto the column the person chose.
+  const pickIdeaOn = useCallback(
+    async (id: string, day: string): Promise<IdeaWriteResult> => {
       mutated.current = true;
       writeSeq.current += 1;
       const ideaSeq = ideaWriteSeq.current.get(id) ?? 0;
       try {
-        const picked = await pickIdeaRequest(id, { day: displayedDay });
+        const picked = await pickIdeaRequest(id, { day });
         if ((ideaWriteSeq.current.get(id) ?? 0) === ideaSeq) {
           setIdeas((previous) => replaceIdea(previous ?? [], picked.idea));
         }
-        updateBlocks((blocks) =>
-          blocks.some((block) => block.id === picked.block.id)
-            ? blocks
-            : [...blocks, picked.block],
-        );
+        if (day === displayedDay) {
+          updateBlocks((blocks) =>
+            blocks.some((block) => block.id === picked.block.id)
+              ? blocks
+              : [...blocks, picked.block],
+          );
+        }
         setIdeasStatus('ok');
         ensureIdeasRead();
         return { ok: true, value: picked.idea };
@@ -1089,6 +1203,11 @@ export function App() {
       }
     },
     [displayedDay, ensureIdeasRead, updateBlocks],
+  );
+
+  const handlePickIdea = useCallback(
+    (id: string) => pickIdeaOn(id, displayedDay),
+    [displayedDay, pickIdeaOn],
   );
 
   const applyBacklogItem = useCallback((item: BacklogItem) => {
@@ -1174,6 +1293,122 @@ export function App() {
     setBacklogReload((count) => count + 1);
   }, []);
 
+  /**
+   * A refused week write reads the same way as every other refusal: the
+   * service's own sentence when it gave one, a plain fallback otherwise. The
+   * board keeps its columns; only the sentence and the mark change.
+   */
+  const weekFailure = useCallback(
+    (error: unknown, fallback: string): WeekWriteResult => {
+      setWeekStatus(ideaFailureStatus(error));
+      return {
+        ok: false,
+        detail: isRefused(error)
+          ? failureDetail(error, fallback)
+          : 'The service did not answer. Nothing changed.',
+      };
+    },
+    [],
+  );
+
+  /**
+   * Move one block to another day. The service records it as `block_moved` on
+   * both days it touches; the board applies the same fact at once, and the day
+   * view follows when the block left or landed on the day it shows.
+   */
+  const handleWeekMove = useCallback(
+    async (id: string, toDay: string): Promise<WeekWriteResult> => {
+      weekSeq.current += 1;
+      mutated.current = true;
+      writeSeq.current += 1;
+      try {
+        const moved = await moveBlockToDayRequest(id, toDay);
+        setWeek((previous) =>
+          previous && previous.start === weekStartKey
+            ? applyBlockMove(previous, id, toDay, moved)
+            : previous,
+        );
+
+        const onThisDay = visiblePlan?.blocks.some((block) => block.id === id) ?? false;
+        if (toDay === displayedDay || onThisDay) {
+          updateBlocks((blocks) => {
+            const others = blocks.filter((block) => block.id !== id);
+            return toDay === displayedDay ? [...others, moved] : others;
+          });
+        }
+
+        setWeekStatus('ok');
+        return { ok: true, value: moved };
+      } catch (error) {
+        return weekFailure(error, 'The block was not moved.');
+      }
+    },
+    [displayedDay, updateBlocks, visiblePlan, weekFailure, weekStartKey],
+  );
+
+  /**
+   * Copy a plan onto another day. The answer is a set of fresh blocks; no
+   * session, no outcome and no link follows a copy, so the board adds exactly
+   * those blocks and nothing else.
+   */
+  const handleWeekCopy = useCallback(
+    async (from: string, to: string): Promise<WeekWriteResult> => {
+      weekSeq.current += 1;
+      mutated.current = true;
+      writeSeq.current += 1;
+      try {
+        const result = await copyDayPlanRequest(from, to);
+        setWeek((previous) =>
+          previous && previous.start === weekStartKey
+            ? applyCopiedBlocks(previous, to, result.blocks)
+            : previous,
+        );
+        if (to === displayedDay && result.blocks.length > 0) {
+          updateBlocks((blocks) => [...blocks, ...result.blocks]);
+        }
+        setWeekStatus('ok');
+        return { ok: true, copied: result.copied };
+      } catch (error) {
+        return weekFailure(error, 'The plan was not copied.');
+      }
+    },
+    [displayedDay, updateBlocks, weekFailure, weekStartKey],
+  );
+
+  /**
+   * The strip's reschedule is the backlog panel's own verb, called with the
+   * same handler and so writing the same events. The week re-reads afterwards
+   * because the new block lands on a day the board is drawing.
+   */
+  const handleWeekReschedule = useCallback(
+    async (id: string, day: string): Promise<BacklogWriteResult> => {
+      const result = await handleBacklogReschedule(id, day);
+      if (result.ok) {
+        weekSeq.current += 1;
+        setWeekReload((count) => count + 1);
+      }
+      return result;
+    },
+    [handleBacklogReschedule],
+  );
+
+  /** The picker writes the same `idea_picked` event the ideas panel writes. */
+  const handleWeekPickIdea = useCallback(
+    async (id: string, day: string): Promise<IdeaWriteResult> => {
+      const result = await pickIdeaOn(id, day);
+      if (result.ok) {
+        weekSeq.current += 1;
+        setWeekReload((count) => count + 1);
+      }
+      return result;
+    },
+    [pickIdeaOn],
+  );
+
+  const retryWeek = useCallback(() => {
+    setWeekReload((count) => count + 1);
+  }, []);
+
   const closeIdeas = useCallback(() => {
     setIdeasOpen(false);
     ideasToggleRef.current?.focus();
@@ -1246,6 +1481,28 @@ export function App() {
           </span>
         </p>
         <div className="header-actions">
+          {/* Two views of the same facts. The day keeps its grid and its scroll
+              while the week is open, so switching back changes nothing. */}
+          <div className="view-tabs" role="group" aria-label="View" ref={viewTabsRef}>
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === 'day'}
+              onClick={() => setView('day')}
+            >
+              Day
+            </button>
+            <button
+              type="button"
+              className="view-tab"
+              aria-pressed={view === 'week'}
+              aria-keyshortcuts="w"
+              title="The week's plan (w)"
+              onClick={() => setView('week')}
+            >
+              Week
+            </button>
+          </div>
           {sealed ? (
             <p className="status-mark sealed-mark" role="status">
               <span className="status-dot" aria-hidden="true" />
@@ -1310,44 +1567,51 @@ export function App() {
         </div>
       </header>
 
-      <CurrentStrip
-        state={present.state}
-        loading={visiblePlan === null && status === 'ok'}
-        title={stripTitle}
-        windowLabel={stripWindow}
-        note={stripNote}
-        queued={present.state === 'current' ? present.queued : null}
-        elapsed={present.state === 'current' ? present.elapsed : null}
-        busy={sessionBusy}
-        error={sessionError}
-        canStart={canStart}
-        onStart={() => {
-          if (present.named) toggleSession(present.named);
-        }}
-        onStop={() => {
-          const running = present.openSession?.blockId;
-          if (running) runSessionWrite('stop', running);
-        }}
-      />
+      {view === 'day' ? (
+        <>
+          <CurrentStrip
+            state={present.state}
+            loading={visiblePlan === null && status === 'ok'}
+            title={stripTitle}
+            windowLabel={stripWindow}
+            note={stripNote}
+            queued={present.state === 'current' ? present.queued : null}
+            elapsed={present.state === 'current' ? present.elapsed : null}
+            busy={sessionBusy}
+            error={sessionError}
+            canStart={canStart}
+            onStart={() => {
+              if (present.named) toggleSession(present.named);
+            }}
+            onStop={() => {
+              const running = present.openSession?.blockId;
+              if (running) runSessionWrite('stop', running);
+            }}
+          />
 
-      {/* The permanent quick-start line: an interruption is one line of typing
-          and Enter, and any answer about the displaced work is recorded. */}
-      <QuickStart
-        title={quickTitle}
-        busy={quickBusy || interrupt !== null}
-        error={quickError}
-        inputRef={quickInputRef}
-        onTitleChange={(value) => {
-          setQuickTitle(value);
-          if (quickError) setQuickError(null);
-        }}
-        onStart={handleQuickStart}
-      />
+          {/* The permanent quick-start line: an interruption is one line of
+              typing and Enter, and any answer about the displaced work is
+              recorded. */}
+          <QuickStart
+            title={quickTitle}
+            busy={quickBusy || interrupt !== null}
+            error={quickError}
+            inputRef={quickInputRef}
+            onTitleChange={(value) => {
+              setQuickTitle(value);
+              if (quickError) setQuickError(null);
+            }}
+            onStart={handleQuickStart}
+          />
+        </>
+      ) : null}
 
+      {/* An alert is about the day's blocks, not about which view is open. It
+          stays mounted above both, so planning the week never swallows one. */}
       <AlertBanner alerts={alerts} />
       <AlertsPanel alerts={alerts} offline={status === 'offline'} />
 
-      <div className="page-body">
+      <div className="page-body" hidden={view !== 'day'} aria-hidden={view !== 'day'}>
         <div className="day-scroll" ref={scrollRef}>
           <DayGrid
             day={displayedDay}
@@ -1402,23 +1666,56 @@ export function App() {
         ) : null}
       </div>
 
+      {/* The week: seven columns of the same day projections, the twin bar
+          planned against worked, and the backlog pinned beside them. The day
+          view stays mounted above, so its scroll and its draft survive. */}
+      {view === 'week' ? (
+        <div className="page-body week-body">
+          <WeekBoard
+            boardRef={weekRef}
+            week={boardWeek}
+            hasRead={readWeek !== null}
+            status={weekStatus}
+            today={displayedDay}
+            now={now}
+            ideas={ideas}
+            ideasStatus={ideasStatus}
+            backlog={backlog}
+            backlogStatus={backlogStatus}
+            onBackToDay={() => setView('day')}
+            onPrevWeek={() => setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
+            onNextWeek={() => setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
+            onThisWeek={() => setWeekAnchor(displayedDay)}
+            onRetry={retryWeek}
+            onMoveBlock={handleWeekMove}
+            onCopyPlan={handleWeekCopy}
+            onRescheduleBacklog={handleWeekReschedule}
+            onRetryBacklog={retryBacklog}
+            onPickIdea={handleWeekPickIdea}
+          />
+        </div>
+      ) : null}
+
       {/* Bottom-left, collapsed to a count and the oldest age. It sits above
-          the grid, not in the flow, so opening it never moves the day. */}
-      <BacklogPanel
-        items={backlog}
-        status={backlogStatus}
-        now={now}
-        today={displayedDay}
-        open={backlogOpen}
-        onToggle={() => setBacklogOpen((open) => !open)}
-        onNote={handleBacklogNote}
-        onReschedule={handleBacklogReschedule}
-        onDoneLate={handleBacklogDoneLate}
-        onDrop={handleBacklogDrop}
-        onRetry={retryBacklog}
-        focusNoteId={backlogFocusId}
-        onNoteFocused={clearBacklogFocus}
-      />
+          the grid, not in the flow, so opening it never moves the day. The
+          week board carries its own strip, so this one waits with the day. */}
+      {view === 'day' ? (
+        <BacklogPanel
+          items={backlog}
+          status={backlogStatus}
+          now={now}
+          today={displayedDay}
+          open={backlogOpen}
+          onToggle={() => setBacklogOpen((open) => !open)}
+          onNote={handleBacklogNote}
+          onReschedule={handleBacklogReschedule}
+          onDoneLate={handleBacklogDoneLate}
+          onDrop={handleBacklogDrop}
+          onRetry={retryBacklog}
+          focusNoteId={backlogFocusId}
+          onNoteFocused={clearBacklogFocus}
+        />
+      ) : null}
 
       {/* The service's question, not the page's. Cancel closes it without a
           request, so no event and no state change. */}

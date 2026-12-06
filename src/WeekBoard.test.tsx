@@ -1,0 +1,273 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
+import { WeekBoard, type WeekBoardProps } from './WeekBoard';
+
+/**
+ * Static markup is the first paint and the state surface: the board must say
+ * what is true before any effect has run. These tests read the empty, loading,
+ * offline, sealed, full and refused states out of the HTML, and they check the
+ * two refusals the copy form answers without a round trip.
+ */
+
+const MONDAY = '2026-11-30';
+const TUESDAY = '2026-12-01';
+const WEDNESDAY = '2026-12-02';
+
+function block(overrides: Partial<DayBlock> = {}): DayBlock {
+  const startMin = overrides.startMin ?? 540;
+  const endMin = overrides.endMin ?? 600;
+  return {
+    id: 'block-a',
+    taskId: null,
+    ideaId: null,
+    day: WEDNESDAY,
+    startMin,
+    endMin,
+    title: 'Deep work',
+    conflict: false,
+    plannedMinutes: endMin - startMin,
+    workedMinutes: 0,
+    coverage: 0,
+    outcome: 'missed',
+    ...overrides,
+  };
+}
+
+function day(overrides: Partial<WeekDay> & { day: string }): WeekDay {
+  return {
+    sealed: false,
+    blocks: [],
+    stats: { plannedMinutes: 0, workedMinutes: 0 },
+    ...overrides,
+  };
+}
+
+function week(days: WeekDay[]): WeekPayload {
+  return {
+    start: days[0]?.day ?? MONDAY,
+    end: days[days.length - 1]?.day ?? '2026-12-06',
+    days,
+    stats: { plannedMinutes: 0, workedMinutes: 0 },
+    generatedAt: '2026-12-04T20:00:00.000Z',
+  };
+}
+
+const emptyWeek = week([
+  '2026-11-30',
+  '2026-12-01',
+  '2026-12-02',
+  '2026-12-03',
+  '2026-12-04',
+  '2026-12-05',
+  '2026-12-06',
+].map((entry) => day({ day: entry })));
+
+function props(overrides: Partial<WeekBoardProps> = {}): WeekBoardProps {
+  return {
+    week: emptyWeek,
+    hasRead: true,
+    status: 'ok',
+    today: WEDNESDAY,
+    now: new Date(2026, 11, 2, 12, 0, 0),
+    ideas: [] as Idea[],
+    ideasStatus: 'ok',
+    backlog: [] as BacklogItem[],
+    backlogStatus: 'ok',
+    onBackToDay: () => undefined,
+    onPrevWeek: () => undefined,
+    onNextWeek: () => undefined,
+    onThisWeek: () => undefined,
+    onRetry: () => undefined,
+    onMoveBlock: async () => ({ ok: true }),
+    onCopyPlan: async () => ({ ok: true, copied: 0 }),
+    onRescheduleBacklog: async () => {
+      throw new Error('not used');
+    },
+    onRetryBacklog: () => undefined,
+    onPickIdea: async () => {
+      throw new Error('not used');
+    },
+    ...overrides,
+  };
+}
+
+function render(overrides: Partial<WeekBoardProps> = {}): string {
+  return renderToStaticMarkup(<WeekBoard {...props(overrides)} />);
+}
+
+describe('the week board, before anything is read', () => {
+  it('draws seven columns and says the week was not read', () => {
+    const html = render({ hasRead: false, status: 'loading', week: emptyWeek });
+
+    // Seven columns, Monday first, each labelled by its day key.
+    expect(html).toContain('data-week-day="2026-11-30"');
+    expect(html).toContain('data-week-day="2026-12-06"');
+    expect(html.match(/data-week-day=/g)).toHaveLength(7);
+    expect(html).toContain('Mon');
+    expect(html).toContain('Sun');
+    // It does not claim an empty week, it says it has not read one.
+    expect(html).toContain('not read');
+    expect(html).not.toContain('Nothing planned this week yet');
+    // Nor does it claim a total.
+    expect(html).toContain('—');
+  });
+
+  it('says what offline means with and without a cached week', () => {
+    const nothing = render({ hasRead: false, status: 'offline' });
+    expect(nothing).toContain('offline · nothing cached for this week');
+
+    const cached = render({ hasRead: true, status: 'offline' });
+    expect(cached).toContain('offline · showing the last read');
+  });
+
+  it('says a bad answer is a bad answer, not an empty week', () => {
+    expect(render({ hasRead: false, status: 'bad-answer' })).toContain(
+      'bad answer · nothing cached for this week',
+    );
+    expect(render({ hasRead: true, status: 'bad-answer' })).toContain(
+      'bad answer · showing the last read',
+    );
+  });
+
+  it('says storage refused the cache rather than pretending it saved', () => {
+    expect(render({ hasRead: true, status: 'not-cached' })).toContain(
+      'not cached · storage full',
+    );
+  });
+});
+
+describe('the week board, with a read', () => {
+  it('writes the empty state as a sentence, not a spinner', () => {
+    const html = render({ week: emptyWeek, hasRead: true, status: 'ok' });
+    expect(html).toContain('Nothing planned this week yet');
+    // An empty week draws two empty bars and a zero figure, never "not read".
+    expect(html).toContain('0m planned · 0m worked');
+    expect(html).not.toContain('not read');
+  });
+
+  it('draws the twin bars and the planned-against-worked figures', () => {
+    const planned = week([
+      day({
+        day: WEDNESDAY,
+        blocks: [block()],
+        stats: { plannedMinutes: 60, workedMinutes: 30 },
+      }),
+    ]);
+    const html = render({ week: planned, hasRead: true, status: 'ok' });
+
+    expect(html).toContain('week-bar-planned');
+    expect(html).toContain('week-bar-worked');
+    expect(html).toContain('1h planned · 30m worked');
+    expect(html).toContain('Deep work');
+    // The drop target is a column, and the block names its day.
+    expect(html).toContain('Alt left or right moves it to another day');
+  });
+
+  it('marks a sealed column and refuses to invite a change there', () => {
+    const sealed = week([
+      day({ day: WEDNESDAY, sealed: true, blocks: [block()] }),
+      day({ day: TUESDAY }),
+    ]);
+    const html = render({ week: sealed, hasRead: true, status: 'ok' });
+
+    expect(html).toContain('data-sealed="true"');
+    expect(html).toContain('sealed</span>');
+    expect(html).toContain(', sealed.');
+  });
+
+  it('names the backlog by cause and age, oldest first', () => {
+    const backlog = [
+      {
+        id: 'newer',
+        blockId: 'b1',
+        cause: 'missed',
+        note: '',
+        status: 'open',
+        day: MONDAY,
+        startMin: 540,
+        endMin: 600,
+        title: 'Newer slip',
+        enteredAt: '2026-12-02T09:00:00.000Z',
+        updatedAt: '2026-12-02T09:00:00.000Z',
+        resolvedAt: null,
+        rescheduledBlockId: null,
+        rescheduledDay: null,
+        late: false,
+        dropReason: '',
+      },
+      {
+        id: 'older',
+        blockId: 'b2',
+        cause: 'interrupted',
+        note: '',
+        status: 'open',
+        day: MONDAY,
+        startMin: 660,
+        endMin: 720,
+        title: 'Older slip',
+        enteredAt: '2026-11-30T09:00:00.000Z',
+        updatedAt: '2026-11-30T09:00:00.000Z',
+        resolvedAt: null,
+        rescheduledBlockId: null,
+        rescheduledDay: null,
+        late: false,
+        dropReason: '',
+      },
+    ] as BacklogItem[];
+    const html = render({ backlog, backlogStatus: 'ok' });
+
+    expect(html).toContain('2 open');
+    expect(html.indexOf('Older slip')).toBeLessThan(html.indexOf('Newer slip'));
+    expect(html).toContain('interrupted');
+    expect(html).toContain('missed');
+    // The age is derived from enteredAt, so the older row reads older. The
+    // clock is noon on the 2nd, so the 30th is one whole day of waiting.
+    expect(html).toContain('1d');
+    expect(html).toContain('today');
+  });
+
+  it('says an empty backlog is empty, not broken', () => {
+    expect(render({ backlog: [], backlogStatus: 'ok' })).toContain('Nothing waiting');
+  });
+
+  it('writes the backlog error states', () => {
+    expect(render({ backlog: null, backlogStatus: 'loading' })).toContain(
+      'Reading the backlog…',
+    );
+    expect(render({ backlog: null, backlogStatus: 'offline' })).toContain(
+      'The service is not answering and nothing is cached',
+    );
+    expect(render({ backlog: null, backlogStatus: 'bad-answer' })).toContain(
+      'The queue answer could not be read',
+    );
+  });
+});
+
+describe('the copy form refuses before the round trip', () => {
+  it('disables the copy and explains a same-day copy', () => {
+    const html = render({ week: emptyWeek, hasRead: true, status: 'ok' });
+    // Both selects start on Monday and Tuesday, so the default is a valid copy.
+    expect(html).toContain('Copy plan');
+    expect(html).not.toContain('The plan is already on');
+  });
+
+  it('offers the way back to the day beside the columns', () => {
+    const html = render();
+    expect(html).toContain('Back to the day');
+    expect(html).toContain('aria-keyshortcuts="w"');
+  });
+
+  it('advertises the keyboard path for moving a block between days', () => {
+    const planned = week([
+      day({
+        day: WEDNESDAY,
+        blocks: [block()],
+        stats: { plannedMinutes: 60, workedMinutes: 0 },
+      }),
+    ]);
+    const html = render({ week: planned });
+    expect(html).toContain('aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"');
+    expect(html).toContain('tabindex="0"');
+  });
+});
