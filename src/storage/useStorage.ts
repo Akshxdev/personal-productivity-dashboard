@@ -1,0 +1,695 @@
+/**
+ * The Storage surface's behaviour: what the browser allows, when the last
+ * export was, the backup folder, import, and the wipe.
+ *
+ * The rule this file keeps is the one the product is built on: nothing claims
+ * to be saved, exported or deleted before it is. Every fact the panel draws
+ * comes from an answer — `persisted()`, `estimate()`, the archive read back
+ * from its own bytes, the import's reported count — and every failure lands in
+ * a sentence on the panel rather than in a console nobody reads.
+ *
+ * It is a hook rather than a component so the shell can own the trigger and the
+ * banners (`Export now`, `Re-authorise`) while the drawer owns the whole
+ * surface. Nothing here reads the log until the panel is opened: the new tab
+ * must not pay for a full event listing on every page load.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { EventRow } from '../../core/events';
+import { exportArchive, exportEvents, importArchive, wipeAll } from '../api';
+import { archiveFilename, readArchive } from './archive';
+import { autoExport, downloadBytes, exportNow } from './exportFlow';
+import {
+  chooseBackupFolder,
+  folderPermission,
+  loadFolderHandle,
+  requestFolderPermission,
+  supportsBackupFolder,
+  writeBackup,
+  type BackupDirectoryHandle,
+  type Permission,
+} from './folder';
+import {
+  autoExportedToday,
+  BACKUPS_KEPT,
+  daysSince,
+  EMPTY_PREFERENCES,
+  nudgeDue,
+  parsePreferences,
+  serializePreferences,
+  setBackupFolder,
+  snoozeNudge,
+  STORAGE_PREFERENCES_KEY,
+} from './preferences';
+import type { StoragePreferences } from './preferences';
+
+/** `persist()` status, as the panel names it. */
+export type PersistState = 'reading' | 'persisted' | 'best-effort' | 'unsupported' | 'asking';
+
+/** Where the backup folder stands. */
+export type FolderState =
+  | 'unsupported'
+  | 'none'
+  | 'granted'
+  | 'needs-permission'
+  | 'denied'
+  | 'asking';
+
+export interface StorageFacts {
+  readonly eventCount: number;
+  readonly lastSeq: number;
+  /** The day keys the log covers, taken from the events themselves. */
+  readonly firstDay: string | null;
+  readonly lastDay: string | null;
+}
+
+export interface ImportPreview {
+  readonly filename: string;
+  readonly eventCount: number;
+  readonly lastSeq: number;
+  readonly exportedAt: string;
+  readonly firstTs: string | null;
+  readonly lastTs: string | null;
+}
+
+export interface StorageEngine {
+  /** `localStorage` read failed, or the page has no storage at all. */
+  readonly preferencesWritable: boolean;
+  /** The record, as a count and a date range. `null` until the panel opens. */
+  readonly facts: StorageFacts | null;
+  readonly factsState: 'idle' | 'reading' | 'ready' | 'unavailable';
+  readonly factsError: string | null;
+  readonly usageBytes: number | null;
+  readonly quotaBytes: number | null;
+  readonly persist: PersistState;
+  readonly requestPersist: () => void;
+  readonly preferences: StoragePreferences;
+  readonly daysSinceExport: number | null;
+  readonly lastExportLabel: string;
+  readonly exportBusy: boolean;
+  readonly exportError: string | null;
+  readonly exportNote: string | null;
+  readonly runExport: () => void;
+  readonly importBusy: boolean;
+  readonly importError: string | null;
+  readonly importNote: string | null;
+  readonly importPreview: ImportPreview | null;
+  readonly proposeImport: (file: File | null) => void;
+  readonly cancelImport: () => void;
+  readonly confirmImport: () => void;
+  readonly wipeTyped: string;
+  readonly setWipeTyped: (value: string) => void;
+  readonly wipeReady: boolean;
+  readonly wipeBusy: boolean;
+  readonly wipeError: string | null;
+  readonly wipe: () => void;
+  readonly folder: FolderState;
+  readonly folderName: string | null;
+  readonly chooseFolder: () => void;
+  readonly reauthorise: () => void;
+  readonly autoExportNote: string | null;
+  readonly nudge: boolean;
+  readonly snooze: () => void;
+  readonly backupsKept: number;
+  readonly supportsFolder: boolean;
+  readonly supportsPersist: boolean;
+}
+
+/** The word a person has to type. Not a checkbox: a decision costs a sentence. */
+export const WIPE_WORD = 'wipe';
+
+/** A dialog that only offers options where the browser has them. */
+const RELOAD_DELAY_MS = 600;
+
+/**
+ * The channel that tells every other open tab to reload. An import or a wipe
+ * replaces the record under them; a tab that kept drawing the old one would be
+ * showing a state that no longer exists.
+ */
+const RELOAD_CHANNEL = 'ppd.storage.reload';
+
+function announceReload(): void {
+  try {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(RELOAD_CHANNEL);
+    channel.postMessage('reload');
+    channel.close();
+  } catch {
+    // A browser without a BroadcastChannel still reloads this tab.
+  }
+}
+
+function watchForReload(): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => undefined;
+  let channel: BroadcastChannel;
+  try {
+    channel = new BroadcastChannel(RELOAD_CHANNEL);
+  } catch {
+    return () => undefined;
+  }
+  channel.onmessage = () => {
+    // Only a message from another tab arrives here; the sender does not get it.
+    globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+  };
+  return () => channel.close();
+}
+
+function reasonOf(error: unknown): string {
+  if (error instanceof Error) {
+    const detail = (error as { detail?: unknown }).detail;
+    if (typeof detail === 'string' && detail !== '') return detail;
+    return error.message;
+  }
+  return String(error);
+}
+
+function storageOf(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage ?? null;
+  } catch {
+    // Private mode, a blocked profile, a page with no origin.
+    return null;
+  }
+}
+
+function loadPreferences(): { preferences: StoragePreferences; writable: boolean } {
+  const store = storageOf();
+  if (!store) return { preferences: EMPTY_PREFERENCES, writable: false };
+  let raw: string | null = null;
+  try {
+    raw = store.getItem(STORAGE_PREFERENCES_KEY);
+  } catch {
+    return { preferences: EMPTY_PREFERENCES, writable: false };
+  }
+  const preferences = parsePreferences(raw);
+  if (preferences.firstSeenAt === null) {
+    const first = { ...preferences, firstSeenAt: new Date().toISOString() };
+    try {
+      store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(first));
+    } catch {
+      return { preferences: first, writable: false };
+    }
+    return { preferences: first, writable: true };
+  }
+  return { preferences, writable: true };
+}
+
+function dayKeys(events: readonly EventRow[]): {
+  firstDay: string | null;
+  lastDay: string | null;
+} {
+  let first: string | null = null;
+  let last: string | null = null;
+  for (const event of events) {
+    if (first === null || event.ts < first) first = event.ts;
+    if (last === null || event.ts > last) last = event.ts;
+  }
+  return { firstDay: first, lastDay: last };
+}
+
+function factsOf(events: readonly EventRow[]): StorageFacts {
+  const lastSeq = events.reduce((max, event) => (event.seq > max ? event.seq : max), 0);
+  const { firstDay, lastDay } = dayKeys(events);
+  return { eventCount: events.length, lastSeq, firstDay, lastDay };
+}
+
+export interface UseStorageOptions {
+  /** The panel is open: only then is the log listed. */
+  readonly open: boolean;
+  /** The day on screen is sealed, which is the daily backup's cue. */
+  readonly sealedToday: boolean;
+}
+
+/**
+ * The auto-export's due rule: once per local day, and only when the day is
+ * sealed or a day has passed since the last automatic copy. A page opens for
+ * seconds at a time, so "on the first day.sealed" can only be observed at the
+ * next open — which is exactly when this runs.
+ */
+export function autoExportDue(
+  preferences: StoragePreferences,
+  now: Date,
+  sealedToday: boolean,
+): boolean {
+  if (autoExportedToday(preferences, now)) return false;
+  if (preferences.lastAutoExportAt === null) return true;
+  if (sealedToday) return true;
+  const since = daysSince(preferences.lastAutoExportAt, now);
+  return since === null ? true : since >= 1;
+}
+
+export function useStorage(options: UseStorageOptions): StorageEngine {
+  const { open, sealedToday } = options;
+  // Read once, on the first render: `localStorage` is synchronous but it is not
+  // free, and a value that changes under the hook must not re-render it.
+  const [initial] = useState(loadPreferences);
+
+  const [preferences, setPreferences] = useState<StoragePreferences>(initial.preferences);
+  const [preferencesWritable] = useState(initial.writable);
+
+  const [facts, setFacts] = useState<StorageFacts | null>(null);
+  const [factsState, setFactsState] = useState<StorageEngine['factsState']>('idle');
+  const [factsError, setFactsError] = useState<string | null>(null);
+
+  const [usageBytes, setUsageBytes] = useState<number | null>(null);
+  const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
+  const [persist, setPersist] = useState<PersistState>('reading');
+
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNote, setExportNote] = useState<string | null>(null);
+
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importNote, setImportNote] = useState<string | null>(null);
+  const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
+  const pendingArchive = useRef<{ name: string; bytes: Uint8Array } | null>(null);
+
+  const [wipeTyped, setWipeTyped] = useState('');
+  const [wipeBusy, setWipeBusy] = useState(false);
+  const [wipeError, setWipeError] = useState<string | null>(null);
+
+  const [folder, setFolder] = useState<FolderState>(() =>
+    supportsBackupFolder() ? 'none' : 'unsupported',
+  );
+  const [folderName, setFolderName] = useState<string | null>(
+    initial.preferences.backupFolderName,
+  );
+  const [autoExportNote, setAutoExportNote] = useState<string | null>(null);
+  const handle = useRef<BackupDirectoryHandle | null>(null);
+  const autoRan = useRef(false);
+  const mounted = useRef(true);
+
+  const supportsFolder = supportsBackupFolder();
+  const canPersist =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.storage?.persist === 'function';
+
+  const persistPreferences = useCallback((next: StoragePreferences) => {
+    setPreferences(next);
+    const store = storageOf();
+    if (!store) return;
+    try {
+      // The record and the device state share one JSON object, and this is the
+      // only writer: a half-written preference is read back as "nothing known".
+      store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(next));
+    } catch {
+      // A full or blocked profile still opens the page; only the memory of the
+      // last export is lost, and the panel keeps saying "never".
+    }
+  }, []);
+
+  /* ------------------------------ persist ----------------------------- */
+
+  useEffect(() => {
+    if (!canPersist) {
+      setPersist('unsupported');
+      return;
+    }
+    let live = true;
+    navigator.storage
+      .persisted()
+      .then((yes) => {
+        if (live) setPersist(yes ? 'persisted' : 'best-effort');
+      })
+      .catch(() => {
+        if (live) setPersist('unsupported');
+      });
+    return () => {
+      live = false;
+    };
+  }, [canPersist]);
+
+  useEffect(() => {
+    const estimate = navigator.storage?.estimate;
+    if (typeof estimate !== 'function') return;
+    let live = true;
+    estimate
+      .call(navigator.storage)
+      .then((value) => {
+        if (!live) return;
+        if (typeof value.usage === 'number') setUsageBytes(value.usage);
+        if (typeof value.quota === 'number') setQuotaBytes(value.quota);
+      })
+      .catch(() => {
+        // An estimate is a nicety; its absence is not an error state.
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const requestPersist = useCallback(() => {
+    if (!canPersist) return;
+    setPersist('asking');
+    navigator.storage
+      .persist()
+      .then((yes) => setPersist(yes ? 'persisted' : 'best-effort'))
+      .catch(() => setPersist('unsupported'));
+  }, [canPersist]);
+
+  /* ------------------------------- facts ------------------------------ */
+
+  const readFacts = useCallback(() => {
+    setFactsState('reading');
+    setFactsError(null);
+    exportEvents()
+      .then((events) => {
+        if (!mounted.current) return;
+        setFacts(factsOf(events));
+        setFactsState('ready');
+      })
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        setFacts(null);
+        setFactsState('unavailable');
+        setFactsError(reasonOf(error));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    readFacts();
+  }, [open, readFacts]);
+
+  /* ------------------------------- export ----------------------------- */
+
+  const runExport = useCallback(() => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    setExportError(null);
+    setExportNote(null);
+    exportNow(preferences, {
+      exportArchive,
+      now: () => new Date(),
+      deliver: downloadBytes,
+    })
+      .then((result) => {
+        if (!mounted.current) return;
+        persistPreferences(result.preferences);
+        const { summary } = result;
+        setExportNote(
+          `${summary.filename} · ${summary.eventCount} events · ${summary.files} files · ${formatBytes(summary.bytes)} · verified`,
+        );
+      })
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        // Nothing was recorded as exported: the last-export line still shows
+        // the previous export, because there is no new one.
+        setExportError(reasonOf(error));
+      })
+      .finally(() => {
+        if (mounted.current) setExportBusy(false);
+      });
+  }, [exportBusy, persistPreferences, preferences]);
+
+  /* ------------------------------- import ----------------------------- */
+
+  const proposeImport = useCallback((file: File | null) => {
+    if (!file) return;
+    setImportError(null);
+    setImportNote(null);
+    setImportPreview(null);
+    setImportBusy(true);
+    pendingArchive.current = null;
+    file
+      .arrayBuffer()
+      .then((buffer) => {
+        const bytes = new Uint8Array(buffer);
+        return readArchive(bytes).then((archive) => ({ bytes, archive }));
+      })
+      .then(({ bytes, archive }) => {
+        if (!mounted.current) return;
+        pendingArchive.current = { name: file.name, bytes };
+        const stamps = dayKeys(archive.events);
+        setImportPreview({
+          filename: file.name,
+          eventCount: archive.manifest.eventCount,
+          lastSeq: archive.manifest.lastSeq,
+          exportedAt: archive.manifest.exportedAt,
+          firstTs: stamps.firstDay,
+          lastTs: stamps.lastDay,
+        });
+      })
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        pendingArchive.current = null;
+        setImportError(reasonOf(error));
+      })
+      .finally(() => {
+        if (mounted.current) setImportBusy(false);
+      });
+  }, []);
+
+  const cancelImport = useCallback(() => {
+    pendingArchive.current = null;
+    setImportPreview(null);
+    setImportError(null);
+    setImportNote(null);
+  }, []);
+
+  const confirmImport = useCallback(() => {
+    const pending = pendingArchive.current;
+    if (!pending || importBusy) return;
+    setImportBusy(true);
+    setImportError(null);
+    importArchive(pending.bytes)
+      .then((result) => {
+        if (!mounted.current) return;
+        setImportNote(
+          `Imported ${result.imported} events · last seq ${result.lastSeq}. Reloading the page.`,
+        );
+        setImportPreview(null);
+        pendingArchive.current = null;
+        announceReload();
+        globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+      })
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        // The engine validates every Event before it wipes, so a refusal here
+        // means the record is untouched; the sentence says so.
+        setImportError(`${reasonOf(error)} Nothing was replaced.`);
+      })
+      .finally(() => {
+        if (mounted.current) setImportBusy(false);
+      });
+  }, [importBusy]);
+
+  /* -------------------------------- wipe ------------------------------ */
+
+  const wipeReady = wipeTyped.trim().toLowerCase() === WIPE_WORD;
+
+  const wipe = useCallback(() => {
+    if (!wipeReady || wipeBusy) return;
+    setWipeBusy(true);
+    setWipeError(null);
+    wipeAll()
+      .then(() => {
+        if (!mounted.current) return;
+        setFacts({ eventCount: 0, lastSeq: 0, firstDay: null, lastDay: null });
+        setWipeTyped('');
+        announceReload();
+        globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+      })
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        setWipeError(reasonOf(error));
+      })
+      .finally(() => {
+        if (mounted.current) setWipeBusy(false);
+      });
+  }, [wipeBusy, wipeReady]);
+
+  /* ------------------------------ the folder -------------------------- */
+
+  const runAutoExport = useCallback(
+    (directory: BackupDirectoryHandle) => {
+      if (!autoExportDue(preferences, new Date(), sealedToday)) return;
+      autoExport(preferences, {
+        exportArchive,
+        now: () => new Date(),
+        saveBackup: (name, bytes) => writeBackup(directory, name, bytes),
+      })
+        .then((result) => {
+          if (!mounted.current || result === null) return;
+          persistPreferences(result.preferences);
+          setAutoExportNote(
+            `Auto-exported ${result.summary.filename} · keeping the last ${BACKUPS_KEPT}`,
+          );
+        })
+        .catch((error: unknown) => {
+          if (!mounted.current) return;
+          setAutoExportNote(`Automatic export failed: ${reasonOf(error)}`);
+        });
+    },
+    [persistPreferences, preferences, sealedToday],
+  );
+
+  const autoExportLatest = useRef(runAutoExport);
+  autoExportLatest.current = runAutoExport;
+
+  useEffect(() => {
+    if (!supportsFolder) return;
+    let live = true;
+    loadFolderHandle()
+      .then(async (stored) => {
+        if (!live) return;
+        if (!stored) {
+          setFolder('none');
+          return;
+        }
+        handle.current = stored;
+        setFolderName(stored.name);
+        const permission: Permission = await folderPermission(stored);
+        if (!live) return;
+        if (permission === 'granted') {
+          setFolder('granted');
+          if (!autoRan.current) {
+            autoRan.current = true;
+            autoExportLatest.current(stored);
+          }
+          return;
+        }
+        setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
+      })
+      .catch(() => {
+        if (live) setFolder('none');
+      });
+    return () => {
+      live = false;
+    };
+    // The folder is read once per mount; the day it exports belongs to a mount.
+  }, [supportsFolder]);
+
+  const chooseFolder = useCallback(() => {
+    setFolder('asking');
+    chooseBackupFolder()
+      .then((picked) => {
+        if (!mounted.current) return;
+        if (!picked) {
+          // A cancelled picker is not an error, and it is not a grant either:
+          // the panel goes back to asking for permission, or to no folder.
+          setFolder(handle.current ? 'needs-permission' : 'none');
+          return;
+        }
+        handle.current = picked;
+        setFolderName(picked.name);
+        setFolder('granted');
+        persistPreferences(setBackupFolder(preferences, picked.name));
+        if (!autoRan.current) {
+          autoRan.current = true;
+          runAutoExport(picked);
+        }
+      })
+      .catch(() => {
+        if (mounted.current) setFolder('none');
+      });
+  }, [persistPreferences, preferences, runAutoExport]);
+
+  const reauthorise = useCallback(() => {
+    const stored = handle.current;
+    if (!stored) return;
+    setFolder('asking');
+    requestFolderPermission(stored)
+      .then((permission) => {
+        if (!mounted.current) return;
+        if (permission === 'granted') {
+          setFolder('granted');
+          if (!autoRan.current) {
+            autoRan.current = true;
+            autoExportLatest.current(stored);
+          }
+          return;
+        }
+        setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
+      })
+      .catch(() => {
+        if (mounted.current) setFolder('needs-permission');
+      });
+  }, [runAutoExport]);
+
+  /* ------------------------------ the nudge --------------------------- */
+
+  useEffect(() => {
+    mounted.current = true;
+    const stop = watchForReload();
+    return () => {
+      mounted.current = false;
+      stop();
+    };
+  }, []);
+
+  const now = new Date();
+  const daysSinceExport = daysSince(preferences.lastExportAt, now);
+  const lastExportLabel =
+    daysSinceExport === null
+      ? 'never'
+      : daysSinceExport === 0
+        ? 'today'
+        : daysSinceExport === 1
+          ? 'yesterday'
+          : `${daysSinceExport} days ago`;
+  // Only where a folder is impossible: on Chromium the folder is the answer,
+  // and a second reminder on top of it would be noise.
+  const nudge = !supportsFolder && nudgeDue(preferences, now);
+
+  const snooze = useCallback(() => {
+    persistPreferences(snoozeNudge(preferences, new Date()));
+  }, [persistPreferences, preferences]);
+
+  return {
+    preferencesWritable,
+    facts,
+    factsState,
+    factsError,
+    usageBytes,
+    quotaBytes,
+    persist,
+    requestPersist,
+    preferences,
+    daysSinceExport,
+    lastExportLabel,
+    exportBusy,
+    exportError,
+    exportNote,
+    runExport,
+    importBusy,
+    importError,
+    importNote,
+    importPreview,
+    proposeImport,
+    cancelImport,
+    confirmImport,
+    wipeTyped,
+    setWipeTyped,
+    wipeReady,
+    wipeBusy,
+    wipeError,
+    wipe,
+    folder,
+    folderName,
+    chooseFolder,
+    reauthorise,
+    autoExportNote,
+    nudge,
+    snooze,
+    backupsKept: BACKUPS_KEPT,
+    supportsFolder,
+    supportsPersist: canPersist,
+  };
+}
+
+/** Human bytes, for a size a person can compare with a disk. */
+export function formatBytes(bytes: number | null): string {
+  if (bytes === null) return 'unknown';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+/** The export filename this moment would produce, for the panel's hint. */
+export function nextBackupName(now: Date = new Date()): string {
+  return archiveFilename(now);
+}
