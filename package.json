@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
+    "test:drivers": "node scripts/check-two-drivers.mjs",
     "service": "node service/server.mjs",
     "pack-extension": "node scripts/pack-extension.mjs"
   },
