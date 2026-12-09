@@ -1,0 +1,277 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { StorageBanners, StoragePanel, formatSpan, formatWhen } from './StoragePanel';
+import { EMPTY_PREFERENCES } from './preferences';
+import type { StorageEngine } from './useStorage';
+
+/**
+ * Static markup is the first paint, and this surface's whole promise is that it
+ * says what is true before anything has been asked. These tests read the
+ * sentences: both `persist()` answers, the age of the last export, the folder
+ * that needs permission, the nudge that only appears where a folder is
+ * impossible, the import preview, and the wipe that stays disabled until the
+ * word is typed.
+ */
+
+function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
+  return {
+    preferencesWritable: true,
+    facts: { eventCount: 132, lastSeq: 132, firstDay: '2026-11-02T08:00:00.000Z', lastDay: '2026-12-06T09:00:00.000Z' },
+    factsState: 'ready',
+    factsError: null,
+    usageBytes: 2_400_000,
+    quotaBytes: 40_000_000_000,
+    persist: 'persisted',
+    requestPersist: () => undefined,
+    preferences: EMPTY_PREFERENCES,
+    daysSinceExport: null,
+    lastExportLabel: 'never',
+    exportBusy: false,
+    exportError: null,
+    exportNote: null,
+    runExport: () => undefined,
+    importBusy: false,
+    importError: null,
+    importNote: null,
+    importPreview: null,
+    proposeImport: () => undefined,
+    cancelImport: () => undefined,
+    confirmImport: () => undefined,
+    wipeTyped: '',
+    setWipeTyped: () => undefined,
+    wipeReady: false,
+    wipeBusy: false,
+    wipeError: null,
+    wipe: () => undefined,
+    folder: 'unsupported',
+    folderName: null,
+    chooseFolder: () => undefined,
+    reauthorise: () => undefined,
+    autoExportNote: null,
+    nudge: false,
+    snooze: () => undefined,
+    backupsKept: 14,
+    supportsFolder: false,
+    supportsPersist: true,
+    ...overrides,
+  };
+}
+
+function render(overrides: Partial<StorageEngine> = {}): string {
+  return renderToStaticMarkup(<StoragePanel storage={engine(overrides)} />);
+}
+
+describe('where the data is', () => {
+  it('names the count, the span and the space, and what deletes it', () => {
+    const html = render();
+    expect(html).toContain('132 events, to seq 132');
+    // The span is formatted for the reader's locale, so only the shape is
+    // asserted here; `formatSpan` has its own test for the words.
+    expect(html).toContain('2026 → ');
+    expect(html).toContain('2.3 MB');
+    expect(html).toContain('Clearing this site');
+  });
+
+  it('writes the reading, empty and unreadable states', () => {
+    expect(render({ factsState: 'reading', facts: null })).toContain('Reading the record');
+    expect(
+      render({
+        facts: { eventCount: 0, lastSeq: 0, firstDay: null, lastDay: null },
+      }),
+    ).toContain('No events yet');
+    const unreadable = render({
+      factsState: 'unavailable',
+      facts: null,
+      factsError: 'the data worker did not answer',
+    });
+    expect(unreadable).toContain('The record could not be read');
+    expect(unreadable).toContain('the data worker did not answer');
+  });
+});
+
+describe('the persist() status', () => {
+  it('says what a granted promise means and offers nothing to ask for', () => {
+    const html = render({ persist: 'persisted' });
+    expect(html).toContain('The browser has promised to keep this data');
+    expect(html).not.toContain('Ask the browser to keep it');
+  });
+
+  it('says what best-effort means and offers the one-click request', () => {
+    const html = render({ persist: 'best-effort' });
+    expect(html).toContain('The browser may delete this data if the disk fills');
+    expect(html).toContain('Ask the browser to keep it');
+  });
+
+  it('does not offer a request the browser cannot answer', () => {
+    const html = render({ persist: 'unsupported', supportsPersist: false });
+    expect(html).toContain('This browser cannot promise to keep data');
+    expect(html).not.toContain('Ask the browser to keep it');
+  });
+});
+
+describe('the last export', () => {
+  it('says never, then how long ago', () => {
+    expect(render({ lastExportLabel: 'never', daysSinceExport: null })).toContain(
+      'Last export: <strong>never</strong>',
+    );
+    const three = render({
+      lastExportLabel: '3 days ago',
+      daysSinceExport: 3,
+      preferences: { ...EMPTY_PREFERENCES, lastExportAt: '2026-12-03T09:00:00.000Z' },
+    });
+    expect(three).toContain('Last export: <strong>3 days ago</strong>');
+    expect(three).toContain('Export now');
+  });
+
+  it('reports what was written, and a failure as a failure', () => {
+    expect(
+      render({ exportNote: 'backup-2026-12-06.zip · 132 events · 3 files · 24.1 KB · verified' }),
+    ).toContain('verified');
+    expect(render({ exportError: 'state.sqlite does not match' })).toContain(
+      'Export failed',
+    );
+  });
+});
+
+describe('the backup folder, where there is one', () => {
+  it('offers to choose a folder and says what it will do', () => {
+    const html = render({ supportsFolder: true, folder: 'none' });
+    expect(html).toContain('Choose backup folder');
+    expect(html).toContain('backup-YYYY-MM-DD.zip');
+    expect(html).toContain('The last 14 are');
+  });
+
+  it('offers one click to re-authorise a forgotten permission', () => {
+    const html = render({
+      supportsFolder: true,
+      folder: 'needs-permission',
+      folderName: 'Backups',
+    });
+    expect(html).toContain('has forgotten the permission');
+    expect(html).toContain('Re-authorise backup folder');
+    expect(html).toContain('<strong>Backups</strong>');
+  });
+
+  it('shows the automatic export it just wrote', () => {
+    expect(
+      render({
+        supportsFolder: true,
+        folder: 'granted',
+        folderName: 'Backups',
+        autoExportNote: 'Auto-exported backup-2026-12-06.zip · keeping the last 14',
+      }),
+    ).toContain('Auto-exported backup-2026-12-06.zip');
+  });
+});
+
+describe('elsewhere, the nudge', () => {
+  it('appears only where a folder is impossible', () => {
+    expect(render({ nudge: true, supportsFolder: false, daysSinceExport: 20 })).toContain(
+      'Not for two weeks',
+    );
+    expect(render({ nudge: false })).not.toContain('Not for two weeks');
+    expect(render({ nudge: true, supportsFolder: true, folder: 'none' })).not.toContain(
+      'Not for two weeks',
+    );
+  });
+});
+
+describe('import', () => {
+  it('shows the incoming counts beside the current ones before anything is replaced', () => {
+    const html = render({
+      importPreview: {
+        filename: 'backup-2026-12-01.zip',
+        eventCount: 41,
+        lastSeq: 41,
+        exportedAt: '2026-12-01T18:00:00.000Z',
+        firstTs: '2026-11-02T08:00:00.000Z',
+        lastTs: '2026-12-01T17:00:00.000Z',
+      },
+    });
+    expect(html).toContain('<strong>41 events</strong>');
+    expect(html).toContain('to seq 41');
+    expect(html).toContain('<strong>132 events</strong>');
+    expect(html).toContain('Replace everything · 41 events');
+    expect(html).toContain('backup-2026-12-01.zip');
+  });
+
+  it('reports a refusal and says the record was not replaced', () => {
+    const html = render({
+      importError: '"state.sqlite" does not match the hash. Nothing was replaced.',
+    });
+    expect(html).toContain('Import refused');
+    expect(html).toContain('Nothing was replaced');
+  });
+
+  it('is busy while it reads, and cannot be confirmed twice', () => {
+    expect(render({ importBusy: true })).toContain('Reading and checking the archive');
+  });
+});
+
+describe('the wipe', () => {
+  it('keeps the button disabled until the word is typed', () => {
+    const cold = render();
+    expect(cold).toContain('Type <code>wipe</code> to confirm');
+    expect(cold).toContain('aria-describedby="storage-wipe-hint"');
+    expect(cold).toMatch(/<button[^>]*disabled=""[^>]*>Wipe all local data<\/button>/);
+  });
+
+  it('arms once the word matches, and offers an export first', () => {
+    const armed = render({ wipeTyped: 'wipe', wipeReady: true });
+    expect(armed).toContain('Export first');
+    expect(armed).toMatch(/<button[^>]*>Wipe all local data<\/button>/);
+    expect(armed).not.toMatch(/<button[^>]*disabled=""[^>]*>Wipe all local data<\/button>/);
+  });
+
+  it('shows the typed value it was given', () => {
+    expect(render({ wipeTyped: 'wipe' })).toContain('value="wipe"');
+  });
+});
+
+describe('the sentences the panel formats', () => {
+  it('reads a span as one day, or as a range, or says there is nothing', () => {
+    expect(formatSpan(null, null)).toBe('no events yet');
+    expect(formatSpan('2026-12-06T09:00:00.000Z', '2026-12-06T18:00:00.000Z')).not.toContain('→');
+    expect(formatSpan('2026-11-02T08:00:00.000Z', '2026-12-06T09:00:00.000Z')).toContain('→');
+    expect(formatSpan('not a date', 'rubbish')).toBe('unreadable dates');
+  });
+
+  it('formats a timestamp to the minute, and nothing from nothing', () => {
+    expect(formatWhen(null)).toBeNull();
+    expect(formatWhen('not a date')).toBeNull();
+    const formatted = formatWhen('2026-12-06T09:30:00.000Z');
+    expect(formatted).not.toBeNull();
+    expect(String(formatted)).toMatch(/2026/);
+  });
+});
+
+describe('the shell banners', () => {
+  it('asks for the folder permission again, with one button', () => {
+    const html = renderToStaticMarkup(
+      <StorageBanners storage={engine({ supportsFolder: true, folder: 'needs-permission', folderName: 'Backups' })} />,
+    );
+    expect(html).toContain('storage-banner');
+    expect(html).toContain('has forgotten permission for “Backups”');
+    expect(html).toContain('Re-authorise backup folder');
+  });
+
+  it('says nothing while the folder works', () => {
+    const html = renderToStaticMarkup(
+      <StorageBanners storage={engine({ supportsFolder: true, folder: 'granted', folderName: 'Backups' })} />,
+    );
+    expect(html).toBe('');
+  });
+
+  it('nudges where a folder is impossible, and can be put away', () => {
+    const html = renderToStaticMarkup(
+      <StorageBanners storage={engine({ nudge: true, lastExportLabel: '20 days ago', daysSinceExport: 20 })} />,
+    );
+    expect(html).toContain('Last export 20 days ago');
+    expect(html).toContain('Export now');
+    expect(html).toContain('Not for two weeks');
+  });
+
+  it('says nothing when no nudge is due', () => {
+    expect(renderToStaticMarkup(<StorageBanners storage={engine()} />)).toBe('');
+  });
+});

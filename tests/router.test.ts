@@ -312,6 +312,70 @@ describe('the router: export and import over the engine', () => {
   })
 })
 
+describe('the router: the log as rows, and wiping it', () => {
+  it('lists every Event in seq order, with the payload text it stored', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const empty = await request(router, 'GET', '/api/events')
+    expect(empty.status).toBe(200)
+    expect(empty.body).toEqual({ events: [], count: 0, lastSeq: 0 })
+
+    await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'List me',
+    })
+
+    const listed = await request(router, 'GET', '/api/events')
+    expect(listed.status).toBe(200)
+    expect(listed.body.count).toBe(1)
+    expect(listed.body.lastSeq).toBe(1)
+    expect(listed.body.events[0]).toMatchObject({
+      seq: 1,
+      kind: 'block.created',
+      schema: 1,
+    })
+    // The payload is the JSON text the journal holds, not a re-encoded object:
+    // an archive that rewrote it could not be compared with the checkpoint.
+    expect(typeof listed.body.events[0].payload).toBe('string')
+    expect(JSON.parse(listed.body.events[0].payload).dayKey).toBe(DAY)
+
+    const wrong = await request(router, 'POST', '/api/events')
+    expect(wrong.status).toBe(405)
+  })
+
+  it('wipes the journal, the checkpoint and the view, and says so', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Delete me',
+    })
+    expect(store.bySeq.size).toBe(1)
+
+    const wrong = await request(router, 'GET', '/api/wipe')
+    expect(wrong.status).toBe(405)
+
+    const wiped = await request(router, 'POST', '/api/wipe')
+    expect(wiped.status).toBe(200)
+    expect(wiped.body).toEqual({ wiped: true, lastSeq: 0 })
+    expect(store.bySeq.size).toBe(0)
+    expect(store.checkpoint).toBeNull()
+
+    const day = await request(router, 'GET', `/api/day/${DAY}`)
+    expect(day.status).toBe(200)
+    expect(day.body.blocks).toEqual([])
+    expect((await request(router, 'GET', '/api/events')).body.count).toBe(0)
+  })
+})
+
 describe('the router: the wire, not a second service', () => {
   it('answers 404 for an unknown path and 405 for a known path with the wrong method', async () => {
     const store = createStore()

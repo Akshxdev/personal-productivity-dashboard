@@ -4,6 +4,7 @@ import {
   annotateEvent,
   createBlock,
   createIdea,
+  exportArchive,
   fetchDay,
   fetchDayLog,
   fetchIdeas,
@@ -17,11 +18,13 @@ import {
   parseNotePayload,
   patchBlock,
   patchIdea,
+  importArchive,
   pickIdea,
   saveNote,
   setNoteCheck,
   startSession,
   stopSession,
+  wipeAll,
   type DayLogPayload,
   type DayPayload,
   type Idea,
@@ -1171,4 +1174,126 @@ describe('the worker transport', () => {
     vi.stubGlobal('window', { __ppdWorker: port });
     return fetchDay('2026-12-04', { timeoutMs: 50 });
   }
+});
+
+/**
+ * The archive over the worker: one `.zip` built from the log the worker lists
+ * and the checkpoint it exports, and an import that is proved before a single
+ * byte is sent. The endpoints are the router's `/api/events`, `/api/export`,
+ * `/api/import` and `/api/wipe`.
+ */
+describe('the archive over the worker transport', () => {
+  const MAGIC = new Uint8Array([
+    0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33,
+    0x00,
+  ]);
+
+  function stateBytes(): Uint8Array {
+    const bytes = new Uint8Array(MAGIC.length + 8);
+    bytes.set(MAGIC);
+    return bytes;
+  }
+
+  const rows = [
+    {
+      seq: 1,
+      id: '018f0000-0000-7000-8000-000000000001',
+      ts: '2026-12-04T09:00:00.000Z',
+      kind: 'block.created',
+      payload: '{"dayKey":"2026-12-04"}',
+      schema: 1,
+    },
+  ];
+
+  function port() {
+    const listeners: Array<(event: MessageEvent) => void> = [];
+    const posted: Array<{ path: string; method: string; body?: unknown }> = [];
+    const worker = {
+      postMessage(message: unknown) {
+        const request = message as {
+          requestId: string;
+          method: string;
+          path: string;
+          body?: unknown;
+        };
+        posted.push({ path: request.path, method: request.method, body: request.body });
+        const answer =
+          request.path === '/api/events'
+            ? { type: 'result', status: 200, body: { events: rows, count: rows.length, lastSeq: 1 } }
+            : request.path === '/api/export'
+              ? { type: 'result', status: 200, body: stateBytes() }
+              : request.method === 'POST' && request.path === '/api/import'
+                ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
+                : request.path === '/api/wipe'
+                  ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
+                  : { type: 'result', status: 404, body: { error: 'not_found' } };
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener({
+              data: { ...answer, requestId: request.requestId },
+            } as MessageEvent);
+          }
+        });
+      },
+      addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+        listeners.push(listener);
+      },
+    };
+    return { worker, posted };
+  }
+
+  it('builds one archive from the log and the checkpoint', async () => {
+    const { worker, posted } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const blob = await exportArchive();
+    expect(blob.type).toBe('application/zip');
+    expect(blob.size).toBeGreaterThan(0);
+    expect(posted.map((entry) => entry.path).sort()).toEqual(['/api/events', '/api/export']);
+
+    const { readArchive } = await import('./storage/archive');
+    const archive = await readArchive(new Uint8Array(await blob.arrayBuffer()));
+    expect(archive.manifest.eventCount).toBe(1);
+    expect(archive.events).toEqual(rows);
+  });
+
+  it('refuses a truncated archive before it sends anything to be imported', async () => {
+    const { worker, posted } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const full = (await exportArchive()).arrayBuffer();
+    const cut = new Uint8Array(await full).subarray(0, 40);
+    posted.length = 0;
+
+    await expect(importArchive(cut)).rejects.toThrow(/truncated|too short/i);
+    expect(posted).toEqual([]);
+  });
+
+  it('imports a verified archive by sending its checkpoint bytes', async () => {
+    const { worker, posted } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const bytes = new Uint8Array(await (await exportArchive()).arrayBuffer());
+    posted.length = 0;
+
+    await expect(importArchive(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.path).toBe('/api/import');
+    expect(posted[0]!.method).toBe('POST');
+    const sent = posted[0]!.body as Uint8Array;
+    expect(sent).toBeInstanceOf(Uint8Array);
+    expect([...sent.subarray(0, 16)]).toEqual([...MAGIC]);
+  });
+
+  it('wipes through the worker and reports the empty seq', async () => {
+    const { worker, posted } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(wipeAll()).resolves.toEqual({ lastSeq: 0 });
+    expect(posted).toEqual([{ path: '/api/wipe', method: 'POST', body: undefined }]);
+  });
 });

@@ -33,6 +33,8 @@ import { HabitsPanel } from '../HabitsPanel';
 import { BacklogPanel } from '../BacklogPanel';
 import { IdeasPanel } from '../IdeasPanel';
 import { RadioPlayer } from '../radio/RadioPlayer';
+import { useStorage } from '../storage/useStorage';
+import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
 import { NoteDrawer } from '../NoteDrawer';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
@@ -407,6 +409,13 @@ export function Shell() {
   const [manualReopened, setManualReopened] = useState(false);
   const [rightRailOpen, setRightRailOpen] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState(false);
+  const [storageOpen, setStorageOpen] = useState(false);
+
+  // Storage needs the shell for three things a surface inside a drawer cannot
+  // do: a banner above the views, a line in the header, and a check on load.
+  // Its log facts are only read once the drawer is open, so a new tab whose
+  // owner never looks at Storage pays nothing for it.
+  const storage = useStorage({ open: storageOpen, sealedToday: ws.sealed });
 
   // `?` is the manual; `d`, `w`, `m`, `l`, `b`, `h`, `s` and `/` are bound by
   // the workspace, because they act on its state. Escape belongs to the sheet
@@ -527,6 +536,27 @@ export function Shell() {
                   setManualOpen(true);
                 }}
               />
+              {/* The gear entry: the record's location, its export and the
+                  wipe. It sits beside `?` because both are about the page
+                  rather than about the day, and it says when the last export
+                  was, because that is the one number a person needs to see
+                  without opening anything. */}
+              <RailDrawer
+                side="end"
+                title="Storage"
+                triggerLabel={`Open storage. Last export: ${storage.lastExportLabel}`}
+                triggerText={
+                  <>
+                    Storage
+                    <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
+                  </>
+                }
+                triggerClassName="shell-tool shell-storage-trigger"
+                open={storageOpen}
+                onOpenChange={setStorageOpen}
+              >
+                <StoragePanel storage={storage} />
+              </RailDrawer>
             </div>
           </div>
         </header>
@@ -542,6 +572,9 @@ export function Shell() {
           )}
 
           <main className="shell-main">
+            {/* A backup that stopped happening outranks today's blocks: the
+                banner is above the alerts for exactly that reason. */}
+            <StorageBanners storage={storage} />
             {/* An alert is about the day's blocks, not about which view is
                 open. It stays mounted above all three, so planning the week
                 never swallows one. */}

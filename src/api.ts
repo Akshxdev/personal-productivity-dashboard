@@ -3,6 +3,9 @@
  * over HTTP otherwise. No hosting, no account, no telemetry.
  */
 
+import type { EventRow } from '../core/events';
+import { buildArchive, readArchive } from './storage/archive';
+
 export const SERVICE_BASE = 'http://127.0.0.1:4317';
 export const REQUEST_TIMEOUT_MS = 800;
 
@@ -2524,4 +2527,122 @@ export async function importState(
     throw new DayRequestError('Service answered with a malformed import result');
   }
   return { imported: body.imported, lastSeq: body.lastSeq };
+}
+
+
+/**
+ * The log as rows. `events.jsonl` is written from this, and the Storage panel
+ * reads it to say how much record exists and which dates it covers. It answers
+ * from the worker's view; the HTTP service this build still falls back to has
+ * no such route, so the panel says the log cannot be read rather than claiming
+ * an empty record.
+ */
+export async function exportEvents(options: FetchDayOptions = {}): Promise<EventRow[]> {
+  const port = workerPort();
+  const response = port
+    ? await askWorker(port, '/api/events', { method: 'GET', signal: signalFor(options) })
+    : await fetch(`${SERVICE_BASE}/api/events`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: signalFor(options),
+      });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'event log');
+  if (!isRecord(body) || !Array.isArray(body.events)) {
+    throw new DayRequestError('Service answered with a malformed event log');
+  }
+
+  const events: EventRow[] = [];
+  for (const entry of body.events) {
+    if (!isRecord(entry)) {
+      throw new DayRequestError('Service answered with a malformed event log');
+    }
+    const { seq, id, ts, kind, payload, schema } = entry;
+    if (
+      !isFiniteNumber(seq) ||
+      typeof id !== 'string' ||
+      typeof ts !== 'string' ||
+      typeof kind !== 'string' ||
+      typeof payload !== 'string' ||
+      !isFiniteNumber(schema)
+    ) {
+      throw new DayRequestError('Service answered with a malformed event log');
+    }
+    events.push({ seq, id, ts, kind, payload, schema });
+  }
+  return events;
+}
+
+/**
+ * Export is the record: one `.zip` holding `events.jsonl`, this same checkpoint
+ * as `state.sqlite`, and a `manifest.json` with the counts and the SHA-256 of
+ * both. The manifest is written from what is actually on disk in the zip, so a
+ * reader can refuse a file that was changed after it was written.
+ */
+export async function exportArchive(options: FetchDayOptions = {}): Promise<Blob> {
+  const [events, stateBytes] = await Promise.all([
+    exportEvents(options),
+    exportState(options),
+  ]);
+  const bytes = await buildArchive({ events, stateBytes });
+  return new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+}
+
+/**
+ * Replace everything with an archive. The archive is verified first — hashes,
+ * counts, seq order, the SQLite magic — and only then is its checkpoint handed
+ * to the engine, which validates every Event before it wipes anything. A file
+ * that fails either check changes nothing.
+ */
+export async function importArchive(
+  bytes: Uint8Array | ArrayBuffer | Blob,
+  options: FetchDayOptions = {},
+): Promise<ImportResult> {
+  const file =
+    bytes instanceof Blob
+      ? new Uint8Array(await bytes.arrayBuffer())
+      : bytes instanceof ArrayBuffer
+        ? new Uint8Array(bytes)
+        : bytes;
+  const archive = await readArchive(file);
+  return importState(archive.stateBytes, options);
+}
+
+/**
+ * Wipe all local data. The engine drops the journal, the checkpoint and the
+ * view; the answer arrives only after the record is gone, so a page may reload
+ * on it without meeting the data it deleted.
+ */
+export async function wipeAll(options: FetchDayOptions = {}): Promise<{ lastSeq: number }> {
+  const port = workerPort();
+  const response = port
+    ? await askWorker(port, '/api/wipe', { method: 'POST', signal: signalFor(options) })
+    : await fetch(`${SERVICE_BASE}/api/wipe`, {
+        method: 'POST',
+        cache: 'no-store',
+        signal: signalFor(options),
+      });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'wipe result');
+  if (!isRecord(body) || body.wiped !== true || !isFiniteNumber(body.lastSeq)) {
+    throw new DayRequestError('Service answered with a malformed wipe result');
+  }
+  return { lastSeq: body.lastSeq };
 }

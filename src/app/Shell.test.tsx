@@ -136,6 +136,23 @@ describe('Shell at the three widths', () => {
     expect(html).not.toContain('class="alerts-banner"');
   });
 
+  it('carries the storage entry, with the age of the last export on its face', () => {
+    const fresh = renderShell(1280, SEEN);
+    expect(fresh).toContain('shell-storage-trigger');
+    expect(fresh).toContain('aria-label="Open storage. Last export: never"');
+    expect(fresh).toContain('last export never');
+
+    // A stored export time is read on the first paint: the one number this
+    // control exists to say without being opened.
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
+    const stored = renderShell(1280, {
+      ...SEEN,
+      'ppd.storage': JSON.stringify({ lastExportAt: threeDaysAgo, firstSeenAt: threeDaysAgo }),
+    });
+    expect(stored).toContain('aria-label="Open storage. Last export: 3 days ago"');
+    expect(stored).toContain('last export 3 days ago');
+  });
+
   it('medium (900): the left rail stays, the right rail becomes a handle', () => {
     stubViewport(900);
     expect(readViewport()).toBe('medium');

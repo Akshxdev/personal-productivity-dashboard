@@ -113,6 +113,13 @@ const HABIT_PATH = /^\/api\/habits\/([^/]+)$/
 const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/
 const EXPORT_PATH = '/api/export'
 const IMPORT_PATH = '/api/import'
+// The archive's two missing halves. `/api/export` answers the checkpoint as
+// bytes, which is a copy but not the record in a form another tool can read;
+// `/api/events` answers the same log as rows, in seq order. `/api/import`
+// replaces the record; `/api/wipe` empties it, which is a different sentence
+// ("there is nothing") and must not be spelled as an import of nothing.
+const EVENTS_PATH = '/api/events'
+const WIPE_PATH = '/api/wipe'
 
 /**
  * The v1 schema, straight from the file the service applies, plus one column
@@ -860,6 +867,35 @@ export async function createRouter(options) {
   /* ------------------------ the wire format -------------------------- */
 
   /**
+   * The log itself: every Event, in seq order, as the exact JSON text the
+   * journal holds. The archive's `events.jsonl` is these rows, and a page that
+   * only has the checkpoint bytes cannot write one. The rows come from the
+   * engine's view, not from the service-shaped mirror: the mirror is v1's
+   * `at`/`type` shape and has no `schema`, so reading it would lose a fact.
+   */
+  function handleReadEvents() {
+    const events = engine.viewEvents(0)
+    return answer(200, {
+      events,
+      count: events.length,
+      lastSeq: events.length === 0 ? 0 : events[events.length - 1].seq,
+    })
+  }
+
+  /**
+   * Wipe all local data: the journal, the checkpoint and the rebuilt view.
+   * The engine owns the journal half (`wipe`), this file owns the view half
+   * (`resetDomain`), and both happen before the answer, so a page that reloads
+   * on this answer cannot see the record it just deleted.
+   */
+  async function handleWipe() {
+    await engine.wipe()
+    await resetDomain({ keepChecks: false })
+    await engine.checkpoint()
+    return answer(200, { wiped: true, lastSeq: engine.lastSeq })
+  }
+
+  /**
    * The events and the projects that hold them. Bytes are the view's own
    * SQLite file: every Event and every projection it replayed.
    */
@@ -1003,6 +1039,16 @@ export async function createRouter(options) {
     if (pathname === IMPORT_PATH) {
       if (method !== 'POST') return methodNotAllowed()
       return handleImport(body)
+    }
+
+    if (pathname === EVENTS_PATH) {
+      if (method !== 'GET') return methodNotAllowed()
+      return handleReadEvents()
+    }
+
+    if (pathname === WIPE_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleWipe()
     }
 
     if (pathname === '/api/health') {

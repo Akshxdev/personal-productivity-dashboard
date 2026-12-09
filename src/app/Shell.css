@@ -874,6 +874,24 @@
   background: currentcolor;
 }
 
+/*
+ * The Storage entry. It is a `shell-tool` with a second line under it, because
+ * the age of the last export is the one number this control has to say without
+ * being opened, and a bare gear cannot say it.
+ */
+.shell-storage-trigger {
+  flex-direction: column;
+  gap: 1px;
+  text-align: start;
+  line-height: var(--ui-leading-tight);
+}
+
+.shell-tool-note {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+}
+
 .shell-panel {
   display: flex;
   flex-direction: column;
