@@ -1,8 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import './styles.css';
 import { App } from './App';
 import { Shell } from './app/Shell';
-import './styles.css';
 
 const container = document.getElementById('root');
 if (!container) {
@@ -10,13 +10,12 @@ if (!container) {
 }
 
 /**
- * The shell is a preview until the surfaces move into it. `?shell=1` renders
- * the new frame with the same placeholder slots; every other URL renders the
- * app exactly as it is, so the shipped page is untouched by this branch.
+ * The shell is the app. `?legacy=1` keeps the v1 page reachable until ticket
+ * #32 deletes it; every other URL renders the shell with the real surfaces in
+ * its slots, and the manual opens on the first visit.
  */
-const previewShell =
-  new URLSearchParams(window.location.search).get('shell') === '1';
+const legacy = new URLSearchParams(window.location.search).get('legacy') === '1';
 
 createRoot(container).render(
-  <StrictMode>{previewShell ? <Shell /> : <App />}</StrictMode>,
+  <StrictMode>{legacy ? <App /> : <Shell />}</StrictMode>,
 );

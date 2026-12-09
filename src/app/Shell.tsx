@@ -10,37 +10,51 @@ import {
 } from '@ui-sdk/react/drawer';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
+import { useWorkspace, type Workspace } from './useWorkspace';
 import { PanelSlot } from './PanelSlot';
 import { useViewport } from './useViewport';
+import { STATUS_MARK } from './dayStatus';
+import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
+import { DayGrid } from '../DayGrid';
+import { NowLine } from '../NowLine';
+import { CurrentStrip } from '../CurrentStrip';
+import { QuickStart } from '../QuickStart';
+import { AlertBanner, AlertsPanel } from '../AlertsPanel';
+import { MonthBoard } from '../MonthBoard';
+import { WeekBoard } from '../WeekBoard';
+import { HabitsPanel } from '../HabitsPanel';
+import { BacklogPanel } from '../BacklogPanel';
+import { IdeasPanel } from '../IdeasPanel';
+import { RadioPlayer } from '../radio/RadioPlayer';
+import { NoteDrawer } from '../NoteDrawer';
+import { LogDrawer } from '../LogDrawer';
+import { InterruptSheet } from '../InterruptSheet';
+import { countOpen } from '../ideas';
+import { shiftMonth } from '../month';
+import { shiftWeek } from '../week';
 import '../ui/tokens.css';
 import './Shell.css';
 
 /**
- * The shell: the frame every surface lives in.
+ * The shell: the app. One frame, three layout shapes, and the real surfaces in
+ * every slot.
  *
  * Wide is three columns — the left rail (month, habits, backlog, streak), the
- * centre view, the right rail (notes, ideas, log). Medium keeps the left rail
- * and moves the right one into a drawer whose handle sits on the shell's right
- * edge. Narrow is one column, and both rails become bottom sheets with a
+ * centre view, the right rail (notes, ideas, log, radio). Medium keeps the left
+ * rail and moves the right one into a drawer whose handle sits on the shell's
+ * right edge. Narrow is one column, and both rails become bottom sheets with a
  * trigger each in a bar that stays at the bottom of the screen.
  *
- * The frame owns three facts and no data:
+ * The data lives in `useWorkspace`: this file is the layout and the two things
+ * a layout owns — which view is open and whether the manual is showing. The
+ * tab list and the drawers are the UI SDK's, so the roving tab index, the focus
+ * trap, Escape, the backdrop and the return of focus are its behaviour, not a
+ * second implementation. The manual is a page, not a drawer: it is the landing
+ * page on first run and it fills the screen.
  *
- * - which view the centre shows: Day, Week or Month;
- * - which drawer or sheet is open;
- * - the keyboard: `d`, `w`, `m` reach the three views, `?` opens the manual,
- *   and Escape closes a drawer.
- *
- * The tab list is the UI SDK's: it gives the roving tab index, the arrow keys
- * and the ARIA wiring, so this file draws the tabs and does not reimplement
- * them. The drawers are the SDK's too: focus moves in and is trapped, Escape
- * and the backdrop dismiss, focus returns to the trigger. The manual is a
- * drawer rather than a special page so it is dismissed the same way as every
- * other sheet. Nothing here binds Escape by hand.
- *
- * Every slot is empty in this ticket on purpose. `PanelSlot` takes the loading
- * and ready states now so the surfaces can replace an empty line with a read
- * without touching the frame, and every slot is labelled either way.
+ * Every slot is labelled, and every surface writes its own empty, loading,
+ * error and full states. A rail that cannot be wide enough scrolls inside
+ * itself; the document never gains a horizontal scrollbar.
  */
 
 export type ShellView = 'day' | 'week' | 'month';
@@ -91,58 +105,217 @@ function ViewTab({ value, label, keys }: ViewDefinition) {
   );
 }
 
-/**
- * The left rail's slots. The month grid, the habits and the backlog count are
- * surfaces of their own; this is their place, with the count and the streak
- * visible from the frame.
- */
-function LeftRail() {
+/** The centre's Day view: the plan, the present moment, and the way in. */
+function DaySurface({ ws }: { ws: Workspace }) {
+  return (
+    <div className="shell-day">
+      <CurrentStrip
+        state={ws.present.state}
+        loading={ws.visiblePlan === null && ws.status === 'ok'}
+        title={ws.stripTitle}
+        windowLabel={ws.stripWindow}
+        note={ws.stripNote}
+        queued={ws.present.state === 'current' ? ws.present.queued : null}
+        elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
+        busy={ws.sessionBusy}
+        error={ws.sessionError}
+        canStart={ws.canStart}
+        onStart={() => {
+          if (ws.present.named) ws.toggleSession(ws.present.named);
+        }}
+        onStop={() => {
+          const running = ws.present.openSession?.blockId;
+          if (running) ws.runSessionWrite('stop', running);
+        }}
+      />
+
+      <QuickStart
+        title={ws.quickTitle}
+        busy={ws.quickBusy || ws.interrupt !== null}
+        error={ws.quickError}
+        inputRef={ws.quickInputRef}
+        onTitleChange={(value) => {
+          ws.setQuickTitle(value);
+          if (ws.quickError) ws.setQuickError(null);
+        }}
+        onStart={ws.handleQuickStart}
+      />
+
+      <div className="shell-day-scroll" ref={ws.scrollRef}>
+        <DayGrid
+          day={ws.displayedDay}
+          blocks={ws.visiblePlan?.blocks ?? []}
+          nowMinutes={ws.nowMinutes}
+          unsavedIds={ws.unsavedIds}
+          runningId={ws.present.openSession?.blockId ?? null}
+          elapsed={ws.present.elapsed}
+          sealed={ws.sealed}
+          onToggleSession={ws.toggleSession}
+          onCreate={ws.handleCreate}
+          onPatch={ws.handlePatch}
+        >
+          <NowLine minutes={ws.nowMinutes} />
+        </DayGrid>
+      </div>
+    </div>
+  );
+}
+
+/** The month grid, compacted for the rail. */
+function RailMonth({ ws }: { ws: Workspace }) {
+  return (
+    <section className="shell-panel shell-panel-month" aria-label="Month">
+      <MonthBoard
+        month={ws.boardMonth}
+        hasRead={ws.readMonth !== null}
+        status={ws.monthStatus}
+        today={ws.displayedDay}
+        currentWeekStart={ws.weekStartKey}
+        onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
+        onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
+        onThisMonth={() => ws.setMonthAnchor(ws.displayedDay)}
+        onBackToDay={() => ws.setView('day')}
+        onRetry={() => ws.setMonthReload((count) => count + 1)}
+        onOpenDay={(day) => {
+          ws.setView('day');
+          ws.openNote(day);
+        }}
+      />
+    </section>
+  );
+}
+
+/** The streak is a fact about habits, shown once beside them. */
+function RailStreak({ ws }: { ws: Workspace }) {
+  const streak = ws.habits?.streak ?? null;
+
+  return (
+    <section className="shell-panel shell-streak" aria-label="Streak">
+      <div className="shell-panel-head">
+        <h2 className="shell-panel-title">Streak</h2>
+        <span className="shell-panel-meta">{streak ? `${streak.best} best` : '—'}</span>
+      </div>
+      <p className="shell-streak-line">
+        <span className="shell-streak-value">{streak ? streak.current : '—'}</span>
+        <span className="shell-streak-unit">
+          {streak ? (streak.current === 1 ? 'clean day in a row' : 'clean days in a row') : 'not read yet'}
+        </span>
+      </p>
+      <p className="shell-panel-note">
+        An off day leaves the run alone.
+      </p>
+    </section>
+  );
+}
+
+/** The left rail: the month, the habits, the backlog and the streak. */
+function LeftRail({ ws }: { ws: Workspace }) {
   return (
     <>
-      <PanelSlot
-        id="rail-month"
-        title="Month"
-        empty="No month is drawn yet. The grid arrives with the Month surface."
+      <RailMonth ws={ws} />
+      <HabitsPanel
+        payload={ws.habits}
+        status={ws.habitsStatus}
+        unsavedDays={ws.unsavedHabitDays}
+        busy={ws.habitsWriting}
+        onTick={ws.handleHabitTick}
+        onCreate={ws.handleCreateHabit}
+        onRetire={ws.handleRetireHabit}
+        onRetry={ws.retryHabits}
       />
-      <PanelSlot
-        id="rail-habits"
-        title="Habits"
-        empty="No habits yet. A habit is a standing commitment, ticked on a day."
+      <BacklogPanel
+        items={ws.backlog}
+        status={ws.backlogStatus}
+        now={ws.now}
+        today={ws.displayedDay}
+        open={ws.backlogOpen}
+        onToggle={() => ws.setBacklogOpen((open) => !open)}
+        onNote={ws.handleBacklogNote}
+        onReschedule={ws.handleBacklogReschedule}
+        onDoneLate={ws.handleBacklogDoneLate}
+        onDrop={ws.handleBacklogDrop}
+        onRetry={ws.retryBacklog}
+        focusNoteId={ws.backlogFocusId}
+        onNoteFocused={ws.clearBacklogFocus}
       />
-      <PanelSlot
-        id="rail-backlog"
-        title="Backlog"
-        meta="0"
-        empty="Nothing is waiting in the backlog."
-      />
-      <PanelSlot
-        id="rail-streak"
-        title="Streak"
-        meta="0"
-        empty="A clean day starts a run. An off day leaves it alone."
-      />
+      <RailStreak ws={ws} />
     </>
   );
 }
 
-/**
- * The right rail's slots. Notes, ideas and the log are their own surfaces; the
- * frame holds one labelled place for each.
- */
-function RightRail() {
+/** The note and log drawers' triggers, and the ideas list, in the right rail. */
+function RightRail({ ws }: { ws: Workspace }) {
+  const openIdeas = countOpen(ws.ideas ?? []);
+
   return (
     <>
       <PanelSlot
         id="rail-notes"
         title="Notes"
-        empty="No note for today yet."
-      />
-      <PanelSlot id="rail-ideas" title="Ideas" empty="Nothing to pick from yet." />
+        meta={ws.noteDay ?? ws.displayedDay}
+        empty="No note is open."
+        state="ready"
+      >
+        <p className="shell-panel-note">
+          Dated markdown, with tickable boxes. The note follows the date you open.
+        </p>
+        <button
+          type="button"
+          className="shell-link"
+          aria-keyshortcuts="/"
+          onClick={() => ws.openNote(ws.displayedDay)}
+        >
+          Open the note for {ws.displayedDay}
+        </button>
+      </PanelSlot>
+
+      {ws.ideasOpen ? (
+        <IdeasPanel
+          day={ws.displayedDay}
+          sealed={ws.sealed}
+          ideas={ws.ideas}
+          status={ws.ideasStatus}
+          unsavedIds={ws.unsavedIdeaIds}
+          onCreate={ws.handleCreateIdea}
+          onPatch={ws.handlePatchIdea}
+          onPick={ws.handlePickIdea}
+          onRetry={ws.retryIdeas}
+          onClose={ws.closeIdeas}
+        />
+      ) : (
+        <button
+          type="button"
+          className="shell-link shell-link-panel"
+          onClick={() => ws.setIdeasOpen(true)}
+        >
+          Ideas · {openIdeas} open
+        </button>
+      )}
+
       <PanelSlot
         id="rail-log"
         title="Log"
-        empty="Nothing has happened yet today. The log records facts, not plans."
-      />
+        empty="Nothing has happened yet today."
+        state="ready"
+      >
+        <p className="shell-panel-note">
+          The day&rsquo;s events in time order. Facts, not plans.
+        </p>
+        <button
+          type="button"
+          className="shell-link"
+          aria-keyshortcuts="l"
+          aria-expanded={ws.logOpen}
+          aria-controls={ws.logOpen ? 'log-drawer' : undefined}
+          onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
+        >
+          {ws.logOpen ? 'Close the log' : 'Open the log'}
+        </button>
+      </PanelSlot>
+
+      <div className="shell-panel shell-radio">
+        <RadioPlayer />
+      </div>
     </>
   );
 }
@@ -157,13 +330,15 @@ interface RailDrawerProps {
   triggerClassName: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Keep the content in the tree while closed, so the radio keeps playing. */
+  keepMounted?: boolean;
   children: ReactNode;
 }
 
 /**
  * A rail presented as a sheet. The drawer supplies the focus trap, the Escape
  * and backdrop dismissal and the return of focus to the trigger; this file
- * supplies the grip, the title and where the rail's slots go.
+ * supplies the grip, the title and where the rail's surfaces go.
  */
 function RailDrawer({
   side,
@@ -173,6 +348,7 @@ function RailDrawer({
   triggerClassName,
   open,
   onOpenChange,
+  keepMounted = false,
   children,
 }: RailDrawerProps) {
   return (
@@ -181,7 +357,7 @@ function RailDrawer({
         {triggerText}
       </DrawerTrigger>
       <DrawerBackdrop className="shell-scrim" />
-      <DrawerContent className="shell-sheet">
+      <DrawerContent className="shell-sheet" keepMounted={keepMounted}>
         <div className="shell-sheet-grip" aria-hidden="true" />
         <div className="shell-sheet-head">
           <DrawerTitle className="shell-sheet-title">{title}</DrawerTitle>
@@ -198,115 +374,34 @@ function RailDrawer({
   );
 }
 
-interface ManualProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  side: 'end' | 'bottom';
-}
-
-/**
- * The `?` sheet. It holds the frame's keyboard map because that is what a
- * manual is for and because the keys are already live; the Manual surface's
- * own pages arrive in a later ticket.
- */
-function Manual({ open, onOpenChange, side }: ManualProps) {
-  const hint = useShortcutHint('?');
-
-  return (
-    <Drawer side={side} open={open} onOpenChange={onOpenChange}>
-      <DrawerTrigger
-        className="shell-manual"
-        aria-label="Manual"
-        aria-keyshortcuts={hint.ariaKeyshortcuts}
-      >
-        <span aria-hidden="true">?</span>
-      </DrawerTrigger>
-      <DrawerBackdrop className="shell-scrim" />
-      <DrawerContent className="shell-sheet">
-        <div className="shell-sheet-grip" aria-hidden="true" />
-        <div className="shell-sheet-head">
-          <DrawerTitle className="shell-sheet-title">Manual</DrawerTitle>
-          <DrawerClose className="shell-sheet-close" aria-label="Close the manual">
-            <span aria-hidden="true">×</span>
-          </DrawerClose>
-        </div>
-        <div className="shell-sheet-body">
-          <p className="shell-manual-lead">
-            One person, one screen, opened many times a day. A plan for the day,
-            a backlog of what slipped, notes and ideas, and a log of what
-            actually happened.
-          </p>
-          <h3 className="shell-sheet-heading">Keys</h3>
-          <dl className="shell-keys">
-            <div className="shell-key">
-              <dt>Day</dt>
-              <dd>
-                <kbd>d</kbd>
-              </dd>
-            </div>
-            <div className="shell-key">
-              <dt>Week</dt>
-              <dd>
-                <kbd>w</kbd>
-              </dd>
-            </div>
-            <div className="shell-key">
-              <dt>Month</dt>
-              <dd>
-                <kbd>m</kbd>
-              </dd>
-            </div>
-            <div className="shell-key">
-              <dt>Manual</dt>
-              <dd>
-                <kbd>?</kbd>
-              </dd>
-            </div>
-            <div className="shell-key">
-              <dt>Close a sheet</dt>
-              <dd>
-                <kbd>Esc</kbd>
-              </dd>
-            </div>
-          </dl>
-          <p className="shell-slot-note">
-            The manual&rsquo;s own pages arrive with the Manual surface. This
-            sheet holds its place, and the keys above already work.
-          </p>
-        </div>
-      </DrawerContent>
-    </Drawer>
-  );
-}
-
 export function Shell() {
+  const ws = useWorkspace();
   const viewport = useViewport();
-  const [view, setView] = useState<ShellView>('day');
-  const [manualOpen, setManualOpen] = useState(false);
+  // The manual is the landing page until the person skips or closes it once.
+  const [manualOpen, setManualOpen] = useState(() => !hasSeenManual());
+  const [manualReopened, setManualReopened] = useState(false);
   const [rightRailOpen, setRightRailOpen] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState(false);
 
-  // The person's keys, not the components'. `useShortcut` leaves a text field
-  // alone for plain letters, and a modal sheet pauses the page's shortcuts, so
-  // typing in the manual never switches the view underneath it.
-  useShortcut('d', () => setView('day'), { description: 'Open the Day' });
-  useShortcut('w', () => setView('week'), { description: 'Open the Week' });
-  useShortcut('m', () => setView('month'), { description: 'Open the Month' });
-  useShortcut('?', () => setManualOpen(true), {
-    description: 'Open the manual',
-  });
+  // `?` is the manual; `d`, `w`, `m`, `l`, `b`, `h`, `s` and `/` are bound by
+  // the workspace, because they act on its state. Escape belongs to the sheet
+  // that is open, so nothing here binds it by hand.
+  useShortcut('?', () => {
+    setManualReopened(true);
+    setManualOpen(true);
+  }, { description: 'Open the manual' });
 
   const today = new Date();
   const wide = viewport === 'wide';
   const narrow = viewport === 'narrow';
 
   return (
-    <div className="shell" data-viewport={viewport} data-view={view}>
+    <div className="shell" data-viewport={viewport} data-view={ws.view}>
       <Tabs
         className="shell-frame"
-        value={view}
+        value={ws.view}
         onValueChange={(next) => {
-          if (next !== null) setView(next);
+          if (next !== null) ws.setView(next as ShellView);
         }}
       >
         <header className="shell-head">
@@ -314,19 +409,14 @@ export function Shell() {
             <time className="shell-date" dateTime={dayKey(today)}>
               {dayLabel(today)}
             </time>
-            {/*
-              The frame reads no projection yet, so both totals are zero and
-              the day slot says it is empty. A later ticket feeds these from
-              the day's plan and sessions; they are placeholders, not a claim.
-            */}
             <div className="shell-stats">
               <span className="shell-stat">
                 <span className="shell-stat-label">planned</span>
-                <span className="shell-stat-value">0m</span>
+                <span className="shell-stat-value">{ws.plannedLabel}</span>
               </span>
               <span className="shell-stat">
                 <span className="shell-stat-label">worked</span>
-                <span className="shell-stat-value">0m</span>
+                <span className="shell-stat-value">{ws.workedLabel}</span>
               </span>
             </div>
           </div>
@@ -337,11 +427,26 @@ export function Shell() {
                 <ViewTab key={definition.value} {...definition} />
               ))}
             </TabsList>
-            <Manual
-              open={manualOpen}
-              onOpenChange={setManualOpen}
-              side={narrow ? 'bottom' : 'end'}
-            />
+            <div className="shell-marks">
+              {ws.sealed ? (
+                <p className="shell-mark" role="status">
+                  <span className="shell-mark-dot" aria-hidden="true" />
+                  sealed · read only
+                </p>
+              ) : null}
+              {ws.status !== 'ok' ? (
+                <p className="shell-mark" role="status">
+                  <span className="shell-mark-dot" aria-hidden="true" />
+                  {STATUS_MARK[ws.status]}
+                </p>
+              ) : null}
+              <ManualButton
+                onOpen={() => {
+                  setManualReopened(true);
+                  setManualOpen(true);
+                }}
+              />
+            </div>
           </div>
         </header>
 
@@ -351,33 +456,57 @@ export function Shell() {
               className="shell-rail shell-rail-left"
               aria-label="Month, habits, backlog and streak"
             >
-              <LeftRail />
+              <LeftRail ws={ws} />
             </aside>
           )}
 
           <main className="shell-main">
+            {/* An alert is about the day's blocks, not about which view is
+                open. It stays mounted above all three, so planning the week
+                never swallows one. */}
+            <AlertBanner alerts={ws.alerts} />
             <TabsPanel className="shell-view" value="day">
-              <PanelSlot
-                id="view-day"
-                title="Day timeline"
-                className="shell-slot-fill"
-                empty="Nothing is planned for today. The timeline runs 00:00 to 24:00 and is drawn here."
-              />
+              <DaySurface ws={ws} />
             </TabsPanel>
             <TabsPanel className="shell-view" value="week">
-              <PanelSlot
-                id="view-week"
-                title="Week"
-                className="shell-slot-fill"
-                empty="No plan for this week yet. Seven days, Monday to Sunday, are drawn here."
+              <WeekBoard
+                week={ws.boardWeek}
+                hasRead={ws.readWeek !== null}
+                status={ws.weekStatus}
+                today={ws.displayedDay}
+                now={ws.now}
+                ideas={ws.ideas}
+                ideasStatus={ws.ideasStatus}
+                backlog={ws.backlog}
+                backlogStatus={ws.backlogStatus}
+                onBackToDay={() => ws.setView('day')}
+                onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
+                onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
+                onThisWeek={() => ws.setWeekAnchor(ws.displayedDay)}
+                onRetry={ws.retryWeek}
+                onMoveBlock={ws.handleWeekMove}
+                onCopyPlan={ws.handleWeekCopy}
+                onRescheduleBacklog={ws.handleWeekReschedule}
+                onRetryBacklog={ws.retryBacklog}
+                onPickIdea={ws.handleWeekPickIdea}
               />
             </TabsPanel>
             <TabsPanel className="shell-view" value="month">
-              <PanelSlot
-                id="view-month"
-                title="Month"
-                className="shell-slot-fill"
-                empty="No month is drawn yet. The grid, with its cells opening their note, lands here."
+              <MonthBoard
+                month={ws.boardMonth}
+                hasRead={ws.readMonth !== null}
+                status={ws.monthStatus}
+                today={ws.displayedDay}
+                currentWeekStart={ws.weekStartKey}
+                onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
+                onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
+                onThisMonth={() => ws.setMonthAnchor(ws.displayedDay)}
+                onBackToDay={() => ws.setView('day')}
+                onRetry={() => ws.setMonthReload((count) => count + 1)}
+                onOpenDay={(day) => {
+                  ws.setView('day');
+                  ws.openNote(day);
+                }}
               />
             </TabsPanel>
           </main>
@@ -385,23 +514,24 @@ export function Shell() {
           {wide ? (
             <aside
               className="shell-rail shell-rail-right"
-              aria-label="Notes, ideas and log"
+              aria-label="Notes, ideas, log and radio"
             >
-              <RightRail />
+              <RightRail ws={ws} />
             </aside>
           ) : null}
 
           {viewport === 'medium' ? (
             <RailDrawer
               side="end"
-              title="Notes, ideas and log"
-              triggerLabel="Open notes, ideas and log"
-              triggerText="Notes · Ideas · Log"
+              title="Notes, ideas, log and radio"
+              triggerLabel="Open notes, ideas, log and radio"
+              triggerText="Notes · Ideas · Log · Radio"
               triggerClassName="shell-handle"
               open={rightRailOpen}
               onOpenChange={setRightRailOpen}
+              keepMounted
             >
-              <RightRail />
+              <RightRail ws={ws} />
             </RailDrawer>
           ) : null}
         </div>
@@ -417,22 +547,48 @@ export function Shell() {
               open={leftRailOpen}
               onOpenChange={setLeftRailOpen}
             >
-              <LeftRail />
+              <LeftRail ws={ws} />
             </RailDrawer>
             <RailDrawer
               side="bottom"
-              title="Notes, ideas and log"
-              triggerLabel="Open notes, ideas and log"
+              title="Notes, ideas, log and radio"
+              triggerLabel="Open notes, ideas, log and radio"
               triggerText="Panels"
               triggerClassName="shell-sheet-trigger"
               open={rightRailOpen}
               onOpenChange={setRightRailOpen}
+              keepMounted
             >
-              <RightRail />
+              <RightRail ws={ws} />
             </RailDrawer>
           </div>
         ) : null}
       </Tabs>
+
+      <AlertsPanel alerts={ws.alerts} offline={ws.status === 'offline'} />
+
+      {ws.noteDay ? (
+        <NoteDrawer day={ws.noteDay} onClose={() => ws.setNoteDay(null)} />
+      ) : null}
+      {ws.logOpen ? (
+        <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />
+      ) : null}
+      {ws.interrupt ? (
+        <InterruptSheet
+          prompt={ws.interrupt}
+          busy={ws.interruptBusy}
+          error={ws.interruptError}
+          onResolve={ws.resolveInterruption}
+          onCancel={ws.cancelInterruption}
+        />
+      ) : null}
+
+      {manualOpen ? (
+        <Manual
+          onDone={() => setManualOpen(false)}
+          reopened={manualReopened}
+        />
+      ) : null}
     </div>
   );
 }

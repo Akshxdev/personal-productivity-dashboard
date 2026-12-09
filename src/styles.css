@@ -4,14 +4,16 @@
  */
 
 :root {
-  --ground: #101312;
-  --panel: #171b19;
-  --hairline: #262b28;
-  --ink: #e8e6e0;
-  --muted: #9a9f9b;
-  --accent: #d8a657;
-  --warning: #e08a5c;
-  --sage: #7fa98a;
+  /* The one palette lives in `src/ui/tokens.css`. These names are the v1
+     surfaces' aliases, kept so a mounted component reads one token file. */
+  --ground: var(--ui-ground);
+  --panel: var(--ui-panel);
+  --hairline: var(--ui-hairline);
+  --ink: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --accent: var(--ui-accent);
+  --warning: var(--ui-warn);
+  --sage: var(--ui-action);
   --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
     sans-serif;
   --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono',
@@ -346,7 +348,7 @@ body {
 .log-toggle:hover,
 .log-toggle[aria-expanded='true'] {
   color: var(--ink);
-  border-color: #3a423d;
+  border-color: var(--hairline);
 }
 
 .ideas-toggle:focus-visible,
@@ -523,7 +525,7 @@ body {
 .block[data-dragging='true'] {
   cursor: grabbing;
   z-index: 4;
-  background: #1d2320;
+  background: var(--panel);
 }
 
 /* A conflict is marked, never resolved: both blocks keep their place. */
@@ -766,7 +768,7 @@ body {
 
 .block-draft {
   border-style: dashed;
-  background: #151a17;
+  background: var(--panel);
 }
 
 .block-unsaved {
@@ -835,7 +837,7 @@ body {
   padding: 5px 8px;
   border: 1px solid transparent;
   border-radius: 4px;
-  background: #151917;
+  background: var(--panel);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
@@ -845,13 +847,13 @@ body {
 }
 
 .quick-start-input::placeholder {
-  color: #6f756f;
+  color: var(--muted);
 }
 
 .quick-start-input:focus-visible {
   outline: none;
   border-color: var(--accent);
-  background: #101312;
+  background: var(--ground);
 }
 
 .quick-start-input[aria-invalid='true'] {
@@ -992,7 +994,7 @@ body {
 
 .sheet-choice[data-selected='true'] {
   border-color: var(--accent);
-  background: #141815;
+  background: var(--panel);
 }
 
 .sheet-choice input {
@@ -1033,7 +1035,7 @@ body {
   padding: 3px 6px;
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  background: #101312;
+  background: var(--ground);
   color: var(--ink);
   font-size: 12px;
   transition: border-color 140ms ease-out;
@@ -1073,7 +1075,7 @@ body {
   border: 1px solid var(--accent);
   border-radius: 4px;
   background: var(--accent);
-  color: #141210;
+  color: var(--ground);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -1781,7 +1783,7 @@ body {
   overflow-y: auto;
   padding: 10px 20px 40px;
   border-left: 1px solid var(--hairline);
-  background: #121513;
+  background: var(--panel);
 }
 
 .ideas-head {
@@ -1853,7 +1855,7 @@ body {
 
 .panel-button:hover:not(:disabled) {
   border-color: var(--muted);
-  background: #171b19;
+  background: var(--panel);
 }
 
 .panel-button:disabled {
@@ -1903,7 +1905,7 @@ body {
   padding: 5px 7px;
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  background: #101312;
+  background: var(--ground);
   color: var(--ink);
   font: inherit;
   font-size: 12px;
@@ -1962,7 +1964,7 @@ body {
 }
 
 .idea-card:hover {
-  background: #141816;
+  background: var(--panel);
 }
 
 .idea-card[data-unsaved='true'] {
@@ -2192,7 +2194,7 @@ body {
   padding: 6px 11px;
   border: 1px solid var(--hairline);
   border-radius: 999px;
-  background: #121513;
+  background: var(--panel);
   color: var(--ink);
   font-family: var(--mono);
   font-size: 10px;
@@ -2206,8 +2208,8 @@ body {
 }
 
 .backlog-toggle:hover {
-  border-color: #3a423d;
-  background: #171b19;
+  border-color: var(--hairline);
+  background: var(--panel);
 }
 
 .backlog-toggle:focus-visible {
@@ -2237,7 +2239,7 @@ body {
   padding: 12px 14px 16px;
   border: 1px solid var(--hairline);
   border-radius: 8px;
-  background: #121513;
+  background: var(--panel);
   box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
   animation: backlog-in 150ms ease-out;
 }
@@ -2348,7 +2350,7 @@ body {
 }
 
 .backlog-item[data-cause='interrupted'] .backlog-cause {
-  border-color: #4a3329;
+  border-color: var(--hairline);
   color: var(--warning);
 }
 
@@ -2395,7 +2397,7 @@ body {
   padding: 3px 6px;
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  background: #101312;
+  background: var(--ground);
   color: var(--ink);
   font-size: 11px;
   transition: border-color 140ms ease-out;
@@ -2724,7 +2726,7 @@ body {
   padding: 2px 4px;
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  background: #101312;
+  background: var(--ground);
   color: var(--ink);
   font-family: var(--mono);
   font-size: 11px;
@@ -2732,7 +2734,7 @@ body {
 }
 
 .week-select:hover {
-  border-color: #3a423d;
+  border-color: var(--hairline);
 }
 
 .week-select:focus-visible {
@@ -2790,14 +2792,14 @@ body {
   padding: 8px;
   border: 1px solid var(--hairline);
   border-radius: 4px;
-  background: #121513;
+  background: var(--panel);
   transition:
     border-color 150ms ease-out,
     background-color 150ms ease-out;
 }
 
 .week-column[data-today='true'] {
-  border-color: #3a423d;
+  border-color: var(--hairline);
 }
 
 .week-column[data-sealed='true'] {
@@ -2807,7 +2809,7 @@ body {
 /* The column a drag would land on, marked before the drop. */
 .week-column[data-drop-target='true'] {
   border-color: var(--accent);
-  background: #171b16;
+  background: var(--panel);
 }
 
 .week-column-head {
@@ -2865,7 +2867,7 @@ body {
   height: 3px;
   overflow: hidden;
   border-radius: 2px;
-  background: #1d221f;
+  background: var(--panel);
 }
 
 .week-bar > span {
@@ -2875,7 +2877,7 @@ body {
 }
 
 .week-bar-planned > span {
-  background: #3d453f;
+  background: var(--hairline);
 }
 
 .week-bar-worked > span {
@@ -3102,7 +3104,7 @@ body {
   padding: 10px 12px;
   border: 1px solid var(--hairline);
   border-radius: 4px;
-  background: #121513;
+  background: var(--panel);
 }
 
 .week-picker-head {
@@ -3160,7 +3162,7 @@ body {
 
 .week-picker-item:hover:not(:disabled) {
   border-color: var(--hairline);
-  background: #171b19;
+  background: var(--panel);
 }
 
 .week-picker-item:disabled {
@@ -3219,7 +3221,7 @@ body {
 .backlog-panel::-webkit-scrollbar-thumb,
 .ideas-rail::-webkit-scrollbar-thumb,
 .log-drawer::-webkit-scrollbar-thumb {
-  background: #2c332f;
+  background: var(--hairline);
   border-radius: 3px;
 }
 
@@ -3237,7 +3239,7 @@ body {
 
 .week-columns::-webkit-scrollbar-thumb,
 .week-backlog::-webkit-scrollbar-thumb {
-  background: #2c332f;
+  background: var(--hairline);
   border-radius: 3px;
 }
 
@@ -3362,7 +3364,7 @@ body {
   vertical-align: top;
   border: 1px solid var(--hairline);
   border-radius: 3px;
-  background: #121513;
+  background: var(--panel);
   transition:
     border-color 150ms ease-out,
     background-color 150ms ease-out;
@@ -3370,7 +3372,7 @@ body {
 
 /* A cell in the current week says so, so the place is never lost. */
 .month-cell[data-current-week='true'] {
-  background: #151a17;
+  background: var(--panel);
 }
 
 /* A neighbouring month's day is readable but quiet: the month on screen is
@@ -3385,7 +3387,7 @@ body {
 }
 
 .month-cell[data-slip='true'] {
-  border-color: #3a423d;
+  border-color: var(--hairline);
 }
 
 .month-cell:hover {
@@ -3479,7 +3481,7 @@ body {
   height: 3px;
   overflow: hidden;
   border-radius: 2px;
-  background: #1d221f;
+  background: var(--panel);
 }
 
 .month-bar > span {
@@ -3489,7 +3491,7 @@ body {
 }
 
 .month-bar-planned > span {
-  background: #3d453f;
+  background: var(--hairline);
 }
 
 .month-bar-worked > span {
@@ -3500,7 +3502,7 @@ body {
    dashed so "not read" never looks like "nothing planned". */
 .month-bar[data-known='false'] {
   background: transparent;
-  border-top: 1px dashed #2c332f;
+  border-top: 1px dashed var(--hairline);
   border-radius: 0;
 }
 
@@ -3518,11 +3520,11 @@ body {
   width: 14px;
   height: 3px;
   border-radius: 2px;
-  background: #3d453f;
+  background: var(--hairline);
 }
 
 .month-key[data-kind='planned'] {
-  background: #3d453f;
+  background: var(--hairline);
 }
 
 .month-key[data-kind='worked'] {
