@@ -37,3 +37,7 @@ test-results/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Agent skill installs stay out of git (skills are machine-local)
+.claude/
+skills-lock.json
