@@ -52,7 +52,6 @@ export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 4317;
 
 const DEV_ORIGIN = 'http://localhost:5173';
-const EXTENSION_ORIGIN_PREFIX = 'chrome-extension://';
 const DAY_PATH = /^\/api\/day\/([^/]+)$/;
 const WEEK_PATH = /^\/api\/week\/([^/]+)$/;
 const MONTH_PATH = /^\/api\/month\/([^/]+)$/;
@@ -86,15 +85,15 @@ const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/;
 const MAX_BODY_BYTES = 64 * 1024;
 
 /**
- * The page is served from the extension or from the dev server. Nothing else
- * may call the service from a browser origin.
+ * The page is served from the dev server, or opens from a built file. Nothing
+ * else may call the service from a browser origin.
  *
  * @param {string | undefined} origin
  * @returns {boolean}
  */
 function isAllowedOrigin(origin) {
   if (typeof origin !== 'string' || origin.length === 0) return false;
-  return origin.startsWith(EXTENSION_ORIGIN_PREFIX) || origin === DEV_ORIGIN;
+  return origin === DEV_ORIGIN;
 }
 
 /**

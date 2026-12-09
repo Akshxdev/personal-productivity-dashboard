@@ -6,7 +6,6 @@ node_modules/
 # build output
 dist/
 build/
-dist-extension/
 .vite/
 *.crx
 *.pem

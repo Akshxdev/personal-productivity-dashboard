@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Measure the new tab the way constraint 3 asks: with a number, not a feeling.
+ * Measure the built page the way constraint 3 asks: with a number, not a feeling.
  *
  * Builds the page, launches Brave headless against the built file over the
  * DevTools protocol, and prints the document timings as JSON:
@@ -198,7 +198,7 @@ async function main() {
     stdio: ['ignore', 'ignore', process.stderr],
   });
 
-  // `npm run measure-newtab -- 20` runs twenty pages and prints the p95.
+  // `node scripts/measure-page.mjs 20` runs twenty pages and prints the p95.
   const runs = Math.max(1, Number(process.argv[2] ?? 1) || 1);
   const pageUrl = pathToFileURL(indexHtml).href;
   const results = [];
@@ -242,6 +242,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(`[measure-newtab] ${error.message}`);
+  console.error(`[measure-page] ${error.message}`);
   process.exit(1);
 });

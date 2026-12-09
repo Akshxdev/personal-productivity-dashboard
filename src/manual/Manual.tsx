@@ -132,7 +132,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                 What this is
               </h2>
               <p>
-                A new tab page for one person. You put blocks on a timeline, work on them
+                A local-first page for one person. You put blocks on a timeline, work on them
                 in sessions, and the page writes down what happened as it happens.
               </p>
               <p>

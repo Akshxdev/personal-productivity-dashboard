@@ -2,11 +2,10 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 /**
- * The new tab must render from `file://` as well as from `chrome-extension://`
- * and the dev server. Browsers refuse to load `<script type="module">` from
- * `file://` (opaque origin), so a production build emits one classic IIFE
- * bundle instead of a module graph. The behavior is identical on the two real
- * targets and makes the built page inspectable without a server.
+ * The built page must also open from `file://`: browsers refuse to load
+ * `<script type="module">` there (opaque origin), so a production build emits
+ * one classic IIFE bundle instead of a module graph. The app is served over
+ * HTTP in use, and `scripts/measure-newtab.mjs` measures this file.
  */
 function classicBundle(): Plugin {
   return {
