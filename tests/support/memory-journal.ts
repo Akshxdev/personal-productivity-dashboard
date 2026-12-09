@@ -21,6 +21,10 @@ export interface MemoryStore {
   appendedRows: number
   /** The durability each append asked for, in call order. */
   readonly durabilities: Durability[]
+  /** How often the checkpoint was read, written and deleted. */
+  checkpointLoads: number
+  checkpointSaves: number
+  checkpointDeletes: number
 }
 
 export function createStore(): MemoryStore {
@@ -30,6 +34,9 @@ export function createStore(): MemoryStore {
     checkpoint: null,
     appendedRows: 0,
     durabilities: [],
+    checkpointLoads: 0,
+    checkpointSaves: 0,
+    checkpointDeletes: 0,
   }
 }
 
@@ -85,8 +92,14 @@ export class MemoryJournal implements Journal {
     return this.store.bySeq.size
   }
 
+  async idAt(seq: number): Promise<string | null> {
+    await yieldOnce()
+    return this.store.bySeq.get(seq)?.id ?? null
+  }
+
   async loadCheckpoint(): Promise<Checkpoint | null> {
     await yieldOnce()
+    this.store.checkpointLoads += 1
     if (!this.store.checkpoint) return null
     return {
       lastSeq: this.store.checkpoint.lastSeq,
@@ -96,6 +109,7 @@ export class MemoryJournal implements Journal {
 
   async saveCheckpoint(checkpoint: Checkpoint): Promise<void> {
     await yieldOnce()
+    this.store.checkpointSaves += 1
     this.store.checkpoint = {
       lastSeq: checkpoint.lastSeq,
       bytes: new Uint8Array(checkpoint.bytes),
@@ -104,6 +118,7 @@ export class MemoryJournal implements Journal {
 
   async deleteCheckpoint(): Promise<void> {
     await yieldOnce()
+    this.store.checkpointDeletes += 1
     this.store.checkpoint = null
   }
 

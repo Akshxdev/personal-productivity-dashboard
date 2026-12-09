@@ -175,3 +175,60 @@ CREATE TABLE IF NOT EXISTS meta (
 INSERT INTO meta (key, value) VALUES ('view_schema', '${VIEW_SCHEMA_VERSION}')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;
 `
+
+/**
+ * The tables and columns a usable checkpoint must carry. It mirrors
+ * `VIEW_SCHEMA_SQL` statement for statement and exists so boot can refuse a
+ * checkpoint that is missing a projection table or a column instead of
+ * serving a view whose next query throws.
+ *
+ * `tests/view-shape.test.ts` asserts that every table created by the SQL above
+ * is listed here, so the two cannot drift apart unnoticed.
+ */
+export const REQUIRED_VIEW_SHAPE: Readonly<Record<string, readonly string[]>> = {
+  events: ['seq', 'id', 'ts', 'kind', 'payload', 'schema'],
+  blocks: ['id', 'task_id', 'idea_id', 'day', 'start_min', 'end_min', 'title'],
+  sessions: ['id', 'block_id', 'day', 'started_at', 'stopped_at'],
+  ideas: [
+    'id',
+    'title',
+    'body',
+    'status',
+    'action_taken',
+    'created_at',
+    'updated_at',
+    'dropped_at',
+  ],
+  notes: ['day', 'markdown', 'updated_at'],
+  note_checks: ['day', 'check_key', 'checked'],
+  backlog_items: [
+    'id',
+    'block_id',
+    'cause',
+    'note',
+    'status',
+    'day',
+    'start_min',
+    'end_min',
+    'title',
+    'entered_at',
+    'updated_at',
+    'resolved_at',
+    'rescheduled_block_id',
+    'rescheduled_day',
+    'late',
+    'drop_reason',
+  ],
+  urgent_queue: [
+    'id',
+    'session_id',
+    'block_id',
+    'day',
+    'title',
+    'created_at',
+    'consumed_at',
+  ],
+  habits: ['id', 'title', 'sort_order', 'created_at', 'retired_at'],
+  habit_ticks: ['habit_id', 'day', 'ticked_at'],
+  meta: ['key', 'value'],
+}

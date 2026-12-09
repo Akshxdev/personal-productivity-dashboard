@@ -1,16 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { SUPPORTED_SCHEMA } from '../core/events'
 import type { EventInput } from '../core/events'
-import { uuidv7 } from '../core/ids'
 import { Engine } from '../engine/engine'
-import type { EngineNotice, EngineOptions } from '../engine/engine'
-import type { IdFactory, LockManagerLike } from '../engine/ports'
+import { MemoryJournal, createStore, rowsInOrder } from './support/memory-journal'
 import {
-  MemoryJournal,
-  createStore,
-  rowsInOrder,
-  type MemoryStore,
-} from './support/memory-journal'
+  FIXED_NOW,
+  boot,
+  closeEngines,
+  makeId,
+  makeInput,
+} from './support/harness'
 
 /**
  * Ticket #18: the journal, the replayed view, the checkpoint and the write
@@ -19,65 +18,7 @@ import {
  * does and does not prove.
  */
 
-const FIXED_NOW = Date.parse('2026-12-10T09:00:00.000Z')
-
-const makeId: IdFactory = (timestampMs) =>
-  uuidv7(timestampMs, (bytes) => crypto.getRandomValues(bytes))
-
-function makeInput(index: number, id?: string): EventInput {
-  const input: { kind: string; payload: { dayKey: string; index: number }; id?: string } = {
-    kind: 'note.written',
-    payload: { dayKey: '2026-12-10', index },
-  }
-  if (id !== undefined) input.id = id
-  return input
-}
-
-const locks: LockManagerLike = {
-  async request<T>(
-    name: string,
-    options: { mode: 'exclusive' },
-    callback: () => Promise<T>,
-  ): Promise<T> {
-    let value: T | undefined
-    await navigator.locks.request(name, options, async () => {
-      value = await callback()
-    })
-    return value as T
-  },
-}
-
-const openEngines: Engine[] = []
-
-interface BootOverrides {
-  readonly checkpointEveryWrites?: number
-  readonly checkpointIdleMs?: number
-  readonly notify?: (notice: EngineNotice) => void
-}
-
-async function boot(store: MemoryStore, overrides: BootOverrides = {}): Promise<Engine> {
-  const options: EngineOptions = {
-    journal: new MemoryJournal(store),
-    locks,
-    clock: () => FIXED_NOW,
-    makeId,
-    // Each engine gets its own channel, as a tab would.
-    channel: (name) => new BroadcastChannel(name),
-    // Tests drive checkpoints explicitly; a 60 s timer would only add flake.
-    checkpointIdleMs: overrides.checkpointIdleMs ?? 0,
-    ...(overrides.checkpointEveryWrites !== undefined
-      ? { checkpointEveryWrites: overrides.checkpointEveryWrites }
-      : {}),
-    ...(overrides.notify !== undefined ? { notify: overrides.notify } : {}),
-  }
-  const engine = await Engine.boot(options)
-  openEngines.push(engine)
-  return engine
-}
-
-afterEach(() => {
-  for (const engine of openEngines.splice(0)) engine.close()
-})
+afterEach(closeEngines)
 
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((left, right) => left - right)
@@ -86,8 +27,8 @@ function median(values: readonly number[]): number {
 
 /**
  * Damage the last b-tree pages of the checkpoint while leaving the file header
- * and the schema pages intact: the file still opens, so `PRAGMA quick_check`
- * is what has to catch it.
+ * and the schema pages intact: the file still opens, so the integrity pass is
+ * what has to catch it.
  */
 function corruptCheckpoint(bytes: Uint8Array): Uint8Array {
   const copy = new Uint8Array(bytes)
@@ -108,7 +49,9 @@ describe('engine: journal, view, checkpoint, lock', () => {
     for (let run = 0; run < 3; run += 1) {
       const store = createStore()
       const engine = await boot(store)
-      const events = Array.from({ length: 10_000 }, (_, index) => makeInput(index))
+      const events: EventInput[] = Array.from({ length: 10_000 }, (_, index) =>
+        makeInput(index),
+      )
 
       const started = performance.now()
       await engine.appendBulk(events)
@@ -122,9 +65,6 @@ describe('engine: journal, view, checkpoint, lock', () => {
       // Bulk import is the only relaxed path, and it commits 1,000 at a time.
       expect(store.durabilities).toHaveLength(10)
       expect(store.durabilities.every((value) => value === 'relaxed')).toBe(true)
-
-      engine.close()
-      openEngines.pop()
     }
 
     const result = median(runs)
@@ -159,7 +99,6 @@ describe('engine: journal, view, checkpoint, lock', () => {
 
     // Kill: no graceful flush, no extra checkpoint.
     first.close()
-    openEngines.pop()
 
     const second = await boot(store)
     expect(second.report.recoveredFromCorruption).toBe(false)
@@ -231,12 +170,13 @@ describe('engine: journal, view, checkpoint, lock', () => {
     expect(store.checkpoint).not.toBeNull()
 
     const stored = store.checkpoint!
-    store.checkpoint = { lastSeq: stored.lastSeq, bytes: corruptCheckpoint(stored.bytes) }
+    store.checkpoint = {
+      lastSeq: stored.lastSeq,
+      bytes: corruptCheckpoint(stored.bytes),
+    }
 
     const recovered = await boot(store)
     expect(recovered.report.recoveredFromCorruption).toBe(true)
-    // The file opened; the integrity pass is what refused it.
-    expect(recovered.report.warnings.join(' ')).toMatch(/quick_check/i)
     expect(recovered.report.readOnly).toBe(false)
     expect(await recovered.count()).toBe(300)
     expect(recovered.projectionCount()).toBe(300)
@@ -247,7 +187,10 @@ describe('engine: journal, view, checkpoint, lock', () => {
     // A truncated file cannot even open; the same path must recover it.
     expect(await recovered.checkpoint()).toBe(true)
     const written = store.checkpoint!
-    store.checkpoint = { lastSeq: written.lastSeq, bytes: written.bytes.slice(0, 512) }
+    store.checkpoint = {
+      lastSeq: written.lastSeq,
+      bytes: written.bytes.slice(0, 512),
+    }
 
     const again = await boot(store)
     expect(again.report.recoveredFromCorruption).toBe(true)

@@ -6,16 +6,21 @@ import {
 } from '../core/events'
 import type { EventInput, EventRow } from '../core/events'
 import { uuidv7 } from '../core/ids'
+import { VIEW_SCHEMA_VERSION } from '../core/schema'
+import { CorruptCheckpointError, EngineError, ReadOnlyError } from './errors'
 import { View } from './view'
 import type {
   ChannelFactory,
   ChannelLike,
+  Checkpoint,
   Clock,
   Durability,
   IdFactory,
   Journal,
   LockManagerLike,
 } from './ports'
+
+export { CorruptCheckpointError, EngineError, ReadOnlyError } from './errors'
 
 /**
  * One name for every writer in every tab. The lock is held for a single write
@@ -31,21 +36,6 @@ export const CHECKPOINT_IDLE_MS = 60_000
 
 /** Bulk import commits in batches of this size, never one row per commit. */
 export const BULK_BATCH = 1_000
-
-export class EngineError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'EngineError'
-  }
-}
-
-/** The tab met an event from a newer build, or found the log broken. */
-export class ReadOnlyError extends EngineError {
-  constructor(reason: string) {
-    super(`read-only: ${reason}`)
-    this.name = 'ReadOnlyError'
-  }
-}
 
 export interface BootReport {
   /** The journal's last seq: the record, not this tab's view of it. */
@@ -80,6 +70,21 @@ export interface AppendResult {
   readonly lastSeq: number
 }
 
+/**
+ * A replay that could not be completed.
+ *
+ * `schema` means this build cannot read the event: the log is fine and a newer
+ * build wrote it, so the tab goes read-only and keeps its checkpoint.
+ *
+ * `journal` means the record itself disagrees with what the engine expects (a
+ * gap, a short read, a malformed row, a replaced log). At boot that costs the
+ * checkpoint, not the journal, so the view is rebuilt from seq 0 first.
+ */
+interface ReplayProblem {
+  readonly kind: 'schema' | 'journal'
+  readonly reason: string
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -88,13 +93,120 @@ function defaultId(timestampMs: number): string {
   return uuidv7(timestampMs, (bytes) => globalThis.crypto.getRandomValues(bytes))
 }
 
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+/**
+ * Delete a checkpoint boot has decided not to use, under the write lock, and
+ * only if it is still the one that was refused. Another tab may have written a
+ * good checkpoint between the failed read and the lock: deleting it would throw
+ * away work that is not ours to throw away.
+ */
+async function discardCheckpoint(
+  journal: Journal,
+  locks: LockManagerLike,
+  observed: Checkpoint | null,
+): Promise<boolean> {
+  let deleted = false
+  await locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+    let current: Checkpoint | null = null
+    let readable = true
+    try {
+      current = await journal.loadCheckpoint()
+    } catch (error) {
+      if (!(error instanceof CorruptCheckpointError)) throw error
+      readable = false
+    }
+
+    if (observed === null) {
+      // We could not read it before. Delete only while it is still unreadable,
+      // or another tab has replaced it with something readable.
+      if (!readable) {
+        await journal.deleteCheckpoint()
+        deleted = true
+      }
+      return
+    }
+
+    if (readable) {
+      if (current === null) return
+      if (current.lastSeq !== observed.lastSeq) return
+      if (!sameBytes(current.bytes, observed.bytes)) return
+    }
+    // Still corrupt, or still the same bytes we refused: remove it.
+    await journal.deleteCheckpoint()
+    deleted = true
+  })
+  return deleted
+}
+
+/**
+ * Everything a checkpoint has to prove before its bytes are trusted. A
+ * checkpoint is an optimisation: anything doubtful is thrown away and rebuilt
+ * from the log, never repaired in place and never fatal.
+ */
+async function checkpointProblem(
+  view: View,
+  stored: Checkpoint,
+  journal: Journal,
+  journalLastSeq: number,
+): Promise<string | null> {
+  if (stored.lastSeq > journalLastSeq) {
+    return `checkpoint seq ${stored.lastSeq} is ahead of the journal (${journalLastSeq})`
+  }
+
+  const shape = view.shapeProblems()
+  if (shape.length > 0) return `checkpoint shape: ${shape.join(', ')}`
+
+  const viewSchema = view.viewSchema()
+  if (viewSchema !== VIEW_SCHEMA_VERSION) {
+    return `checkpoint view schema ${String(viewSchema)} is not ${VIEW_SCHEMA_VERSION}`
+  }
+
+  const integrity = view.integrityCheck()
+  if (!integrity.ok) return `PRAGMA integrity_check: ${integrity.detail}`
+
+  const count = view.count()
+  const maxSeq = view.maxSeq()
+  if (count !== stored.lastSeq || maxSeq !== stored.lastSeq) {
+    return `checkpoint holds ${count} rows up to seq ${maxSeq} but claims seq ${stored.lastSeq}`
+  }
+
+  const minSeq = view.minSeq()
+  if (count > 0 && minSeq !== 1) {
+    return `checkpoint starts at seq ${minSeq}, not 1`
+  }
+
+  const maxSchema = view.maxSchema()
+  if (maxSchema > SUPPORTED_SCHEMA) {
+    return `checkpoint holds schema ${maxSchema}, newer than supported ${SUPPORTED_SCHEMA}`
+  }
+
+  if (stored.lastSeq > 0) {
+    const journalId = await journal.idAt(stored.lastSeq)
+    if (journalId === null) {
+      return `journal has no event at seq ${stored.lastSeq}`
+    }
+    if (view.idAt(stored.lastSeq) !== journalId) {
+      return `checkpoint id at seq ${stored.lastSeq} does not match the journal`
+    }
+  }
+
+  return null
+}
+
 /**
  * The engine owns the view, the journal and the write lock. It is deliberately
  * not a singleton and holds no browser globals of its own: the worker supplies
  * the lock manager, the channel and the journal, which is what lets the tests
  * drive two "tabs" in one process.
  *
- * Boot: load the checkpoint, replay the tail, serve a projection.
+ * Boot: load the checkpoint, prove it, replay the tail, serve a projection.
  * Write: lock, replay what the other tabs wrote, validate, assign
  * `seq = last + 1`, commit, apply, release, broadcast `events-appended`.
  */
@@ -142,59 +254,63 @@ export class Engine {
     const journal = options.journal
     const warnings: string[] = []
     let recoveredFromCorruption = false
-    let view: View | null = null
 
-    const stored = await journal.loadCheckpoint()
-    if (stored) {
+    const journalLastSeq = await journal.lastSeq()
+
+    let stored: Checkpoint | null = null
+    try {
+      stored = await journal.loadCheckpoint()
+    } catch (error) {
+      if (!(error instanceof CorruptCheckpointError)) throw error
+      recoveredFromCorruption = true
+      warnings.push(`checkpoint discarded: ${messageOf(error)}`)
+      await discardCheckpoint(journal, options.locks, null)
+      stored = null
+    }
+
+    let view: View | null = null
+    let checkpointUsed = false
+    if (stored !== null) {
       try {
         view = await View.open(stored.bytes)
-        if (!view.isUsable()) {
-          throw new Error('checkpoint has no v2 events table')
-        }
-        const check = view.quickCheck()
-        if (!check.ok) {
-          throw new Error(`PRAGMA quick_check failed: ${check.detail}`)
-        }
-        if (view.count() !== stored.lastSeq || view.maxSeq() !== stored.lastSeq) {
-          throw new Error(
-            `checkpoint holds ${view.count()} rows up to seq ${view.maxSeq()} but claims seq ${stored.lastSeq}`,
-          )
-        }
+        const problem = await checkpointProblem(view, stored, journal, journalLastSeq)
+        if (problem !== null) throw new Error(problem)
+        checkpointUsed = true
       } catch (error) {
         recoveredFromCorruption = true
-        try {
-          view?.close()
-        } catch {
-          // The broken file may already be unusable.
+        warnings.push(`checkpoint discarded: ${messageOf(error)}`)
+        if (view !== null) {
+          try {
+            view.close()
+          } catch {
+            // The file may already be unusable.
+          }
         }
         view = null
-        warnings.push(`checkpoint discarded: ${messageOf(error)}`)
-        await journal.deleteCheckpoint()
+        await discardCheckpoint(journal, options.locks, stored)
+        stored = null
       }
     }
 
-    if (!view) view = await View.open()
-
+    if (view === null) view = await View.open()
     const engine = new Engine(journal, options.locks, view, options)
-    const lastSeq = await journal.lastSeq()
 
-    if (engine.lastLocalSeq > lastSeq) {
-      engine.enterReadOnly(
-        `checkpoint seq ${engine.lastLocalSeq} is ahead of the journal (${lastSeq})`,
-      )
-    } else if (lastSeq > engine.lastLocalSeq) {
-      const rows = await journal.readAfter(engine.lastLocalSeq)
-      const problem = engine.absorb(rows)
-      if (problem) engine.enterReadOnly(problem)
-      else if (rows.length === 0) {
-        engine.enterReadOnly(
-          `journal reports seq ${lastSeq} but returned no rows after ${engine.lastLocalSeq}`,
-        )
-      }
+    let problem = await engine.replayTail()
+    if (problem !== null && problem.kind === 'journal' && checkpointUsed) {
+      // The checkpoint is the part that can be rebuilt, and the journal is the
+      // part that cannot. Rebuild from seq 0 before calling the log broken.
+      recoveredFromCorruption = true
+      warnings.push(`checkpoint discarded: ${problem.reason}`)
+      await discardCheckpoint(journal, options.locks, stored)
+      problem = await engine.rebuildFromZero()
+    }
+    if (problem !== null) {
+      warnings.push(problem.reason)
+      engine.enterReadOnly(problem.reason)
     }
 
     engine.reportValue = {
-      lastSeq,
+      lastSeq: await journal.lastSeq(),
       schema: SUPPORTED_SCHEMA,
       readOnly: engine.readOnlyFlag,
       readOnlyReason: engine.readOnlyReasonValue,
@@ -287,19 +403,41 @@ export class Engine {
     let wrote = false
     try {
       await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+        if (this.closed) return
         await this.catchUp()
-        if (this.readOnlyFlag) return
-        const stored = await this.journal.loadCheckpoint()
-        if (stored !== null && stored.lastSeq >= this.lastLocalSeq) return
-        if (this.lastLocalSeq === 0) return
+        if (this.closed || this.readOnlyFlag) return
+
+        let stored: Checkpoint | null = null
+        try {
+          stored = await this.journal.loadCheckpoint()
+        } catch (error) {
+          if (!(error instanceof CorruptCheckpointError)) throw error
+          // The write lock is held, so nobody else can be replacing it.
+          await this.journal.deleteCheckpoint()
+          stored = null
+        }
+
+        if (stored !== null && stored.lastSeq >= this.lastLocalSeq) {
+          // Whatever made this tab dirty is already checkpointed. Stop asking
+          // again for every following write.
+          this.writesSinceCheckpoint = 0
+          return
+        }
+        if (this.lastLocalSeq === 0) {
+          this.writesSinceCheckpoint = 0
+          return
+        }
+
         const bytes = this.view.export()
         await this.journal.saveCheckpoint({ lastSeq: this.lastLocalSeq, bytes })
         wrote = true
       })
     } catch (error) {
+      this.clearIdleCheckpoint()
       if (error instanceof ReadOnlyError) return false
       throw error
     }
+    this.clearIdleCheckpoint()
     if (wrote) this.writesSinceCheckpoint = 0
     return wrote
   }
@@ -307,10 +445,16 @@ export class Engine {
   /** Wipe the journal and the checkpoint, and rebuild an empty view. */
   async wipe(): Promise<void> {
     if (this.closed) throw new EngineError('engine is closed')
+    this.clearIdleCheckpoint()
     await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
       await this.journal.wipe()
-      this.view.close()
-      this.view = await View.open()
+      // Open the replacement before closing the old view: if opening fails, the
+      // engine still has a view rather than none at all.
+      const fresh = await View.open()
+      const previous = this.view
+      this.view = fresh
+      previous.close()
       this.lastLocalSeq = 0
       this.writesSinceCheckpoint = 0
       this.readOnlyFlag = false
@@ -330,11 +474,12 @@ export class Engine {
   close(): void {
     if (this.closed) return
     this.closed = true
-    if (this.idleTimer !== null) {
-      clearTimeout(this.idleTimer)
-      this.idleTimer = null
+    this.clearIdleCheckpoint()
+    try {
+      this.channel?.close()
+    } catch {
+      // Already closed.
     }
-    this.channel?.close()
     this.journal.close()
     this.view.close()
   }
@@ -348,32 +493,28 @@ export class Engine {
     if (this.readOnlyFlag) {
       throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
     }
-    for (const input of inputs) {
-      assertEventInput(input)
-      // Only more than one tab can legitimately hold a newer schema; a caller
-      // must never write one, or this tab would read-only itself.
-      if (input.schema !== undefined && input.schema > SUPPORTED_SCHEMA) {
-        throw new EngineError(
-          `event schema ${input.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
-        )
-      }
-    }
-    if (inputs.length === 0) {
+    // Snapshot now, before the lock: the caller can mutate an input object
+    // while this tab waits for another write, and what was validated must be
+    // what is committed.
+    const snapshot = this.snapshotInputs(inputs)
+    if (snapshot.length === 0) {
       return { seqs: [], lastSeq: this.lastLocalSeq }
     }
 
     const seqs: number[] = []
     await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
-      // Another tab may have written since this tab last looked. Replay its
-      // rows before validating, so a rule sees fresh state.
+      if (this.closed) throw new EngineError('engine is closed')
+      // Another tab may have written (or wiped) since this tab last looked.
+      // Replay its rows before validating, so a rule sees fresh state.
       await this.catchUp()
+      if (this.closed) throw new EngineError('engine is closed')
       if (this.readOnlyFlag) {
         throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
       }
 
       let next = this.lastLocalSeq + 1
-      for (let offset = 0; offset < inputs.length; offset += batchSize) {
-        const chunk = inputs.slice(offset, offset + batchSize)
+      for (let offset = 0; offset < snapshot.length; offset += batchSize) {
+        const chunk = snapshot.slice(offset, offset + batchSize)
         const madeAt = this.clock()
         const ts = new Date(madeAt).toISOString()
         const rows = chunk.map((input, index) =>
@@ -383,12 +524,25 @@ export class Engine {
             schema: SUPPORTED_SCHEMA,
           }),
         )
-        for (const row of rows) this.view.validate(row)
+        for (const row of rows) {
+          // The row is what will be committed: check it, not the input it came
+          // from, right before the commit.
+          if (row.schema > SUPPORTED_SCHEMA) {
+            throw new EngineError(
+              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+            )
+          }
+          this.view.validate(row)
+        }
+
         await this.journal.append(rows, durability)
-        this.view.applyMany(rows)
         this.lastLocalSeq = rows[rows.length - 1]!.seq
         next += rows.length
         for (const row of rows) seqs.push(row.seq)
+        // Committed is committed: if the tab is closing, do not apply to a view
+        // that is going away, and do not report the write as failed.
+        if (this.closed) return
+        this.view.applyMany(rows)
       }
     })
 
@@ -409,20 +563,125 @@ export class Engine {
     return { seqs, lastSeq: this.lastLocalSeq }
   }
 
+  /**
+   * Validate the caller's events and copy them, so nothing the caller does to
+   * the objects afterwards can change what is written.
+   */
+  private snapshotInputs(inputs: readonly EventInput[]): EventInput[] {
+    const snapshot: EventInput[] = []
+    for (const input of inputs) {
+      assertEventInput(input)
+      // Only more than one tab can legitimately hold a newer schema; a caller
+      // must never write one, or this tab would read-only itself.
+      if (input.schema !== undefined && input.schema > SUPPORTED_SCHEMA) {
+        throw new EngineError(
+          `event schema ${input.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+        )
+      }
+      snapshot.push({
+        ...(input.id !== undefined ? { id: input.id } : {}),
+        ...(input.ts !== undefined ? { ts: input.ts } : {}),
+        ...(input.schema !== undefined ? { schema: input.schema } : {}),
+        kind: input.kind,
+        payload: structuredClone(input.payload),
+      })
+    }
+    return snapshot
+  }
+
+  /**
+   * Bring this tab's view up to the journal, under the write lock. A journal
+   * that is behind the view, or whose first event is not the one this view
+   * holds, was wiped and rebuilt by another tab: splice the two histories and
+   * every projection from here on is a lie, so rebuild from seq 0 instead.
+   */
   private async catchUp(): Promise<void> {
     const lastSeq = await this.journal.lastSeq()
+
+    if (lastSeq < this.lastLocalSeq) {
+      await this.recoverReplacedLog('the journal is behind this view')
+      return
+    }
+
+    if (lastSeq > 0 && this.lastLocalSeq > 0) {
+      const journalFirst = await this.journal.idAt(1)
+      if (journalFirst !== this.view.idAt(1)) {
+        await this.recoverReplacedLog('the journal was replaced by another tab')
+        return
+      }
+    }
+
     if (lastSeq <= this.lastLocalSeq) return
-    const rows = await this.journal.readAfter(this.lastLocalSeq)
+    const problem = await this.replayFrom(this.lastLocalSeq, lastSeq)
+    if (problem !== null) this.failReadOnly(problem)
+  }
+
+  private async recoverReplacedLog(why: string): Promise<void> {
+    this.post({ type: 'warning', message: `${why}; rebuilding the view from seq 0` })
+    const problem = await this.rebuildFromZero()
+    if (problem !== null) this.failReadOnly(problem)
+  }
+
+  private async replayTail(): Promise<ReplayProblem | null> {
+    const lastSeq = await this.journal.lastSeq()
+    return this.replayFrom(this.lastLocalSeq, lastSeq)
+  }
+
+  private async replayFrom(
+    startSeq: number,
+    lastSeq: number,
+  ): Promise<ReplayProblem | null> {
+    if (lastSeq < startSeq) {
+      return {
+        kind: 'journal',
+        reason: `journal reports seq ${lastSeq}, before this view (${startSeq})`,
+      }
+    }
+    if (lastSeq === startSeq) return null
+
+    let rows: EventRow[]
+    try {
+      rows = await this.journal.readAfter(startSeq)
+    } catch (error) {
+      return {
+        kind: 'journal',
+        reason: `could not read the journal after seq ${startSeq}: ${messageOf(error)}`,
+      }
+    }
+
     const problem = this.absorb(rows)
-    if (problem) {
-      this.enterReadOnly(problem)
-      throw new ReadOnlyError(problem)
-    }
+    if (problem !== null) return problem
+
+    // A short read is a broken log even when every row returned is fine: the
+    // journal says there is more, and assigning the next seq would step over a
+    // row this tab cannot see.
     if (rows.length === 0 || rows[rows.length - 1]!.seq < lastSeq) {
-      const reason = `journal reports seq ${lastSeq} but the tail stops early`
-      this.enterReadOnly(reason)
-      throw new ReadOnlyError(reason)
+      return {
+        kind: 'journal',
+        reason: `journal reports seq ${lastSeq} but the tail after ${startSeq} stops early`,
+      }
     }
+    return null
+  }
+
+  /**
+   * Replace the view with an empty one and replay the whole log. The
+   * replacement is opened before the old view is closed, so a failure leaves
+   * this tab with a view rather than none.
+   */
+  private async rebuildFromZero(): Promise<ReplayProblem | null> {
+    const fresh = await View.open()
+    const previous = this.view
+    this.view = fresh
+    previous.close()
+    this.lastLocalSeq = 0
+    this.writesSinceCheckpoint = 0
+    this.readOnlyFlag = false
+    this.readOnlyReasonValue = null
+    this.reportValue = { ...this.reportValue, readOnly: false, readOnlyReason: null }
+
+    const lastSeq = await this.journal.lastSeq()
+    return this.replayFrom(0, lastSeq)
   }
 
   /**
@@ -430,35 +689,56 @@ export class Engine {
    * rest was refused. A row the view cannot understand is never applied, so a
    * read-only tab shows the history it can trust and nothing invented.
    */
-  private absorb(rows: readonly EventRow[]): string | null {
-    let problem: string | null = null
+  private absorb(rows: readonly EventRow[]): ReplayProblem | null {
+    let problem: ReplayProblem | null = null
     const usable: EventRow[] = []
     let expected = this.lastLocalSeq + 1
 
     for (const row of rows) {
       if (row.schema > SUPPORTED_SCHEMA) {
-        problem = `event ${row.id} uses schema ${row.schema}, newer than supported ${SUPPORTED_SCHEMA}`
+        problem = {
+          kind: 'schema',
+          reason: `event ${row.id} uses schema ${row.schema}, newer than supported ${SUPPORTED_SCHEMA}`,
+        }
         break
       }
       if (row.seq !== expected) {
-        problem = `journal has seq ${row.seq} where ${expected} was expected`
+        problem = {
+          kind: 'journal',
+          reason: `journal has seq ${row.seq} where ${expected} was expected`,
+        }
         break
       }
       try {
         assertEventRow(row)
       } catch (error) {
-        problem = `event seq ${row.seq} is malformed: ${messageOf(error)}`
+        problem = {
+          kind: 'journal',
+          reason: `event seq ${row.seq} is malformed: ${messageOf(error)}`,
+        }
         break
       }
       usable.push(row)
       expected += 1
     }
 
-    this.view.applyMany(usable)
+    try {
+      this.view.applyMany(usable)
+    } catch (error) {
+      return {
+        kind: 'journal',
+        reason: `could not apply the replayed events: ${messageOf(error)}`,
+      }
+    }
     if (usable.length > 0) {
       this.lastLocalSeq = usable[usable.length - 1]!.seq
     }
     return problem
+  }
+
+  private failReadOnly(problem: ReplayProblem): never {
+    this.enterReadOnly(problem.reason)
+    throw new ReadOnlyError(problem.reason)
   }
 
   private enterReadOnly(reason: string): void {
@@ -473,9 +753,16 @@ export class Engine {
     this.post({ type: 'read-only', reason })
   }
 
+  private clearIdleCheckpoint(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
   private armIdleCheckpoint(): void {
     if (!(this.checkpointIdleMs > 0)) return
-    if (this.idleTimer !== null) clearTimeout(this.idleTimer)
+    this.clearIdleCheckpoint()
     const timer = setTimeout(() => {
       this.idleTimer = null
       if (this.closed) return
@@ -490,7 +777,13 @@ export class Engine {
   }
 
   private post(notice: EngineNotice): void {
-    this.channel?.postMessage(notice)
+    if (this.closed) return
+    try {
+      this.channel?.postMessage(notice)
+    } catch {
+      // A BroadcastChannel closed under a finishing write is a notice nobody
+      // can receive, not a data problem.
+    }
     this.notify?.(notice)
   }
 }

@@ -1,4 +1,6 @@
 import type { EventRow } from '../core/events'
+import { CorruptCheckpointError } from './errors'
+import { requested, runTransaction } from './idb-transaction'
 import type { Checkpoint, Durability, Journal } from './ports'
 
 export const DB_NAME = 'ppd'
@@ -12,24 +14,6 @@ const CHECKPOINT_KEY = 'current'
 interface StoredCheckpoint {
   lastSeq: number
   bytes: Uint8Array
-}
-
-function requested<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () =>
-      reject(request.error ?? new Error('IndexedDB request failed'))
-  })
-}
-
-function finished(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error('IndexedDB transaction aborted'))
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('IndexedDB transaction failed'))
-  })
 }
 
 /**
@@ -79,64 +63,69 @@ export class IdbJournal implements Journal {
     const transaction = this.db.transaction([EVENTS_STORE], 'readwrite', {
       durability,
     })
-    const done = finished(transaction)
-    try {
+    await runTransaction(transaction, async () => {
       const store = transaction.objectStore(EVENTS_STORE)
       for (const row of rows) store.add(row)
-    } catch (error) {
-      try {
-        transaction.abort()
-      } catch {
-        // Already finished; the original error is the useful one.
-      }
-      await done.catch(() => undefined)
-      throw error
-    }
-    await done
+    })
   }
 
   async readAfter(seq: number): Promise<EventRow[]> {
     const transaction = this.db.transaction([EVENTS_STORE], 'readonly')
-    const done = finished(transaction)
-    const index = transaction.objectStore(EVENTS_STORE).index(BY_SEQ)
-    const rows = (await requested(
-      index.getAll(IDBKeyRange.lowerBound(seq, true)),
-    )) as EventRow[]
-    await done
-    return rows
+    return runTransaction(transaction, async () => {
+      const index = transaction.objectStore(EVENTS_STORE).index(BY_SEQ)
+      return (await requested(
+        index.getAll(IDBKeyRange.lowerBound(seq, true)),
+      )) as EventRow[]
+    })
   }
 
   async lastSeq(): Promise<number> {
     const transaction = this.db.transaction([EVENTS_STORE], 'readonly')
-    const done = finished(transaction)
-    const index = transaction.objectStore(EVENTS_STORE).index(BY_SEQ)
-    const cursor = await requested(index.openKeyCursor(null, 'prev'))
-    await done
-    if (cursor === null) return 0
-    return typeof cursor.key === 'number' ? cursor.key : Number(cursor.key)
+    return runTransaction(transaction, async () => {
+      const index = transaction.objectStore(EVENTS_STORE).index(BY_SEQ)
+      const cursor = await requested(index.openKeyCursor(null, 'prev'))
+      if (cursor === null) return 0
+      return typeof cursor.key === 'number' ? cursor.key : Number(cursor.key)
+    })
   }
 
   async count(): Promise<number> {
     const transaction = this.db.transaction([EVENTS_STORE], 'readonly')
-    const done = finished(transaction)
-    const total = await requested(transaction.objectStore(EVENTS_STORE).count())
-    await done
-    return total
+    return runTransaction(transaction, async () =>
+      requested(transaction.objectStore(EVENTS_STORE).count()),
+    )
+  }
+
+  async idAt(seq: number): Promise<string | null> {
+    const transaction = this.db.transaction([EVENTS_STORE], 'readonly')
+    return runTransaction(transaction, async () => {
+      const index = transaction.objectStore(EVENTS_STORE).index(BY_SEQ)
+      const key = await requested(index.getKey(seq))
+      return key === undefined ? null : String(key)
+    })
   }
 
   async loadCheckpoint(): Promise<Checkpoint | null> {
     const transaction = this.db.transaction([CHECKPOINTS_STORE], 'readonly')
-    const done = finished(transaction)
-    const stored = (await requested(
-      transaction.objectStore(CHECKPOINTS_STORE).get(CHECKPOINT_KEY),
-    )) as StoredCheckpoint | undefined
-    await done
-    if (!stored) return null
-    if (
-      !Number.isInteger(stored.lastSeq) ||
-      !(stored.bytes instanceof Uint8Array)
-    ) {
-      return null
+    const stored = (await runTransaction(transaction, async () =>
+      requested(transaction.objectStore(CHECKPOINTS_STORE).get(CHECKPOINT_KEY)),
+    )) as StoredCheckpoint | null | undefined
+
+    if (stored === undefined) return null
+    // "No checkpoint" and "a checkpoint that is not a checkpoint" must not look
+    // the same, or boot would keep a broken one forever.
+    if (stored === null || typeof stored !== 'object') {
+      throw new CorruptCheckpointError(
+        `stored value is ${stored === null ? 'null' : typeof stored}, not an object`,
+      )
+    }
+    if (!Number.isInteger(stored.lastSeq) || stored.lastSeq < 0) {
+      throw new CorruptCheckpointError(
+        `lastSeq is ${JSON.stringify(stored.lastSeq)}, not a non-negative integer`,
+      )
+    }
+    if (!(stored.bytes instanceof Uint8Array)) {
+      throw new CorruptCheckpointError('bytes are not a Uint8Array')
     }
     return { lastSeq: stored.lastSeq, bytes: stored.bytes }
   }
@@ -144,28 +133,28 @@ export class IdbJournal implements Journal {
   /**
    * A checkpoint is an optimisation, not a fact. It is written in one
    * transaction so a reader sees the previous checkpoint or the new one, never
-   * a mix; a torn file is caught by `PRAGMA quick_check` on the next boot.
+   * a mix; a torn file is caught by boot's integrity check.
    */
   async saveCheckpoint(checkpoint: Checkpoint): Promise<void> {
     const transaction = this.db.transaction([CHECKPOINTS_STORE], 'readwrite', {
       durability: 'relaxed',
     })
-    const done = finished(transaction)
     const stored: StoredCheckpoint = {
       lastSeq: checkpoint.lastSeq,
       bytes: checkpoint.bytes,
     }
-    transaction.objectStore(CHECKPOINTS_STORE).put(stored, CHECKPOINT_KEY)
-    await done
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(CHECKPOINTS_STORE).put(stored, CHECKPOINT_KEY)
+    })
   }
 
   async deleteCheckpoint(): Promise<void> {
     const transaction = this.db.transaction([CHECKPOINTS_STORE], 'readwrite', {
       durability: 'strict',
     })
-    const done = finished(transaction)
-    transaction.objectStore(CHECKPOINTS_STORE).delete(CHECKPOINT_KEY)
-    await done
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(CHECKPOINTS_STORE).delete(CHECKPOINT_KEY)
+    })
   }
 
   /** Wipe all local data: both stores in one transaction. */
@@ -175,10 +164,10 @@ export class IdbJournal implements Journal {
       'readwrite',
       { durability: 'strict' },
     )
-    const done = finished(transaction)
-    transaction.objectStore(EVENTS_STORE).clear()
-    transaction.objectStore(CHECKPOINTS_STORE).clear()
-    await done
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(EVENTS_STORE).clear()
+      transaction.objectStore(CHECKPOINTS_STORE).clear()
+    })
   }
 
   close(): void {

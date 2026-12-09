@@ -28,6 +28,13 @@ export interface Journal {
   readAfter(seq: number): Promise<EventRow[]>
   lastSeq(): Promise<number>
   count(): Promise<number>
+  /** The event id stored at `seq`, or null when the journal has no such row. */
+  idAt(seq: number): Promise<string | null>
+  /**
+   * The stored checkpoint, or null when there is none. Throws
+   * `CorruptCheckpointError` when a value is stored but is not a checkpoint:
+   * "none" and "broken" must not look the same to boot.
+   */
   loadCheckpoint(): Promise<Checkpoint | null>
   saveCheckpoint(checkpoint: Checkpoint): Promise<void>
   deleteCheckpoint(): Promise<void>

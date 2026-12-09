@@ -1,7 +1,7 @@
 import initSqlJs from 'sql.js'
 import type { Database, SqlJsStatic } from 'sql.js'
 import type { EventRow } from '../core/events'
-import { VIEW_SCHEMA_SQL } from '../core/schema'
+import { VIEW_SCHEMA_SQL, REQUIRED_VIEW_SHAPE } from '../core/schema'
 import { applyProjectors, validateProjectors } from './projection'
 
 const INSERT_EVENT =
@@ -56,29 +56,58 @@ export class View {
     return view
   }
 
-  /** True when the checkpoint carries the v2 events table. */
-  isUsable(): boolean {
+  /**
+   * Every table and column the v2 view needs, missing ones named. A checkpoint
+   * that fails this is not a view this build can serve, whatever its bytes
+   * pass for otherwise.
+   */
+  shapeProblems(): string[] {
+    const problems: string[] = []
+    let present: Map<string, Set<string>>
     try {
-      const result = this.db.exec('PRAGMA table_info(events)')
-      const columns = (result[0]?.values ?? []).map((row) => String(row[1]))
-      return columns.includes('seq') && columns.includes('schema')
+      present = this.columnsByTable()
+    } catch (error) {
+      return [`could not read the schema: ${messageOf(error)}`]
+    }
+
+    for (const [table, columns] of Object.entries(REQUIRED_VIEW_SHAPE)) {
+      const actual = present.get(table)
+      if (!actual) {
+        problems.push(`missing table ${table}`)
+        continue
+      }
+      for (const column of columns) {
+        if (!actual.has(column)) problems.push(`missing column ${table}.${column}`)
+      }
+    }
+    return problems
+  }
+
+  /** The `view_schema` the checkpoint says it was written with, if any. */
+  viewSchema(): number | null {
+    try {
+      const result = this.db.exec("SELECT value FROM meta WHERE key = 'view_schema'")
+      const raw = result[0]?.values[0]?.[0]
+      return raw === undefined ? null : Number(raw)
     } catch {
-      return false
+      return null
     }
   }
 
   /**
-   * `PRAGMA quick_check` is the cheap integrity pass. One row reading `ok` is a
-   * healthy file; anything else means the checkpoint must be rebuilt.
+   * `PRAGMA integrity_check` is the full pass, and it is what boot uses.
+   * `quick_check` skips comparing index content with table rows, so a
+   * checkpoint whose index disagrees with its table reads as healthy there and
+   * as broken here. One `ok` row means healthy; anything else is the detail.
    */
-  quickCheck(): { ok: boolean; detail: string } {
+  integrityCheck(): { ok: boolean; detail: string } {
     try {
-      const result = this.db.exec('PRAGMA quick_check')
+      const result = this.db.exec('PRAGMA integrity_check')
       const values = result[0]?.values ?? []
       const ok = values.length === 1 && values[0]?.[0] === 'ok'
       return { ok, detail: JSON.stringify(values) }
     } catch (error) {
-      return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+      return { ok: false, detail: messageOf(error) }
     }
   }
 
@@ -125,6 +154,29 @@ export class View {
     return this.scalar('SELECT coalesce(max(seq), 0) FROM events')
   }
 
+  /** The lowest seq stored, or 0 when the view is empty. */
+  minSeq(): number {
+    return this.scalar('SELECT coalesce(min(seq), 0) FROM events')
+  }
+
+  /** The highest event-log schema in the view, or 0 when it is empty. */
+  maxSchema(): number {
+    return this.scalar('SELECT coalesce(max(schema), 0) FROM events')
+  }
+
+  /** The event id at `seq`, or null when the view has no such row. */
+  idAt(seq: number): string | null {
+    const statement = this.db.prepare('SELECT id FROM events WHERE seq = ?')
+    try {
+      statement.bind([seq])
+      if (!statement.step()) return null
+      const row = statement.getAsObject()
+      return row.id === undefined || row.id === null ? null : String(row.id)
+    } finally {
+      statement.free()
+    }
+  }
+
   /**
    * A canonical dump of every table, for the replay test: two views built from
    * the same log must serialise to the same string.
@@ -151,4 +203,23 @@ export class View {
     const result = this.db.exec(sql)
     return Number(result[0]?.values[0]?.[0] ?? 0)
   }
+
+  private columnsByTable(): Map<string, Set<string>> {
+    const tables = this.db.exec(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    const present = new Map<string, Set<string>>()
+    for (const row of tables[0]?.values ?? []) {
+      const table = String(row[0])
+      const info = this.db.exec(`PRAGMA table_info("${table.replace(/"/g, '""')}")`)
+      const columns = new Set<string>()
+      for (const column of info[0]?.values ?? []) columns.add(String(column[1]))
+      present.set(table, columns)
+    }
+    return present
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
