@@ -34,7 +34,7 @@ export const BACKLOG_SNAPSHOT_KEY = 'ppd.backlog';
 export const HABITS_SNAPSHOT_KEY = 'ppd.habits';
 
 /**
- * The log's snapshot is one day, not a history: the new tab opens on today, and
+ * The log's snapshot is one day, not a history: the page opens on today, and
  * the drawer shows the last read for that day when the service is down. A
  * snapshot for another day is ignored rather than rendered against the wrong
  * date.

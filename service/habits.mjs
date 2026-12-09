@@ -301,7 +301,7 @@ function readTicks(db, fromDay, toDay) {
 /**
  * Whether each day in a range had at least one block, with the coverage each of
  * its blocks earned. One query per fact rather than one per day: the whole
- * history is walked by the streak, and a new tab must not pay a query a day for
+ * history is walked by the streak, and the page must not pay a query a day for
  * two years of use.
  *
  * @param {import('node:sqlite').DatabaseSync} db

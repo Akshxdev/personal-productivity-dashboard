@@ -388,10 +388,7 @@ function RailDrawer({
 }
 
 export function Shell() {
-  // The v1 alert engine belongs to the legacy page. The shell runs its own
-  // in-page alerts below, and leaving the old one armed would announce the
-  // same block twice.
-  const ws = useWorkspace({ legacyAlerts: false });
+  const ws = useWorkspace();
   const viewport = useViewport();
   // The day's blocks, the moment, and the one open session: the alert engine
   // reads the same payload the day surface draws, so it never disagrees with

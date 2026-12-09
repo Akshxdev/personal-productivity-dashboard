@@ -8,8 +8,7 @@
     "build": "vite build",
     "test": "vitest run",
     "test:drivers": "node scripts/check-two-drivers.mjs",
-    "service": "node service/server.mjs",
-    "pack-extension": "node scripts/pack-extension.mjs"
+    "service": "node service/server.mjs"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.24",

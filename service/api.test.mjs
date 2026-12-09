@@ -85,17 +85,6 @@ describe('unknown paths', () => {
 });
 
 describe('CORS', () => {
-  it('allows the extension origin', async () => {
-    const server = await boot();
-    const response = await fetch(`${server.url}/api/health`, {
-      headers: { Origin: 'chrome-extension://abcdefghijklmnop' },
-    });
-
-    expect(response.headers.get('access-control-allow-origin')).toBe(
-      'chrome-extension://abcdefghijklmnop',
-    );
-  });
-
   it('allows the dev server origin and answers preflight', async () => {
     const server = await boot();
     const response = await fetch(`${server.url}/api/health`, {

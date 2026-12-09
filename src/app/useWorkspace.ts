@@ -1,13 +1,11 @@
 /**
  * The workspace: every fact and every write the shell's surfaces share.
  *
- * This is the controller that used to live inside `App`. It owns the day, the
- * week, the month, habits, the backlog, ideas, sessions, alerts and the
- * drawers' open state; the shell and the legacy page are two layouts over the
- * same object. Nothing here renders.
+ * This is the controller the shell's surfaces share. It owns the day, the
+ * week, the month, habits, the backlog, ideas, sessions and the drawers' open
+ * state; the shell is the one layout over this object. Nothing here renders.
  */
 
-import { useAlerts } from '../useAlerts';
 import type { DayStatus } from './dayStatus';
 import type { IdeasStatus } from '../IdeasPanel';
 import type { HabitsStatus } from '../HabitsPanel';
@@ -184,20 +182,7 @@ function withBlocks(plan: DayPayload, blocks: DayBlock[]): DayPayload {
   };
 }
 
-/**
- * Options the two layouts differ on.
- */
-export interface WorkspaceOptions {
-  /**
-   * The v1 alert engine, which the extension's worker drove and the legacy page
-   * still shows. The shell runs its own in-page engine (`src/alerts`), so it
-   * passes `false`; the engine is then handed no plan and stays inert. One
-   * block must never be announced by two engines at once.
-   */
-  legacyAlerts?: boolean;
-}
-
-export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
+export function useWorkspace() {
   // Read both snapshots in the state initializers: they run during the first
   // render, so the grid and the ideas list are painted before the service has
   // answered. With the service down, this is the whole page.
@@ -282,7 +267,7 @@ export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
   const [logOpen, setLogOpen] = useState(false);
   // The week is a second view of the same facts, never a second store: it reads
   // seven day projections and draws them side by side. It reads only when the
-  // tab is open, so the new tab's first paint never waits on seven days. The
+  // tab is open, so the page's first paint never waits on seven days. The
   // month is a third view over the same day projections, read the same way.
   const [view, setView] = useState<'day' | 'week' | 'month'>('day');
   const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
@@ -508,7 +493,7 @@ export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
   }, [habits, habitsStatus, unsavedHabitDays]);
 
   // The ideas list is not tied to a day. It reads once on mount, and again
-  // only when the person asks, so an idle new tab does not poll.
+  // only when the person asks, so an idle page does not poll.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -547,7 +532,7 @@ export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
 
   // The sweep is also the read: entering missed blocks is a fact, and the
   // answer is the queue the panel draws. It runs once per displayed day (and
-  // again when someone asks), so an idle new tab does not poll. Running it
+  // again when someone asks), so an idle page does not poll. Running it
   // twice enters nothing new.
   useEffect(() => {
     let active = true;
@@ -1504,21 +1489,6 @@ export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
 
   const sealed = visiblePlan?.sealed === true;
 
-  // Alerts run on the plan the page already draws — read from the service, or
-  // from the cache when it is down — and on the local ledger of what already
-  // fired. No new timer, no second clock, no network of its own.
-  const alerts = useAlerts({
-    day: displayedDay,
-    // An inert engine: no plan, so no block, no session and no announcement.
-    plan: legacyAlerts ? visiblePlan : null,
-    sealed,
-    now,
-    onStart: (blockId) => {
-      if (present.openSession?.blockId === blockId) return;
-      runSessionWrite('start', blockId);
-    },
-  });
-
   const stripTitle =
     present.openSession && present.state === 'current'
       ? (present.named?.title ?? present.openSession.title ?? 'This block')
@@ -1704,7 +1674,6 @@ export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
     closeIdeas,
     label,
     sealed,
-    alerts,
     stripTitle,
     stripWindow,
     stripNote,
