@@ -1,10 +1,172 @@
 /**
- * The only remote thing this page is allowed to talk to: the local service.
- * No hosting, no account, no telemetry.
+ * The page's data: the data worker when the page has one, the local service
+ * over HTTP otherwise. No hosting, no account, no telemetry.
  */
 
 export const SERVICE_BASE = 'http://127.0.0.1:4317';
 export const REQUEST_TIMEOUT_MS = 800;
+
+/**
+ * The data worker, when the page has one. `main.tsx` sets it before the first
+ * render; a page without one (the dev harness, a test, `file://` without a
+ * worker) falls back to the local service over HTTP.
+ *
+ * Only the two methods the transport uses are named: the worker is a
+ * `Worker` in the browser and a plain pair of functions in a test.
+ */
+export interface EngineWorkerPort {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+}
+
+declare global {
+  interface Window {
+    /** Set by `main.tsx`. Absent means "use the HTTP service". */
+    __ppdWorker?: EngineWorkerPort;
+  }
+}
+
+/** The shape both transports answer with: enough of a `Response` to read. */
+interface ServiceAnswer {
+  readonly ok: boolean;
+  readonly status: number;
+  json(): Promise<unknown>;
+}
+
+function workerPort(): EngineWorkerPort | null {
+  if (typeof window === 'undefined') return null;
+  const port = window.__ppdWorker;
+  if (!port || typeof port.postMessage !== 'function') return null;
+  return port;
+}
+
+interface PendingCall {
+  resolve(answer: ServiceAnswer): void;
+  reject(error: unknown): void;
+  cleanup(): void;
+}
+
+const pendingCalls = new Map<string, PendingCall>();
+const listenedPorts = new WeakSet<EngineWorkerPort>();
+let nextRequestId = 1;
+
+/**
+ * One listener per worker, whatever the number of calls. A reply is matched by
+ * `requestId`; a notice (`events-appended`, `warning`) is not a reply to
+ * anything and is ignored here.
+ */
+function listenTo(port: EngineWorkerPort): void {
+  if (listenedPorts.has(port)) return;
+  listenedPorts.add(port);
+  port.addEventListener('message', (event: MessageEvent) => {
+    const message = event.data as {
+      type?: unknown;
+      requestId?: unknown;
+      status?: unknown;
+      body?: unknown;
+      error?: unknown;
+    };
+    if (!message || typeof message.requestId !== 'string') return;
+    const call = pendingCalls.get(message.requestId);
+    if (!call) return;
+
+    if (message.type === 'result' && typeof message.status === 'number') {
+      call.cleanup();
+      const status = message.status;
+      const body = message.body;
+      call.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => body,
+      });
+      return;
+    }
+    if (message.type === 'error') {
+      call.cleanup();
+      const error = typeof message.error === 'string' ? message.error : 'the data worker failed';
+      call.reject(new DayRequestError(error, null, error));
+    }
+  });
+}
+
+const WORKER_TIMEOUT_MESSAGE = 'The data worker did not answer in time.';
+
+/**
+ * Ask the worker for one request. The same `{method, body}` the HTTP service
+ * takes, answered with the same status and JSON. Errors keep the shape the page
+ * already handles: a `DayRequestError` for an answer, the abort reason for a
+ * timeout.
+ */
+function askWorker(
+  port: EngineWorkerPort,
+  path: string,
+  init: RequestInit,
+): Promise<ServiceAnswer> {
+  listenTo(port);
+  const requestId = `r${nextRequestId++}`;
+  const method = String(init.method ?? 'GET');
+  const signal = init.signal ?? undefined;
+
+  return new Promise<ServiceAnswer>((resolve, reject) => {
+    let settled = false;
+    const cleanup = (): void => {
+      if (settled) return;
+      settled = true;
+      pendingCalls.delete(requestId);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = (): void => {
+      cleanup();
+      reject(signal?.reason ?? new DOMException(WORKER_TIMEOUT_MESSAGE, 'AbortError'));
+    };
+
+    pendingCalls.set(requestId, { resolve, reject, cleanup });
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    let body: unknown;
+    if (typeof init.body === 'string') {
+      try {
+        body = JSON.parse(init.body);
+      } catch {
+        cleanup();
+        reject(new DayRequestError('The request body is not valid JSON', 400));
+        return;
+      }
+    } else if (init.body !== undefined && init.body !== null) {
+      body = init.body;
+    }
+
+    try {
+      port.postMessage({
+        type: 'request',
+        requestId,
+        method,
+        path,
+        ...(body !== undefined ? { body } : {}),
+      });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+/**
+ * One call, whichever transport is wired. A page with a data worker never
+ * touches the network for its own data.
+ */
+function call(url: string, init: RequestInit): Promise<ServiceAnswer> {
+  const port = workerPort();
+  if (!port) return fetch(url, init);
+  const path = url.startsWith(SERVICE_BASE) ? url.slice(SERVICE_BASE.length) : url;
+  return askWorker(port, path, init);
+}
 
 /** The four coverage bands (GLOSSARY: Outcome). Causes sit beside them. */
 export type Outcome = 'done' | 'partial' | 'slip' | 'missed';
@@ -821,7 +983,7 @@ export async function fetchDay(
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
-  const response = await fetch(`${SERVICE_BASE}/api/day/${encodeURIComponent(date)}`, {
+  const response = await call(`${SERVICE_BASE}/api/day/${encodeURIComponent(date)}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -852,7 +1014,7 @@ export async function fetchDay(
  * Read a JSON body. A body that is not JSON is a bad answer, not a network
  * failure: the service did answer, the page just cannot read it.
  */
-async function readServiceJson(response: Response, what: string): Promise<unknown> {
+async function readServiceJson(response: ServiceAnswer, what: string): Promise<unknown> {
   try {
     return await response.json();
   } catch {
@@ -860,7 +1022,7 @@ async function readServiceJson(response: Response, what: string): Promise<unknow
   }
 }
 
-async function readErrorDetail(response: Response): Promise<string | null> {
+async function readErrorDetail(response: ServiceAnswer): Promise<string | null> {
   try {
     const body: unknown = await response.json();
     if (isRecord(body) && typeof body.detail === 'string') return body.detail;
@@ -875,7 +1037,7 @@ async function readErrorDetail(response: Response): Promise<string | null> {
  * come from the same body. A malformed body leaves both absent.
  */
 async function readErrorBody(
-  response: Response,
+  response: ServiceAnswer,
 ): Promise<{ detail: string | null; prompt: InterruptionPrompt | null }> {
   try {
     const body: unknown = await response.json();
@@ -901,7 +1063,7 @@ async function requestBlock(
   body: NewBlockInput | BlockPatch,
   options: FetchDayOptions,
 ): Promise<DayBlock> {
-  const response = await fetch(url, {
+  const response = await call(url, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -951,7 +1113,7 @@ export async function fetchWeek(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<WeekPayload> {
-  const response = await fetch(`${SERVICE_BASE}/api/week/${encodeURIComponent(date)}`, {
+  const response = await call(`${SERVICE_BASE}/api/week/${encodeURIComponent(date)}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -1047,7 +1209,7 @@ export async function fetchMonth(
   dayKey: string,
   options: FetchDayOptions = {},
 ): Promise<MonthPayload> {
-  const response = await fetch(`${SERVICE_BASE}/api/month/${encodeURIComponent(dayKey)}`, {
+  const response = await call(`${SERVICE_BASE}/api/month/${encodeURIComponent(dayKey)}`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -1078,7 +1240,7 @@ export async function copyDayPlan(
   to: string,
   options: FetchDayOptions = {},
 ): Promise<CopyDayResult> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(from)}/copy`,
     {
       method: 'POST',
@@ -1130,7 +1292,7 @@ export async function moveBlockToDay(
   day: string,
   options: FetchDayOptions = {},
 ): Promise<DayBlock> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/move`,
     {
       method: 'POST',
@@ -1165,7 +1327,7 @@ async function requestSession(
   action: 'start' | 'stop',
   options: FetchDayOptions,
 ): Promise<DayPayload> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/${action}`,
     {
       method: 'POST',
@@ -1386,7 +1548,7 @@ function parsePickResult(value: unknown): PickIdeaResult | null {
 
 /** Read every idea, dropped ones included. The panel sorts them for display. */
 export async function fetchIdeas(options: FetchDayOptions = {}): Promise<IdeasPayload> {
-  const response = await fetch(`${SERVICE_BASE}/api/ideas`, {
+  const response = await call(`${SERVICE_BASE}/api/ideas`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -1414,7 +1576,7 @@ async function requestIdea(
   body: NewIdeaInput | IdeaPatch,
   options: FetchDayOptions,
 ): Promise<Idea> {
-  const response = await fetch(url, {
+  const response = await call(url, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -1466,7 +1628,7 @@ export async function pickIdea(
   input: PickIdeaInput,
   options: FetchDayOptions = {},
 ): Promise<PickIdeaResult> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/ideas/${encodeURIComponent(id)}/pick`,
     {
       method: 'POST',
@@ -1503,7 +1665,7 @@ async function requestNote(
   init: { method: 'GET' | 'PUT' | 'POST'; body?: unknown },
   options: FetchDayOptions,
 ): Promise<DayNote> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/notes/${encodeURIComponent(date)}${suffix}`,
     {
       method: init.method,
@@ -1664,7 +1826,7 @@ export function parseBacklogPayload(value: unknown): BacklogPayload | null {
 }
 
 async function readBacklogPayload(
-  response: Response,
+  response: ServiceAnswer,
   what: string,
 ): Promise<BacklogPayload> {
   const payload = parseBacklogPayload(await readServiceJson(response, what));
@@ -1679,7 +1841,7 @@ async function readBacklogPayload(
 export async function fetchBacklog(
   options: FetchDayOptions = {},
 ): Promise<BacklogPayload> {
-  const response = await fetch(`${SERVICE_BASE}/api/backlog`, {
+  const response = await call(`${SERVICE_BASE}/api/backlog`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     cache: 'no-store',
@@ -1706,7 +1868,7 @@ export async function sweepBacklog(
   day: string,
   options: FetchDayOptions = {},
 ): Promise<BacklogPayload> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/backlog`,
     {
       method: 'POST',
@@ -1733,7 +1895,7 @@ async function requestBacklogItem(
   body: unknown,
   options: FetchDayOptions,
 ): Promise<BacklogItem> {
-  const response = await fetch(url, {
+  const response = await call(url, {
     method,
     headers:
       body === undefined
@@ -1780,7 +1942,7 @@ export async function rescheduleBacklogItem(
   input: RescheduleBacklogInput,
   options: FetchDayOptions = {},
 ): Promise<RescheduleBacklogResult> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/reschedule`,
     {
       method: 'POST',
@@ -1962,7 +2124,7 @@ export async function startUrgent(
   input: UrgentStartInput,
   options: FetchDayOptions = {},
 ): Promise<UrgentResult> {
-  const response = await fetch(`${SERVICE_BASE}/api/urgent`, {
+  const response = await call(`${SERVICE_BASE}/api/urgent`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -1994,7 +2156,7 @@ export async function fetchDayLog(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<DayLogPayload> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(date)}/log`,
     {
       method: 'GET',
@@ -2028,7 +2190,7 @@ export async function annotateEvent(
   text: string,
   options: FetchDayOptions = {},
 ): Promise<DayLogPayload> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/events/${encodeURIComponent(eventId)}/annotation`,
     {
       method: 'POST',
@@ -2168,7 +2330,7 @@ export async function fetchHabits(
   today: string,
   options: FetchDayOptions = {},
 ): Promise<HabitsPayload> {
-  const response = await fetch(
+  const response = await call(
     `${SERVICE_BASE}/api/habits?day=${encodeURIComponent(today)}`,
     {
       method: 'GET',
@@ -2201,7 +2363,7 @@ export async function tickHabit(
   input: HabitTickInput,
   options: FetchDayOptions = {},
 ): Promise<HabitsPayload> {
-  const response = await fetch(`${SERVICE_BASE}/api/habits/ticks`, {
+  const response = await call(`${SERVICE_BASE}/api/habits/ticks`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -2230,7 +2392,7 @@ async function requestHabit(
   body: NewHabitInput | HabitPatch,
   options: FetchDayOptions,
 ): Promise<Habit> {
-  const response = await fetch(url, {
+  const response = await call(url, {
     method,
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -2271,4 +2433,95 @@ export function patchHabit(
     patch,
     options,
   );
+}
+
+/**
+ * The whole record as bytes: the SQLite file the view replayed, which is every
+ * Event plus every projection. Over the worker it is the checkpoint the engine
+ * already holds; over HTTP it is the same file the service would serve.
+ *
+ * The Storage panel (#28) owns the download; this is only its transport.
+ */
+export async function exportState(options: FetchDayOptions = {}): Promise<Uint8Array> {
+  const port = workerPort();
+  if (port) {
+    const answer = await askWorker(port, '/api/export', {
+      method: 'GET',
+      signal: signalFor(options),
+    });
+    if (!answer.ok) {
+      throw new DayRequestError(
+        `The data worker answered ${answer.status}`,
+        answer.status,
+        await readErrorDetail(answer),
+      );
+    }
+    const body = await answer.json();
+    if (body instanceof Uint8Array) return body;
+    if (body instanceof ArrayBuffer) return new Uint8Array(body);
+    throw new DayRequestError('The data worker answered with a malformed export');
+  }
+
+  const response = await fetch(`${SERVICE_BASE}/api/export`, {
+    method: 'GET',
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+/** What an import committed: how many Events, and the log's new last seq. */
+export interface ImportResult {
+  imported: number;
+  lastSeq: number;
+}
+
+/**
+ * Replace the record with a checkpoint's Events. The engine wipes, commits the
+ * rows in bulk and checkpoints; a file that cannot be replayed is refused
+ * before anything is replaced.
+ */
+export async function importState(
+  bytes: Uint8Array,
+  options: FetchDayOptions = {},
+): Promise<ImportResult> {
+  const port = workerPort();
+  const response = port
+    ? await askWorker(port, '/api/import', {
+        method: 'POST',
+        body: bytes as unknown as BodyInit,
+        signal: signalFor(options),
+      })
+    : await fetch(`${SERVICE_BASE}/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes as unknown as BodyInit,
+        cache: 'no-store',
+        signal: signalFor(options),
+      });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'import result');
+  if (
+    !isRecord(body) ||
+    !isFiniteNumber(body.imported) ||
+    !isFiniteNumber(body.lastSeq)
+  ) {
+    throw new DayRequestError('Service answered with a malformed import result');
+  }
+  return { imported: body.imported, lastSeq: body.lastSeq };
 }
