@@ -42,7 +42,7 @@ function block(id: string, startMin: number, endMin: number, title = id): AlertB
   return { id, startMin, endMin, title };
 }
 
-/** Every day here starts at 05:00, so minute 600 is 15:00. */
+/** Every day here starts at 00:00, so minute 600 is 10:00. */
 const long = block('long', 600, 660, 'Write the report');
 
 function keys(alerts: readonly DueAlert[]): string[] {
@@ -330,8 +330,8 @@ describe('the focus countdown', () => {
     title: 'Write the report',
     blockId: 'long',
   };
-  const dayStart = '2026-12-05T05:00:00.000Z';
-  const running = { startMin: 540, endMin: 660 }; // 14:00–16:00
+  const dayStart = '2026-12-05T00:00:00.000Z';
+  const running = { startMin: 840, endMin: 960 }; // 14:00–16:00
 
   it('counts down to the chosen length from the session start, not from now', () => {
     const plan = resolveFocusPlan({ session, block: running, dayStart, minutes: 25 });
@@ -472,7 +472,7 @@ describe('deliverAlert', () => {
       }),
     ).toEqual({
       title: 'Write the report starts in 15 minutes',
-      body: 'Planned for 15:00–16:00.',
+      body: 'Planned for 10:00–11:00.',
     });
 
     expect(

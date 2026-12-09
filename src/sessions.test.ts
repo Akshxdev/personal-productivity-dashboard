@@ -152,8 +152,8 @@ describe('resolveCurrentState with nothing to resolve against', () => {
 
 const todayPlan: DayPayload = {
   date: '2026-12-05',
-  dayStart: '2026-12-05T05:00:00.000Z',
-  dayEnd: '2026-12-06T05:00:00.000Z',
+  dayStart: '2026-12-05T00:00:00.000Z',
+  dayEnd: '2026-12-06T00:00:00.000Z',
   blocks: [
     {
       id: 'today-block',
@@ -179,8 +179,8 @@ const todayPlan: DayPayload = {
 
 const yesterdayPlan: DayPayload = {
   date: '2026-12-04',
-  dayStart: '2026-12-04T05:00:00.000Z',
-  dayEnd: '2026-12-05T05:00:00.000Z',
+  dayStart: '2026-12-04T00:00:00.000Z',
+  dayEnd: '2026-12-05T00:00:00.000Z',
   blocks: [],
   sessions: [
     {

@@ -1,10 +1,10 @@
 /**
- * The day boundary is 05:00 local time (ADR 0002). A day is labelled with the
- * calendar date on which it began, and nothing else in the system uses a
- * different boundary.
+ * The day boundary is 00:00 local time, so a day is the calendar date itself.
+ * The old 05:00 boundary (ADR 0002) is retired: the day view runs 00:00 to 24:00,
+ * and nothing else in the system uses a different boundary.
  */
 
-export const DAY_START_HOUR = 5;
+export const DAY_START_HOUR = 0;
 export const MINUTES_PER_DAY = 24 * 60;
 
 const DAY_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -20,7 +20,7 @@ function assertValidDate(date) {
 }
 
 /**
- * The day key (YYYY-MM-DD) a timestamp belongs to, using the 05:00 boundary.
+ * The day key (YYYY-MM-DD) a timestamp belongs to, using the 00:00 boundary.
  *
  * @param {Date} date
  * @returns {string}
@@ -29,6 +29,9 @@ export function dayOf(date) {
   assertValidDate(date);
 
   // Build the label from local components; toISOString would shift the date.
+  // The boundary is midnight, so the label is the calendar date. The hours
+  // test is kept for the one boundary that can move: a caller that narrows
+  // DAY_START_HOUR back to a late hour still gets the previous date's label.
   const label = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   if (date.getHours() < DAY_START_HOUR) {
     label.setDate(label.getDate() - 1);
@@ -38,9 +41,8 @@ export function dayOf(date) {
 }
 
 /**
- * Minutes elapsed since the displayed day began. Negative wall-clock hours
- * (00:00–04:59) belong to yesterday's day, so they continue past 24:00.
- * Fractional seconds keep the now line smooth.
+ * Minutes elapsed since the displayed day began. With a 00:00 boundary this is
+ * the wall clock since midnight. Fractional seconds keep the now line smooth.
  *
  * @param {Date} date
  * @returns {number}
@@ -81,8 +83,8 @@ export function isDayKey(value) {
 }
 
 /**
- * The absolute instants that bound a day key: 05:00 local on the label date to
- * 05:00 local on the following date.
+ * The absolute instants that bound a day key: 00:00 local on the label date to
+ * 00:00 local on the following date.
  *
  * @param {string} dayKey
  * @returns {{ start: Date, end: Date }}
@@ -103,8 +105,9 @@ export function dayBounds(dayKey) {
 }
 
 /**
- * The label date at local noon. Noon is far from both midnight and the 05:00
- * boundary, so calendar arithmetic on it never rolls into another day key.
+ * The label date at local noon. Noon is far from midnight and from the next
+ * day's boundary, so calendar arithmetic on it never rolls into another day
+ * key.
  *
  * @param {string} dayKey
  * @returns {Date}
@@ -119,7 +122,7 @@ function labelDate(dayKey) {
 
 /**
  * Move a day key by whole calendar days. The result is another day key, so the
- * 05:00 boundary still decides which instant belongs to which day.
+ * midnight boundary still decides which instant belongs to which day.
  *
  * @param {string} dayKey
  * @param {number} delta
@@ -137,8 +140,8 @@ export function addDays(dayKey, delta) {
 /**
  * The Monday that starts the week containing a day key. Weeks are Monday to
  * Sunday; the label date decides membership, exactly as it decides the day key.
- * At 04:59 on a Monday the day key is still Sunday, so the week is the previous
- * one until 05:00.
+ * At 23:59 on a Sunday the day key is still Sunday, so the week lasts until
+ * midnight.
  *
  * @param {string} dayKey
  * @returns {string}
@@ -153,7 +156,8 @@ export function weekStart(dayKey) {
 
 /**
  * The seven day keys of the week containing a day key, Monday first. Each is a
- * 05:00-to-05:00 day, computed by the same `dayOf` rule as every other day.
+ * midnight-to-midnight day, computed by the same `dayOf` rule as every other
+ * day.
  *
  * @param {string} dayKey
  * @returns {string[]}

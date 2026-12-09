@@ -16,8 +16,8 @@ import {
 } from './month';
 
 /**
- * The month grid: a month of honesty at a glance. Every cell is one 05:00 day
- * (ADR 0002), drawn as a small twin bar — planned outline against worked fill —
+ * The month grid: a month of honesty at a glance. Every cell is one midnight day
+ * drawn as a small twin bar — planned outline against worked fill —
  * with a slip dot when a block on that day ran short or not at all, a mark when
  * the day is sealed, and a mark when it has a note. The current week is
  * highlighted and today is outlined, so the place is never lost.
@@ -99,7 +99,7 @@ export interface MonthBoardProps {
   /** False when no read or cache has answered for this month yet. */
   hasRead: boolean;
   status: MonthStatus;
-  /** The day key of today, from `dayOf` (05:00 boundary). */
+  /** The day key of today, from `dayOf` (midnight boundary). */
   today: string;
   /** The Monday of the current week, so its cells can be highlighted. */
   currentWeekStart: string;

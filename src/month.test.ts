@@ -150,15 +150,15 @@ describe('the month grid is whole Monday-to-Sunday weeks', () => {
     expect(firstOfMonth(DECEMBER)).toBe('2026-12-01');
   });
 
-  it('keeps the 05:00 boundary at both edges of the month', () => {
-    // A cell at the December edge is 05:00 on 1 Dec to 05:00 on 2 Dec: the last
-    // five hours of 30 November belong to 30 November's cell, not to this one.
-    expect(dayOf(new Date(2026, 11, 1, 4, 59, 0))).toBe('2026-11-30');
-    expect(dayOf(new Date(2026, 11, 1, 5, 0, 0))).toBe('2026-12-01');
+  it('keeps the midnight boundary at both edges of the month', () => {
+    // A cell at the December edge is midnight on 1 Dec to midnight on 2 Dec:
+    // the last minute of 30 November belongs to 30 November's cell.
+    expect(dayOf(new Date(2026, 10, 30, 23, 59, 0))).toBe('2026-11-30');
+    expect(dayOf(new Date(2026, 11, 1, 0, 0, 0))).toBe('2026-12-01');
 
-    // And at the month's own end: 04:59 on 1 January is still 31 December.
-    expect(dayOf(new Date(2027, 0, 1, 4, 59, 0))).toBe('2026-12-31');
-    expect(dayOf(new Date(2027, 0, 1, 5, 0, 0))).toBe('2027-01-01');
+    // And at the month's own end: 23:59 on 31 December is still December.
+    expect(dayOf(new Date(2026, 11, 31, 23, 59, 0))).toBe('2026-12-31');
+    expect(dayOf(new Date(2027, 0, 1, 0, 0, 0))).toBe('2027-01-01');
 
     // Both of those keys are cells of the December grid.
     const cells = monthCells(DECEMBER);

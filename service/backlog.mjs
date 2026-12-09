@@ -533,7 +533,7 @@ export function enterBacklogInTransaction(db, entry) {
  * @param {BacklogItem} item
  * @param {string} reason
  * @param {string} at
- * @param {string} eventDay the day the drop instant maps to (ADR 0002)
+ * @param {string} eventDay the day the drop instant maps to
  * @returns {BacklogItem}
  */
 export function dropBacklogInTransaction(db, item, reason, at, eventDay) {

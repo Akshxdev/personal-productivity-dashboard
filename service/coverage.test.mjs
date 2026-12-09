@@ -384,8 +384,8 @@ describe('a block with an open session', () => {
     expect(startSession(server.db, running.block.id, new Date(2026, 11, 4, 9, 0, 0)).ok).toBe(
       true,
     );
-    // The day ended at 05:00 the next morning; the running session is still
-    // open across the seam, and the later block was never due.
+    // The day ended at midnight; the running session is still open across the
+    // seam, and the later block was never due.
     expect(sealDay(server.db, PAST_DAY, AFTER_PAST_DAY).ok).toBe(true);
 
     const projection = derived(server, PAST_DAY, new Date(2026, 11, 4, 10, 0, 0));
@@ -400,8 +400,8 @@ describe('a block whose time has not come', () => {
     const now = new Date(2026, 11, 4, 10, 0, 0);
     const created = createBlock(server.db, {
       day: PAST_DAY,
-      startMin: 330,
-      endMin: 390,
+      startMin: 630,
+      endMin: 690,
       title: 'Later',
     });
     expect(created.ok).toBe(true);
@@ -436,7 +436,7 @@ describe('a block whose time has not come', () => {
   });
 });
 
-describe('a session that crosses 05:00', () => {
+describe('a session that crosses midnight', () => {
   it('counts its minutes on the day it started, and nowhere else', async () => {
     const server = await boot();
     const block = await create(server, {
@@ -445,13 +445,13 @@ describe('a session that crosses 05:00', () => {
       title: 'Late session',
     });
 
-    // 04:30 on the 5th still belongs to the day that began on the 4th; the stop
-    // at 05:10 is written with the next day's label but the session stays put.
+    // 23:30 on the 4th belongs to that day; the stop at 00:10 is written with
+    // the next day's label but the session stays where it began.
     record(
       server,
       block.id,
-      new Date(2026, 11, 5, 4, 30, 0),
-      new Date(2026, 11, 5, 5, 10, 0),
+      new Date(2026, 11, 4, 23, 30, 0),
+      new Date(2026, 11, 5, 0, 10, 0),
     );
 
     const before = derived(server, PAST_DAY, AFTER_PAST_DAY);

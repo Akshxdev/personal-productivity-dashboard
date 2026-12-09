@@ -106,9 +106,8 @@ function named(name, fallback) {
 }
 
 /**
- * Wall-clock label for a block offset, which is minutes since 05:00. Offsets
- * past 24:00 belong to the small hours of the next calendar date, exactly like
- * the grid (`formatDayMinutes`).
+ * Wall-clock label for a block offset, which is minutes since midnight. Offset
+ * 1440 is the next midnight, exactly like the grid (`formatDayMinutes`).
  *
  * @param {number} minutesSinceDayStart
  * @returns {string}
@@ -474,7 +473,7 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
  * A day-clock label for an event's instant. An event after midnight that
  * belongs to the previous day reads as its wall time with `afterMidnight` set,
  * so the page can say so. An instant outside the day — an annotation written
- * days later, a seal stamped at 05:00 — reads with its calendar date, because
+ * days later, a seal stamped at midnight — reads with its calendar date, because
  * pretending it sits inside the day would be a lie about when it happened.
  *
  * @param {string} at

@@ -2,28 +2,28 @@ import { describe, expect, it } from 'vitest';
 import { formatDayMinutes, formatWindow, isGridMinute, minutesFromClock } from './time';
 
 describe('formatDayMinutes', () => {
-  it('counts from the start of the day, not midnight', () => {
-    expect(formatDayMinutes(0)).toBe('05:00');
-    expect(formatDayMinutes(420)).toBe('12:00');
-    expect(formatDayMinutes(1439)).toBe('04:59');
+  it('counts from the start of the day, which is midnight', () => {
+    expect(formatDayMinutes(0)).toBe('00:00');
+    expect(formatDayMinutes(720)).toBe('12:00');
+    expect(formatDayMinutes(1439)).toBe('23:59');
   });
 
-  it('wraps past midnight without moving the offset', () => {
-    expect(formatDayMinutes(1260)).toBe('02:00');
+  it('labels the closing edge of the grid as the next midnight', () => {
+    expect(formatDayMinutes(1440)).toBe('00:00');
   });
 });
 
 describe('formatWindow', () => {
   it('writes both edges', () => {
-    expect(formatWindow(480, 540)).toBe('13:00 – 14:00');
+    expect(formatWindow(480, 540)).toBe('08:00 – 09:00');
   });
 });
 
 describe('minutesFromClock', () => {
-  it('reads a clock time as an offset from 05:00', () => {
-    expect(minutesFromClock('05:00')).toBe(0);
-    expect(minutesFromClock('12:00')).toBe(420);
-    expect(minutesFromClock('04:59')).toBe(1439);
+  it('reads a clock time as an offset from midnight', () => {
+    expect(minutesFromClock('00:00')).toBe(0);
+    expect(minutesFromClock('12:00')).toBe(720);
+    expect(minutesFromClock('23:59')).toBe(1439);
   });
 
   it('is null for anything that is not a clock time', () => {

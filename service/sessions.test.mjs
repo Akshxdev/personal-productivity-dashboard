@@ -322,7 +322,7 @@ describe('session state survives a reload', () => {
   });
 });
 
-describe('a session that crosses the 05:00 boundary', () => {
+describe('a session that crosses the midnight boundary', () => {
   it('keeps the session on the day it began and spans the boundary', async () => {
     const server = await boot();
     const block = createBlock(server.db, {
@@ -334,9 +334,10 @@ describe('a session that crosses the 05:00 boundary', () => {
     expect(block.ok).toBe(true);
     if (!block.ok) return;
 
-    // 04:30 on the 5th is still the day that began on the 4th (ADR 0002).
-    const start = new Date(2026, 11, 5, 4, 30, 0, 0);
-    const end = new Date(2026, 11, 5, 5, 10, 0, 0);
+    // 23:30 on the 4th is the day that began at midnight; the stop at 00:10
+    // is the next day's instant, but the session stays where it began.
+    const start = new Date(2026, 11, 4, 23, 30, 0, 0);
+    const end = new Date(2026, 11, 5, 0, 10, 0, 0);
     expect(dayOf(start)).toBe('2026-12-04');
     expect(dayOf(end)).toBe('2026-12-05');
 
@@ -549,7 +550,7 @@ describe('the session day comes from the block, not from the clock', () => {
     expect(today.openSession).toMatchObject({ blockId: block.block.id });
   });
 
-  it('answers a stop after 05:00 for the day the session began', async () => {
+  it('answers a stop after midnight for the day the session began', async () => {
     const server = await boot();
     const block = await create(server);
 
@@ -565,7 +566,7 @@ describe('the session day comes from the block, not from the clock', () => {
          VALUES (?, ?, ?, ?, NULL)`,
       )
       .run(
-        'crosses-05:00',
+        'crosses-midnight',
         block.id,
         yesterday,
         new Date(FIXTURE_NOW.getTime() - 60 * 60 * 1000).toISOString(),
@@ -578,7 +579,7 @@ describe('the session day comes from the block, not from the clock', () => {
     expect(day.date).toBe(yesterday);
     expect(day.date).not.toBe(today);
     expect(day.sessions).toHaveLength(1);
-    expect(day.sessions[0]).toMatchObject({ id: 'crosses-05:00', day: yesterday });
+    expect(day.sessions[0]).toMatchObject({ id: 'crosses-midnight', day: yesterday });
     expect(day.sessions[0].stoppedAt).not.toBeNull();
     expect(day.openSession).toBeNull();
 

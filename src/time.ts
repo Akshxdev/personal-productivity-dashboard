@@ -2,9 +2,8 @@ import { DAY_START_HOUR } from '../service/day.mjs';
 
 /**
  * One clock rule for every surface. Minutes are counted from the start of the
- * day (ADR 0002), never from midnight: offset 0 is 05:00, and offsets past
- * 24:00 are the small hours of the next calendar date. Nothing wraps the
- * offset, because it places a block down the grid.
+ * day, which begins at midnight: offset 0 is 00:00 and offset 1440 is the next
+ * midnight. Nothing wraps the offset, because it places a block down the grid.
  */
 
 const MINUTES_PER_DAY = 24 * 60;
@@ -16,9 +15,9 @@ function pad2(value: number): string {
 }
 
 /**
- * Wall-clock label for a minute offset from the start of the day. Offsets past
- * 24:00 belong to the small hours of the next calendar date and wrap to 00:xx.
- * Placement is never wrapped: the offset is the distance down the grid.
+ * Wall-clock label for a minute offset from the start of the day. Offset 1440
+ * is the next midnight and reads 00:00; placement is never wrapped, because
+ * the offset is the distance down the grid.
  */
 export function formatDayMinutes(minutesSinceDayStart: number): string {
   const absolute = DAY_OFFSET + Math.floor(minutesSinceDayStart);
@@ -45,6 +44,11 @@ export function minutesFromClock(value: string): number | null {
   const minutes = Number(match[2]);
   if (hours > 23 || minutes > 59) return null;
   return (hours * 60 + minutes - DAY_OFFSET + MINUTES_PER_DAY) % MINUTES_PER_DAY;
+}
+
+/** `hh:mm:ss`, the header's local clock. */
+export function clockLabel(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
 /** True for a minute offset the grid can hold. */

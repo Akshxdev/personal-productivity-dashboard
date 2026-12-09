@@ -14,8 +14,8 @@ import {
  * describe. Starting a block opens exactly one session; stopping it closes
  * that session and writes the duration.
  *
- * A session belongs to the day it began (ADR 0002). A session that runs across
- * 05:00 keeps the day of its start, so the day it belongs to still reports it,
+ * A session belongs to the day it began. A session that runs across midnight
+ * keeps the day of its start, so the day it belongs to still reports it,
  * while each event carries the day its own timestamp maps to.
  */
 
@@ -181,7 +181,7 @@ export function openSessionInTransaction(db, start) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} blockId
  * @param {string} at
- * @param {string} eventDay the day the stopping instant maps to (ADR 0002)
+ * @param {string} eventDay the day the stopping instant maps to
  * @returns {SessionRow | null} null when the block has no open session
  */
 export function closeSessionInTransaction(db, blockId, at, eventDay) {
@@ -204,7 +204,7 @@ export function closeSessionInTransaction(db, blockId, at, eventDay) {
   db.prepare('UPDATE sessions SET stopped_at = ? WHERE id = ?').run(at, sessionId);
   appendEvent(db, {
     at,
-    // The event states when it happened, which may be the next day at 05:00;
+    // The event states when it happened, which may be the next day at 00:00;
     // the session itself stays on the day it began.
     day: eventDay,
     type: 'session_stopped',
@@ -235,7 +235,7 @@ export function closeSessionInTransaction(db, blockId, at, eventDay) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} sessionId the session that ended
  * @param {string} at
- * @param {string} eventDay the day the stopping instant maps to (ADR 0002)
+ * @param {string} eventDay the day the stopping instant maps to
  * @returns {{
  *   queueId: string,
  *   blockId: string,
@@ -311,7 +311,7 @@ export function consumeQueueInTransaction(db, sessionId, at, eventDay) {
  * answers exactly like the check does.
  *
  * The session belongs to the block's day, not to today: a block on 2026-12-01
- * started today writes 2026-12-01 (ADR 0002).
+ * started today writes 2026-12-01.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} blockId
@@ -329,7 +329,7 @@ export function startSession(db, blockId, now = new Date()) {
   try {
     return transact(db, () => {
       // A sealed day is over: nothing new starts on it. Stopping is still
-      // allowed, or a session open at 05:00 could never be closed.
+      // allowed, or a session open at midnight could never be closed.
       if (isDaySealed(db, day)) return sealedDayFailure(day);
 
       const running = findOpenSession(db);

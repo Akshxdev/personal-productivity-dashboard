@@ -22,8 +22,8 @@ export const MAX_IDEA_BODY_LENGTH = 4000;
 export const MAX_ACTION_LENGTH = 200;
 /** The length of a candidate block picked into the day. */
 export const CANDIDATE_DURATION_MINUTES = 30;
-/** 09:00 local, in minutes since the 05:00 day start (ADR 0002). */
-export const CANDIDATE_FIRST_START_MIN = 4 * 60;
+/** 09:00 local, in minutes since the midnight day start. */
+export const CANDIDATE_FIRST_START_MIN = 9 * 60;
 
 /**
  * @template T

@@ -76,13 +76,13 @@ describe('the month grid is whole Monday-to-Sunday weeks', () => {
     expect(cells.length % 7).toBe(0);
   });
 
-  it('keeps every cell a 05:00 day, so a month edge holds only its own day', () => {
-    // 04:59 on 1 December still belongs to 30 November's cell.
-    expect(dayOf(new Date(2026, 11, 1, 4, 59, 0))).toBe('2026-11-30');
-    expect(dayOf(new Date(2026, 11, 1, 5, 0, 0))).toBe('2026-12-01');
-    // And 04:59 on 1 January still belongs to 31 December's cell.
-    expect(dayOf(new Date(2027, 0, 1, 4, 59, 0))).toBe('2026-12-31');
-    expect(dayOf(new Date(2027, 0, 1, 5, 0, 0))).toBe('2027-01-01');
+  it('keeps every cell a midnight day, so a month edge holds only its own day', () => {
+    // 23:59 on 30 November belongs to 30 November's cell.
+    expect(dayOf(new Date(2026, 10, 30, 23, 59, 0))).toBe('2026-11-30');
+    expect(dayOf(new Date(2026, 11, 1, 0, 0, 0))).toBe('2026-12-01');
+    // And 23:59 on 31 December still belongs to 31 December's cell.
+    expect(dayOf(new Date(2026, 11, 31, 23, 59, 0))).toBe('2026-12-31');
+    expect(dayOf(new Date(2027, 0, 1, 0, 0, 0))).toBe('2027-01-01');
 
     const cells = monthCells(DECEMBER);
     expect(cells).toContain('2026-12-01');

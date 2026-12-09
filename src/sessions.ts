@@ -21,7 +21,7 @@ export interface CurrentResolution {
   blockId: string | null;
 }
 
-/** The part of a block the rule needs. Minutes are since 05:00. */
+/** The part of a block the rule needs. Minutes are since midnight. */
 export interface BlockWindow {
   id: string;
   startMin: number;

@@ -1,6 +1,6 @@
 /**
  * Pure geometry for the day grid. Everything here works in minutes since
- * 05:00, which is the unit the service stores and the grid draws. No DOM, so
+ * midnight, which is the unit the service stores and the grid draws. No DOM, so
  * the snapping and conflict rules can be tested without a browser.
  */
 
@@ -31,7 +31,7 @@ export function snapMinutes(minutes: number): number {
   return Math.round(minutes / SNAP_MINUTES) * SNAP_MINUTES;
 }
 
-/** Clamp a minute offset to the displayed day, 05:00 to 05:00. */
+/** Clamp a minute offset to the displayed day, 00:00 to 24:00. */
 export function clampMinutes(minutes: number): number {
   return clamp(minutes, 0, DAY_MINUTES);
 }
