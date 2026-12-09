@@ -558,7 +558,12 @@
   .shell-manual,
   .shell-handle,
   .shell-sheet-trigger,
-  .shell-sheet-close {
+  .shell-sheet-close,
+  .shell-tool,
+  .alerts-banner-dismiss,
+  .alerts-control-button,
+  .alerts-control-field [data-slot='switch'],
+  .alerts-control-field [data-slot='switch-thumb'] {
     transition: none;
   }
 }
@@ -607,6 +612,238 @@
   min-inline-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* ---------- alerts and the snapshot ---------- */
+
+.shell-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-export {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.shell-export-note {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.shell-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--ui-space-6);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-tool:hover {
+  background: var(--ui-panel);
+}
+
+.shell-tool:disabled {
+  color: var(--ui-muted);
+  cursor: not-allowed;
+}
+
+/*
+ * The banner is the alert itself. It sits above the views, is polite rather
+ * than assertive, and keeps the accent for what is happening now: a catch-up
+ * line is a fact about the past and wears the hairline instead.
+ */
+.alerts-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1) var(--ui-space-3);
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-accent);
+  border-inline-start-width: 3px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+.alerts-banner[data-type='catch-up'] {
+  border-color: var(--ui-hairline);
+}
+
+.alerts-banner-when {
+  color: var(--ui-accent);
+  font-size: var(--ui-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.alerts-banner[data-type='catch-up'] .alerts-banner-when {
+  color: var(--ui-muted);
+}
+
+.alerts-banner-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.alerts-banner-time {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.alerts-banner-note {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.alerts-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-inline-start: auto;
+}
+
+.alerts-banner-dismiss {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.alerts-banner-dismiss:hover {
+  background: var(--ui-panel);
+}
+
+.alerts-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 15rem;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow);
+}
+
+.alerts-control-title {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  line-height: var(--ui-leading-tight);
+}
+
+.alerts-control-note {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+}
+
+.alerts-control-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+}
+
+.alerts-control-field [data-slot='switch'] {
+  position: relative;
+  flex: none;
+  inline-size: var(--ui-space-6);
+  block-size: var(--ui-space-4);
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-space-4);
+  background: var(--ui-raised);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.alerts-control-field [data-slot='switch'][data-checked] {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+}
+
+.alerts-control-field [data-slot='switch'][data-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.alerts-control-field [data-slot='switch-thumb'] {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-start: 1px;
+  inline-size: var(--ui-space-3);
+  block-size: var(--ui-space-3);
+  border-radius: 50%;
+  background: var(--ui-ink);
+  transition: translate var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.alerts-control-field [data-checked] [data-slot='switch-thumb'] {
+  translate: var(--ui-space-4) 0;
+}
+
+.alerts-control-permission {
+  margin: 0;
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+}
+
+.alerts-control-permission[data-permission='denied'] {
+  color: var(--ui-warn);
+}
+
+.alerts-control-button {
+  align-self: flex-start;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.alerts-control-button:hover {
+  background: var(--ui-ground);
 }
 
 /* ---------- marks and panel chrome ---------- */

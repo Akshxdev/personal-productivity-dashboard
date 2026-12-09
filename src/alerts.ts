@@ -1,5 +1,8 @@
 import { formatDayMinutes } from './time';
 import type { BlockWindow } from './sessions';
+import type { PermissionState } from './notification';
+
+export type { PermissionState };
 
 /**
  * Alerts are a local rule, not a service feature. The page looks at the plan it
@@ -463,8 +466,6 @@ export function formatCountdown(seconds: number): string {
 }
 
 // ---------- saying it, and delivering it ----------
-
-export type PermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 export function alertText(alert: Announcement): { title: string; body: string } {
   if (isFocusDone(alert)) {

@@ -1,13 +1,17 @@
-import type { PermissionState } from './alerts';
-
 /**
  * The browser's own Notification API, wrapped so the rest of the page never has
  * to touch a global. Nothing here decides whether an alert is worth raising;
- * that is the pure rule in `alerts.ts`. This file only reads permission, asks
- * when a person presses a button, raises the notification and makes the tone.
+ * that is the pure rule in `alerts.ts` (v1) and `alerts/schedule.ts` (v2). This
+ * file only reads permission, asks when a person presses a button, raises the
+ * notification and makes the tone.
+ *
+ * The permission vocabulary lives here because this is the only file that reads
+ * the browser for it; both alert engines speak it.
  *
  * Local only: no push service, no registration, no remote anything.
  */
+
+export type PermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
 function hasWindow(): boolean {
   return typeof window !== 'undefined';
