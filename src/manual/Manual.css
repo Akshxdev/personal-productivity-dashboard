@@ -1,0 +1,387 @@
+/*
+ * The manual's stylesheet, and the only place its colours come from.
+ *
+ * The app's tokens (`--ground`, `--panel`, `--ink`, `--muted`, `--accent`,
+ * `--sage`, `--warning`, `--hairline`, `--sans`, `--mono`) are declared in
+ * `src/styles.css`; `src/ui/tokens.css` does not exist in this tree. So this
+ * file declares the same values under `--manual-` names on its own roots,
+ * rather than depending on the app stylesheet's load order or a shared import.
+ * Values are identical to the app's; when the app's palette moves, this block
+ * moves with it.
+ *
+ * Contrast on the ground (#101312), measured:
+ *   ink      #e8e6e0  14.98:1
+ *   muted    #9a9f9b   6.95:1
+ *   accent   #d8a657   8.47:1
+ *   sage     #7fa98a   7.07:1
+ * On a panel (#171b19):
+ *   ink      #e8e6e0  13.94:1
+ *   muted    #9a9f9b   6.47:1
+ */
+
+.manual,
+.manual-open {
+  --manual-ground: #101312;
+  --manual-panel: #171b19;
+  --manual-hairline: #262b28;
+  --manual-ink: #e8e6e0;
+  --manual-muted: #9a9f9b;
+  --manual-accent: #d8a657;
+  --manual-warning: #e08a5c;
+  --manual-sage: #7fa98a;
+  --manual-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+    sans-serif;
+  --manual-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
+    'Liberation Mono', monospace;
+}
+
+/* The manual carries its own box model so it renders the same whether or not
+   the app's global reset has loaded. Nothing here escapes the page's box. */
+.manual,
+.manual *,
+.manual *::before,
+.manual *::after,
+.manual-open,
+.manual-open * {
+  box-sizing: border-box;
+}
+
+/* A full page, not a dialog: it owns the screen while it is open and scrolls
+   inside itself, so the shell behind it never moves and the address bar is the
+   only chrome on a phone. */
+.manual {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--manual-ground);
+  color: var(--manual-ink);
+  font-family: var(--manual-sans);
+  color-scheme: dark;
+}
+
+.manual-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--manual-hairline);
+  background: var(--manual-ground);
+}
+
+.manual-mark {
+  margin: 0;
+  font-family: var(--manual-mono);
+  font-size: 10px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--manual-muted);
+}
+
+.manual-skip,
+.manual-close,
+.manual-open {
+  padding: 3px 12px;
+  border: 1px solid var(--manual-hairline);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--manual-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease-out,
+    background-color 140ms ease-out;
+}
+
+.manual-skip:hover,
+.manual-close:hover,
+.manual-open:hover {
+  border-color: var(--manual-muted);
+  background: var(--manual-panel);
+}
+
+.manual-skip:focus-visible,
+.manual-close:focus-visible,
+.manual-open:focus-visible {
+  outline: 2px solid var(--manual-accent);
+  outline-offset: 2px;
+}
+
+.manual-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.manual-page {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 26px 20px 72px;
+}
+
+.manual-title {
+  margin: 0 0 10px;
+  font-size: clamp(26px, 5vw, 34px);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+}
+
+.manual-lead,
+.manual-body p,
+.manual-body li,
+.manual-list {
+  max-width: 66ch;
+}
+
+.manual-lead {
+  margin: 0 0 22px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--manual-muted);
+}
+
+/*
+ * The drawing reserves its own box from its width and height attributes, so it
+ * cannot shift the page when the first frame lands. `aspect-ratio` keeps the
+ * box stable even when the backing store is resized for the pixel ratio.
+ */
+.manual-canvas {
+  display: block;
+  width: 100%;
+  max-width: 1200px;
+  height: auto;
+  aspect-ratio: 2 / 1;
+  margin: 0 0 28px;
+  border: 1px solid var(--manual-hairline);
+  border-radius: 4px;
+  background: #0d100f;
+}
+
+.manual-body section + section {
+  margin-top: 26px;
+  padding-top: 24px;
+  border-top: 1px solid var(--manual-hairline);
+}
+
+.manual-body h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 10px;
+  font-family: var(--manual-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--manual-accent);
+}
+
+.manual-index {
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--manual-muted);
+}
+
+.manual-body p {
+  margin: 0 0 11px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.manual-body strong {
+  color: var(--manual-ink);
+  font-weight: 600;
+}
+
+.manual-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.manual-list li {
+  position: relative;
+  margin: 0 0 10px;
+  padding-left: 16px;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.manual-list li::before {
+  position: absolute;
+  top: 0.68em;
+  left: 2px;
+  width: 5px;
+  height: 1px;
+  background: var(--manual-muted);
+  content: '';
+}
+
+.manual-body code {
+  padding: 1px 4px;
+  border: 1px solid var(--manual-hairline);
+  border-radius: 2px;
+  background: var(--manual-panel);
+  color: var(--manual-ink);
+  font-family: var(--manual-mono);
+  font-size: 12px;
+}
+
+/* The four Storage facts, in the same order the Storage panel states them. */
+.manual-facts {
+  margin: 0 0 14px;
+  padding: 0;
+  border: 1px solid var(--manual-hairline);
+  border-radius: 4px;
+  background: var(--manual-panel);
+}
+
+.manual-fact {
+  display: grid;
+  grid-template-columns: minmax(124px, 168px) minmax(0, 1fr);
+  gap: 3px 16px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--manual-hairline);
+}
+
+.manual-fact:first-child {
+  border-top: 0;
+}
+
+.manual-fact dt {
+  padding-top: 1px;
+  font-family: var(--manual-mono);
+  font-size: 10px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--manual-muted);
+}
+
+.manual-fact dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--manual-ink);
+}
+
+/* One row per shortcut. The keys keep their shape; the sentence can wrap. */
+.manual-keys {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--manual-hairline);
+}
+
+.manual-key {
+  display: grid;
+  grid-template-columns: minmax(88px, 148px) minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--manual-hairline);
+}
+
+.manual-key dt {
+  line-height: 1.9;
+}
+
+.manual-key dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--manual-muted);
+}
+
+.manual-body kbd {
+  display: inline-block;
+  padding: 0 5px;
+  border: 1px solid var(--manual-hairline);
+  border-radius: 2px;
+  background: var(--manual-panel);
+  color: var(--manual-ink);
+  font-family: var(--manual-mono);
+  font-size: 11px;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.manual-foot {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--manual-hairline);
+}
+
+.manual-foot p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--manual-muted);
+}
+
+/*
+ * The `?` control lives in the shell's header, outside `.manual`, so it carries
+ * the same tokens on its own root. It is square and small; the label is its
+ * accessible name, not its paint.
+ */
+.manual-open {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  font-family: var(--manual-mono);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.manual-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.manual-scroll::-webkit-scrollbar-thumb {
+  background: #2c332f;
+  border-radius: 4px;
+}
+
+.manual-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 375 px is the narrow target. The facts stack, the keys keep their column. */
+@media (max-width: 560px) {
+  .manual-bar {
+    padding: 8px 14px;
+  }
+
+  .manual-page {
+    padding: 22px 14px 56px;
+  }
+
+  .manual-fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .manual-key {
+    grid-template-columns: minmax(72px, 108px) minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+}
+
+/*
+ * Motion here is one hover colour on the controls the person reaches for.
+ * Reduced motion removes it, and the canvas draws its still frame instead of
+ * animating (see IntroCanvas).
+ */
+@media (prefers-reduced-motion: reduce) {
+  .manual-skip,
+  .manual-close,
+  .manual-open {
+    transition: none;
+  }
+}
