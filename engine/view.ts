@@ -1,41 +1,11 @@
-import initSqlJs from 'sql.js'
-import type { Database, SqlJsStatic } from 'sql.js'
+import type { Database } from 'sql.js'
 import type { EventRow } from '../core/events'
 import { VIEW_SCHEMA_SQL, REQUIRED_VIEW_SHAPE } from '../core/schema'
 import { applyProjectors, validateProjectors } from './projection'
+import { loadSqlJs } from './sql'
 
 const INSERT_EVENT =
   'INSERT INTO events (seq, id, ts, kind, payload, schema) VALUES (?, ?, ?, ?, ?, ?)'
-
-let sqlPromise: Promise<SqlJsStatic> | null = null
-
-function isNodeRuntime(): boolean {
-  const runtime = globalThis as {
-    process?: { versions?: { node?: string } }
-  }
-  return typeof runtime.process?.versions?.node === 'string'
-}
-
-/**
- * Load sql.js once per thread. Node resolves the wasm beside its own script;
- * a browser bundle needs the emitted asset URL, which Vite supplies for
- * `?url` imports.
- */
-async function loadSqlJs(): Promise<SqlJsStatic> {
-  if (!sqlPromise) {
-    sqlPromise = (async () => {
-      if (isNodeRuntime()) return initSqlJs()
-      const { default: wasmUrl } = await import('sql.js/dist/sql-wasm.wasm?url')
-      return initSqlJs({
-        locateFile: (file) => (file.endsWith('.wasm') ? wasmUrl : file),
-      })
-    })()
-    sqlPromise.catch(() => {
-      sqlPromise = null
-    })
-  }
-  return sqlPromise
-}
 
 /**
  * The replayed SQLite view. It is in memory, disposable, and never the record:
@@ -162,6 +132,27 @@ export class View {
   /** The highest event-log schema in the view, or 0 when it is empty. */
   maxSchema(): number {
     return this.scalar('SELECT coalesce(max(schema), 0) FROM events')
+  }
+
+  /**
+   * The events after `seq`, in log order. The router reads them to replay the
+   * log into the service-shaped database the domain modules use; nothing else
+   * in the engine reads the mirror back out.
+   */
+  eventsAfter(seq: number): EventRow[] {
+    const after = Number.isFinite(seq) ? Math.trunc(seq) : 0
+    const result = this.db.exec(
+      `SELECT seq, id, ts, kind, payload, schema FROM events WHERE seq > ${after} ORDER BY seq`,
+    )
+    const rows = result[0]?.values ?? []
+    return rows.map((row) => ({
+      seq: Number(row[0]),
+      id: String(row[1]),
+      ts: String(row[2]),
+      kind: String(row[3]),
+      payload: String(row[4]),
+      schema: Number(row[5]),
+    }))
   }
 
   /** The event id at `seq`, or null when the view has no such row. */
