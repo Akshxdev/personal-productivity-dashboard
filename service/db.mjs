@@ -1,24 +1,68 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 
 export const DEFAULT_DB_PATH = fileURLToPath(new URL('./ppd.db', import.meta.url));
 
 const SCHEMA_PATH = fileURLToPath(new URL('./schema.sql', import.meta.url));
 
 /**
+ * Which SQLite engine to run the service modules on.
+ *
+ * `node` is the default: the local service's own `node:sqlite`. `sqljs` is the
+ * engine the browser runs, driven from Node here so the same modules are proven
+ * against both. Only the chosen engine is loaded, so the service's boot does
+ * not pay for the WASM, and a browser build of these modules never imports
+ * `node:sqlite`.
+ */
+export const DRIVER = process.env.PPD_DRIVER === 'sqljs' ? 'sqljs' : 'node';
+
+/** @type {typeof import('node:sqlite') | null} */
+const nodeSqlite = DRIVER === 'node' ? await import('node:sqlite') : null;
+
+/** @type {typeof import('./driver-sqljs.mjs') | null} */
+const sqljs = DRIVER === 'sqljs' ? await import('./driver-sqljs.mjs') : null;
+
+/**
+ * The five methods every service module uses. `node:sqlite`'s `DatabaseSync`
+ * fits it as it is; `service/driver-sqljs.mjs` implements it on sql.js.
+ *
+ * @typedef {object} ServiceDb
+ * @property {(script: string) => unknown} exec
+ * @property {(sql: string) => {
+ *   run: (...args: unknown[]) => { changes: number },
+ *   get: (...args: unknown[]) => any,
+ *   all: (...args: unknown[]) => any[],
+ * }} prepare
+ * @property {() => void} close
+ */
+
+/**
  * Open (or create) the SQLite database and apply the schema.
  * The schema is idempotent, so booting repeatedly is safe.
  *
+ * The path follows `PPD_DB` when the caller does not name one, so the driver
+ * can be pointed at a fixture file with an environment variable alone.
+ *
  * @param {string} [filePath]
- * @returns {DatabaseSync}
+ * @returns {ServiceDb}
  */
-export function openDb(filePath = DEFAULT_DB_PATH) {
+export function openDb(filePath = process.env.PPD_DB || DEFAULT_DB_PATH) {
+  return DRIVER === 'sqljs' ? openSqlJsDb(filePath) : openNodeDb(filePath);
+}
+
+/**
+ * `node:sqlite` on a real file, with WAL.
+ *
+ * @param {string} filePath
+ * @returns {ServiceDb}
+ */
+function openNodeDb(filePath) {
   if (filePath !== ':memory:') {
     mkdirSync(dirname(filePath), { recursive: true });
   }
 
+  const { DatabaseSync } = /** @type {typeof import('node:sqlite')} */ (nodeSqlite);
   const db = new DatabaseSync(filePath);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
@@ -30,7 +74,61 @@ export function openDb(filePath = DEFAULT_DB_PATH) {
 }
 
 /**
- * @param {DatabaseSync} db
+ * sql.js in memory, with the file as the record.
+ *
+ * An existing file is opened from its bytes; a missing one starts empty and the
+ * schema is applied. The bytes that came out of the engine are written back
+ * after every write transaction and on close, so a reopen — the catch-up test,
+ * the legacy-file test — sees exactly what the last commit agreed to.
+ *
+ * WAL is off on purpose: sql.js has no write-ahead log, and the journal mode of
+ * the bytes it exports is the in-memory one. Nothing here is a concurrent
+ * writer, so there is nothing to lose.
+ *
+ * @param {string} filePath
+ * @returns {ServiceDb}
+ */
+function openSqlJsDb(filePath) {
+  const driver = /** @type {typeof import('./driver-sqljs.mjs')} */ (sqljs);
+  const inMemory = filePath === ':memory:';
+  if (!inMemory) mkdirSync(dirname(filePath), { recursive: true });
+
+  const existing = !inMemory && existsSync(filePath);
+  const db = driver.openSqlJsDriver({
+    bytes: existing ? new Uint8Array(readFileSync(filePath)) : null,
+  });
+
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
+  migrate(db);
+
+  if (!inMemory) {
+    db.setPersistence((bytes) => writeDatabase(filePath, bytes));
+    // Applying the schema and the migrations is a real change to an existing
+    // file and the creation of a new one; write it once, now.
+    db.flush();
+  }
+
+  return db;
+}
+
+/**
+ * Replace the database file with `bytes`.
+ *
+ * Written beside the file and renamed over it, so a crash mid-write leaves the
+ * previous database rather than half of the new one.
+ *
+ * @param {string} filePath
+ * @param {Uint8Array} bytes
+ */
+function writeDatabase(filePath, bytes) {
+  const temporary = `${filePath}.writing`;
+  writeFileSync(temporary, bytes);
+  renameSync(temporary, filePath);
+}
+
+/**
+ * @param {ServiceDb} db
  * @param {string} table
  * @param {string} column
  * @returns {boolean}
@@ -45,7 +143,7 @@ function hasColumn(db, table, column) {
  * SQLite cannot add a column with IF NOT EXISTS; the column list is the guard.
  * Existing databases predate blocks.idea_id.
  *
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  */
 function addBlocksIdeaId(db) {
   if (hasColumn(db, 'blocks', 'idea_id')) return;
@@ -58,7 +156,7 @@ function addBlocksIdeaId(db) {
  * with the constraint, preserving the rows. A row that violates the constraint
  * fails the migration and the boot reports it instead of hiding it.
  *
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  */
 function enforceIdeasStatusCheck(db) {
   const row = db
@@ -109,7 +207,7 @@ function enforceIdeasStatusCheck(db) {
  * ideas keeps a real task id from being mistaken for one; no tasks exist yet,
  * but the next ticket will create them.
  *
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  */
 function movePickedIdeaIds(db) {
   db.exec(
@@ -126,7 +224,7 @@ function movePickedIdeaIds(db) {
  * guarded by the shape it needs, so this is safe to run on every boot and a
  * migration that failed is attempted again next boot.
  *
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  */
 function migrate(db) {
   addBlocksIdeaId(db);
@@ -135,7 +233,7 @@ function migrate(db) {
 }
 
 /**
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  * @returns {string | null}
  */
 export function readSchemaVersion(db) {
@@ -144,7 +242,7 @@ export function readSchemaVersion(db) {
 }
 
 /**
- * @param {DatabaseSync} db
+ * @param {ServiceDb} db
  */
 export function closeDb(db) {
   try {
