@@ -45,7 +45,7 @@ export const FOCUS_GRACE_SECONDS = 90;
 
 export type AlertKind = 'pre' | 'start';
 
-/** The part of a block an alert needs. Minutes are since 05:00. */
+/** The part of a block an alert needs. Minutes are since midnight. */
 export interface AlertBlock extends BlockWindow {
   title: string;
 }
@@ -58,7 +58,7 @@ export interface DueAlert {
   title: string;
   startMin: number;
   endMin: number;
-  /** The minute this alert became due, since 05:00. */
+  /** The minute this alert became due, since midnight. */
   dueMin: number;
   /** 15 for a pre-alert, 0 at the boundary. Nominal, not a countdown. */
   leadMinutes: number;
@@ -106,7 +106,7 @@ export function isShortBlock(block: BlockWindow): boolean {
 /**
  * When the early warning is due, or null when there is none: a short block, or
  * a block that starts within the first fifteen minutes of the day, where the
- * warning would fall before 05:00.
+ * warning would fall before midnight.
  */
 export function preAlertMinute(block: BlockWindow): number | null {
   if (isShortBlock(block)) return null;
@@ -116,7 +116,7 @@ export function preAlertMinute(block: BlockWindow): number | null {
 
 export interface AlertRulesInput {
   blocks: readonly AlertBlock[];
-  /** Minutes since 05:00, fractional: the clock ticks in seconds. */
+  /** Minutes since midnight, fractional: the clock ticks in seconds. */
   nowMinutes: number;
   /**
    * Every block a session has been started on, open or closed. A block that has

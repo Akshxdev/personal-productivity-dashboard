@@ -3,15 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
+import { MANUAL_SEEN_KEY } from '../manual/Manual';
 
 /**
- * The frame's first paint at the three widths, plus the one rule about colour
- * that a render cannot show.
+ * The shell's first paint at the three widths, the landing-page rule, and the
+ * one rule about colour that a render cannot show.
  *
  * Effects do not run in static markup, which is the right surface here: the
  * shell must be right before any effect fires. `useViewport` reads
- * `matchMedia` in its state initializer, so stubbing `matchMedia` is enough to
- * render at 1280, 900 and 375 without a DOM.
+ * `matchMedia` in its state initializer, so stubbing it is enough to render at
+ * 1280, 900 and 375 without a DOM. `localStorage` is stubbed too, because the
+ * manual's first-run key and the cached reads are read during the first render.
  */
 
 interface StubQuery {
@@ -25,8 +27,14 @@ interface StubQuery {
   dispatchEvent: () => boolean;
 }
 
+interface StubStorage {
+  getItem: (key: string) => string | null;
+  setItem: () => void;
+  removeItem: () => void;
+}
+
 /** A `matchMedia` that answers from a pixel width and knows the breakpoints. */
-function stubViewport(width: number): void {
+function stubViewport(width: number, store: Record<string, string> = {}): void {
   vi.stubGlobal('window', {
     matchMedia(query: string): StubQuery {
       const min = /min-width:\s*(\d+)px/.exec(query);
@@ -48,17 +56,25 @@ function stubViewport(width: number): void {
         dispatchEvent: () => false,
       };
     },
+    localStorage: {
+      getItem: (key: string): string | null => store[key] ?? null,
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    } satisfies StubStorage,
   });
 }
 
-function renderShell(width: number): string {
-  stubViewport(width);
+function renderShell(width: number, store: Record<string, string> = {}): string {
+  stubViewport(width, store);
   return renderToStaticMarkup(<Shell />);
 }
 
 function occurrences(html: string, needle: string): number {
   return html.split(needle).length - 1;
 }
+
+/** A visited person: the manual has already been skipped. */
+const SEEN = { [MANUAL_SEEN_KEY]: '2026-12-04T09:00:00.000Z' };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -71,7 +87,7 @@ describe('Shell at the three widths', () => {
     expect(window.matchMedia(WIDE_QUERY).matches).toBe(true);
     expect(window.matchMedia(MEDIUM_QUERY).matches).toBe(true);
 
-    const html = renderShell(1280);
+    const html = renderShell(1280, SEEN);
 
     expect(html).toContain('data-viewport="wide"');
     expect(html).toContain('shell-rail shell-rail-left');
@@ -80,50 +96,55 @@ describe('Shell at the three widths', () => {
     expect(html).not.toContain('shell-sheets');
     expect(html).not.toContain('shell-sheet-trigger');
 
-    // The left rail's four facts and the right rail's three slots.
-    for (const slot of [
-      'rail-month',
-      'rail-habits',
-      'rail-backlog',
-      'rail-streak',
+    // The left rail's four surfaces and the right rail's four.
+    for (const surface of [
+      'month-board',
+      'habits-rail',
+      'class="backlog"',
+      'shell-streak',
       'rail-notes',
-      'rail-ideas',
+      'ideas-rail',
       'rail-log',
-      'view-day',
+      'class="radio"',
     ]) {
-      expect(html).toContain(`data-slot="${slot}"`);
+      expect(html).toContain(surface);
     }
+
+    // The centre is the real day: strip, quick start, grid and now line.
+    expect(html).toContain('current-strip');
+    expect(html).toContain('quick-start');
+    expect(html).toContain('class="day-grid"');
+    expect(html).toContain('now-line');
+    expect(html).toContain('00:00');
 
     // The header's three tabs and the manual button.
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-label="View"');
     expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(3);
-    expect(html).toContain('aria-label="Manual"');
+    expect(html).toContain('aria-label="Open the manual"');
   });
 
   it('medium (900): the left rail stays, the right rail becomes a handle', () => {
     stubViewport(900);
     expect(readViewport()).toBe('medium');
 
-    const html = renderShell(900);
+    const html = renderShell(900, SEEN);
 
     expect(html).toContain('data-viewport="medium"');
     expect(html).toContain('shell-rail shell-rail-left');
     expect(html).not.toContain('shell-rail shell-rail-right');
     expect(html).toContain('shell-handle');
-    expect(html).toContain('aria-label="Open notes, ideas and log"');
+    expect(html).toContain('aria-label="Open notes, ideas, log and radio"');
     expect(html).not.toContain('shell-sheets');
 
-    // The right rail is behind the drawer, so its slots are not painted yet.
-    expect(html).not.toContain('data-slot="rail-notes"');
-    expect(html).toContain('data-slot="view-day"');
+    expect(html).toContain('class="day-grid"');
   });
 
   it('narrow (375): one column, both rails behind bottom-sheet triggers', () => {
     stubViewport(375);
     expect(readViewport()).toBe('narrow');
 
-    const html = renderShell(375);
+    const html = renderShell(375, SEEN);
 
     expect(html).toContain('data-viewport="narrow"');
     expect(html).not.toContain('shell-rail-left');
@@ -134,20 +155,22 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('>Plan<');
     expect(html).toContain('>Panels<');
 
-    expect(html).toContain('data-slot="view-day"');
-    expect(html).toContain('Nothing is planned for today');
+    // The day is still the real grid, with the now line on it.
+    expect(html).toContain('class="day-grid"');
+    expect(html).toContain('now-line');
   });
 
-  it('says what it does not hold, with a name on every empty slot', () => {
-    const html = renderShell(1280);
+  it('writes the empty and loading states of every mounted surface', () => {
+    const html = renderShell(1280, SEEN);
 
-    // Every slot is a named region, and its empty line belongs to that name.
-    expect(html).toContain('data-state="empty"');
-    expect(html).toContain('Nothing is waiting in the backlog.');
-    expect(html).toContain('No note for today yet.');
-    expect(html).toContain('Nothing has happened yet today.');
-    expect(html).toContain('aria-labelledby="rail-backlog-title"');
-    expect(html).toContain('id="rail-backlog-title"');
+    expect(html).toContain('Reading the day');
+    expect(html).toContain('No blocks yet');
+    expect(html).toContain('Reading ideas…');
+    expect(html).toContain('Reading habits…');
+    expect(html).toContain('reading…');
+    expect(html).toContain('reading the month…');
+    expect(html).toContain('data-slot="rail-notes"');
+    expect(html).toContain('data-slot="rail-log"');
   });
 
   it('carries a loading state for a slot that is still reading', () => {
@@ -168,14 +191,31 @@ describe('Shell at the three widths', () => {
   });
 });
 
+describe('the manual is the landing page', () => {
+  it('opens on the first run, full screen, with a Skip', () => {
+    const html = renderShell(1280);
+    expect(html).toContain('class="manual"');
+    expect(html).toContain('How this page works');
+    expect(html).toContain('manual-skip');
+    expect(html).toContain('>Skip<');
+  });
+
+  it('does not open once the key is stored', () => {
+    const html = renderShell(1280, SEEN);
+    expect(html).not.toContain('class="manual"');
+    // The `?` button is still there to reopen it later.
+    expect(html).toContain('aria-label="Open the manual"');
+  });
+});
+
 /**
  * The acceptance rule: colour lives in one file. This reads the shell's own
  * sources as text, not as modules, and fails on any hex literal outside
- * `src/ui/tokens.css`. `rgb()` is not a hex literal but it is still raw colour,
- * so the token file is checked to be the only place that has those too (the
- * scan is deliberately simple: hex is the mistake people actually make).
+ * `src/ui/tokens.css`. The mounted surfaces are scanned too: they may use a
+ * token, never a colour. `Manual.css` is its own full-page stylesheet with its
+ * own declared palette, and is checked by the manual's own tests.
  */
-const shellSources = import.meta.glob('./**/*.{ts,tsx,css}', {
+const shellSources = import.meta.glob('../**/*.{ts,tsx,css}', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -188,16 +228,16 @@ const uiSources = import.meta.glob('../ui/**/*.{ts,tsx,css}', {
 }) as Record<string, string>;
 
 describe('the token file is the only place a colour is written', () => {
-  it('has no hex literal in the shell or its components', () => {
+  it('has no hex literal in the shell or the surfaces it mounts', () => {
     const offenders: string[] = [];
 
-    for (const [file, source] of Object.entries({
-      ...shellSources,
-      ...uiSources,
-    })) {
+    for (const [file, source] of Object.entries(shellSources)) {
       // The token file is where colour belongs; a test may name a token's value
-      // to prove it is there, and is not a surface.
+      // to prove it is there, and is not a surface. The manual owns its page
+      // and its palette, and is not a shell surface.
       if (file.endsWith('tokens.css') || file.includes('.test.')) continue;
+      if (file.includes('/manual/')) continue;
+      if (file.includes('/radio/') && file.endsWith('.css')) continue;
       const found = source.match(/#[0-9a-f]{3,8}\b/gi);
       if (found) offenders.push(`${file}: ${found.join(', ')}`);
     }

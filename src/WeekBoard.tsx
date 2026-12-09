@@ -30,7 +30,7 @@ import {
 /**
  * The week board: seven day columns, a pinned backlog strip and the two week
  * verbs. It reads one week of the same day projection the grid draws, so the
- * twin bars and the columns cannot disagree with the day view (ADR 0002).
+ * twin bars and the columns cannot disagree with the day view.
  *
  * Every state is written: reading, a week with nothing planned, a full week,
  * the service down with and without a cached week, an unreadable answer, a

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createBlock, rebuildDay } from './blocks.mjs';
+import { DAY_MINUTES, createBlock, readDayProjection, rebuildDay } from './blocks.mjs';
 import { startServer } from './server.mjs';
 
 /**
@@ -568,5 +568,30 @@ describe('CORS for writes', () => {
     );
     expect(response.headers.get('access-control-allow-methods')).toContain('PATCH');
     expect(response.headers.get('access-control-allow-methods')).toContain('POST');
+  });
+});
+
+
+describe('a block that reaches past the end of its day', () => {
+  it('is clipped at 24:00 by the day read, because the model has one row per day', async () => {
+    const server = await boot();
+    // No write path accepts this; it stands for an imported or older row.
+    server.db
+      .prepare(
+        `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
+         VALUES (?, NULL, NULL, ?, ?, ?, ?)`,
+      )
+      .run('cross-midnight', '2026-12-04', 1410, 1470, 'Past midnight');
+
+    const day = readDayProjection(server.db, '2026-12-04', FIXTURE_NOW);
+    expect(day.blocks).toHaveLength(1);
+    expect(day.blocks[0]).toMatchObject({
+      startMin: 1410,
+      endMin: DAY_MINUTES,
+      plannedMinutes: DAY_MINUTES - 1410,
+    });
+    // The remainder is not projected onto the next day yet; that needs the
+    // event model to carry one span across two dates (spec decision 5).
+    expect(readDayProjection(server.db, '2026-12-05', FIXTURE_NOW).blocks).toEqual([]);
   });
 });

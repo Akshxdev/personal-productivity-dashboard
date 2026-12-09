@@ -482,8 +482,8 @@ describe('POST /api/ideas/:id/pick', () => {
       taskId: null,
       ideaId: idea.id,
       day: '2026-12-04',
-      startMin: 240,
-      endMin: 270,
+      startMin: 540,
+      endMin: 570,
       title: 'Call the studio',
       conflict: false,
     });
@@ -491,8 +491,8 @@ describe('POST /api/ideas/:id/pick', () => {
       {
         blockId: picked.block.id,
         day: '2026-12-04',
-        startMin: 240,
-        endMin: 270,
+        startMin: 540,
+        endMin: 570,
       },
     ]);
 
@@ -508,8 +508,8 @@ describe('POST /api/ideas/:id/pick', () => {
       ideaId: idea.id,
       blockId: picked.block.id,
       day: '2026-12-04',
-      startMin: 240,
-      endMin: 270,
+      startMin: 540,
+      endMin: 570,
       title: 'Call the studio',
     });
 
@@ -521,8 +521,8 @@ describe('POST /api/ideas/:id/pick', () => {
     const server = await boot();
     await request(`${server.url}/api/blocks`, {
       day: '2026-12-04',
-      startMin: 240,
-      endMin: 300,
+      startMin: 540,
+      endMin: 600,
       title: 'Already planned',
     });
     const idea = await create(server);
@@ -534,7 +534,7 @@ describe('POST /api/ideas/:id/pick', () => {
 
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toMatchObject({
-      block: { startMin: 300, endMin: 330 },
+      block: { startMin: 600, endMin: 630 },
     });
   });
 
@@ -582,7 +582,7 @@ describe('POST /api/ideas/:id/pick', () => {
     const server = await boot();
     await request(`${server.url}/api/blocks`, {
       day: '2026-12-04',
-      startMin: 240,
+      startMin: 0,
       endMin: 1440,
       title: 'A full day',
     });
@@ -654,8 +654,8 @@ describe('POST /api/ideas/:id/pick', () => {
         taskId: null,
         ideaId: idea.id,
         day: '2026-12-04',
-        startMin: 240,
-        endMin: 270,
+        startMin: 540,
+        endMin: 570,
         title: 'A standing idea',
       },
     ]);
@@ -782,16 +782,16 @@ describe('validation in the data layer', () => {
   });
 
   it('firstFreeCandidateStart finds gaps and reports a full day', () => {
-    expect(firstFreeCandidateStart([])).toBe(240);
-    expect(firstFreeCandidateStart([{ startMin: 240, endMin: 270 }])).toBe(270);
+    expect(firstFreeCandidateStart([])).toBe(540);
+    expect(firstFreeCandidateStart([{ startMin: 540, endMin: 570 }])).toBe(570);
     expect(
       firstFreeCandidateStart([
-        { startMin: 240, endMin: 300 },
-        { startMin: 300, endMin: 330 },
+        { startMin: 540, endMin: 600 },
+        { startMin: 600, endMin: 630 },
       ]),
-    ).toBe(330);
-    expect(firstFreeCandidateStart([{ startMin: 240, endMin: 1440 }])).toBeNull();
-    expect(firstFreeCandidateStart([{ startMin: 0, endMin: 240 }])).toBe(240);
+    ).toBe(630);
+    expect(firstFreeCandidateStart([{ startMin: 540, endMin: 1440 }])).toBeNull();
+    expect(firstFreeCandidateStart([{ startMin: 0, endMin: 540 }])).toBe(540);
   });
 });
 

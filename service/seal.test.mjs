@@ -223,8 +223,8 @@ describe('the sealed day is immutable in the data layer', () => {
       const id = created.ok ? created.block.id : '';
       expect(startSession(db, id, at(2026, 12, 4, 4, 30)).ok).toBe(true);
 
-      sealDay(db, '2026-12-03', at(2026, 12, 4, 5, 0));
-      const stopped = stopSession(db, id, at(2026, 12, 4, 5, 10));
+      sealDay(db, '2026-12-03', at(2026, 12, 4, 0, 0));
+      const stopped = stopSession(db, id, at(2026, 12, 4, 0, 10));
 
       expect(stopped).toMatchObject({ ok: true, day: '2026-12-03' });
       expect(
@@ -236,11 +236,11 @@ describe('the sealed day is immutable in the data layer', () => {
   });
 });
 
-describe('sealDueDays and the 05:00 boundary', () => {
+describe('sealDueDays and the midnight boundary', () => {
   it.each([
-    ['04:59', at(2026, 12, 4, 4, 59), '2026-12-03', ['2026-12-02'], false],
-    ['05:00', at(2026, 12, 4, 5, 0), '2026-12-04', ['2026-12-02', '2026-12-03'], true],
-    ['05:01', at(2026, 12, 4, 5, 1), '2026-12-04', ['2026-12-02', '2026-12-03'], true],
+    ['23:59', at(2026, 12, 3, 23, 59), '2026-12-03', ['2026-12-02'], false],
+    ['00:00', at(2026, 12, 4, 0, 0), '2026-12-04', ['2026-12-02', '2026-12-03'], true],
+    ['00:01', at(2026, 12, 4, 0, 1), '2026-12-04', ['2026-12-02', '2026-12-03'], true],
   ])('at %s the current day is %s and the seals are %s', (_label, moment, current, sealed, yesterdaySealed) => {
     const db = openDb(':memory:');
     try {

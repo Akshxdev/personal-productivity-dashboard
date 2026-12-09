@@ -15,12 +15,12 @@ const prompt: InterruptionPrompt = {
     blockId: 'block-1',
     title: 'Deep work',
     day: '2026-12-04',
-    startMin: 390,
-    endMin: 450,
+    startMin: 690,
+    endMin: 750,
   },
-  urgent: { title: 'Urgent thing', day: '2026-12-04', startMin: 420, endMin: 480 },
+  urgent: { title: 'Urgent thing', day: '2026-12-04', startMin: 720, endMin: 780 },
   choices: ['reschedule', 'backlog', 'end'],
-  suggested: { day: '2026-12-04', startMin: 480, endMin: 540 },
+  suggested: { day: '2026-12-04', startMin: 780, endMin: 840 },
 };
 
 describe('defaultResolution', () => {
@@ -65,7 +65,7 @@ describe('suggestedLabel', () => {
         ...prompt,
         suggested: { day: '2026-12-05', startMin: 0, endMin: 60 },
       }),
-    ).toBe('2026-12-05 05:00 – 06:00');
+    ).toBe('2026-12-05 00:00 – 01:00');
   });
 
   it('says nothing when there is no suggestion', () => {
@@ -81,11 +81,11 @@ describe('urgentLabel', () => {
 
 describe('clockValue', () => {
   it('writes a minute offset as the time control reads it', () => {
-    expect(clockValue(480)).toBe('13:00');
-    expect(clockValue(0)).toBe('05:00');
-    expect(clockValue(1080)).toBe('23:00');
-    expect(clockValue(1380)).toBe('04:00');
-    expect(clockValue(1439)).toBe('04:59');
+    expect(clockValue(480)).toBe('08:00');
+    expect(clockValue(0)).toBe('00:00');
+    expect(clockValue(1080)).toBe('18:00');
+    expect(clockValue(1380)).toBe('23:00');
+    expect(clockValue(1439)).toBe('23:59');
   });
 });
 

@@ -35,7 +35,7 @@ export { formatDayMinutes };
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
 
-// One rule per hour, plus the closing rule at 05:00 the next morning.
+// One rule per hour, plus the closing rule at 24:00.
 const HOUR_OFFSETS = Array.from({ length: MINUTES_PER_DAY / 60 + 1 }, (_, index) => index);
 
 function pad2(value: number): string {
@@ -62,7 +62,7 @@ export interface DayGridProps {
   day: string;
   /** Blocks for the displayed day, from the cache or the service. */
   blocks: readonly DayBlock[];
-  /** Minutes since 05:00, used to place a keyboard-created block. */
+  /** Minutes since midnight, used to place a keyboard-created block. */
   nowMinutes: number;
   /** Ids whose last write was refused; each carries a 'not saved' mark. */
   unsavedIds: ReadonlySet<string>;
@@ -85,7 +85,7 @@ export interface DayGridProps {
 /**
  * The interactive day. A plain hour grid until the pointer touches it:
  * click an empty spot to create, drag the body to move, drag the bottom
- * handle to resize. Every coordinate is minutes since 05:00, snapped to 15.
+ * handle to resize. Every coordinate is minutes since midnight, snapped to 15.
  */
 export function DayGrid({
   day,

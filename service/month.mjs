@@ -5,8 +5,8 @@ import { firstRecordedDay } from './habits.mjs';
 
 /**
  * The month grid is a read over day projections, never a second store. A cell
- * is a day key from `day.mjs`, so the month inherits the 05:00 boundary
- * (ADR 0002) and the day read's derived planned and worked minutes. There is no
+ * is a day key from `day.mjs`, so the month inherits the midnight boundary
+ * and the day read's derived planned and worked minutes. There is no
  * `months` table and no stored total: the twin bar is recomputed from the same
  * blocks and sessions the day view and the week board draw.
  *

@@ -43,13 +43,13 @@ describe('the focus file', () => {
     const reloaded = resolveFocusPlan({
       session,
       block: { startMin: 540, endMin: 660 },
-      dayStart: '2026-12-05T05:00:00.000Z',
+      dayStart: '2026-12-05T00:00:00.000Z',
       minutes,
     });
     const first = resolveFocusPlan({
       session,
       block: { startMin: 540, endMin: 660 },
-      dayStart: '2026-12-05T05:00:00.000Z',
+      dayStart: '2026-12-05T00:00:00.000Z',
       minutes: 25,
     });
     expect(reloaded?.endsAt).toBe(first?.endsAt);

@@ -2,13 +2,13 @@ import { MINUTES_PER_DAY } from '../service/day.mjs';
 import { HOUR_HEIGHT, formatDayMinutes } from './DayGrid';
 
 export interface NowLineProps {
-  /** Minutes since 05:00 of the displayed day; fractional values are allowed. */
+  /** Minutes since midnight of the displayed day; fractional values are allowed. */
   minutes: number;
 }
 
 /**
- * The one moving thing on the page. The full day is on the grid — 05:00 to
- * 05:00 — so any minute in [0, 1440) has a place to sit.
+ * The one moving thing on the page. The full day is on the grid — 00:00 to
+ * 24:00 — so any minute in [0, 1440) has a place to sit.
  */
 export function NowLine({ minutes }: NowLineProps) {
   if (!Number.isFinite(minutes) || minutes < 0 || minutes >= MINUTES_PER_DAY) {

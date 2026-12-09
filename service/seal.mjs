@@ -2,7 +2,7 @@ import { dayBounds, dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 
 /**
- * Sealing a day is the fact that the day is over (ADR 0002). It is recorded as
+ * Sealing a day is the fact that the day is over. It is recorded as
  * one immutable `day_sealed` event and is derived from the log, not from a
  * mutable flag: a day is sealed when its event exists.
  *
@@ -58,7 +58,7 @@ export function isDaySealed(db, day) {
 }
 
 /**
- * The day after `dayKey`, computed with the same 05:00 boundary as everything
+ * The day after `dayKey`, computed with the same midnight boundary as everything
  * else: the instant a day ends is the instant the next day begins.
  *
  * @param {string} dayKey
@@ -136,8 +136,8 @@ export function sealDay(db, dayKey, now = new Date()) {
 
 /**
  * Seal every day that has ended and is not sealed yet. This is the catch-up
- * path: the service may have been down at 05:00, so booting after a day has
- * passed seals it then. It also runs when a request crosses 05:00 while the
+ * path: the service may have been down at midnight, so booting after a day has
+ * passed seals it then. It also runs when a request crosses midnight while the
  * service stays up.
  *
  * Days the system existed for are taken from the install marker, so an empty

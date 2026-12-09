@@ -12,8 +12,8 @@ import { isDaySealed, sealedDayFailure } from './seal.mjs';
 
 /**
  * The week board is a read over seven day projections, never a second store.
- * A column is a day key from `day.mjs`, so the week inherits the 05:00 boundary
- * (ADR 0002) and the day read's derived coverage, outcome and minutes. There is
+ * A column is a day key from `day.mjs`, so the week inherits the midnight
+ * boundary and the day read's derived coverage, outcome and minutes. There is
  * no `weeks` table and no stored total: the twin bar is recomputed from the
  * same blocks and sessions the day view draws.
  *

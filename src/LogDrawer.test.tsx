@@ -12,8 +12,8 @@ import { LOG_SNAPSHOT_KEY } from './cache';
 
 const base: DayLogPayload = {
   date: '2026-12-04',
-  dayStart: '2026-12-04T05:00:00.000Z',
-  dayEnd: '2026-12-05T05:00:00.000Z',
+  dayStart: '2026-12-04T00:00:00.000Z',
+  dayEnd: '2026-12-05T00:00:00.000Z',
   sealed: false,
   entries: [
     {

@@ -19,12 +19,12 @@ import { sealDay } from './seal.mjs';
 import { startServer } from './server.mjs';
 import { findOpenSession, rebuildSessions, sessionMinutes, startSession } from './sessions.mjs';
 
-/** 2026-12-04, local noon. Blocks on this day are in the middle of it. */
-const NOON = new Date(2026, 11, 4, 12, 0, 0);
+/** 2026-12-04, 07:00 local. Blocks on this day are in the middle of it. */
+const NOON = new Date(2026, 11, 4, 7, 0, 0);
 const DAY = dayOf(NOON);
-const WORK_STARTED = new Date(2026, 11, 4, 11, 40, 0);
-const WORK_WINDOW = { startMin: 390, endMin: 450 }; // 11:30–12:30
-const URGENT_WINDOW = { startMin: 420, endMin: 480 }; // 12:00–13:00
+const WORK_STARTED = new Date(2026, 11, 4, 6, 40, 0);
+const WORK_WINDOW = { startMin: 390, endMin: 450 }; // 06:30–07:30
+const URGENT_WINDOW = { startMin: 420, endMin: 480 }; // 07:00–08:00
 
 /** @type {import('node:sqlite').DatabaseSync | undefined} */
 let db;
@@ -102,16 +102,16 @@ function startedDay(database, result) {
 
 describe('urgentRange', () => {
   it('starts on the quarter hour and plans an hour', () => {
-    expect(urgentRange(new Date(2026, 11, 4, 12, 7, 30))).toEqual({
+    expect(urgentRange(new Date(2026, 11, 4, 7, 7, 30))).toEqual({
       startMin: 420,
       endMin: 480,
     });
   });
 
   it('keeps a full block inside the end of the day', () => {
-    // 04:59 is the last minute of the day; a block that began there would
-    // leave the grid, so it is placed to end at 05:00 instead.
-    expect(urgentRange(new Date(2026, 11, 5, 4, 59, 0))).toEqual({
+    // 23:59 is the last minute of the day; a block that began there would
+    // leave the grid, so it is placed to end at 24:00 instead.
+    expect(urgentRange(new Date(2026, 11, 4, 23, 59, 0))).toEqual({
       startMin: 1440 - URGENT_MINUTES,
       endMin: 1440,
     });
@@ -121,8 +121,8 @@ describe('urgentRange', () => {
 describe('windowPassed', () => {
   it('is true at the exact end of the window, not one minute before', () => {
     const block = { ...WORK_WINDOW, id: 'b', day: DAY, taskId: null, ideaId: null, title: 'x' };
-    expect(windowPassed(block, new Date(2026, 11, 4, 12, 30, 0))).toBe(true);
-    expect(windowPassed(block, new Date(2026, 11, 4, 12, 29, 0))).toBe(false);
+    expect(windowPassed(block, new Date(2026, 11, 4, 7, 30, 0))).toBe(true);
+    expect(windowPassed(block, new Date(2026, 11, 4, 7, 29, 0))).toBe(false);
   });
 });
 
@@ -312,13 +312,13 @@ describe('startUrgent', () => {
   });
 
   it('sends a passed window straight to the backlog without a question', () => {
-    // 11:00–11:30, started at 11:05: by noon the window is over, so the sheet
+    // 06:00–06:30, started at 06:05: by 07:00 the window is over, so the sheet
     // would be asking about work that cannot be moved anywhere.
     const running = createRunningBlock(
       db,
       { startMin: 360, endMin: 390 },
       'Deep work',
-      new Date(2026, 11, 4, 11, 5, 0),
+      new Date(2026, 11, 4, 6, 5, 0),
     );
 
     const result = startedDay(db, startUrgent(db, { title: 'Urgent thing' }, NOON));
@@ -327,7 +327,7 @@ describe('startUrgent', () => {
     expect(findBacklogItemByBlock(db, running.id)?.cause).toBe('interrupted');
     expect(sessionRows(db, running.id)).toEqual([
       {
-        startedAt: new Date(2026, 11, 4, 11, 5, 0).toISOString(),
+        startedAt: new Date(2026, 11, 4, 6, 5, 0).toISOString(),
         stoppedAt: NOON.toISOString(),
         minutes: 55,
       },
@@ -665,13 +665,17 @@ describe('POST /api/urgent', () => {
 
 describe('the day boundary', () => {
   it('starts the urgent block on the day the moment belongs to', () => {
-    // 02:00 is still the previous day (ADR 0002).
-    const at = new Date(2026, 11, 5, 2, 0, 0);
+    // 23:30 belongs to 4 December; 00:30 belongs to 5 December.
+    const late = new Date(2026, 11, 4, 23, 30, 0);
+    expect(dayOf(late)).toBe('2026-12-04');
+    expect(minutesSinceDayStart(late)).toBe(1410);
+
+    const at = new Date(2026, 11, 5, 0, 30, 0);
     const result = startedDay(db, startUrgent(db, { title: 'Night work' }, at));
 
-    expect(result.day).toBe('2026-12-04');
-    expect(result.block.day).toBe('2026-12-04');
-    expect(minutesSinceDayStart(at)).toBe(1260);
-    expect(result.block.startMin).toBe(1260);
+    expect(result.day).toBe('2026-12-05');
+    expect(result.block.day).toBe('2026-12-05');
+    expect(minutesSinceDayStart(at)).toBe(30);
+    expect(result.block.startMin).toBe(30);
   });
 });

@@ -114,22 +114,22 @@ describe('the week is Monday to Sunday around a day key', () => {
     expect(days.at(-1)).toBe(SUNDAY);
   });
 
-  it('follows the 05:00 boundary at both edges of the week', () => {
-    // 04:59 on Monday is still Sunday, so it belongs to the previous week.
-    expect(dayOf(new Date(2026, 10, 30, 4, 59, 0))).toBe('2026-11-29');
-    expect(weekStart(dayOf(new Date(2026, 10, 30, 4, 59, 0)))).toBe('2026-11-23');
+  it('follows the midnight boundary at both edges of the week', () => {
+    // 23:59 on Sunday is still Sunday, so it belongs to the previous week.
+    expect(dayOf(new Date(2026, 10, 29, 23, 59, 0))).toBe('2026-11-29');
+    expect(weekStart(dayOf(new Date(2026, 10, 29, 23, 59, 0)))).toBe('2026-11-23');
 
-    // At 05:00 the same clock is Monday, and the week has begun.
-    expect(dayOf(new Date(2026, 10, 30, 5, 0, 0))).toBe(MONDAY);
-    expect(weekStart(dayOf(new Date(2026, 10, 30, 5, 0, 0)))).toBe(MONDAY);
+    // At midnight the same clock is Monday, and the week has begun.
+    expect(dayOf(new Date(2026, 10, 30, 0, 0, 0))).toBe(MONDAY);
+    expect(weekStart(dayOf(new Date(2026, 10, 30, 0, 0, 0)))).toBe(MONDAY);
 
-    // 04:59 the following Monday still belongs to the fixture week's Sunday.
-    expect(dayOf(new Date(2026, 11, 7, 4, 59, 0))).toBe(SUNDAY);
-    expect(weekStart(dayOf(new Date(2026, 11, 7, 4, 59, 0)))).toBe(MONDAY);
+    // 23:59 the following Sunday still belongs to the fixture week.
+    expect(dayOf(new Date(2026, 11, 6, 23, 59, 0))).toBe(SUNDAY);
+    expect(weekStart(dayOf(new Date(2026, 11, 6, 23, 59, 0)))).toBe(MONDAY);
 
-    // At 05:00 that Monday starts the next week.
-    expect(dayOf(new Date(2026, 11, 7, 5, 0, 0))).toBe('2026-12-07');
-    expect(weekStart(dayOf(new Date(2026, 11, 7, 5, 0, 0)))).toBe('2026-12-07');
+    // At midnight that Monday starts the next week.
+    expect(dayOf(new Date(2026, 11, 7, 0, 0, 0))).toBe('2026-12-07');
+    expect(weekStart(dayOf(new Date(2026, 11, 7, 0, 0, 0)))).toBe('2026-12-07');
   });
 });
 

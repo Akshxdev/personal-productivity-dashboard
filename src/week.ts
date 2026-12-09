@@ -9,7 +9,7 @@ import { addDays, weekStart } from '../service/day.mjs';
 
 /**
  * The week board's arithmetic. It never decides what a day is: `weekStart`,
- * `addDays` and `weekDays` come from the day module (05:00 boundary, ADR 0002),
+ * `addDays` and `weekDays` come from the day module (midnight boundary),
  * and every minute figure comes from the service's derived day projection.
  * This file only turns those facts into labels and bar ratios.
  */

@@ -29,8 +29,8 @@ import {
 
 const payload: DayPayload = {
   date: '2026-12-04',
-  dayStart: '2026-12-04T05:00:00.000Z',
-  dayEnd: '2026-12-05T05:00:00.000Z',
+  dayStart: '2026-12-04T00:00:00.000Z',
+  dayEnd: '2026-12-05T00:00:00.000Z',
   blocks: [
     {
       id: 'block-1',
@@ -387,7 +387,7 @@ describe('a day whose open session cannot be read', () => {
   });
 });
 
-describe('stopSession after the 05:00 rollover', () => {
+describe('stopSession after the midnight rollover', () => {
   const yesterday: DayPayload = {
     ...payload,
     date: '2026-12-04',
@@ -396,8 +396,8 @@ describe('stopSession after the 05:00 rollover', () => {
         id: 'session-1',
         blockId: 'block-1',
         day: '2026-12-04',
-        startedAt: '2026-12-05T04:30:00.000Z',
-        stoppedAt: '2026-12-05T05:10:00.000Z',
+        startedAt: '2026-12-04T23:30:00.000Z',
+        stoppedAt: '2026-12-05T00:10:00.000Z',
         minutes: 40,
       },
     ],
@@ -790,8 +790,8 @@ describe('note requests', () => {
 
 const logPayload: DayLogPayload = {
   date: '2026-12-04',
-  dayStart: '2026-12-04T05:00:00.000Z',
-  dayEnd: '2026-12-05T05:00:00.000Z',
+  dayStart: '2026-12-04T00:00:00.000Z',
+  dayEnd: '2026-12-05T00:00:00.000Z',
   sealed: false,
   entries: [
     {

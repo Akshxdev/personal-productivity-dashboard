@@ -61,8 +61,8 @@ function request(url, body, method = 'POST') {
 function create(server, overrides = {}) {
   return request(`${server.url}/api/blocks`, {
     day: '2026-12-04',
-    startMin: 240,
-    endMin: 300,
+    startMin: 540,
+    endMin: 600,
     title: 'Deep work',
     ...overrides,
   });
@@ -186,11 +186,11 @@ describe('GET /api/day/:date/log', () => {
     expect(badMethod.headers.get('allow')).toBe('GET, OPTIONS');
   });
 
-  it('renders an after-midnight stop in the day clock and says so', async () => {
+  it('renders a stop after midnight on the day it happened', async () => {
     const server = await boot();
     const block = createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 1080, endMin: 1140, title: 'Late work' },
+      { day: '2026-12-04', startMin: 1380, endMin: 1440, title: 'Late work' },
       new Date(2026, 11, 4, 22, 0, 0, 0),
     );
     expect(block.ok).toBe(true);
@@ -198,13 +198,15 @@ describe('GET /api/day/:date/log', () => {
     startSession(server.db, block.block.id, new Date(2026, 11, 4, 23, 50, 0, 0));
     stopSession(server.db, block.block.id, new Date(2026, 11, 5, 0, 12, 0, 0));
 
-    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    // The stop is stamped on the 5th, because midnight is the boundary now.
+    const log = await readDayLog(server.db, '2026-12-05', NOW);
     const stopped = log.entries.find((entry) => entry.type === 'session_stopped');
     expect(stopped).toMatchObject({
       timeLabel: '00:12',
-      afterMidnight: true,
+      afterMidnight: false,
       outOfDay: false,
-      sentence: 'Stopped "Late work" after 22m',
+      // The block belongs to the 4th, so the 5th's log says "a session".
+      sentence: 'Stopped a session after 22m',
     });
   });
 
@@ -214,17 +216,17 @@ describe('GET /api/day/:date/log', () => {
 
     const first = createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 300, endMin: 360, title: 'First' },
+      { day: '2026-12-04', startMin: 600, endMin: 660, title: 'First' },
       at,
     );
     const second = createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 300, endMin: 360, title: 'Second' },
+      { day: '2026-12-04', startMin: 600, endMin: 660, title: 'Second' },
       at,
     );
     const earlier = createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Earlier' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Earlier' },
       new Date(2026, 11, 4, 9, 0, 0, 0),
     );
     expect(first.ok && second.ok && earlier.ok).toBe(true);
@@ -248,7 +250,7 @@ describe('GET /api/day/:date/log', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-03', startMin: 240, endMin: 300, title: 'Older work' },
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Older work' },
       new Date(2026, 11, 3, 10, 0, 0, 0),
     );
 
@@ -296,7 +298,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Deep work' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
       new Date(2026, 11, 4, 10, 0, 0, 0),
     );
     const target = blockCreatedEvent(server, 'Deep work');
@@ -337,7 +339,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Deep work' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
       new Date(2026, 11, 4, 10, 0, 0, 0),
     );
     const target = blockCreatedEvent(server, 'Deep work');
@@ -360,7 +362,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Deep work' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
       new Date(2026, 11, 4, 10, 0, 0, 0),
     );
     const target = blockCreatedEvent(server, 'Deep work');
@@ -387,7 +389,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Deep work' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
       new Date(2026, 11, 4, 10, 0, 0, 0),
     );
     const target = blockCreatedEvent(server, 'Deep work');
@@ -408,7 +410,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-03', startMin: 240, endMin: 300, title: 'Older work' },
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Older work' },
       new Date(2026, 11, 3, 10, 0, 0, 0),
     );
     expect((await request(`${server.url}/api/day/2026-12-03/seal`)).status).toBe(200);
@@ -428,7 +430,7 @@ describe('POST /api/events/:id/annotation', () => {
     const server = await boot();
     createBlock(
       server.db,
-      { day: '2026-12-04', startMin: 240, endMin: 300, title: 'Deep work' },
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
       new Date(2026, 11, 4, 10, 0, 0, 0),
     );
     const target = blockCreatedEvent(server, 'Deep work');
@@ -505,19 +507,19 @@ describe('describeEvent', () => {
 
   it('reads block events as sentences', () => {
     expect(
-      describeEvent('block_created', { title: 'Deep work', startMin: 240, endMin: 300 }, lookups),
+      describeEvent('block_created', { title: 'Deep work', startMin: 540, endMin: 600 }, lookups),
     ).toBe('Created "Deep work", 09:00–10:00');
     expect(
       describeEvent(
         'block_moved',
-        { blockId: 'b1', from: { startMin: 240, endMin: 300 }, to: { startMin: 300, endMin: 360 } },
+        { blockId: 'b1', from: { startMin: 540, endMin: 600 }, to: { startMin: 600, endMin: 660 } },
         lookups,
       ),
     ).toBe('Moved "Deep work" from 09:00–10:00 to 10:00–11:00');
     expect(
       describeEvent(
         'block_resized',
-        { blockId: 'b1', from: { startMin: 240, endMin: 300 }, to: { startMin: 240, endMin: 330 } },
+        { blockId: 'b1', from: { startMin: 540, endMin: 600 }, to: { startMin: 540, endMin: 630 } },
         lookups,
       ),
     ).toBe('Resized "Deep work" from 09:00–10:00 to 09:00–10:30');
@@ -571,7 +573,7 @@ describe('describeEvent', () => {
     expect(
       describeEvent(
         'idea_picked',
-        { ideaId: 'i1', startMin: 240, endMin: 270, title: 'Ship it' },
+        { ideaId: 'i1', startMin: 540, endMin: 570, title: 'Ship it' },
         lookups,
       ),
     ).toBe('Picked the idea "Ship it" into 09:00–09:30');
@@ -579,12 +581,12 @@ describe('describeEvent', () => {
 
   it('reads backlog events, including the ones written on a later day', () => {
     expect(
-      describeEvent('block_missed', { title: 'Deep work', startMin: 240, endMin: 300 }, lookups),
+      describeEvent('block_missed', { title: 'Deep work', startMin: 540, endMin: 600 }, lookups),
     ).toBe('Missed "Deep work", 09:00–10:00');
     expect(
       describeEvent(
         'block_interrupted',
-        { title: 'Deep work', startMin: 240, endMin: 300 },
+        { title: 'Deep work', startMin: 540, endMin: 600 },
         lookups,
       ),
     ).toBe('Interrupted "Deep work", 09:00–10:00');
@@ -605,7 +607,7 @@ describe('describeEvent', () => {
     expect(
       describeEvent(
         'block_rescheduled',
-        { title: 'Deep work', day: '2026-12-06', startMin: 240, endMin: 300 },
+        { title: 'Deep work', day: '2026-12-06', startMin: 540, endMin: 600 },
         lookups,
       ),
     ).toBe('Rescheduled "Deep work" to 6 Dec, 09:00–10:00');

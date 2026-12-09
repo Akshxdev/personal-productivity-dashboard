@@ -79,7 +79,7 @@ function pad2(value) {
 
 /**
  * The day key `count` days before `dayKey`, in the local calendar. Days are
- * 05:00-to-05:00 (ADR 0002), so walking the calendar one label at a time is the
+ * midnight-to-midnight, so walking the calendar one label at a time is the
  * same walk the log, the grid and the seal already use.
  *
  * @param {string} dayKey
@@ -623,7 +623,7 @@ export function readHabitsSurface(db, today, now = new Date()) {
  * never inferred; a repeat tick writes nothing and answers the same surface,
  * which is what makes a double click harmless.
  *
- * A sealed day is read-only (ADR 0002): its plan and its facts cannot change, so
+ * A sealed day is read-only: its plan and its facts cannot change, so
  * a tick on it is refused. The tick is about the day it names, not about today.
  *
  * @param {import('node:sqlite').DatabaseSync} db

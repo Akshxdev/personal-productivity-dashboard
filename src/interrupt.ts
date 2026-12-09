@@ -1,5 +1,5 @@
 import type { InterruptResolution, InterruptionPrompt } from './api';
-import { formatWindow } from './time';
+import { formatDayMinutes, formatWindow } from './time';
 
 /**
  * The words the interruption sheet uses. The service decides what each answer
@@ -91,8 +91,5 @@ export function offeredResolutions(prompt: InterruptionPrompt): InterruptResolut
  * is `HH:MM`, so the offset is formatted back through the same day clock.
  */
 export function clockValue(minutesSinceDayStart: number): string {
-  const absolute = 5 * 60 + Math.floor(minutesSinceDayStart);
-  const hours = Math.floor(absolute / 60) % 24;
-  const minutes = absolute % 60;
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  return formatDayMinutes(minutesSinceDayStart);
 }

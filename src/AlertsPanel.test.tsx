@@ -29,8 +29,8 @@ const focusPlan = resolveFocusPlan({
     title: 'Write the report',
     blockId: 'long',
   },
-  block: { startMin: 540, endMin: 660 },
-  dayStart: '2026-12-05T05:00:00.000Z',
+  block: { startMin: 840, endMin: 960 },
+  dayStart: '2026-12-05T00:00:00.000Z',
   minutes: 25,
 });
 
@@ -116,7 +116,7 @@ describe('AlertsPanel', () => {
         : null,
     });
 
-    expect(html).toContain('14:45'); // the warning minute, fifteen before 15:00
+    expect(html).toContain('09:45'); // the warning minute, fifteen before 10:00
     expect(html).toContain('Write the report');
     expect(html).toContain('warning in 12 min');
     expect(html).toContain('24:31');
@@ -160,7 +160,7 @@ describe('AlertBanner', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('In 15 min');
     expect(html).toContain('Write the report');
-    expect(html).toContain('15:00 – 16:00');
+    expect(html).toContain('10:00 – 11:00');
     expect(html).toContain('Start');
     expect(html).toContain('Dismiss');
     expect(html).toContain('blocked · shown here');

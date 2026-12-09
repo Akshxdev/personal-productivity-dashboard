@@ -543,6 +543,9 @@
 
 .shell[data-viewport='narrow'] .shell-main {
   padding: var(--ui-space-3);
+  /* The fixed sheet bar sits over the scroll port; keep the day's last
+     quarter hour above it. */
+  padding-block-end: calc(var(--ui-space-7) * 2);
 }
 
 /*
@@ -559,3 +562,372 @@
     transition: none;
   }
 }
+
+/* ---------- the app's surfaces inside the frame ---------- */
+
+/*
+ * The mounted surfaces were written against the v1 token names. Inside the
+ * shell those names resolve to the one token file, so a block, a strip or a
+ * drawer cannot carry a second palette. `styles.css` is still loaded for the
+ * legacy page; this scope re-points only the names its components read.
+ */
+.shell {
+  --ground: var(--ui-ground);
+  --panel: var(--ui-panel);
+  --hairline: var(--ui-hairline);
+  --ink: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --accent: var(--ui-accent);
+  --warning: var(--ui-warn);
+  --sage: var(--ui-action);
+  --sans: var(--ui-sans);
+  --mono: var(--ui-mono);
+}
+
+.shell-view {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+/* The day is the one column that scrolls on its own; the strip and the
+   quick-start line stay where they are. */
+.shell-day {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.shell-day-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ---------- marks and panel chrome ---------- */
+
+.shell-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+.shell-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  margin: 0;
+  color: var(--ui-warn);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  white-space: nowrap;
+}
+
+.shell-mark-dot {
+  inline-size: var(--ui-space-1);
+  block-size: var(--ui-space-1);
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.shell-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+.shell-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-panel-title {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+}
+
+.shell-panel-meta {
+  color: var(--ui-accent);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-panel-note {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.shell-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 0;
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  text-align: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-link:hover {
+  background: var(--ui-raised);
+  color: var(--ui-accent);
+}
+
+.shell-link-panel {
+  inline-size: 100%;
+}
+
+/* ---------- the streak ---------- */
+
+.shell-streak-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.shell-streak-value {
+  color: var(--ui-accent);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-lg);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.shell-streak-unit {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+/* ---------- the month, compacted for the rail ---------- */
+
+.shell-panel-month {
+  padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-3);
+}
+
+.shell-panel-month .month-board {
+  flex: 0 0 auto;
+  min-block-size: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.shell-panel-month .month-toolbar {
+  padding-block-end: var(--ui-space-1);
+  border-block-end: 0;
+}
+
+.shell-panel-month .month-nav {
+  inline-size: 100%;
+  justify-content: space-between;
+  gap: var(--ui-space-1);
+}
+
+.shell-panel-month .month-range {
+  min-inline-size: 0;
+  font-size: var(--ui-text-sm);
+}
+
+.shell-panel-month .month-total,
+.shell-panel-month .month-back,
+.shell-panel-month .month-range-note,
+.shell-panel-month .month-sentence,
+.shell-panel-month .month-legend {
+  display: none;
+}
+
+.shell-panel-month .month-scroll {
+  overflow: visible;
+}
+
+.shell-panel-month .month-grid {
+  border-spacing: 2px;
+}
+
+.shell-panel-month .month-cell-button {
+  gap: 2px;
+  min-block-size: 38px;
+  padding: 3px;
+}
+
+.shell-panel-month .month-cell-day {
+  font-size: var(--ui-text-xs);
+}
+
+.shell-panel-month .month-bars {
+  gap: 1px;
+}
+
+/* ---------- the backlog, in place instead of floating ---------- */
+
+.shell-rail .backlog,
+.shell-sheet-body .backlog {
+  position: static;
+  max-inline-size: none;
+  inset: auto;
+}
+
+.shell-rail .backlog-toggle,
+.shell-sheet-body .backlog-toggle {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
+.shell-rail .backlog-panel,
+.shell-sheet-body .backlog-panel {
+  inline-size: 100%;
+  max-block-size: none;
+  padding: var(--ui-space-2);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+/* ---------- the ideas rail, inside a rail ---------- */
+
+.shell-rail .ideas-rail,
+.shell-sheet-body .ideas-rail {
+  flex: 0 0 auto;
+  inline-size: auto;
+  min-inline-size: 0;
+  overflow: visible;
+  padding: 0;
+  border-inline-start: 0;
+  background: transparent;
+  box-shadow: none;
+  position: static;
+}
+
+.shell-rail .ideas-rail .ideas-close,
+.shell-sheet-body .ideas-rail .ideas-close {
+  display: none;
+}
+
+/* ---------- the habits table, inside a rail ---------- */
+
+.shell-rail .habits-rail,
+.shell-sheet-body .habits-rail {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+
+.shell-rail .habits-rail .habits-head,
+.shell-sheet-body .habits-rail .habits-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.shell-rail .habits-rail .habits-heading,
+.shell-sheet-body .habits-rail .habits-heading {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+}
+
+.shell-rail .habits-rail table,
+.shell-sheet-body .habits-rail table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.shell-rail .habits-rail th,
+.shell-rail .habits-rail td,
+.shell-sheet-body .habits-rail th,
+.shell-sheet-body .habits-rail td {
+  padding: 2px;
+  font-size: var(--ui-text-xs);
+  text-align: center;
+}
+
+.shell-rail .habits-rail th:first-child,
+.shell-rail .habits-rail td:first-child,
+.shell-sheet-body .habits-rail th:first-child,
+.shell-sheet-body .habits-rail td:first-child {
+  text-align: start;
+  inline-size: 40%;
+}
+
+.shell-rail .habits-rail button,
+.shell-sheet-body .habits-rail button {
+  inline-size: 100%;
+  min-block-size: 24px;
+}
+
+.shell-rail .habits-rail .habits-day-head,
+.shell-sheet-body .habits-rail .habits-day-head {
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.15;
+}
+
+.shell-rail .habits-rail .habits-weekday,
+.shell-rail .habits-rail .habits-daynum,
+.shell-sheet-body .habits-rail .habits-weekday,
+.shell-sheet-body .habits-rail .habits-daynum {
+  display: block;
+}
+
+.shell-rail .habits-rail .habits-name,
+.shell-sheet-body .habits-rail .habits-name {
+  overflow: hidden;
+  text-align: start;
+}
+
+.shell-rail .habits-rail .habits-name-text,
+.shell-sheet-body .habits-rail .habits-name-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- the radio slot ---------- */
+
+.shell-radio {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.shell-radio .radio {
+  inline-size: 100%;
+}
+
+/* Reduced motion: the shell's own transitions are already token-driven, and
+   the token durations are 0 ms under this query. The mounted surfaces keep
+   their own reduced-motion rules. */

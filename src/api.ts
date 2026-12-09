@@ -130,7 +130,7 @@ export interface WeekPayload {
 
 /**
  * One day on the month grid. It is the same planned and worked derivation the
- * week board draws, summed for one 05:00 day (ADR 0002), plus the two facts a
+ * week board draws, summed for one day that starts at midnight, plus the two facts a
  * month needs: whether the day is sealed, and whether it has a note.
  *
  * `known` is the page's own distinction: a day the read did not answer for is

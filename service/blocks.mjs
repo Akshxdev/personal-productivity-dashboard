@@ -214,8 +214,19 @@ export function readDayProjection(db, dayKey, now = new Date()) {
     )
     .all(dayKey);
 
-  /** @type {ProjectedBlock[]} */
-  const projected = rows.map((row) => toProjectedBlock(/** @type {Record<string, unknown>} */ (row)));
+  /**
+   * A block belongs to one day and one row. A value past 24:00 can only come
+   * from an imported or older record, and the model has no second row to hold
+   * the rest of it yet: the day view clips it at 24:00 and the remainder is not
+   * projected onto the next day. The write path refuses such a range, so this
+   * is the read path's guard, not a second rule.
+   *
+   * @type {ProjectedBlock[]}
+   */
+  const projected = rows.map((row) => {
+    const block = toProjectedBlock(/** @type {Record<string, unknown>} */ (row));
+    return block.endMin > DAY_MINUTES ? { ...block, endMin: DAY_MINUTES } : block;
+  });
 
   // Worked minutes are the day's stopped sessions, floored like every other
   // session duration. A running session has not finished, so it counts nothing

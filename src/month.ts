@@ -3,13 +3,13 @@ import { addDays, isDayKey } from '../service/day.mjs';
 
 /**
  * The month grid's arithmetic. It never decides what a day is: every day key
- * comes from `addDays` in the day module (05:00 boundary, ADR 0002), and every
+ * comes from `addDays` in the day module (midnight boundary), and every
  * minute figure comes from the service's month projection, which sums the same
  * per-day planned and worked derivation the week board draws. This file only
  * turns those facts into a calendar, a label and bar ratios.
  *
- * A month cell is therefore a 05:00-to-05:00 day: the cell labelled `2026-12-01`
- * covers 05:00 on 1 December to 05:00 on 2 December, so a cell at a month edge
+ * A month cell is therefore a midnight-to-midnight day: the cell labelled `2026-12-01`
+ * covers midnight on 1 December to midnight on 2 December, so a cell at a month edge
  * still holds exactly the day it names and no part of its neighbour.
  */
 
@@ -101,7 +101,7 @@ export function daysInMonth(monthKey: string): number {
  * first and last cells of a month are therefore always that month's own days,
  * because a grid starts at most six days before the 1st.
  *
- * The grid walks with `addDays`, so each cell is a 05:00 day (ADR 0002) and a
+ * The grid walks with `addDays`, so each cell is a midnight day and a
  * cell at either edge covers only its own day.
  */
 export function monthCells(monthKey: string): string[] {

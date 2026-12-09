@@ -1208,7 +1208,7 @@ async function handleRequest(req, res, db, context) {
   }
 
   // Sealing is a fact about the clock, not a client action. Sweep before the
-  // request is read: a page opening at 05:01 seals the day that ended while
+  // request is read: a page opening at 00:01 seals the day that ended while
   // the service was down, and a write cannot slip into the sealed day.
   context.sweep();
 
@@ -1812,7 +1812,7 @@ export function startServer(options = {}) {
   const db = openDb(dbPath);
   recordInstallDay(db, now());
 
-  // The service may have been down at 05:00. Seal every day that ended while
+  // The service may have been down at midnight. Seal every day that ended while
   // it was away, then re-check on every request so a write cannot slip into a
   // day that has since sealed and a day that gains history still gets sealed.
   const sweep = () => {
