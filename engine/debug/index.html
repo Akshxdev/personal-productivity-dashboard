@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PPD engine debug harness</title>
+  </head>
+  <body>
+    <h1>PPD engine debug harness</h1>
+    <p>
+      Not product UI. It exists so ticket #18 can be driven by hand and so later
+      tickets can look at the journal, the view, the checkpoint and the write
+      lock without a screen in the way. Run <code>npm run dev</code> and open
+      <code>/engine/debug/index.html</code>.
+    </p>
+    <p id="status">booting…</p>
+    <p>
+      <button data-action="append" disabled>Append 1</button>
+      <button data-action="append-bulk" disabled>Append 1,000 (bulk)</button>
+      <button data-action="count" disabled>Count / max seq</button>
+      <button data-action="projection" disabled>Projection hash</button>
+      <button data-action="checkpoint" disabled>Checkpoint now</button>
+      <button data-action="export" disabled>Export bytes</button>
+      <button data-action="wipe" disabled>Wipe all local data</button>
+    </p>
+    <pre id="log"></pre>
+    <script type="module" src="./harness.ts"></script>
+  </body>
+</html>

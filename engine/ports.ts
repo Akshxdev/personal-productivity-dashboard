@@ -1,0 +1,55 @@
+import type { EventRow } from '../core/events'
+
+/**
+ * The seams between the engine and the browser. They exist so the engine can
+ * be driven by a test in Node (which has Web Locks and BroadcastChannel but no
+ * IndexedDB) and so the worker owns every browser API in one file.
+ */
+
+export interface Checkpoint {
+  readonly lastSeq: number
+  readonly bytes: Uint8Array
+}
+
+/**
+ * `strict` is used for one user action: the write is acknowledged only after
+ * IndexedDB has committed it. `relaxed` is used only by bulk import, where a
+ * crash re-runs the whole import rather than showing half of it.
+ */
+export type Durability = 'strict' | 'relaxed'
+
+/**
+ * The journal is the record: one row per Event, appended and never updated.
+ * `append` resolves only once the row is committed, which is what lets the
+ * engine acknowledge a write.
+ */
+export interface Journal {
+  append(rows: readonly EventRow[], durability: Durability): Promise<void>
+  readAfter(seq: number): Promise<EventRow[]>
+  lastSeq(): Promise<number>
+  count(): Promise<number>
+  loadCheckpoint(): Promise<Checkpoint | null>
+  saveCheckpoint(checkpoint: Checkpoint): Promise<void>
+  deleteCheckpoint(): Promise<void>
+  wipe(): Promise<void>
+  close(): void
+}
+
+/** The part of `navigator.locks` the engine uses: one exclusive named lock. */
+export interface LockManagerLike {
+  request<T>(
+    name: string,
+    options: { mode: 'exclusive' },
+    callback: () => Promise<T>,
+  ): Promise<T>
+}
+
+/** The part of `BroadcastChannel` the engine uses. */
+export interface ChannelLike {
+  postMessage(message: unknown): void
+  close(): void
+}
+
+export type ChannelFactory = (name: string) => ChannelLike
+export type Clock = () => number
+export type IdFactory = (timestampMs: number) => string

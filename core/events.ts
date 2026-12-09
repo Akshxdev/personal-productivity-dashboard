@@ -1,0 +1,168 @@
+/**
+ * The Event is the record (spec v2, "Data model"). Everything the product
+ * shows is a projection of the event log.
+ *
+ * This module is pure: it imports nothing, from the browser or from Node. It
+ * only decides what a well-formed Event is, so the journal, the worker and the
+ * tests all agree on the shape before a row is written.
+ */
+
+/**
+ * The event-log schema this build understands. An Event whose `schema` is
+ * greater than this was written by a newer build: this tab goes read-only
+ * rather than guessing how to read it.
+ */
+export const SUPPORTED_SCHEMA = 1
+
+/**
+ * `dayKey` is carried on every event because the Day is local (00:00 -> 24:00)
+ * while `ts` is UTC. History must not shift when the user changes timezone, so
+ * the local day is a fact of the event, not a calculation done at read time.
+ */
+export interface EventPayload {
+  readonly dayKey: string
+  readonly [key: string]: unknown
+}
+
+/** What a caller hands the engine. `id`, `ts` and `schema` are filled in. */
+export interface EventInput {
+  readonly id?: string
+  readonly ts?: string
+  readonly schema?: number
+  readonly kind: string
+  readonly payload: EventPayload
+}
+
+/** One row of the journal, and one row of the view's `events` mirror. */
+export interface EventRow {
+  readonly seq: number
+  readonly id: string
+  readonly ts: string
+  readonly kind: string
+  /** JSON text, exactly as stored and replayed. Never re-encoded on the way. */
+  readonly payload: string
+  readonly schema: number
+}
+
+const UUID_V7 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const KIND = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/
+const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+export class EventError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'EventError'
+  }
+}
+
+function fail(message: string): never {
+  throw new EventError(message)
+}
+
+export function assertKind(kind: string): void {
+  if (typeof kind !== 'string' || !KIND.test(kind)) {
+    fail(`event kind ${JSON.stringify(kind)} is not a dotted kind`)
+  }
+}
+
+export function assertId(id: string): void {
+  if (typeof id !== 'string' || !UUID_V7.test(id)) {
+    fail(`event id ${JSON.stringify(id)} is not a lower-case UUIDv7`)
+  }
+}
+
+/** `ts` is ISO-8601 UTC. The round trip rejects impossible dates as well. */
+export function assertTimestamp(ts: string): void {
+  if (typeof ts !== 'string' || !ISO_UTC.test(ts)) {
+    fail(`event ts ${JSON.stringify(ts)} is not an ISO-8601 UTC timestamp`)
+  }
+  const parsed = new Date(ts)
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString() !== ts) {
+    fail(`event ts ${JSON.stringify(ts)} is not a real instant`)
+  }
+}
+
+export function assertDayKey(dayKey: string): void {
+  const match = typeof dayKey === 'string' ? DAY_KEY.exec(dayKey) : null
+  if (!match) fail(`dayKey ${JSON.stringify(dayKey)} is not YYYY-MM-DD`)
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (
+    Number.isNaN(date.getTime()) ||
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    fail(`dayKey ${JSON.stringify(dayKey)} is not a real calendar date`)
+  }
+}
+
+export function assertSchema(schema: number): void {
+  if (!Number.isInteger(schema) || schema < 1) {
+    fail(`event schema ${JSON.stringify(schema)} is not an integer >= 1`)
+  }
+}
+
+export function assertSeq(seq: number): void {
+  if (!Number.isInteger(seq) || seq < 1) {
+    fail(`event seq ${JSON.stringify(seq)} is not an integer >= 1`)
+  }
+}
+
+function assertPayload(payload: EventPayload): void {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+    fail('event payload is not an object')
+  }
+  assertDayKey(payload.dayKey)
+}
+
+export function assertEventInput(input: EventInput): void {
+  assertKind(input.kind)
+  assertPayload(input.payload)
+  if (input.id !== undefined) assertId(input.id)
+  if (input.ts !== undefined) assertTimestamp(input.ts)
+  if (input.schema !== undefined) assertSchema(input.schema)
+}
+
+/** Validate a row that was read back from storage. */
+export function assertEventRow(row: EventRow): void {
+  assertSeq(row.seq)
+  assertId(row.id)
+  assertTimestamp(row.ts)
+  assertKind(row.kind)
+  assertSchema(row.schema)
+  let payload: unknown
+  try {
+    payload = JSON.parse(row.payload)
+  } catch {
+    fail(`event ${row.id} has a payload that is not JSON`)
+  }
+  assertPayload(payload as EventPayload)
+}
+
+/**
+ * Build the row that will be written: `seq` and the defaults supplied by the
+ * caller are applied here, and nowhere else. The payload text is stringified
+ * exactly once, so a replay hands the view the same bytes the journal holds.
+ */
+export function eventRow(
+  input: EventInput,
+  seq: number,
+  defaults: { id: string; ts: string; schema: number },
+): EventRow {
+  assertSeq(seq)
+  const row: EventRow = {
+    seq,
+    id: input.id ?? defaults.id,
+    ts: input.ts ?? defaults.ts,
+    kind: input.kind,
+    payload: JSON.stringify(input.payload),
+    schema: input.schema ?? defaults.schema,
+  }
+  assertEventRow(row)
+  return row
+}
