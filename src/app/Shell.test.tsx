@@ -124,6 +124,18 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('aria-label="Open the manual"');
   });
 
+  it('carries the alerts control and the static snapshot in the header', () => {
+    const html = renderShell(1280, SEEN);
+
+    // The two things that act on the view rather than on a surface inside it.
+    expect(html).toContain('aria-label="Alert settings"');
+    expect(html).toContain('Export .ics');
+    expect(html).toContain('static snapshot · does not update');
+
+    // With no plan read there is nothing to say, so the banner draws nothing.
+    expect(html).not.toContain('class="alerts-banner"');
+  });
+
   it('medium (900): the left rail stays, the right rail becomes a handle', () => {
     stubViewport(900);
     expect(readViewport()).toBe('medium');

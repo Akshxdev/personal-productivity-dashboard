@@ -19,7 +19,14 @@ import { DayGrid } from '../DayGrid';
 import { NowLine } from '../NowLine';
 import { CurrentStrip } from '../CurrentStrip';
 import { QuickStart } from '../QuickStart';
-import { AlertBanner, AlertsPanel } from '../AlertsPanel';
+import { AlertsBanner, AlertsControl } from '../alerts/AlertsBanner';
+import { usePageAlerts } from '../alerts/useAlerts';
+import {
+  daySnapshot,
+  downloadSnapshot,
+  nextSequence,
+  weekSnapshot,
+} from '../alerts/ics';
 import { MonthBoard } from '../MonthBoard';
 import { WeekBoard } from '../WeekBoard';
 import { HabitsPanel } from '../HabitsPanel';
@@ -55,6 +62,12 @@ import './Shell.css';
  * Every slot is labelled, and every surface writes its own empty, loading,
  * error and full states. A rail that cannot be wide enough scrolls inside
  * itself; the document never gains a horizontal scrollbar.
+ *
+ * The header also carries the two things that exist outside a surface: the
+ * alerts control and `Export .ics` for the view that is open. The banner sits
+ * above the views, because an alert is about the day's blocks, not about the
+ * tab a person happens to be looking at. Both are the shell's, because they
+ * act on the view rather than on a surface inside it.
  */
 
 export type ShellView = 'day' | 'week' | 'month';
@@ -375,8 +388,20 @@ function RailDrawer({
 }
 
 export function Shell() {
-  const ws = useWorkspace();
+  // The v1 alert engine belongs to the legacy page. The shell runs its own
+  // in-page alerts below, and leaving the old one armed would announce the
+  // same block twice.
+  const ws = useWorkspace({ legacyAlerts: false });
   const viewport = useViewport();
+  // The day's blocks, the moment, and the one open session: the alert engine
+  // reads the same payload the day surface draws, so it never disagrees with
+  // what is on screen.
+  const pageAlerts = usePageAlerts({
+    blocks: ws.visiblePlan?.blocks,
+    dayStart: ws.visiblePlan?.dayStart ?? null,
+    session: ws.visiblePlan?.openSession ?? null,
+    sealed: ws.sealed,
+  });
   // The manual is the landing page until the person skips or closes it once.
   const [manualOpen, setManualOpen] = useState(() => !hasSeenManual());
   const [manualReopened, setManualReopened] = useState(false);
@@ -394,6 +419,36 @@ export function Shell() {
   const today = new Date();
   const wide = viewport === 'wide';
   const narrow = viewport === 'narrow';
+
+  // `Export .ics` writes the view's own snapshot: the Day on the day surface,
+  // the Week on the week board. A month has no snapshot in this ticket, so it
+  // offers none rather than exporting something the label did not name.
+  const snapshotScope = ws.view === 'week' ? 'week' : ws.view === 'day' ? 'day' : null;
+  const canExport =
+    snapshotScope === 'week'
+      ? ws.readWeek !== null
+      : snapshotScope === 'day'
+        ? ws.visiblePlan !== null
+        : false;
+
+  const exportSnapshot = () => {
+    if (snapshotScope === 'week') {
+      const week = ws.readWeek;
+      if (!week) return;
+      const snapshot = weekSnapshot(week, { sequence: nextSequence() });
+      downloadSnapshot(snapshot.text, snapshot.filename);
+      return;
+    }
+    if (snapshotScope === 'day') {
+      const plan = ws.visiblePlan;
+      if (!plan) return;
+      const snapshot = daySnapshot(
+        { day: plan.date, blocks: plan.blocks },
+        { sequence: nextSequence() },
+      );
+      downloadSnapshot(snapshot.text, snapshot.filename);
+    }
+  };
 
   return (
     <div className="shell" data-viewport={viewport} data-view={ws.view}>
@@ -427,6 +482,32 @@ export function Shell() {
                 <ViewTab key={definition.value} {...definition} />
               ))}
             </TabsList>
+            <div className="shell-tools">
+              {snapshotScope === null ? null : (
+                <div className="shell-export">
+                  <button
+                    type="button"
+                    className="shell-tool"
+                    onClick={exportSnapshot}
+                    disabled={!canExport}
+                    title={`Static snapshot of the ${snapshotScope}. Does not update.`}
+                  >
+                    Export .ics
+                  </button>
+                  <span className="shell-export-note">
+                    static snapshot · does not update
+                  </span>
+                </div>
+              )}
+              <AlertsControl
+                enabled={pageAlerts.enabled}
+                sound={pageAlerts.sound}
+                permission={pageAlerts.permission}
+                onEnabledChange={pageAlerts.setEnabled}
+                onSoundChange={pageAlerts.setSound}
+                onRequestNotifications={pageAlerts.requestNotifications}
+              />
+            </div>
             <div className="shell-marks">
               {ws.sealed ? (
                 <p className="shell-mark" role="status">
@@ -464,7 +545,11 @@ export function Shell() {
             {/* An alert is about the day's blocks, not about which view is
                 open. It stays mounted above all three, so planning the week
                 never swallows one. */}
-            <AlertBanner alerts={ws.alerts} />
+            <AlertsBanner
+              alert={pageAlerts.alert}
+              pending={pageAlerts.pending}
+              onDismiss={pageAlerts.dismiss}
+            />
             <TabsPanel className="shell-view" value="day">
               <DaySurface ws={ws} />
             </TabsPanel>
@@ -564,8 +649,6 @@ export function Shell() {
           </div>
         ) : null}
       </Tabs>
-
-      <AlertsPanel alerts={ws.alerts} offline={ws.status === 'offline'} />
 
       {ws.noteDay ? (
         <NoteDrawer day={ws.noteDay} onClose={() => ws.setNoteDay(null)} />

@@ -184,7 +184,20 @@ function withBlocks(plan: DayPayload, blocks: DayBlock[]): DayPayload {
   };
 }
 
-export function useWorkspace() {
+/**
+ * Options the two layouts differ on.
+ */
+export interface WorkspaceOptions {
+  /**
+   * The v1 alert engine, which the extension's worker drove and the legacy page
+   * still shows. The shell runs its own in-page engine (`src/alerts`), so it
+   * passes `false`; the engine is then handed no plan and stays inert. One
+   * block must never be announced by two engines at once.
+   */
+  legacyAlerts?: boolean;
+}
+
+export function useWorkspace({ legacyAlerts = true }: WorkspaceOptions = {}) {
   // Read both snapshots in the state initializers: they run during the first
   // render, so the grid and the ideas list are painted before the service has
   // answered. With the service down, this is the whole page.
@@ -1496,7 +1509,8 @@ export function useWorkspace() {
   // fired. No new timer, no second clock, no network of its own.
   const alerts = useAlerts({
     day: displayedDay,
-    plan: visiblePlan,
+    // An inert engine: no plan, so no block, no session and no announcement.
+    plan: legacyAlerts ? visiblePlan : null,
     sealed,
     now,
     onStart: (blockId) => {
