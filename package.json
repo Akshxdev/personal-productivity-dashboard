@@ -8,7 +8,8 @@
     "build": "vite build",
     "test": "vitest run",
     "test:drivers": "node scripts/check-two-drivers.mjs",
-    "service": "node service/server.mjs"
+    "service": "node service/server.mjs",
+    "e2e": "node tests/e2e/run.mjs"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.24",
@@ -18,6 +19,7 @@
     "sql.js": "1.17.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
