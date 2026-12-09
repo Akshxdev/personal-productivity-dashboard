@@ -1,0 +1,561 @@
+/*
+ * The shell frame.
+ *
+ * Every colour, size and duration in this file comes from `tokens.css`. A hex
+ * literal here would be a second source of truth, and the shell test fails if
+ * one appears.
+ *
+ * Layout: one grid, three shapes.
+ *   wide    >= 1200px   left rail | centre | right rail
+ *   medium   768-1199px left rail | centre | drawer handle
+ *   narrow   < 768px    centre, with two sheet triggers in a fixed bar
+ *
+ * `min-inline-size: 0` is set on every grid child: a scrolling column that can
+ * shrink is what keeps 375 px wide free of horizontal overflow.
+ */
+
+.shell {
+  min-block-size: 100dvh;
+  overflow-x: clip;
+  background: var(--ui-ground);
+  color: var(--ui-ink);
+  color-scheme: dark;
+  font-family: var(--ui-sans);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.shell-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100dvh;
+  min-block-size: 0;
+}
+
+.shell :focus-visible,
+.shell-sheet :focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+/* ---------- header ---------- */
+
+.shell-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3) var(--ui-space-4);
+  min-inline-size: 0;
+  padding: var(--ui-space-4) var(--ui-space-5);
+  border-block-end: 1px solid var(--ui-hairline);
+  background: var(--ui-panel);
+}
+
+.shell-head-date {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+}
+
+.shell-date {
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+}
+
+.shell-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1) var(--ui-space-3);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.shell-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ui-space-1);
+}
+
+.shell-stat-label {
+  text-transform: lowercase;
+}
+
+.shell-stat-value {
+  color: var(--ui-ink);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+/* ---------- view tabs ---------- */
+
+.shell-tabs {
+  display: inline-flex;
+  align-items: stretch;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+.shell-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-tab:hover {
+  color: var(--ui-ink);
+}
+
+.shell-tab[data-selected] {
+  border-color: var(--ui-hairline);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+}
+
+.shell-tab-key {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  line-height: 1;
+}
+
+.shell-manual {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-space-6);
+  block-size: var(--ui-space-6);
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-base);
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-manual:hover {
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+}
+
+/* ---------- body ---------- */
+
+.shell-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.shell[data-viewport='wide'] .shell-body {
+  grid-template-columns:
+    var(--ui-rail-left) minmax(0, 1fr)
+    var(--ui-rail-right);
+}
+
+.shell[data-viewport='medium'] .shell-body {
+  grid-template-columns: var(--ui-rail-left-md) minmax(0, 1fr) var(--ui-handle);
+}
+
+.shell-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-block-size: 0;
+  min-inline-size: 0;
+  padding: var(--ui-space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--ui-panel);
+}
+
+.shell-rail-left {
+  border-inline-end: 1px solid var(--ui-hairline);
+}
+
+.shell-rail-right {
+  border-inline-start: 1px solid var(--ui-hairline);
+}
+
+.shell-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  min-block-size: 0;
+  min-inline-size: 0;
+  padding: var(--ui-space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.shell-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+/* The SDK hides an inactive panel with the `hidden` attribute; an author
+   `display` rule would otherwise beat the user agent's `display: none`. */
+.shell-view[hidden] {
+  display: none;
+}
+
+/* ---------- slots ---------- */
+
+.shell-slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+.shell-slot-fill {
+  flex: 1 1 auto;
+}
+
+.shell-slot-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-slot-title {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  letter-spacing: 0.01em;
+}
+
+.shell-slot-meta {
+  color: var(--ui-accent);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-slot-note {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.shell-slot-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-slot[data-state='loading'] .shell-slot-note {
+  color: var(--ui-ink);
+}
+
+/* ---------- the medium handle ---------- */
+
+.shell-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  padding: var(--ui-space-2) 0;
+  border: 0;
+  border-inline-start: 1px solid var(--ui-hairline);
+  background: var(--ui-panel);
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-handle:hover {
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+/* ---------- the narrow bar ---------- */
+
+.shell[data-viewport='narrow'] .shell-main {
+  /* Room for the fixed bar, which sits over the scroll port. */
+  padding-block-end: calc(var(--ui-space-7) * 2);
+}
+
+.shell-sheets {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3)
+    max(var(--ui-space-2), env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--ui-hairline);
+  background: var(--ui-panel);
+}
+
+.shell-sheet-trigger {
+  min-inline-size: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-sheet-trigger:hover {
+  background: var(--ui-panel);
+}
+
+/* ---------- sheets (drawers) ---------- */
+
+.shell-scrim {
+  background: var(--ui-scrim);
+}
+
+.shell-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  overflow: hidden;
+  border: 1px solid var(--ui-hairline);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow);
+}
+
+.shell-sheet[data-side='right'] {
+  inline-size: min(var(--ui-rail-right), 92vw);
+  border-radius: var(--ui-radius-lg) 0 0 var(--ui-radius-lg);
+}
+
+.shell-sheet[data-side='left'] {
+  inline-size: min(var(--ui-rail-right), 92vw);
+  border-radius: 0 var(--ui-radius-lg) var(--ui-radius-lg) 0;
+}
+
+.shell-sheet[data-side='bottom'] {
+  inline-size: 100%;
+  max-block-size: min(82dvh, var(--available-height, 82dvh));
+  border-radius: var(--ui-radius-lg) var(--ui-radius-lg) 0 0;
+}
+
+.shell-sheet-grip {
+  flex: 0 0 auto;
+  align-self: center;
+  inline-size: var(--ui-space-6);
+  block-size: var(--ui-space-1);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-hairline);
+}
+
+.shell-sheet-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+.shell-sheet-title {
+  margin: 0;
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.shell-sheet-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-space-6);
+  block-size: var(--ui-space-6);
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-md);
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-sheet-close:hover {
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+}
+
+.shell-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-block-size: 0;
+  min-inline-size: 0;
+  padding-block-end: var(--ui-space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ---------- the manual's content ---------- */
+
+.shell-manual-lead {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: var(--ui-text-base);
+}
+
+.shell-sheet-heading {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.shell-keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+}
+
+.shell-key {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding-block: var(--ui-space-1);
+  border-block-end: 1px solid var(--ui-hairline);
+}
+
+.shell-key dt {
+  color: var(--ui-ink);
+}
+
+.shell-key dd {
+  margin: 0;
+}
+
+.shell-key kbd {
+  display: inline-block;
+  min-inline-size: var(--ui-space-6);
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  text-align: center;
+}
+
+/* ---------- responsive detail ---------- */
+
+.shell[data-viewport='wide'] .shell-head {
+  padding: var(--ui-space-5) var(--ui-space-6);
+}
+
+.shell[data-viewport='wide'] .shell-date {
+  font-size: var(--ui-text-xl);
+}
+
+.shell[data-viewport='wide'] .shell-main {
+  padding: var(--ui-space-5);
+}
+
+.shell[data-viewport='wide'] .shell-rail {
+  padding: var(--ui-space-5);
+}
+
+.shell[data-viewport='narrow'] .shell-head {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--ui-space-3);
+}
+
+.shell[data-viewport='narrow'] .shell-head-actions {
+  justify-content: space-between;
+}
+
+.shell[data-viewport='narrow'] .shell-main {
+  padding: var(--ui-space-3);
+}
+
+/*
+ * The whole motion budget: colour and focus on a control the person touched.
+ * Nothing runs on first paint, and the token durations are 0 ms when the
+ * person asks for reduced motion.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .shell-tab,
+  .shell-manual,
+  .shell-handle,
+  .shell-sheet-trigger,
+  .shell-sheet-close {
+    transition: none;
+  }
+}

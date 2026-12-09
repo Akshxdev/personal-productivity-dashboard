@@ -1,0 +1,93 @@
+/*
+ * One token file: the whole look of the shell in one place.
+ *
+ * Every value here is a decision, not a default. A component may use a token;
+ * it may not carry a colour, a size or a duration of its own. The preview test
+ * scans the shell's components and styles for hex literals and fails if one
+ * appears outside this file.
+ *
+ * The names are prefixed `--ui-` on purpose: v1's `styles.css` is still loaded
+ * for the default route and owns the unprefixed names. Nothing here changes it.
+ *
+ * Palette measured from the Stitch design. Dark only: the page is the ground,
+ * panels sit on it, raised things sit on panels, and one accent marks the
+ * present moment. `action` is for a control that commits, `warn` is for a fact
+ * the person should look at, never decoration.
+ */
+
+:root {
+  --ui-ground: #121412;
+  --ui-panel: #1a1c1a;
+  --ui-raised: #222524;
+  --ui-hairline: #424842;
+  --ui-ink: #e3e3de;
+  --ui-muted: #9aa09a;
+  --ui-accent: #d8a657;
+  --ui-action: #7fb58f;
+  --ui-warn: #e08a5c;
+
+  /* Surfaces that are not a flat colour. The sheet components animate the
+     backdrop's opacity from 0 to 1, so the scrim carries its own alpha. */
+  --ui-scrim: rgb(6 8 7 / 62%);
+  --ui-shadow: 0 24px 64px rgb(0 0 0 / 45%);
+
+  /* Type scale: 12 / 13 / 14 / 16 / 20 / 28 / 44. */
+  --ui-text-xs: 12px;
+  --ui-text-sm: 13px;
+  --ui-text-base: 14px;
+  --ui-text-md: 16px;
+  --ui-text-lg: 20px;
+  --ui-text-xl: 28px;
+  --ui-text-display: 44px;
+  --ui-leading-tight: 1.2;
+  --ui-leading-body: 1.5;
+
+  /* Space scale: 4 / 8 / 12 / 16 / 24 / 32 / 48. */
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-5: 24px;
+  --ui-space-6: 32px;
+  --ui-space-7: 48px;
+
+  /* Radii: 6 / 10 / 14. */
+  --ui-radius-sm: 6px;
+  --ui-radius-md: 10px;
+  --ui-radius-lg: 14px;
+
+  /* Motion: state changes the person caused, and nothing on page load.
+     140 ms for colour and focus, 180 ms for a surface arriving, and a 220 ms
+     spring for a drag, which the day and week surfaces own. The sheet
+     components run their own spring; this token is for ours. */
+  --ui-motion-fast: 140ms;
+  --ui-motion-slow: 180ms;
+  --ui-motion-drag: 220ms;
+  --ui-ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Layout. The rails are the frame's own widths, not a surface's. */
+  --ui-rail-left: 264px;
+  --ui-rail-left-md: 228px;
+  --ui-rail-right: 312px;
+  --ui-handle: 34px;
+
+  /* Type stacks: system fonts only. No remote font, ever. */
+  --ui-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
+    Arial, sans-serif;
+  --ui-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
+    'Liberation Mono', monospace;
+}
+
+/*
+ * Reduced motion turns the durations off at the source, so a component that
+ * uses a token cannot animate by accident. `styles.css` also flattens any
+ * transition the shell's own rules miss.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-motion-fast: 0ms;
+    --ui-motion-slow: 0ms;
+    --ui-motion-drag: 0ms;
+  }
+}
