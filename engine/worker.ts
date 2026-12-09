@@ -1,6 +1,21 @@
 import { Engine } from './engine'
 import { openJournal } from './journal'
+import { createRouter } from './router.mjs'
 import type { EngineRequest, EngineResponse } from './protocol'
+
+/** The part of the router the worker drives. */
+interface Router {
+  handle(request: {
+    readonly method: string
+    readonly path: string
+    readonly body?: unknown
+  }): Promise<{
+    readonly status: number
+    readonly body: unknown
+    readonly transfer?: readonly Transferable[]
+  }>
+  close(): void
+}
 
 /**
  * The data worker. It is the only place that touches IndexedDB, the Web Lock
@@ -44,7 +59,23 @@ export function startWorker(
 ): void {
   let engine: Engine | null = null
   let bootFailure: string | null = null
+  let router: Promise<Router> | null = null
   const queued: EngineRequest[] = []
+
+  /**
+   * The router is built on first use, not at boot: a page that only asks the
+   * engine for counts never pays for the service-shaped replay. Building it
+   * twice is impossible; the promise is shared.
+   */
+  function routerFor(running: Engine): Promise<Router> {
+    if (!router) {
+      router = createRouter({ engine: running }).then((created) => created as Router)
+      router.catch(() => {
+        router = null
+      })
+    }
+    return router
+  }
 
   function post(
     response: EngineResponse,
@@ -147,6 +178,24 @@ export function startWorker(
               },
             },
             [bytes.buffer as ArrayBuffer],
+          )
+          return
+        }
+        case 'request': {
+          const surface = await routerFor(running)
+          const reply = await surface.handle({
+            method: request.method,
+            path: request.path,
+            ...(request.body !== undefined ? { body: request.body } : {}),
+          })
+          post(
+            {
+              type: 'result',
+              requestId: request.requestId,
+              status: reply.status,
+              body: reply.body,
+            },
+            reply.transfer,
           )
           return
         }

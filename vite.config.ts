@@ -21,9 +21,31 @@ function classicBundle(): Plugin {
   }
 }
 
+/**
+ * The service modules import `randomUUID` from `node:crypto`, because the same
+ * files serve the local node:sqlite service. A browser build has no such
+ * builtin: `service/crypto-browser.mjs` supplies the Web Crypto function under
+ * that specifier. The alias is left off under Vitest on purpose — the test
+ * suite must keep running the real `node:crypto` the service runs.
+ */
+const underVitest =
+  typeof (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process?.env?.VITEST === 'string'
+
+const nodeCryptoShim = underVitest
+  ? {}
+  : {
+      'node:crypto': decodeURIComponent(
+        new URL('./service/crypto-browser.mjs', import.meta.url).pathname,
+      ),
+    }
+
 export default defineConfig({
   base: './',
   plugins: [react(), classicBundle()],
+  resolve: {
+    alias: nodeCryptoShim,
+  },
   build: {
     target: 'es2022',
     outDir: 'dist',
@@ -35,6 +57,12 @@ export default defineConfig({
         inlineDynamicImports: true,
       },
     },
+  },
+  // The data worker is an ES module even though the page is one classic IIFE:
+  // an IIFE worker cannot code-split, and the worker's sql.js import is its own
+  // chunk. `new Worker(..., { type: 'module' })` in `main.tsx` says the same.
+  worker: {
+    format: 'es',
   },
   server: {
     host: 'localhost',

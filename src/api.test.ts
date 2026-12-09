@@ -1047,3 +1047,128 @@ describe('fetchHabits', () => {
     await expect(fetchHabits('nope')).rejects.toBeInstanceOf(DayRequestError);
   });
 });
+
+describe('the worker transport', () => {
+  interface FakePort {
+    postMessage(message: unknown): void;
+    addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+  }
+
+  function fakePort(
+    reply: (request: { requestId: string; method: string; path: string; body?: unknown }) =>
+      | { type: 'result'; status: number; body: unknown }
+      | { type: 'error'; error: string }
+      | null,
+  ): { port: FakePort; posted: Array<{ requestId: string; method: string; path: string; body?: unknown }> } {
+    const listeners: Array<(event: MessageEvent) => void> = [];
+    const posted: Array<{
+      requestId: string;
+      method: string;
+      path: string;
+      body?: unknown;
+    }> = [];
+    const port: FakePort = {
+      postMessage(message: unknown) {
+        const request = message as {
+          requestId: string;
+          method: string;
+          path: string;
+          body?: unknown;
+        };
+        posted.push(request);
+        const answer = reply(request);
+        if (!answer) return;
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener({ data: { ...answer, requestId: request.requestId } } as MessageEvent);
+          }
+        });
+      },
+      addEventListener(_type, listener) {
+        listeners.push(listener);
+      },
+    };
+    return { port, posted };
+  }
+
+  it('asks the worker instead of the service, with the same path and method', async () => {
+    const { port, posted } = fakePort(() => ({ type: 'result', status: 200, body: payload }));
+    vi.stubGlobal('window', { __ppdWorker: port });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDay('2026-12-04')).resolves.toEqual(payload);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toMatchObject({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-04',
+    });
+  });
+
+  it('sends a command body and reads the answer with its status', async () => {
+    const created = {
+      id: 'block-9',
+      taskId: null,
+      ideaId: null,
+      day: '2026-12-04',
+      startMin: 540,
+      endMin: 570,
+      title: 'Through the worker',
+      conflict: false,
+      plannedMinutes: 30,
+      workedMinutes: 0,
+      coverage: 0,
+      outcome: 'missed' as const,
+    };
+    const { port, posted } = fakePort(() => ({ type: 'result', status: 201, body: created }));
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(
+      createBlock({ day: '2026-12-04', startMin: 540, endMin: 570, title: 'Through the worker' }),
+    ).resolves.toEqual(created);
+    expect(posted[0]).toMatchObject({
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-04', startMin: 540, endMin: 570, title: 'Through the worker' },
+    });
+  });
+
+  it('keeps a refusal a DayRequestError with its status and detail', async () => {
+    const { port } = fakePort(() => ({
+      type: 'result',
+      status: 409,
+      body: { error: 'session_running', detail: 'Another block is already running.' },
+    }));
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(startSession('block-9')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      detail: 'Another block is already running.',
+    });
+  });
+
+  it('fails a request the worker cannot answer, and times out like fetch', async () => {
+    const failed = fakePort(() => ({ type: 'error', error: 'IndexedDB is not available' }));
+    vi.stubGlobal('window', { __ppdWorker: failed.port });
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(dayRequest(failed.port)).rejects.toMatchObject({
+      name: 'DayRequestError',
+    });
+
+    const silent = fakePort(() => null);
+    vi.stubGlobal('window', { __ppdWorker: silent.port });
+    await expect(fetchDay('2026-12-04', { timeoutMs: 10 })).rejects.toMatchObject({
+      name: 'TimeoutError',
+    });
+  });
+
+  async function dayRequest(port: FakePort) {
+    vi.stubGlobal('window', { __ppdWorker: port });
+    return fetchDay('2026-12-04', { timeoutMs: 50 });
+  }
+});

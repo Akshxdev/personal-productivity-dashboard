@@ -353,6 +353,15 @@ export class Engine {
     return this.view.count()
   }
 
+  /**
+   * The events this tab has replayed into its view, after `seq`. The router
+   * uses them to rebuild the service-shaped database the domain modules read.
+   * A caller must not mutate the returned rows.
+   */
+  viewEvents(afterSeq: number): readonly EventRow[] {
+    return this.view.eventsAfter(afterSeq)
+  }
+
   /** SHA-256 of the canonical projection, for the replay test. */
   async projectionHash(): Promise<string> {
     const bytes = new TextEncoder().encode(this.view.snapshot())

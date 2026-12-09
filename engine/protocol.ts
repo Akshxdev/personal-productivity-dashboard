@@ -8,6 +8,11 @@ import type { AppendResult, BootReport, EngineNotice } from './engine'
  *
  * Notices (`events-appended`, `read-only`, `wiped`, `warning`) are pushed when
  * they happen, not in reply to anything.
+ *
+ * `request` is the v1 HTTP surface carried over the port: the same method, the
+ * same path (query included) and the same JSON body, answered with the status
+ * and body the service would have sent. The router owns that surface; the
+ * worker only moves it.
  */
 export type EngineRequest =
   | { readonly type: 'append'; readonly requestId: string; readonly events: readonly EventInput[] }
@@ -18,11 +23,26 @@ export type EngineRequest =
   | { readonly type: 'checkpoint'; readonly requestId: string }
   | { readonly type: 'wipe'; readonly requestId: string }
   | { readonly type: 'export-bytes'; readonly requestId: string }
+  | {
+      readonly type: 'request'
+      readonly requestId: string
+      readonly method: string
+      readonly path: string
+      readonly body?: unknown
+    }
 
 export type EngineResponse =
   | ({ readonly type: 'ready' } & BootReport)
   | EngineNotice
-  | { readonly type: 'result'; readonly requestId: string; readonly value: unknown }
+  | {
+      readonly type: 'result'
+      readonly requestId: string
+      /** A reply to a request: the service status and its JSON (or bytes). */
+      readonly status?: number
+      readonly body?: unknown
+      /** A reply to one of the engine's own messages. */
+      readonly value?: unknown
+    }
   | {
       readonly type: 'error'
       readonly requestId: string

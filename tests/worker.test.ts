@@ -120,6 +120,57 @@ describe('worker: a failed boot still answers every request', () => {
   })
 })
 
+describe('worker: a request is answered from the router', () => {
+  it('relays a request to the service surface and answers status and body', async () => {
+    const store = createStore()
+    const { scope, responses, send } = fakePort()
+    startWorker(scope, async (post) => {
+      const engine = await Engine.boot({
+        journal: new MemoryJournal(store),
+        locks,
+        clock: () => FIXED_NOW,
+        makeId,
+        notify: (notice) => post(notice),
+        checkpointIdleMs: 0,
+      })
+      track(engine)
+      return engine
+    })
+
+    await sleep(20)
+    expect(responses[0]).toMatchObject({ type: 'ready' })
+
+    send({
+      type: 'request',
+      requestId: 'block-1',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Through the worker' },
+    })
+
+    // The router opens its own SQLite database and replays on first use.
+    const deadline = Date.now() + 5_000
+    let reply: EngineResponse | undefined
+    while (Date.now() < deadline) {
+      reply = responses.find(
+        (response) => 'requestId' in response && response.requestId === 'block-1',
+      )
+      if (reply) break
+      await sleep(20)
+    }
+
+    expect(reply).toMatchObject({
+      type: 'result',
+      requestId: 'block-1',
+      status: 201,
+    })
+    const body = (reply as { body?: { title?: string; id?: string } }).body
+    expect(body?.title).toBe('Through the worker')
+    expect(typeof body?.id).toBe('string')
+    expect(store.bySeq.size).toBe(1)
+  })
+})
+
 describe('indexeddb: transaction outcomes are always handled', () => {
   it('an abandoned transaction promise cannot become an unhandled rejection', async () => {
     const unhandled: unknown[] = []

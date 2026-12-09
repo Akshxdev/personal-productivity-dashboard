@@ -1,0 +1,1356 @@
+import schemaSql from '../service/schema.sql?raw'
+import { loadSqlJs } from './sql.ts'
+import { SUPPORTED_SCHEMA, assertEventInput, assertEventRow } from '../core/events.ts'
+import { dayBounds, dayOf, isDayKey } from '../service/day.mjs'
+import {
+  createBlock,
+  findBlock,
+  readDayBlock,
+  readDayProjection,
+  rebuildDay,
+  updateBlock,
+} from '../service/blocks.mjs'
+import {
+  readDaySessions,
+  rebuildSessions,
+  startSession,
+  stopSession,
+} from '../service/sessions.mjs'
+import { isDaySealed, recordInstallDay, sealDay, sealDueDays } from '../service/seal.mjs'
+import {
+  IDEA_STATUSES,
+  createIdea,
+  findIdea,
+  pickIdea,
+  readIdeas,
+  rebuildIdeas,
+  updateIdea,
+} from '../service/ideas.mjs'
+import { readNote, writeCheck, writeNote } from '../service/notes.mjs'
+import {
+  completeBacklogItemLate,
+  dropBacklogItem,
+  enterInterruptedBlock,
+  findBacklogItem,
+  readBacklogPayload,
+  rebuildBacklog,
+  rescheduleBacklogItem,
+  sweepMissedBacklog,
+  writeBacklogNote,
+} from '../service/backlog.mjs'
+import { annotateEvent, readDayLog } from '../service/log.mjs'
+import {
+  createHabit,
+  readHabitsSurface,
+  rebuildHabits,
+  updateHabit,
+  writeHabitTick,
+} from '../service/habits.mjs'
+import { startUrgent } from '../service/interrupt.mjs'
+import { readQueuedUrgent, rebuildUrgentQueue } from '../service/urgent-queue.mjs'
+import { copyDayPlan, moveBlockToDay, readWeekProjection } from '../service/week.mjs'
+import { monthKeyFrom, readMonthProjection } from '../service/month.mjs'
+
+/**
+ * The router: the v1 request surface, answered from the engine's view.
+ *
+ * The engine owns the record (Events in IndexedDB) and the replay. The service
+ * modules own every domain rule and expect the v1 SQLite shape: an `events`
+ * table with `at`, `day`, `type` and `payload`, plus one projection table per
+ * module. This file bridges the two without touching either:
+ *
+ * - a service-shaped database (`domain`) is replayed from the engine's view,
+ *   translating each v2 Event (`seq`, `ts`, `kind`, `payload.dayKey`) into the
+ *   v1 row the modules read;
+ * - a request is routed exactly as `service/server.mjs` routes it, calling the
+ *   same module functions and answering the same JSON;
+ * - a command appends its v1 Events to the `domain` table in the module's own
+ *   transaction; this file then translates the new rows back into Events and
+ *   `engine.appendMany` writes them to the journal before the answer is sent.
+ *   Only after the commit does a projection get rebuilt, reading the `domain`
+ *   log, so a cached projection can never describe an unwritten fact.
+ *
+ * The translation is lossless: `kind = type` with the first `_` turned into
+ * `.` (`block_created` <-> `block.created`), `ts = at`, `dayKey = day`, and the
+ * v1 event id is carried in the Event payload as `v1Id` so a replayed row keeps
+ * the id the Log and the annotations already name.
+ */
+
+export const SERVICE_VERSION = '0.1.0'
+
+/** Same ceiling as the HTTP service. A worker body is structured, not streamed. */
+const MAX_BODY_BYTES = 64 * 1024
+
+const DAY_PATH = /^\/api\/day\/([^/]+)$/
+const WEEK_PATH = /^\/api\/week\/([^/]+)$/
+const MONTH_PATH = /^\/api\/month\/([^/]+)$/
+const COPY_DAY_PATH = /^\/api\/day\/([^/]+)\/copy$/
+const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/
+const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/
+const EVENT_ANNOTATION_PATH = /^\/api\/events\/([^/]+)\/annotation$/
+const EVENT_PATH = /^\/api\/events\/([^/]+)$/
+const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/
+const BACKLOG_SWEEP_PATH = /^\/api\/day\/([^/]+)\/backlog$/
+const SESSIONS_REBUILD_PATH = '/api/sessions/rebuild'
+const URGENT_PATH = '/api/urgent'
+const URGENT_QUEUE_REBUILD_PATH = '/api/urgent/queue/rebuild'
+const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/
+const BLOCK_MOVE_PATH = /^\/api\/blocks\/([^/]+)\/move$/
+const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/
+const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/
+const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/
+const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/
+const IDEAS_REBUILD_PATH = '/api/ideas/rebuild'
+const NOTE_PATH = /^\/api\/notes\/([^/]+)$/
+const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/
+const BACKLOG_PATH = '/api/backlog'
+const BACKLOG_REBUILD_PATH = '/api/backlog/rebuild'
+const BACKLOG_ITEM_PATH = /^\/api\/backlog\/([^/]+)$/
+const HABITS_PATH = '/api/habits'
+const HABITS_REBUILD_PATH = '/api/habits/rebuild'
+const HABIT_TICKS_PATH = '/api/habits/ticks'
+const HABIT_PATH = /^\/api\/habits\/([^/]+)$/
+const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/
+const EXPORT_PATH = '/api/export'
+const IMPORT_PATH = '/api/import'
+
+/**
+ * The v1 schema, straight from the file the service applies, plus one column
+ * the service never needed: the Event's `seq` on the translated row. It is how
+ * this file knows which view events have already been replayed and which rows
+ * are still waiting to be written to the journal (`seq IS NULL`).
+ *
+ * The domain database is created once per worker boot, never migrated, so the
+ * `ALTER TABLE` is safe.
+ */
+const DOMAIN_SCHEMA_SQL = `${schemaSql}
+ALTER TABLE events ADD COLUMN seq INTEGER;
+CREATE UNIQUE INDEX IF NOT EXISTS events_seq ON events (seq);
+`
+
+/* ------------------------------------------------------------------ */
+/* Translation: a v2 Event <-> a v1 event row                          */
+/* ------------------------------------------------------------------ */
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function parsePayload(text) {
+  try {
+    const parsed = JSON.parse(String(text))
+    return isRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** `block_created` -> `block.created`; the one rule both vocabularies share. */
+export function kindOf(type) {
+  return String(type).replace('_', '.')
+}
+
+/** `block.created` -> `block_created`. */
+export function typeOf(kind) {
+  return String(kind).replace('.', '_')
+}
+
+/**
+ * The v1 row a v2 Event replays into. The payload is the Event's payload
+ * without the two keys this layer adds (`dayKey` duplicates the row's day,
+ * `v1Id` is the v1 id); a v2-native event keeps its own id.
+ */
+export function toServiceRow(event) {
+  const payload = parsePayload(event.payload) ?? {}
+  const day =
+    typeof payload.dayKey === 'string'
+      ? payload.dayKey
+      : typeof payload.day === 'string'
+        ? payload.day
+        : String(event.ts).slice(0, 10)
+  const body = { ...payload }
+  delete body.dayKey
+  delete body.v1Id
+  const id = typeof payload.v1Id === 'string' ? payload.v1Id : event.id
+  return {
+    seq: Number(event.seq),
+    id,
+    at: String(event.ts),
+    day,
+    type: typeOf(event.kind),
+    payload: JSON.stringify(body),
+  }
+}
+
+/**
+ * The Event a new v1 row becomes. `id`, `seq` and `schema` are left to the
+ * engine; `ts` is the row's own `at`, so a replay keeps the module's clock.
+ */
+export function toEngineInput(row) {
+  const payload = parsePayload(row.payload) ?? {}
+  return {
+    ts: String(row.at),
+    kind: kindOf(row.type),
+    payload: { ...payload, dayKey: String(row.day), v1Id: String(row.id) },
+  }
+}
+
+/** Every day an event row can touch, for a per-day projection rebuild. */
+function daysOf(rows) {
+  const days = new Set()
+  for (const row of rows) {
+    if (isDayKey(row.day)) days.add(row.day)
+    const payload = parsePayload(row.payload)
+    if (!payload) continue
+    for (const key of ['day', 'from', 'to']) {
+      const value = payload[key]
+      if (isRecord(value) && isDayKey(value.day)) days.add(String(value.day))
+      else if (typeof value === 'string' && isDayKey(value)) days.add(value)
+    }
+  }
+  return [...days].sort()
+}
+
+/* ------------------------------------------------------------------ */
+/* The service-shaped database                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A `node:sqlite`-shaped handle over a sql.js `Database`, for the five methods
+ * `service/*.mjs` use. It is `service/driver-sqljs.mjs` without the file
+ * persistence and without loading a second sql.js instance: this one is handed
+ * the instance the engine already loaded, which is the one whose wasm URL the
+ * worker bundle can resolve.
+ */
+function serviceHandle(database) {
+  const bindings = (args) =>
+    /** @type {any} */ (args.map((value) => (value === undefined ? null : value)))
+
+  return {
+    exec(script) {
+      database.exec(String(script))
+    },
+    prepare(sql) {
+      const statement = database.prepare(String(sql))
+      return {
+        run(...args) {
+          statement.bind(bindings(args))
+          statement.step()
+          statement.reset()
+          return { changes: database.getRowsModified() }
+        },
+        get(...args) {
+          statement.bind(bindings(args))
+          if (!statement.step()) {
+            statement.reset()
+            return undefined
+          }
+          const row = statement.getAsObject()
+          statement.reset()
+          return row
+        },
+        all(...args) {
+          const rows = []
+          statement.bind(bindings(args))
+          while (statement.step()) rows.push(statement.getAsObject())
+          statement.reset()
+          return rows
+        },
+        free() {
+          statement.free()
+        },
+      }
+    },
+    close() {
+      database.close()
+    },
+  }
+}
+
+/** The notes projection, which v1 has no rebuild for: the text is in the log. */
+function rebuildNotes(db) {
+  db.prepare('DELETE FROM notes').run()
+  const events = db
+    .prepare(
+      `SELECT at, day, payload
+         FROM events
+        WHERE type = 'note_written'
+        ORDER BY at, rowid`,
+    )
+    .all()
+  const upsert = db.prepare(
+    `INSERT INTO notes (day, markdown, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT (day) DO UPDATE
+       SET markdown = excluded.markdown,
+           updated_at = excluded.updated_at`,
+  )
+  for (const event of events) {
+    const payload = parsePayload(event.payload)
+    if (!payload || typeof payload.markdown !== 'string') continue
+    const day = typeof payload.day === 'string' ? payload.day : String(event.day)
+    if (!isDayKey(day)) continue
+    upsert.run(day, payload.markdown, String(event.at))
+  }
+}
+
+/** One write transaction for a rebuild run: all of it, or none. */
+function rebuildAll(db, days) {
+  for (const day of days) {
+    if (isDayKey(day)) rebuildDay(db, day)
+  }
+  rebuildBacklog(db)
+  rebuildIdeas(db)
+  rebuildHabits(db)
+  rebuildSessions(db)
+  rebuildUrgentQueue(db)
+  rebuildNotes(db)
+}
+
+/* ------------------------------------------------------------------ */
+/* Failure answers, matching service/server.mjs                        */
+/* ------------------------------------------------------------------ */
+
+function answer(status, body) {
+  return { status, body }
+}
+
+function failure(result) {
+  return answer(typeof result.status === 'number' ? result.status : 400, {
+    error: result.error,
+    detail: result.detail,
+  })
+}
+
+function notFound(detail) {
+  return answer(404, { error: 'not_found', detail })
+}
+
+function methodNotAllowed() {
+  return answer(405, { error: 'method_not_allowed' })
+}
+
+function decode(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The router                                                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * @param {{
+ *   engine: import('./engine').Engine,
+ *   now?: () => Date,
+ * }} options
+ */
+export async function createRouter(options) {
+  const engine = options.engine
+  const clock = typeof options.now === 'function' ? options.now : () => new Date()
+  const SQL = await loadSqlJs()
+
+  /** @type {{ database: import('sql.js').Database, db: any, seq: number } | null} */
+  let state = null
+
+  function db() {
+    if (!state) throw new Error('the router is not open')
+    return state.db
+  }
+
+  async function openDomain() {
+    if (state) {
+      try {
+        state.database.close()
+      } catch {
+        // A database that cannot close is gone anyway.
+      }
+    }
+    const database = new SQL.Database()
+    const handle = serviceHandle(database)
+    handle.exec('PRAGMA foreign_keys = ON;')
+    handle.exec(DOMAIN_SCHEMA_SQL)
+    state = { database, db: handle, seq: 0 }
+    return state
+  }
+
+  /** Put every view event this database has not seen into its log. */
+  function replayView() {
+    const last = engine.lastSeq
+    if (!state || last <= state.seq) return
+
+    const missing = engine.viewEvents(state.seq)
+    if (missing.length === 0) {
+      state.seq = last
+      return
+    }
+
+    const insert = state.db.prepare(
+      `INSERT OR IGNORE INTO events (seq, id, at, day, type, payload)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    const rows = []
+    for (const event of missing) {
+      const row = toServiceRow(event)
+      insert.run(row.seq, row.id, row.at, row.day, row.type, row.payload)
+      rows.push(row)
+    }
+    state.seq = missing[missing.length - 1].seq
+    rebuildAll(state.db, daysOf(rows))
+  }
+
+  /**
+   * Throw the service database away and replay the whole log into a new one.
+   * Used when the log was replaced under this tab (an import, or another tab's
+   * interleaved write), where splicing two histories would invent projections.
+   * The note checks are the one v1 fact the log cannot rebuild, so they are
+   * carried over.
+   */
+  async function resetDomain({ keepChecks = true } = {}) {
+    const checks = keepChecks && state
+      ? db().prepare('SELECT day, check_key, checked FROM note_checks').all()
+      : []
+    await openDomain()
+    for (const check of checks) {
+      db()
+        .prepare(
+          'INSERT OR REPLACE INTO note_checks (day, check_key, checked) VALUES (?, ?, ?)',
+        )
+        .run(check.day, check.check_key, check.checked)
+    }
+    replayView()
+  }
+
+  async function ensureOpen() {
+    if (!state) await openDomain()
+    replayView()
+    recordInstallDay(db(), clock())
+  }
+
+  /**
+   * Write the rows a command appended to the journal, before the answer is
+   * sent. The seqs the engine assigns are stamped back onto the rows, so the
+   * next replay knows what it has already seen.
+   */
+  async function settle() {
+    if (!state) return
+    const pending = db()
+      .prepare(
+        `SELECT rowid AS rid, id, at, day, type, payload
+           FROM events
+          WHERE seq IS NULL
+          ORDER BY rowid`,
+      )
+      .all()
+    if (pending.length === 0) return
+
+    const inputs = pending.map((row) => toEngineInput(row))
+    let result
+    try {
+      result = await engine.appendMany(inputs)
+    } catch (error) {
+      // Nothing was persisted, so nothing may stay projected: the in-memory
+      // database is thrown away and rebuilt from the journal.
+      await resetDomain()
+      throw error
+    }
+
+    if (result.lastSeq !== state.seq + inputs.length) {
+      // Another tab wrote between this tab's replay and its commit. The log
+      // now holds three interleaved histories; rebuild rather than splice.
+      await resetDomain()
+      return
+    }
+
+    const update = db().prepare('UPDATE events SET seq = ? WHERE rowid = ?')
+    for (let index = 0; index < pending.length; index += 1) {
+      update.run(result.seqs[index], pending[index].rid)
+    }
+    state.seq = result.lastSeq
+    rebuildAll(db(), daysOf(pending))
+  }
+
+  /**
+   * The service seals on every request, before it reads the body: a page that
+   * opens at 00:01 seals the day that ended while the browser was shut. The
+   * sealing events are Events like any other, so they are committed here.
+   */
+  async function sweep(now) {
+    recordInstallDay(db(), now)
+    sealDueDays(db(), now)
+    await settle()
+    replayView()
+  }
+
+  /* ------------------------------ reads ------------------------------ */
+
+  function dayPayload(dayKey, now) {
+    const { start, end } = dayBounds(dayKey)
+    const { blocks, plannedMinutes, workedMinutes } = readDayProjection(db(), dayKey, now)
+    const { sessions, openSession } = readDaySessions(db(), dayKey)
+    const queued = openSession ? readQueuedUrgent(db(), openSession.id) : null
+
+    return {
+      date: dayKey,
+      dayStart: start.toISOString(),
+      dayEnd: end.toISOString(),
+      blocks,
+      sessions,
+      openSession,
+      queuedUrgent: queued
+        ? {
+            queueId: queued.id,
+            sessionId: queued.sessionId,
+            blockId: queued.blockId,
+            day: queued.day,
+            title: queued.title,
+          }
+        : null,
+      sealed: isDaySealed(db(), dayKey),
+      stats: { plannedMinutes, workedMinutes },
+      generatedAt: now.toISOString(),
+    }
+  }
+
+  function sendDay(dayKey, now) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    return answer(200, dayPayload(dayKey, now))
+  }
+
+  function sendWeek(dayKey, now) {
+    const week = readWeekProjection(db(), dayKey, now)
+    if (!week.ok) {
+      return answer(week.status ?? 400, { error: week.error, detail: week.detail })
+    }
+    return answer(200, week.value)
+  }
+
+  function sendMonth(requested, now) {
+    const month = monthKeyFrom(requested)
+    if (month === null) {
+      return answer(400, {
+        error: 'invalid_month',
+        detail: 'month must be a month key such as 2026-12.',
+      })
+    }
+    const projection = readMonthProjection(db(), month, now)
+    if (!projection.ok) {
+      return answer(projection.status ?? 400, {
+        error: projection.error,
+        detail: projection.detail,
+      })
+    }
+    return answer(200, projection.value)
+  }
+
+  function sendDayLog(dayKey, now) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    return answer(200, readDayLog(db(), dayKey, now))
+  }
+
+  function sendNote(dayKey) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    return answer(200, readNote(db(), dayKey))
+  }
+
+  function sendIdeas(requested) {
+    let status = null
+    if (requested !== null && requested !== 'all') {
+      if (!IDEA_STATUSES.includes(requested)) {
+        return answer(400, {
+          error: 'invalid_status',
+          detail: 'status must be open, done, dropped or all.',
+        })
+      }
+      status = requested
+    }
+    return answer(200, {
+      ideas: readIdeas(db(), { status }),
+      generatedAt: clock().toISOString(),
+    })
+  }
+
+  function sendBacklog(now) {
+    return answer(200, readBacklogPayload(db(), now))
+  }
+
+  function sendHabits(requested, now) {
+    const today = requested ?? dayOf(now)
+    if (!isDayKey(today)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    return answer(200, readHabitsSurface(db(), today, now))
+  }
+
+  /* ---------------------------- commands ----------------------------- */
+
+  function handleCreateBlock(body, now) {
+    const created = createBlock(db(), body, now)
+    if (!created.ok) return failure(created)
+    const written = readDayBlock(db(), created.block.day, created.block.id, now)
+    if (!written) return answer(500, { error: 'internal_error' })
+    return answer(201, written)
+  }
+
+  function handleUpdateBlock(id, body, now) {
+    if (!findBlock(db(), id)) return notFound('No block with that id.')
+    const updated = updateBlock(db(), id, body, now)
+    if (updated === null) return notFound('No block with that id.')
+    if (!updated.ok) return failure(updated)
+    const written = readDayBlock(db(), updated.block.day, updated.block.id, now)
+    if (!written) return answer(500, { error: 'internal_error' })
+    return answer(200, written)
+  }
+
+  function handleMoveBlock(id, body, now) {
+    const moved = moveBlockToDay(db(), id, body, now)
+    if (moved === null) return notFound('No block with that id.')
+    if (!moved.ok) return failure(moved)
+    const written = readDayBlock(db(), moved.block.day, moved.block.id, now)
+    if (!written) return answer(500, { error: 'internal_error' })
+    return answer(200, written)
+  }
+
+  function handleSessionWrite(id, action, now) {
+    const result =
+      action === 'start' ? startSession(db(), id, now) : stopSession(db(), id, now)
+    if (result === null) return notFound('No block with that id.')
+    if (!result.ok) {
+      const refusals = ['session_running', 'not_running', 'day_sealed']
+      return answer(refusals.includes(result.error) ? 409 : 400, {
+        error: result.error,
+        detail: result.detail,
+      })
+    }
+
+    const payload = dayPayload(result.day, now)
+    if (result.queuedStart) {
+      return answer(200, {
+        ...payload,
+        queuedStart: {
+          queueId: result.queuedStart.queueId,
+          blockId: result.queuedStart.blockId,
+          title: result.queuedStart.title,
+          started: result.queuedStart.started,
+          reason: result.queuedStart.reason,
+        },
+      })
+    }
+    return answer(200, payload)
+  }
+
+  function handleUrgent(body, now) {
+    const result = startUrgent(db(), body, now)
+    if (!result.ok) {
+      if (result.error === 'interruption_required' && result.prompt) {
+        return answer(409, {
+          error: result.error,
+          detail: result.detail,
+          prompt: result.prompt,
+        })
+      }
+      return failure(result)
+    }
+    return answer(result.repeated ? 200 : 201, {
+      day: dayPayload(result.day, now),
+      interruption: {
+        resolution: result.resolution,
+        repeated: result.repeated,
+        backlogItem: result.item ?? null,
+        queued: result.queued ?? null,
+      },
+    })
+  }
+
+  function handleCopyDay(fromDay, body, now) {
+    if (!isDayKey(fromDay)) {
+      return answer(400, {
+        error: 'invalid_day',
+        detail: 'day must be a day key such as 2026-12-04.',
+      })
+    }
+    if (!isRecord(body)) {
+      return answer(400, { error: 'invalid_body', detail: 'Expected a JSON object.' })
+    }
+    const result = copyDayPlan(db(), fromDay, body.to, now)
+    if (!result.ok) return failure(result)
+    return answer(201, {
+      from: result.from,
+      day: result.day,
+      blocks: result.blocks,
+      copied: result.copied,
+    })
+  }
+
+  function handleAnnotateEvent(id, body, now) {
+    const written = annotateEvent(db(), id, body, now)
+    if (written === null) return notFound('No event with that id.')
+    if (!written.ok) return failure(written)
+    return answer(201, readDayLog(db(), written.day, now))
+  }
+
+  function handleWriteNote(dayKey, body, now) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    const written = writeNote(db(), dayKey, body, now)
+    if (!written.ok) return failure(written)
+    return answer(200, written.note)
+  }
+
+  function handleWriteCheck(dayKey, body) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    const written = writeCheck(db(), dayKey, body)
+    if (!written.ok) {
+      if (written.error === 'not_found') return notFound(written.detail)
+      return failure(written)
+    }
+    return answer(200, written.note)
+  }
+
+  function handleRebuildDay(dayKey) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_day',
+        detail: 'day must be a day key such as 2026-12-04.',
+      })
+    }
+    const rebuilt = rebuildDay(db(), dayKey)
+    if (!rebuilt.ok) return failure(rebuilt)
+    return answer(200, { rebuilt: rebuilt.value })
+  }
+
+  function handleSealDay(dayKey, now) {
+    const result = sealDay(db(), dayKey, now)
+    if (!result.ok) {
+      return answer(result.status ?? 400, {
+        error: result.error,
+        detail: result.detail,
+      })
+    }
+    return answer(200, { day: result.day, sealed: true, alreadySealed: result.alreadySealed })
+  }
+
+  function handleCreateIdea(body, now) {
+    const created = createIdea(db(), body, now)
+    if (!created.ok) return failure(created)
+    return answer(201, created.idea)
+  }
+
+  function handleUpdateIdea(id, body, now) {
+    if (!findIdea(db(), id)) return notFound('No idea with that id.')
+    const updated = updateIdea(db(), id, body, now)
+    if (updated === null) return notFound('No idea with that id.')
+    if (!updated.ok) return failure(updated)
+    return answer(200, updated.idea)
+  }
+
+  function handlePickIdea(id, body, now) {
+    if (!findIdea(db(), id)) return notFound('No idea with that id.')
+    const picked = pickIdea(db(), id, body, now)
+    if (picked === null) return notFound('No idea with that id.')
+    if (!picked.ok) return failure(picked)
+    const block = readDayBlock(db(), picked.block.day, picked.block.id, now)
+    if (!block) return answer(500, { error: 'internal_error' })
+    return answer(201, { idea: picked.idea, block })
+  }
+
+  function handleBacklogSweep(dayKey, now) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_date',
+        detail: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    const swept = sweepMissedBacklog(db(), dayKey, now)
+    if (!swept.ok) return failure(swept)
+    return answer(200, {
+      ...readBacklogPayload(db(), now),
+      swept: { day: dayKey, entered: swept.entered, existing: swept.existing },
+    })
+  }
+
+  function handleBacklogNote(id, body, now) {
+    if (!findBacklogItem(db(), id)) return notFound('No backlog item with that id.')
+    const written = writeBacklogNote(db(), id, body, now)
+    if (written === null) return notFound('No backlog item with that id.')
+    if (!written.ok) return failure(written)
+    return answer(200, written.item)
+  }
+
+  function handleBacklogReschedule(id, body, now) {
+    if (!findBacklogItem(db(), id)) return notFound('No backlog item with that id.')
+    const result = rescheduleBacklogItem(db(), id, body, now)
+    if (result === null) return notFound('No backlog item with that id.')
+    if (!result.ok) return failure(result)
+    const block = readDayBlock(db(), result.block.day, result.block.id, now)
+    if (!block) return answer(500, { error: 'internal_error' })
+    return answer(200, { item: result.item, block })
+  }
+
+  function handleBacklogDone(id, now) {
+    const result = completeBacklogItemLate(db(), id, now)
+    if (result === null) return notFound('No backlog item with that id.')
+    if (!result.ok) return failure(result)
+    return answer(200, result.item)
+  }
+
+  function handleBacklogDrop(id, body, now) {
+    if (!findBacklogItem(db(), id)) return notFound('No backlog item with that id.')
+    const result = dropBacklogItem(db(), id, body, now)
+    if (result === null) return notFound('No backlog item with that id.')
+    if (!result.ok) return failure(result)
+    return answer(200, result.item)
+  }
+
+  function handleBlockInterrupt(id, now) {
+    const result = enterInterruptedBlock(db(), id, now)
+    if (!result.ok) return failure(result)
+    return answer(201, { item: result.item })
+  }
+
+  function handleCreateHabit(body, now) {
+    const created = createHabit(db(), body, now)
+    if (!created.ok) return failure(created)
+    return answer(201, created.habit)
+  }
+
+  function handleUpdateHabit(id, body, now) {
+    const updated = updateHabit(db(), id, body, now)
+    if (updated === null) return notFound('No habit with that id.')
+    if (!updated.ok) return failure(updated)
+    return answer(200, updated.habit)
+  }
+
+  function handleHabitTick(body, now) {
+    const written = writeHabitTick(db(), body, now)
+    if (!written.ok) return failure(written)
+    return answer(200, written.surface)
+  }
+
+  /* ------------------------ the wire format -------------------------- */
+
+  /**
+   * The events and the projects that hold them. Bytes are the view's own
+   * SQLite file: every Event and every projection it replayed.
+   */
+  function handleExport() {
+    const bytes = engine.exportBytes()
+    return answer(200, bytes)
+  }
+
+  /**
+   * Replace the record with the imported file's Events, through the engine's
+   * own write path: wipe, then commit the rows in bulk, then checkpoint. The
+   * service database is rebuilt from what was actually committed, so a refused
+   * import cannot leave half a generation on screen.
+   */
+  async function handleImport(body) {
+    const bytes =
+      body instanceof Uint8Array
+        ? body
+        : body instanceof ArrayBuffer
+          ? new Uint8Array(body)
+          : isRecord(body) && body.bytes instanceof Uint8Array
+            ? body.bytes
+            : null
+    if (!bytes) {
+      return answer(400, { error: 'invalid_body', detail: 'Expected SQLite bytes.' })
+    }
+
+    let imported
+    try {
+      const SQL = await loadSqlJs()
+      const scratch = new SQL.Database(bytes)
+      try {
+        const result = scratch.exec(
+          'SELECT seq, id, ts, kind, payload, schema FROM events ORDER BY seq',
+        )
+        imported = (result[0]?.values ?? []).map((row) => ({
+          seq: Number(row[0]),
+          id: String(row[1]),
+          ts: String(row[2]),
+          kind: String(row[3]),
+          payload: String(row[4]),
+          schema: Number(row[5]),
+        }))
+      } finally {
+        scratch.close()
+      }
+    } catch (error) {
+      return answer(400, {
+        error: 'invalid_import',
+        detail: `The file is not a checkpoint this build can read: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      })
+    }
+    if (imported.length === 0) {
+      return answer(400, {
+        error: 'invalid_import',
+        detail: 'The file holds no events.',
+      })
+    }
+
+    // Prove every row before the record is touched: an import that would be
+    // refused after the wipe is an import that destroyed what it replaced.
+    const inputs = []
+    for (const event of imported) {
+      const payload = parsePayload(event.payload)
+      if (!payload || event.schema > SUPPORTED_SCHEMA) {
+        return answer(400, {
+          error: 'invalid_import',
+          detail: `Event ${event.id} cannot be replayed by this build.`,
+        })
+      }
+      try {
+        assertEventRow(event)
+        assertEventInput({
+          id: event.id,
+          ts: event.ts,
+          schema: event.schema,
+          kind: event.kind,
+          payload,
+        })
+      } catch (error) {
+        return answer(400, {
+          error: 'invalid_import',
+          detail: `Event ${event.id} cannot be replayed: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        })
+      }
+      inputs.push({
+        id: event.id,
+        ts: event.ts,
+        schema: event.schema,
+        kind: event.kind,
+        payload,
+      })
+    }
+
+    try {
+      await engine.wipe()
+      const written = await engine.appendBulk(inputs)
+      await resetDomain({ keepChecks: false })
+      await engine.checkpoint()
+      return answer(200, { imported: inputs.length, lastSeq: written.lastSeq })
+    } catch (error) {
+      return answer(500, {
+        error: 'internal_error',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /* ---------------------------- dispatch ----------------------------- */
+
+  async function route(request, now) {
+    const method = String(request.method ?? 'GET').toUpperCase()
+    const body = request.body
+    if (body !== undefined && !(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) {
+      const size = JSON.stringify(body)?.length ?? 0
+      if (size > MAX_BODY_BYTES) {
+        return answer(413, {
+          error: 'body_too_large',
+          detail: 'The request body is too large.',
+        })
+      }
+    }
+
+    let url
+    try {
+      url = new URL(String(request.path ?? '/'), 'http://127.0.0.1')
+    } catch {
+      return notFound(null)
+    }
+    const pathname = url.pathname
+
+    if (pathname === EXPORT_PATH) {
+      if (method !== 'GET') return methodNotAllowed()
+      return handleExport()
+    }
+
+    if (pathname === IMPORT_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleImport(body)
+    }
+
+    if (pathname === '/api/health') {
+      if (method !== 'GET') return methodNotAllowed()
+      const row = db().prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
+      return answer(200, { ok: true, version: SERVICE_VERSION, db: Boolean(row) })
+    }
+
+    if (pathname === URGENT_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleUrgent(body, now)
+    }
+
+    if (pathname === URGENT_QUEUE_REBUILD_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return answer(200, { rebuilt: rebuildUrgentQueue(db()).value })
+    }
+
+    if (pathname === SESSIONS_REBUILD_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return answer(200, { rebuilt: rebuildSessions(db()).value })
+    }
+
+    let match = REBUILD_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleRebuildDay(match[1])
+    }
+
+    match = SEAL_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleSealDay(match[1], now)
+    }
+
+    match = BACKLOG_SWEEP_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleBacklogSweep(match[1], now)
+    }
+
+    match = COPY_DAY_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleCopyDay(match[1], body, now)
+    }
+
+    match = WEEK_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'GET') return methodNotAllowed()
+      return sendWeek(match[1], now)
+    }
+
+    match = MONTH_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'GET') return methodNotAllowed()
+      const requested = decode(match[1])
+      if (requested === null) {
+        return answer(400, {
+          error: 'invalid_month',
+          detail: 'month must be a month key such as 2026-12.',
+        })
+      }
+      return sendMonth(requested, now)
+    }
+
+    match = LOG_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'GET') return methodNotAllowed()
+      return sendDayLog(match[1], now)
+    }
+
+    match = DAY_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'GET') return methodNotAllowed()
+      return sendDay(match[1], now)
+    }
+
+    match = EVENT_ANNOTATION_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The event id is not valid URL encoding.',
+        })
+      }
+      return handleAnnotateEvent(id, body, now)
+    }
+
+    // An event is immutable (ADR 0001). There is no route that updates or
+    // deletes one; annotating is the only write, and it appends a new event.
+    if (EVENT_PATH.test(pathname)) {
+      return answer(405, {
+        error: 'method_not_allowed',
+        detail: 'An event is immutable. Annotate it instead of editing or removing it.',
+      })
+    }
+
+    match = NOTE_CHECKS_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const dayKey = decode(match[1])
+      if (dayKey === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The date is not valid URL encoding.',
+        })
+      }
+      return handleWriteCheck(dayKey, body)
+    }
+
+    match = NOTE_PATH.exec(pathname)
+    if (match) {
+      const dayKey = decode(match[1])
+      if (dayKey === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The date is not valid URL encoding.',
+        })
+      }
+      if (method === 'GET') return sendNote(dayKey)
+      if (method !== 'PUT') return methodNotAllowed()
+      return handleWriteNote(dayKey, body, now)
+    }
+
+    if (pathname === '/api/blocks') {
+      if (method === 'GET') {
+        const requested = url.searchParams.get('day')
+        return sendDay(requested ?? dayOf(now), now)
+      }
+      if (method !== 'POST') return methodNotAllowed()
+      return handleCreateBlock(body, now)
+    }
+
+    match = BLOCK_INTERRUPT_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleBlockInterrupt(id, now)
+    }
+
+    match = SESSION_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleSessionWrite(id, match[2], now)
+    }
+
+    match = BLOCK_MOVE_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleMoveBlock(id, body, now)
+    }
+
+    match = BLOCK_PATH.exec(pathname)
+    if (match) {
+      if (method === 'DELETE') return answer(404, { error: 'not_found' })
+      if (method !== 'PATCH') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleUpdateBlock(id, body, now)
+    }
+
+    if (pathname === HABITS_REBUILD_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return answer(200, { rebuilt: rebuildHabits(db()).value })
+    }
+
+    if (pathname === HABIT_TICKS_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleHabitTick(body, now)
+    }
+
+    if (pathname === HABITS_PATH) {
+      if (method === 'GET') {
+        return sendHabits(url.searchParams.get('day'), now)
+      }
+      if (method !== 'POST') return methodNotAllowed()
+      return handleCreateHabit(body, now)
+    }
+
+    match = HABIT_PATH.exec(pathname)
+    if (match) {
+      if (method === 'DELETE') {
+        return notFound('A habit is retired, never deleted.')
+      }
+      if (method !== 'PATCH') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The habit id is not valid URL encoding.',
+        })
+      }
+      return handleUpdateHabit(id, body, now)
+    }
+
+    if (pathname === BACKLOG_REBUILD_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return answer(200, { rebuilt: rebuildBacklog(db()).value })
+    }
+
+    if (pathname === BACKLOG_PATH) {
+      if (method !== 'GET') return methodNotAllowed()
+      return sendBacklog(now)
+    }
+
+    match = BACKLOG_VERB_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The backlog id is not valid URL encoding.',
+        })
+      }
+      if (match[2] === 'reschedule') return handleBacklogReschedule(id, body, now)
+      if (match[2] === 'done') return handleBacklogDone(id, now)
+      return handleBacklogDrop(id, body, now)
+    }
+
+    match = BACKLOG_ITEM_PATH.exec(pathname)
+    if (match) {
+      if (method === 'DELETE') {
+        return notFound('A backlog item is resolved, never deleted.')
+      }
+      if (method !== 'PATCH') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The backlog id is not valid URL encoding.',
+        })
+      }
+      return handleBacklogNote(id, body, now)
+    }
+
+    if (pathname === IDEAS_REBUILD_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return answer(200, { rebuilt: rebuildIdeas(db()).value })
+    }
+
+    if (pathname === '/api/ideas') {
+      if (method === 'GET') return sendIdeas(url.searchParams.get('status'))
+      if (method !== 'POST') return methodNotAllowed()
+      return handleCreateIdea(body, now)
+    }
+
+    match = IDEA_PICK_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The idea id is not valid URL encoding.',
+        })
+      }
+      return handlePickIdea(id, body, now)
+    }
+
+    match = IDEA_PATH.exec(pathname)
+    if (match) {
+      if (method === 'DELETE') return notFound('An idea is dropped, never deleted.')
+      if (method !== 'PATCH') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The idea id is not valid URL encoding.',
+        })
+      }
+      return handleUpdateIdea(id, body, now)
+    }
+
+    return answer(404, { error: 'not_found' })
+  }
+
+  /**
+   * One request, from the worker. Every command is committed to the journal
+   * before the answer is returned; a read answers from the replayed view.
+   */
+  async function handle(request) {
+    try {
+      await ensureOpen()
+      const now = clock()
+      await sweep(now)
+      replayView()
+
+      const result = await route(request, now)
+
+      // An import replaced the record itself; a GET wrote nothing. Everything
+      // else may have appended Events, and they are written before the answer.
+      if (result.status >= 200 && result.status < 300) await settle()
+
+      const transfer = result.transfer ?? undefined
+      return { status: result.status, body: result.body, ...(transfer ? { transfer } : {}) }
+    } catch (error) {
+      if (error && error.name === 'ReadOnlyError') {
+        return {
+          status: 409,
+          body: {
+            error: 'read_only',
+            detail: error instanceof Error ? error.message : String(error),
+          },
+        }
+      }
+      return {
+        status: 500,
+        body: {
+          error: 'internal_error',
+          detail: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
+  }
+
+  /** The service-shaped handle, for a test that wants to look at the log. */
+  function serviceDb() {
+    return db()
+  }
+
+  return { handle, serviceDb, close: () => state?.database.close() }
+}
