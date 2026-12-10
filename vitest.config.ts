@@ -19,6 +19,15 @@ export default mergeConfig(
       // installed agent skills and their own suites.
       include: ['src/**/*.test.{ts,tsx}', 'service/**/*.test.mjs', 'tests/**/*.test.ts'],
       exclude: ['**/node_modules/**', '.agents/**', '.claude/**', '.hermes/**', 'dist/**'],
+      // The service suite boots a real HTTP server and a temp database per
+      // test. Five seconds is enough on an idle machine and is a coin flip
+      // when another build is running, which showed up as unrelated assertion
+      // failures. A slow test is a slow test; it is not a wrong answer.
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
+      // Bound the parallel file runners so the suite cannot starve itself on
+      // a busy host. Four keeps the wall time near half a minute on this box.
+      maxWorkers: 4,
     },
   }),
 );
