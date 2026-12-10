@@ -620,8 +620,10 @@ export function useWorkspace() {
     if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
   }, [week, weekStartKey, weekStatus]);
 
-  // The month reads once per month, for the rail and for its own tab. Like the
-  // week, a read that started before a write is dropped.
+  // The month reads once per month, for the rail and for its own tab, and again
+  // whenever the view changes: the grid is read-only, so a write can only have
+  // happened in the day or the week that was open before it. Without this a
+  // plan made minutes ago would be missing from the month that is opened next.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -647,7 +649,7 @@ export function useWorkspace() {
       active = false;
       controller.abort();
     };
-  }, [monthKey, monthReload]);
+  }, [monthKey, monthReload, view]);
 
   // A month is cached whole, keyed by its own month, so a cold start draws it.
   useEffect(() => {

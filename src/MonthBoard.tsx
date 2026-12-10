@@ -17,10 +17,10 @@ import {
 
 /**
  * The month grid: a month of honesty at a glance. Every cell is one midnight day
- * drawn as a small twin bar — planned outline against worked fill —
- * with a slip dot when a block on that day ran short or not at all, a mark when
- * the day is sealed, and a mark when it has a note. The current week is
- * highlighted and today is outlined, so the place is never lost.
+ * drawn as a small twin bar — a faint outline for planned minutes, a solid fill
+ * for worked — with a slip dot when a block on that day ran short or not at
+ * all, a word when the day is sealed, and a dot when it has a note. The current
+ * week is raised and today is outlined, so the place is never lost.
  *
  * Every state is written: reading, a month with nothing planned, a full month,
  * the service down with and without a cached month, an unreadable answer,
@@ -28,8 +28,8 @@ import {
  * with planned but no worked minutes. Nothing here writes; the month is a read.
  *
  * Keyboard: the cells are buttons in document order, arrows move between them,
- * Home and End go to the first and last of the month, and Enter or Space opens
- * that day — the schedule and its note.
+ * Home and End go to the month's own first and last day, and Enter or click
+ * opens that day — the schedule and its note.
  */
 
 export type MonthStatus =
@@ -47,6 +47,15 @@ const STATUS_MARK: Record<Exclude<MonthStatus, 'ok'>, string> = {
 };
 
 const WEEKDAY_HEAD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/**
+ * The class every cell button carries. The grid's key handler finds the focused
+ * cell by it and moves focus with it, so the markup and the selector read the
+ * same constant: a rename cannot leave the arrow keys walking a class nobody
+ * renders.
+ */
+export const MONTH_CELL_CLASS = 'month-cell-button';
+const CELL_SELECTOR = `button.${MONTH_CELL_CLASS}`;
 
 /** `3 Dec`, or the key itself when it is not a date. */
 export function cellDateLabel(dayKey: string): string {
@@ -141,7 +150,7 @@ export function MonthBoard({
     (event: ReactKeyboardEvent<HTMLTableElement>) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
-      const button = target.closest('button.month-cell');
+      const button = target.closest(CELL_SELECTOR);
       if (!(button instanceof HTMLButtonElement)) return;
 
       const day = button.dataset.day;
@@ -160,15 +169,15 @@ export function MonthBoard({
         return;
       }
 
-      const next = moveCell(cells, day, event.key);
+      const next = moveCell(cells, day, event.key, month.month);
       event.preventDefault();
       if (next === null) return;
 
       gridRef.current
-        ?.querySelector<HTMLButtonElement>(`button.month-cell[data-day="${next}"]`)
+        ?.querySelector<HTMLButtonElement>(`${CELL_SELECTOR}[data-day="${next}"]`)
         ?.focus();
     },
-    [cells],
+    [cells, month.month],
   );
 
   const mark =
@@ -298,6 +307,7 @@ export function MonthBoard({
         <span className="month-key" data-kind="planned" aria-hidden="true" /> planned
         <span className="month-key" data-kind="worked" aria-hidden="true" /> worked
         <span className="month-key" data-kind="slip" aria-hidden="true" /> slip
+        <span className="month-key" data-kind="note" aria-hidden="true" /> note
         <span className="month-key" data-kind="sealed" aria-hidden="true" /> sealed
       </p>
     </section>
@@ -328,7 +338,7 @@ function MonthCell({
     <td
       className="month-cell"
       data-day={entry.day}
-      data-in-month={inMonth ? 'true' : undefined}
+      data-in-month={inMonth ? 'true' : 'false'}
       data-today={today ? 'true' : undefined}
       data-current-week={inCurrentWeek ? 'true' : undefined}
       data-sealed={entry.sealed ? 'true' : undefined}
@@ -339,7 +349,7 @@ function MonthCell({
     >
       <button
         type="button"
-        className="month-cell-button"
+        className={MONTH_CELL_CLASS}
         data-day={entry.day}
         aria-label={cellLabel(entry, { today, inMonth, before, inCurrentWeek })}
         onClick={() => onOpenDay(entry.day)}
@@ -355,9 +365,12 @@ function MonthCell({
             </span>
           ) : null}
           {entry.hasNote ? (
-            <span className="month-cell-note" aria-hidden="true" title="has a note">
-              ·
-            </span>
+            <span
+              className="month-cell-note"
+              data-note-dot="true"
+              aria-hidden="true"
+              title="has a note"
+            />
           ) : null}
         </span>
 
