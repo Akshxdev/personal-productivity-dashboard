@@ -1,6 +1,6 @@
 import { Engine } from './engine'
 import { openJournal } from './journal'
-import { createRouter } from './router.mjs'
+import { createRouter, serialQueue } from './router.mjs'
 import type { EngineRequest, EngineResponse } from './protocol'
 
 /** The part of the router the worker drives. */
@@ -69,12 +69,29 @@ export function startWorker(
    */
   function routerFor(running: Engine): Promise<Router> {
     if (!router) {
-      router = createRouter({ engine: running }).then((created) => created as Router)
-      router.catch(() => {
-        router = null
+      const created = createRouter({ engine: running }).then(
+        (made) => made as Router,
+      )
+      router = created
+      created.catch(() => {
+        // Only forget the one that failed: a router built after a wipe must not
+        // be dropped by an earlier build that was still failing.
+        if (router === created) router = null
       })
     }
     return router
+  }
+
+  /**
+   * Drop the router, and with it the service-shaped mirror it replays from the
+   * record. A write-locked engine operation — a wipe, or a replace — leaves that
+   * mirror describing a history that no longer exists, so it is closed rather
+   * than asked to catch up. The next request builds a new one.
+   */
+  function resetRouter(): void {
+    const current = router
+    router = null
+    void current?.then((created) => created.close()).catch(() => undefined)
   }
 
   function post(
@@ -157,6 +174,9 @@ export function startWorker(
         }
         case 'wipe': {
           await running.wipe()
+          // The mirror replayed the record the wipe just deleted. Serving it
+          // would answer with data the engine has thrown away.
+          resetRouter()
           post({
             type: 'result',
             requestId: request.requestId,
@@ -215,6 +235,15 @@ export function startWorker(
     }
   }
 
+  /**
+   * One engine operation at a time. The engine serialises its own commits under
+   * the write lock, but a wipe or a replace must not run between a request's
+   * domain write and its settle: the request would commit rows into a record
+   * that is being replaced, or find its mirror describing a deleted history.
+   * Queueing the dispatch is what makes the requests and the wipes ordered.
+   */
+  const enqueue = serialQueue()
+
   scope.addEventListener('message', (event) => {
     const request = event.data as unknown
     if (typeof request !== 'object' || request === null) return
@@ -227,14 +256,14 @@ export function startWorker(
       queued.push(typed)
       return
     }
-    void handle(typed)
+    void enqueue(() => handle(typed))
   })
 
   void bootEngine(post).then(
     (started) => {
       engine = started
       post({ type: 'ready', ...started.report })
-      for (const request of queued.splice(0)) void handle(request)
+      for (const request of queued.splice(0)) void enqueue(() => handle(request))
     },
     (error: unknown) => {
       bootFailure = messageOf(error)

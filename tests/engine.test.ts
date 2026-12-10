@@ -252,3 +252,81 @@ describe('engine: journal, view, checkpoint, lock', () => {
     expect(await engine.checkpoint()).toBe(false)
   }, 30_000)
 })
+
+/**
+ * Import replaces the record rather than appending to it. The engine owns that
+ * swap: one lock, one journal transaction, and a staged view that is only
+ * installed after the commit. These tests prove the two halves that matter —
+ * a refused replacement changes nothing, and a committed one is the whole
+ * record, with the view agreeing with the journal.
+ */
+describe('engine: replacing the whole record', () => {
+  it('swaps the journal and the view together', async () => {
+    const store = createStore()
+    const engine = await boot(store)
+    await engine.appendMany([makeInput(0), makeInput(1), makeInput(2)])
+    expect(store.bySeq.size).toBe(3)
+
+    const replacement: EventInput[] = [
+      { id: '018f0000-0000-7000-8000-000000000001', kind: 'note.written', payload: { dayKey: '2026-12-10', text: 'one' } },
+      { id: '018f0000-0000-7000-8000-000000000002', kind: 'note.written', payload: { dayKey: '2026-12-10', text: 'two' } },
+    ]
+    const written = await engine.replaceAll(replacement)
+
+    expect(written).toEqual({ seqs: [1, 2], lastSeq: 2 })
+    expect(rowsInOrder(store).map((row) => row.id)).toEqual([
+      '018f0000-0000-7000-8000-000000000001',
+      '018f0000-0000-7000-8000-000000000002',
+    ])
+    // The view is the new generation, not the old one plus two rows.
+    expect(engine.projectionCount()).toBe(2)
+    expect(engine.lastSeq).toBe(2)
+    const reloaded = await boot(store)
+    expect(reloaded.projectionCount()).toBe(2)
+  })
+
+  it('refuses a replacement the view cannot replay, leaving the record intact', async () => {
+    const store = createStore()
+    const engine = await boot(store)
+    await engine.appendMany([makeInput(0), makeInput(1)])
+    const before = rowsInOrder(store)
+
+    await expect(
+      engine.replaceAll([
+        {
+          id: '018f0000-0000-7000-8000-000000000003',
+          kind: 'note.written',
+          // A payload with no dayKey: the row would be unreadable after the
+          // commit, which is exactly what must be caught before it.
+          payload: {} as unknown as EventInput['payload'],
+        },
+      ]),
+    ).rejects.toBeInstanceOf(Error)
+
+    expect(rowsInOrder(store)).toEqual(before)
+    expect(engine.projectionCount()).toBe(2)
+    expect(engine.lastSeq).toBe(2)
+    // And the engine still commits: no seq was burned, no lock was left held.
+    const after = await engine.appendMany([makeInput(2)])
+    expect(after.lastSeq).toBe(3)
+  })
+
+  it('leaves the record intact when the journal refuses the transaction', async () => {
+    const store = createStore()
+    class RefusingJournal extends MemoryJournal {
+      async replaceAll(): Promise<void> {
+        throw new Error('QuotaExceededError: the device is full')
+      }
+    }
+    const engine = await boot(store, {
+      journal: new RefusingJournal(store) as unknown as MemoryJournal,
+    })
+    await engine.appendMany([makeInput(0)])
+    const before = rowsInOrder(store)
+
+    await expect(engine.replaceAll([makeInput(9)])).rejects.toThrow(/Quota/)
+    expect(rowsInOrder(store)).toEqual(before)
+    expect(engine.projectionCount()).toBe(1)
+    expect(engine.lastSeq).toBe(1)
+  })
+})

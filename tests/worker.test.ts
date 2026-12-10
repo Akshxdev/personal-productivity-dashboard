@@ -171,6 +171,95 @@ describe('worker: a request is answered from the router', () => {
   })
 })
 
+describe('worker: a wipe drops the router mirror', () => {
+  async function bootWorker(): Promise<{
+    responses: EngineResponse[]
+    send: (data: unknown) => void
+    ask: (
+      requestId: string,
+      method: string,
+      path: string,
+      body?: unknown,
+    ) => Promise<{ status?: number; body?: any; type: string }>
+  }> {
+    const store = createStore()
+    const { scope, responses, send } = fakePort()
+    startWorker(scope, async (post) => {
+      const engine = await Engine.boot({
+        journal: new MemoryJournal(store),
+        locks,
+        clock: () => FIXED_NOW,
+        makeId,
+        notify: (notice) => post(notice),
+        checkpointIdleMs: 0,
+      })
+      track(engine)
+      return engine
+    })
+    await sleep(20)
+    expect(responses[0]).toMatchObject({ type: 'ready' })
+
+    const ask = async (
+      requestId: string,
+      method: string,
+      path: string,
+      body?: unknown,
+    ) => {
+      send({
+        type: 'request',
+        requestId,
+        method,
+        path,
+        ...(body !== undefined ? { body } : {}),
+      })
+      const deadline = Date.now() + 10_000
+      while (Date.now() < deadline) {
+        const reply = responses.find(
+          (response) => 'requestId' in response && response.requestId === requestId,
+        )
+        if (reply) return reply as { status?: number; body?: any; type: string }
+        await sleep(20)
+      }
+      throw new Error(`no answer to ${requestId}`)
+    }
+    return { responses, send, ask }
+  }
+
+  it('serves nothing from the record the wipe deleted, and reads the one after it', async () => {
+    const { send, ask } = await bootWorker()
+
+    const created = await ask('make-1', 'POST', '/api/blocks', {
+      day: '2026-12-10',
+      startMin: 540,
+      endMin: 600,
+      title: 'Before the wipe',
+    })
+    expect(created.status).toBe(201)
+
+    const before = await ask('read-1', 'GET', '/api/day/2026-12-10')
+    expect(before.body.blocks).toHaveLength(1)
+
+    send({ type: 'wipe', requestId: 'wipe-1' })
+    const wiped = await ask('read-2', 'GET', '/api/day/2026-12-10')
+    // The mirror replayed a record that no longer exists. Without the reset it
+    // keeps answering `200` with it, because the journal is now behind it.
+    expect(wiped.body.blocks).toEqual([])
+
+    // And the new generation is not ignored for reusing low seqs.
+    const fresh = await ask('make-2', 'POST', '/api/blocks', {
+      day: '2026-12-10',
+      startMin: 540,
+      endMin: 600,
+      title: 'After the wipe',
+    })
+    expect(fresh.status).toBe(201)
+    const after = await ask('read-3', 'GET', '/api/day/2026-12-10')
+    expect(after.body.blocks.map((block: { title: string }) => block.title)).toEqual([
+      'After the wipe',
+    ])
+  })
+})
+
 describe('indexeddb: transaction outcomes are always handled', () => {
   it('an abandoned transaction promise cannot become an unhandled rejection', async () => {
     const unhandled: unknown[] = []

@@ -403,6 +403,88 @@ export class Engine {
   }
 
   /**
+   * Replace the whole record with `inputs`: one write lock, one journal
+   * transaction, one view swap.
+   *
+   * The caller (an import) has already proved the bytes are rows this build can
+   * read; this proves the rows it is about to commit — every id, timestamp,
+   * kind, payload and schema — and replays them into a *staged* view before the
+   * record is touched. A refusal at any point before the commit leaves the
+   * previous record, its checkpoint and this tab's view exactly as they were.
+   *
+   * The journal swap is atomic on its own (a transaction commits all rows or
+   * none), and it runs under the write lock, so no other tab can splice a row
+   * into the new generation between the wipe and the append.
+   */
+  async replaceAll(inputs: readonly EventInput[]): Promise<AppendResult> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+    const snapshot = this.snapshotInputs(inputs)
+    if (snapshot.length === 0) {
+      throw new EngineError('an import must carry at least one event')
+    }
+
+    const madeAt = this.clock()
+    const ts = new Date(madeAt).toISOString()
+    const rows = snapshot.map((input, index) =>
+      eventRow(input, index + 1, {
+        id: this.makeId(madeAt),
+        ts,
+        schema: SUPPORTED_SCHEMA,
+      }),
+    )
+
+    // The new generation's view, built and proved off to one side. It is
+    // swapped in only after the journal commits, so a failure costs the stage,
+    // never the record.
+    const staged = await View.open()
+    let swapped = false
+    try {
+      for (let offset = 0; offset < rows.length; offset += BULK_BATCH) {
+        const chunk = rows.slice(offset, offset + BULK_BATCH)
+        for (const row of chunk) {
+          if (row.schema > SUPPORTED_SCHEMA) {
+            throw new EngineError(
+              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+            )
+          }
+          this.view.validate(row)
+        }
+        staged.applyMany(chunk)
+      }
+
+      await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+        if (this.closed) throw new EngineError('engine is closed')
+        await this.journal.replaceAll(rows, 'relaxed')
+        this.lastLocalSeq = rows[rows.length - 1]!.seq
+        this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
+        this.writesSinceCheckpoint = 0
+        const previous = this.view
+        this.view = staged
+        swapped = true
+        try {
+          previous.close()
+        } catch {
+          // The view it replaced is gone either way; the new one is live.
+        }
+      })
+    } finally {
+      if (!swapped) {
+        try {
+          staged.close()
+        } catch {
+          // The stage never held anything the record needs.
+        }
+      }
+    }
+
+    this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
+    return { seqs: rows.map((row) => row.seq), lastSeq: this.lastLocalSeq }
+  }
+
+  /**
    * Bring this tab's view up to the journal before a read. A write already
    * catches up under the lock; a read did not, so a second tab could keep
    * answering from a view that stopped at its own last write. The lock is the
