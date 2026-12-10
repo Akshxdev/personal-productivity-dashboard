@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import type { ReactNode } from 'react';
 import {
   Drawer,
@@ -12,6 +12,7 @@ import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
 import { PanelSlot } from './PanelSlot';
+import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
 import { STATUS_MARK } from './dayStatus';
 import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
@@ -165,6 +166,7 @@ function DaySurface({ ws }: { ws: Workspace }) {
           blocks={ws.visiblePlan?.blocks ?? []}
           nowMinutes={ws.nowMinutes}
           unsavedIds={ws.unsavedIds}
+          pendingPatches={ws.pendingBlockPatches}
           runningId={ws.present.openSession?.blockId ?? null}
           elapsed={ws.present.elapsed}
           sealed={ws.sealed}
@@ -232,16 +234,29 @@ function LeftRail({ ws }: { ws: Workspace }) {
   return (
     <>
       <RailMonth ws={ws} />
-      <HabitsPanel
-        payload={ws.habits}
-        status={ws.habitsStatus}
-        unsavedDays={ws.unsavedHabitDays}
-        busy={ws.habitsWriting}
-        onTick={ws.handleHabitTick}
-        onCreate={ws.handleCreateHabit}
-        onRetire={ws.handleRetireHabit}
-        onRetry={ws.retryHabits}
-      />
+      {/* `H` and the toggle are the same fact: the panel is only in the tree
+          while the workspace says it is open, so the key is not a promise the
+          shell forgets to keep. */}
+      <DisclosurePanel
+        title="Habits"
+        open={ws.habitsOpen}
+        onToggle={() => (ws.habitsOpen ? ws.closeHabits() : ws.setHabitsOpen(true))}
+        toggleRef={ws.habitsToggleRef}
+        shortcut="h"
+        controls="habits-panel"
+        closedNote="Hidden. Press H, or Show habits, to read the week."
+      >
+        <HabitsPanel
+          payload={ws.habits}
+          status={ws.habitsStatus}
+          unsavedDays={ws.unsavedHabitDays}
+          busy={ws.habitsWriting}
+          onTick={ws.handleHabitTick}
+          onCreate={ws.handleCreateHabit}
+          onRetire={ws.handleRetireHabit}
+          onRetry={ws.retryHabits}
+        />
+      </DisclosurePanel>
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -287,7 +302,15 @@ function RightRail({ ws }: { ws: Workspace }) {
         </button>
       </PanelSlot>
 
-      {ws.ideasOpen ? (
+      <DisclosurePanel
+        title="Ideas"
+        meta={`${openIdeas} open`}
+        open={ws.ideasOpen}
+        onToggle={() => (ws.ideasOpen ? ws.closeIdeas() : ws.setIdeasOpen(true))}
+        toggleRef={ws.ideasToggleRef}
+        controls="ideas-panel"
+        closedNote={`${openIdeas} open. Show ideas to read them.`}
+      >
         <IdeasPanel
           day={ws.displayedDay}
           sealed={ws.sealed}
@@ -301,15 +324,7 @@ function RightRail({ ws }: { ws: Workspace }) {
           onRetry={ws.retryIdeas}
           onClose={ws.closeIdeas}
         />
-      ) : (
-        <button
-          type="button"
-          className="shell-link shell-link-panel"
-          onClick={() => ws.setIdeasOpen(true)}
-        >
-          Ideas · {openIdeas} open
-        </button>
-      )}
+      </DisclosurePanel>
 
       <PanelSlot
         id="rail-log"
@@ -409,6 +424,15 @@ export function Shell() {
   // The manual is the landing page until the person skips or closes it once.
   const [manualOpen, setManualOpen] = useState(() => !hasSeenManual());
   const [manualReopened, setManualReopened] = useState(false);
+  // Closing the manual returns focus to the button that opened it. Without
+  // that, the `?` press leaves focus on a node the close just unmounted — and
+  // the focus call has to wait a frame, because the shell is `inert` until
+  // this render commits, and an inert subtree refuses focus.
+  const manualButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeManual = () => {
+    setManualOpen(false);
+    requestAnimationFrame(() => manualButtonRef.current?.focus());
+  };
   const [rightRailOpen, setRightRailOpen] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
@@ -462,266 +486,274 @@ export function Shell() {
   };
 
   return (
-    <div className="shell" data-viewport={viewport} data-view={ws.view}>
-      <Tabs
-        className="shell-frame"
-        value={ws.view}
-        onValueChange={(next) => {
-          if (next !== null) ws.setView(next as ShellView);
-        }}
+    <>
+      {/* The manual is a dialog over the page, so the page behind it is inert:
+          nothing under the overlay can be reached by Tab, a pointer or an
+          accessibility tree reader while it is open. */}
+      <div
+        className="shell"
+        data-viewport={viewport}
+        data-view={ws.view}
+        inert={manualOpen ? true : undefined}
       >
-        <header className="shell-head">
-          <div className="shell-head-date">
-            <time className="shell-date" dateTime={dayKey(today)}>
-              {dayLabel(today)}
-            </time>
-            <div className="shell-stats">
-              <span className="shell-stat">
-                <span className="shell-stat-label">planned</span>
-                <span className="shell-stat-value">{ws.plannedLabel}</span>
-              </span>
-              <span className="shell-stat">
-                <span className="shell-stat-label">worked</span>
-                <span className="shell-stat-value">{ws.workedLabel}</span>
-              </span>
+        <Tabs
+          className="shell-frame"
+          value={ws.view}
+          onValueChange={(next) => {
+            if (next !== null) ws.setView(next as ShellView);
+          }}
+        >
+          <header className="shell-head">
+            <div className="shell-head-date">
+              <time className="shell-date" dateTime={dayKey(today)}>
+                {dayLabel(today)}
+              </time>
+              <div className="shell-stats">
+                <span className="shell-stat">
+                  <span className="shell-stat-label">planned</span>
+                  <span className="shell-stat-value">{ws.plannedLabel}</span>
+                </span>
+                <span className="shell-stat">
+                  <span className="shell-stat-label">worked</span>
+                  <span className="shell-stat-value">{ws.workedLabel}</span>
+                </span>
+              </div>
             </div>
-          </div>
 
-          <div className="shell-head-actions">
-            <TabsList ref={ws.viewTabsRef} className="shell-tabs" aria-label="View">
-              {VIEWS.map((definition) => (
-                <ViewTab key={definition.value} {...definition} />
-              ))}
-            </TabsList>
-            <div className="shell-tools">
-              {snapshotScope === null ? null : (
-                <div className="shell-export">
-                  <button
-                    type="button"
-                    className="shell-tool"
-                    onClick={exportSnapshot}
-                    disabled={!canExport}
-                    title={`Static snapshot of the ${snapshotScope}. Does not update.`}
-                  >
-                    Export .ics
-                  </button>
-                  <span className="shell-export-note">
-                    static snapshot · does not update
-                  </span>
-                </div>
-              )}
-              <AlertsControl
-                enabled={pageAlerts.enabled}
-                sound={pageAlerts.sound}
-                permission={pageAlerts.permission}
-                onEnabledChange={pageAlerts.setEnabled}
-                onSoundChange={pageAlerts.setSound}
-                onRequestNotifications={pageAlerts.requestNotifications}
-              />
+            <div className="shell-head-actions">
+              <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
+                {VIEWS.map((definition) => (
+                  <ViewTab key={definition.value} {...definition} />
+                ))}
+              </TabsList>
+              <div className="shell-tools">
+                {snapshotScope === null ? null : (
+                  <div className="shell-export">
+                    <button
+                      type="button"
+                      className="shell-tool"
+                      onClick={exportSnapshot}
+                      disabled={!canExport}
+                      title={`Static snapshot of the ${snapshotScope}. Does not update.`}
+                    >
+                      Export .ics
+                    </button>
+                    <span className="shell-export-note">
+                      static snapshot · does not update
+                    </span>
+                  </div>
+                )}
+                <AlertsControl
+                  enabled={pageAlerts.enabled}
+                  sound={pageAlerts.sound}
+                  permission={pageAlerts.permission}
+                  onEnabledChange={pageAlerts.setEnabled}
+                  onSoundChange={pageAlerts.setSound}
+                  onRequestNotifications={pageAlerts.requestNotifications}
+                />
+              </div>
+              <div className="shell-marks">
+                {ws.sealed ? (
+                  <p className="shell-mark" role="status">
+                    <span className="shell-mark-dot" aria-hidden="true" />
+                    sealed · read only
+                  </p>
+                ) : null}
+                {ws.status !== 'ok' ? (
+                  <p className="shell-mark" role="status">
+                    <span className="shell-mark-dot" aria-hidden="true" />
+                    {STATUS_MARK[ws.status]}
+                  </p>
+                ) : null}
+                <ManualButton
+                  buttonRef={manualButtonRef}
+                  onOpen={() => {
+                    setManualReopened(true);
+                    setManualOpen(true);
+                  }}
+                />
+                {/* The gear entry: the record's location, its export and the
+                    wipe. It sits beside `?` because both are about the page
+                    rather than about the day, and it says when the last export
+                    was, because that is the one number a person needs to see
+                    without opening anything. */}
+                <RailDrawer
+                  side="end"
+                  title="Storage"
+                  triggerLabel={`Open storage. Last export: ${storage.lastExportLabel}`}
+                  triggerText={
+                    <>
+                      Storage
+                      <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
+                    </>
+                  }
+                  triggerClassName="shell-tool shell-storage-trigger"
+                  open={storageOpen}
+                  onOpenChange={setStorageOpen}
+                >
+                  <StoragePanel storage={storage} />
+                </RailDrawer>
+              </div>
             </div>
-            <div className="shell-marks">
-              {ws.sealed ? (
-                <p className="shell-mark" role="status">
-                  <span className="shell-mark-dot" aria-hidden="true" />
-                  sealed · read only
-                </p>
-              ) : null}
-              {ws.status !== 'ok' ? (
-                <p className="shell-mark" role="status">
-                  <span className="shell-mark-dot" aria-hidden="true" />
-                  {STATUS_MARK[ws.status]}
-                </p>
-              ) : null}
-              <ManualButton
-                onOpen={() => {
-                  setManualReopened(true);
-                  setManualOpen(true);
-                }}
+          </header>
+
+          <div className="shell-body">
+            {narrow ? null : (
+              <aside
+                className="shell-rail shell-rail-left"
+                aria-label="Month, habits, backlog and streak"
+              >
+                <LeftRail ws={ws} />
+              </aside>
+            )}
+
+            <main className="shell-main">
+              {/* A backup that stopped happening outranks today's blocks: the
+                  banner is above the alerts for exactly that reason. */}
+              <StorageBanners storage={storage} />
+              {/* An alert is about the day's blocks, not about which view is
+                  open. It stays mounted above all three, so planning the week
+                  never swallows one. */}
+              <AlertsBanner
+                alert={pageAlerts.alert}
+                pending={pageAlerts.pending}
+                onDismiss={pageAlerts.dismiss}
               />
-              {/* The gear entry: the record's location, its export and the
-                  wipe. It sits beside `?` because both are about the page
-                  rather than about the day, and it says when the last export
-                  was, because that is the one number a person needs to see
-                  without opening anything. */}
+              <TabsPanel className="shell-view" value="day">
+                <DaySurface ws={ws} />
+              </TabsPanel>
+              <TabsPanel className="shell-view" value="week">
+                <WeekBoard
+                  boardRef={ws.weekRef}
+                  week={ws.boardWeek}
+                  hasRead={ws.readWeek !== null}
+                  status={ws.weekStatus}
+                  today={ws.today}
+                  now={ws.now}
+                  ideas={ws.ideas}
+                  ideasStatus={ws.ideasStatus}
+                  backlog={ws.backlog}
+                  backlogStatus={ws.backlogStatus}
+                  onBackToDay={() => ws.setView('day')}
+                  onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
+                  onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
+                  onThisWeek={() => ws.setWeekAnchor(ws.today)}
+                  onRetry={ws.retryWeek}
+                  onMoveBlock={ws.handleWeekMove}
+                  onCopyPlan={ws.handleWeekCopy}
+                  onRescheduleBacklog={ws.handleWeekReschedule}
+                  onRetryBacklog={ws.retryBacklog}
+                  onPickIdea={ws.handleWeekPickIdea}
+                />
+              </TabsPanel>
+              <TabsPanel className="shell-view" value="month">
+                <MonthBoard
+                  boardRef={ws.monthRef}
+                  month={ws.boardMonth}
+                  hasRead={ws.readMonth !== null}
+                  status={ws.monthStatus}
+                  today={ws.today}
+                  currentWeekStart={ws.currentWeekStart}
+                  onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
+                  onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
+                  onThisMonth={() => ws.setMonthAnchor(ws.today)}
+                  onBackToDay={() => ws.setView('day')}
+                  onRetry={() => ws.setMonthReload((count) => count + 1)}
+                  onOpenDay={ws.openDay}
+                />
+              </TabsPanel>
+              <TabsPanel className="shell-view" value="cadence">
+                {/* The archive reads the whole log, so it waits for the page to
+                    be open. Opening an entry's day puts its note beside it. */}
+                <Cadence
+                  ideas={ws.ideas}
+                  ideasStatus={ws.ideasStatus}
+                  active={ws.view === 'cadence'}
+                  revision={ws.logRevision}
+                  searchRef={ws.cadenceSearchRef}
+                  onOpenDay={ws.openNote}
+                />
+              </TabsPanel>
+            </main>
+
+            {wide ? (
+              <aside
+                className="shell-rail shell-rail-right"
+                aria-label="Notes, ideas, log and radio"
+              >
+                <RightRail ws={ws} />
+              </aside>
+            ) : null}
+
+            {viewport === 'medium' ? (
               <RailDrawer
                 side="end"
-                title="Storage"
-                triggerLabel={`Open storage. Last export: ${storage.lastExportLabel}`}
-                triggerText={
-                  <>
-                    Storage
-                    <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
-                  </>
-                }
-                triggerClassName="shell-tool shell-storage-trigger"
-                open={storageOpen}
-                onOpenChange={setStorageOpen}
+                title="Notes, ideas, log and radio"
+                triggerLabel="Open notes, ideas, log and radio"
+                triggerText="Notes · Ideas · Log · Radio"
+                triggerClassName="shell-handle"
+                open={rightRailOpen}
+                onOpenChange={setRightRailOpen}
+                keepMounted
               >
-                <StoragePanel storage={storage} />
+                <RightRail ws={ws} />
+              </RailDrawer>
+            ) : null}
+          </div>
+
+          {narrow ? (
+            <div className="shell-sheets">
+              <RailDrawer
+                side="bottom"
+                title="Month, habits, backlog and streak"
+                triggerLabel="Open the calendar, habits, backlog and streak"
+                triggerText="Plan"
+                triggerClassName="shell-sheet-trigger"
+                open={leftRailOpen}
+                onOpenChange={setLeftRailOpen}
+              >
+                <LeftRail ws={ws} />
+              </RailDrawer>
+              <RailDrawer
+                side="bottom"
+                title="Notes, ideas, log and radio"
+                triggerLabel="Open notes, ideas, log and radio"
+                triggerText="Panels"
+                triggerClassName="shell-sheet-trigger"
+                open={rightRailOpen}
+                onOpenChange={setRightRailOpen}
+                keepMounted
+              >
+                <RightRail ws={ws} />
               </RailDrawer>
             </div>
-          </div>
-        </header>
-
-        <div className="shell-body">
-          {narrow ? null : (
-            <aside
-              className="shell-rail shell-rail-left"
-              aria-label="Month, habits, backlog and streak"
-            >
-              <LeftRail ws={ws} />
-            </aside>
-          )}
-
-          <main className="shell-main">
-            {/* A backup that stopped happening outranks today's blocks: the
-                banner is above the alerts for exactly that reason. */}
-            <StorageBanners storage={storage} />
-            {/* An alert is about the day's blocks, not about which view is
-                open. It stays mounted above all three, so planning the week
-                never swallows one. */}
-            <AlertsBanner
-              alert={pageAlerts.alert}
-              pending={pageAlerts.pending}
-              onDismiss={pageAlerts.dismiss}
-            />
-            <TabsPanel className="shell-view" value="day">
-              <DaySurface ws={ws} />
-            </TabsPanel>
-            <TabsPanel className="shell-view" value="week">
-              <WeekBoard
-                boardRef={ws.weekRef}
-                week={ws.boardWeek}
-                hasRead={ws.readWeek !== null}
-                status={ws.weekStatus}
-                today={ws.today}
-                now={ws.now}
-                ideas={ws.ideas}
-                ideasStatus={ws.ideasStatus}
-                backlog={ws.backlog}
-                backlogStatus={ws.backlogStatus}
-                onBackToDay={() => ws.setView('day')}
-                onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
-                onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
-                onThisWeek={() => ws.setWeekAnchor(ws.today)}
-                onRetry={ws.retryWeek}
-                onMoveBlock={ws.handleWeekMove}
-                onCopyPlan={ws.handleWeekCopy}
-                onRescheduleBacklog={ws.handleWeekReschedule}
-                onRetryBacklog={ws.retryBacklog}
-                onPickIdea={ws.handleWeekPickIdea}
-              />
-            </TabsPanel>
-            <TabsPanel className="shell-view" value="month">
-              <MonthBoard
-                month={ws.boardMonth}
-                hasRead={ws.readMonth !== null}
-                status={ws.monthStatus}
-                boardRef={ws.monthRef}
-                today={ws.today}
-                currentWeekStart={ws.currentWeekStart}
-                onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
-                onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
-                onThisMonth={() => ws.setMonthAnchor(ws.today)}
-                onBackToDay={() => ws.setView('day')}
-                onRetry={() => ws.setMonthReload((count) => count + 1)}
-                onOpenDay={ws.openDay}
-              />
-            </TabsPanel>
-            <TabsPanel className="shell-view" value="cadence">
-              {/* The archive reads the whole log, so it waits for the page to
-                  be open. Opening an entry's day puts its note beside it. */}
-              <Cadence
-                ideas={ws.ideas}
-                ideasStatus={ws.ideasStatus}
-                active={ws.view === 'cadence'}
-                revision={ws.logRevision}
-                searchRef={ws.cadenceSearchRef}
-                onOpenDay={ws.openNote}
-              />
-            </TabsPanel>
-          </main>
-
-          {wide ? (
-            <aside
-              className="shell-rail shell-rail-right"
-              aria-label="Notes, ideas, log and radio"
-            >
-              <RightRail ws={ws} />
-            </aside>
           ) : null}
+        </Tabs>
 
-          {viewport === 'medium' ? (
-            <RailDrawer
-              side="end"
-              title="Notes, ideas, log and radio"
-              triggerLabel="Open notes, ideas, log and radio"
-              triggerText="Notes · Ideas · Log · Radio"
-              triggerClassName="shell-handle"
-              open={rightRailOpen}
-              onOpenChange={setRightRailOpen}
-              keepMounted
-            >
-              <RightRail ws={ws} />
-            </RailDrawer>
-          ) : null}
-        </div>
-
-        {narrow ? (
-          <div className="shell-sheets">
-            <RailDrawer
-              side="bottom"
-              title="Month, habits, backlog and streak"
-              triggerLabel="Open the calendar, habits, backlog and streak"
-              triggerText="Plan"
-              triggerClassName="shell-sheet-trigger"
-              open={leftRailOpen}
-              onOpenChange={setLeftRailOpen}
-            >
-              <LeftRail ws={ws} />
-            </RailDrawer>
-            <RailDrawer
-              side="bottom"
-              title="Notes, ideas, log and radio"
-              triggerLabel="Open notes, ideas, log and radio"
-              triggerText="Panels"
-              triggerClassName="shell-sheet-trigger"
-              open={rightRailOpen}
-              onOpenChange={setRightRailOpen}
-              keepMounted
-            >
-              <RightRail ws={ws} />
-            </RailDrawer>
-          </div>
+        {ws.noteDay ? (
+          <NoteDrawer
+            day={ws.noteDay}
+            revision={ws.logRevision}
+            onClose={() => ws.setNoteDay(null)}
+          />
         ) : null}
-      </Tabs>
-
-      {ws.noteDay ? (
-        <NoteDrawer
-          day={ws.noteDay}
-          revision={ws.logRevision}
-          onClose={() => ws.setNoteDay(null)}
-        />
-      ) : null}
-      {ws.logOpen ? (
-        <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />
-      ) : null}
-      {ws.interrupt ? (
-        <InterruptSheet
-          prompt={ws.interrupt}
-          busy={ws.interruptBusy}
-          error={ws.interruptError}
-          onResolve={ws.resolveInterruption}
-          onCancel={ws.cancelInterruption}
-        />
-      ) : null}
+        {ws.logOpen ? (
+          <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />
+        ) : null}
+        {ws.interrupt ? (
+          <InterruptSheet
+            prompt={ws.interrupt}
+            busy={ws.interruptBusy}
+            error={ws.interruptError}
+            onResolve={ws.resolveInterruption}
+            onCancel={ws.cancelInterruption}
+          />
+        ) : null}
+      </div>
 
       {manualOpen ? (
-        <Manual
-          onDone={() => setManualOpen(false)}
-          reopened={manualReopened}
-        />
+        <Manual onDone={closeManual} reopened={manualReopened} />
       ) : null}
-    </div>
+    </>
   );
 }

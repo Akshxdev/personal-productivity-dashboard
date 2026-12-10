@@ -1,0 +1,154 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { DayGrid } from './DayGrid';
+import type { BlockPatch, DayBlock } from './api';
+
+/**
+ * The day grid's markup and the two focus rules under it.
+ *
+ * Static markup is the first paint: the grid must not claim an ARIA structure
+ * it does not have, and a block is an article, so its selection is
+ * `aria-current` rather than a grid cell's `aria-selected`.
+ *
+ * The focus rules are the ones a keyboard depends on after an edit unmounts its
+ * input. Effects do not run here, so the file's own wiring is read as text —
+ * the same technique the shell's colour rule uses — while the decision itself
+ * is held by `app/focus.test.ts` and the order of a write by `app/writes.test.ts`.
+ */
+
+function block(overrides: Partial<DayBlock> = {}): DayBlock {
+  return {
+    id: 'b1',
+    taskId: null,
+    ideaId: null,
+    day: '2026-12-10',
+    startMin: 540,
+    endMin: 600,
+    title: 'Read',
+    conflict: false,
+    plannedMinutes: 60,
+    workedMinutes: 0,
+    coverage: null,
+    outcome: null,
+    ...overrides,
+  };
+}
+
+function render(
+  overrides: Partial<Parameters<typeof DayGrid>[0]> = {},
+): string {
+  return renderToStaticMarkup(
+    <DayGrid
+      day="2026-12-10"
+      blocks={[block()]}
+      nowMinutes={600}
+      unsavedIds={new Set<string>()}
+      runningId={null}
+      elapsed={null}
+      sealed={false}
+      onToggleSession={() => undefined}
+      onCreate={() => Promise.resolve(null)}
+      onPatch={() => undefined}
+      {...overrides}
+    />,
+  );
+}
+
+describe('the grid a screen reader is given', () => {
+  it('is a labelled group, not a grid with no rows', () => {
+    const html = render();
+
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-label="Day schedule"');
+    // The old markup claimed a grid whose children were never rows or cells.
+    expect(html).not.toContain('role="grid"');
+  });
+
+  it('selects a block with aria-current, which an article may carry', () => {
+    const html = render();
+
+    // Nothing is selected on the first paint, so neither attribute is drawn.
+    expect(html).not.toContain('aria-selected');
+    expect(html).not.toContain('aria-current');
+    // The selection is `aria-current` on the article, and `data-selected` is
+    // only the outline: a grid cell's `aria-selected` is not valid here.
+    expect(gridSource).toContain("aria-current={selected ? 'true' : undefined}");
+    expect(gridSource).toContain("data-selected={selected ? 'true' : undefined}");
+  });
+
+  it('points a sealed day at the sentence that says why it cannot change', () => {
+    const html = render({ sealed: true });
+
+    expect(html).toContain('aria-describedby="day-grid-sealed"');
+    expect(html).toContain('id="day-grid-sealed"');
+    expect(html).toContain('Sealed · this plan cannot change');
+    // A sealed grid is not a read-only grid: that is an ARIA state of a grid.
+    expect(html).not.toContain('aria-readonly');
+  });
+
+  it('says a block is saving while its write is unanswered, never that it saved', () => {
+    const pending = new Map<string, BlockPatch>([
+      ['b1', { startMin: 600, endMin: 660 }],
+    ]);
+    const html = render({ pendingPatches: pending });
+
+    expect(html).toContain('data-saving="true"');
+    expect(html).toContain('saving…');
+    expect(html).toContain(', saving');
+    expect(html).not.toContain('not saved');
+    // Drawn where the person put it, from the pending patch.
+    expect(html).toContain('10:00 – 11:00');
+  });
+
+  it('marks a refused block as not saved, and never as saving', () => {
+    const html = render({ unsavedIds: new Set(['b1']) });
+
+    expect(html).toContain('data-unsaved="true"');
+    expect(html).toContain('not saved');
+    expect(html).not.toContain('saving…');
+  });
+});
+
+/** The file's own source, for the wiring that only a browser could exercise. */
+const gridSource =
+  (import.meta.glob('./DayGrid.tsx', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./DayGrid.tsx'] ?? '';
+
+/** The body of `const <name> = useCallback(`, up to its closing brace. */
+function handlerBody(source: string, name: string): string {
+  const start = source.indexOf(`const ${name} = useCallback(`);
+  expect(start, `${name} is in the source`).toBeGreaterThanOrEqual(0);
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    if (source[index] === '{') depth += 1;
+    else if (source[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(open, index + 1);
+    }
+  }
+  return source.slice(open);
+}
+
+describe('focus after an input unmounts', () => {
+  it('returns focus to the block it renamed, and only from the keyboard', () => {
+    const body = handlerBody(gridSource, 'finishEditing');
+
+    // The block takes focus back after the input is gone.
+    expect(body).toContain('focusBlockRef(blockRefs.current, id)');
+    // A click elsewhere blurred the input on purpose; focus is not pulled back.
+    expect(body).toContain('if (id && restoreFocus)');
+    expect(gridSource).toContain('onBlur={() => finishEditing(true, false)}');
+    expect(gridSource).toContain('finishEditing(true, true)');
+    expect(gridSource).toContain('finishEditing(false, true)');
+  });
+
+  it('returns focus to the grid when Escape throws a new draft away', () => {
+    const body = handlerBody(gridSource, 'cancelDraft');
+
+    expect(body).toContain('gridRef.current?.focus()');
+  });
+});

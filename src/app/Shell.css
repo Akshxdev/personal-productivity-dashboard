@@ -945,6 +945,15 @@
   overflow-wrap: anywhere;
 }
 
+/* The disclosure's one control. It stays in the document open or closed, so a
+   closed panel still has something to focus and a close has somewhere to
+   return focus to. */
+.shell-panel-toggle {
+  flex: none;
+  padding-inline: var(--ui-space-2);
+  font-size: var(--ui-text-xs);
+}
+
 .shell-link {
   display: inline-flex;
   align-items: center;

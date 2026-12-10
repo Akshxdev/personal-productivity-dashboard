@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import type { Ref } from 'react';
 import { IntroCanvas } from './IntroCanvas';
 import './Manual.css';
 
@@ -6,10 +7,15 @@ import './Manual.css';
  * The manual: what this page is, how a day works, and the plain truth about
  * where the data lives and what deletes it.
  *
- * It is a page, not a dialog. It fills the screen and scrolls, it has no
- * spinner and no network read, and it is readable with storage unavailable.
- * The shell mounts it on the first visit and again from the `?` button; this
- * module owns the first-run key and the copy, the shell owns the mount.
+ * It fills the screen and scrolls, it has no spinner and no network read, and
+ * it is readable with storage unavailable. The shell mounts it on the first
+ * visit and again from the `?` button.
+ *
+ * It is a modal dialog, not a second page: `role="dialog"` with
+ * `aria-modal`, the shell behind it marked `inert` by the shell, focus placed
+ * inside it on open (on the dialog itself, which is `tabIndex={-1}`, so the
+ * words are read before the controls), and focus given back to the `?` button
+ * by the shell when it closes. Tab therefore walks the manual and nothing else.
  */
 
 export const MANUAL_SEEN_KEY = 'ppd.seenManual';
@@ -79,6 +85,14 @@ export interface ManualProps {
 export function Manual({ onDone, reopened = false, store, reducedMotion }: ManualProps) {
   const seen = hasSeenManual(store === undefined ? defaultStore() : store);
   const firstRun = !seen && !reopened;
+  const dialogRef = useRef<HTMLElement | null>(null);
+
+  // The dialog takes focus when it opens. It is `tabIndex={-1}`, so the first
+  // thing a screen reader reads is the title and the lead paragraph, and Tab
+  // then reaches Skip or Close rather than the controls behind the overlay.
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -91,7 +105,14 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
   }, [onDone]);
 
   return (
-    <section className="manual" aria-labelledby="manual-title">
+    <section
+      className="manual"
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="manual-title"
+      tabIndex={-1}
+    >
       <div className="manual-bar">
         <p className="manual-mark">Manual</p>
         {firstRun ? (
@@ -154,14 +175,15 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                 The Day
               </h2>
               <p>
-                A day runs from 00:00 to 24:00 in your local time. On the two days a year
-                the clocks change it shows the real 23 or 25 hours, without dropping or
-                duplicating a block.
+                A day runs from 00:00 to 24:00 in your local time, and the grid draws
+                those 24 hours on every day, including the two days a year the clocks
+                change: a block is a pair of wall-clock times on one day, not a length of
+                elapsed time. A block belongs to the day it starts on, so nothing crosses
+                midnight — 24:00 is the end of the day, not the start of the next one.
               </p>
               <p>
                 A block is one scheduled thing, with a start and an end. Create one on
-                empty timeline space, or focus the grid and press Enter. A block that
-                crosses midnight stays one block and is drawn on both days.
+                empty timeline space, or focus the grid and press Enter.
               </p>
               <p>
                 A session is one stretch of work on a block. Start and stop it with S, or
@@ -229,8 +251,10 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                 <div className="manual-fact">
                   <dt>persist() status</dt>
                   <dd>
-                    The page asks the browser to keep this storage on the first write. The
-                    Storage panel shows whether the request was granted.
+                    The page does not ask the browser to keep this storage on its own.
+                    The Storage panel has a button that asks, and the panel says whether
+                    the request was granted. Until it is, the browser may evict this
+                    site&rsquo;s data under pressure.
                   </dd>
                 </div>
                 <div className="manual-fact">
@@ -468,16 +492,19 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
 
 export interface ManualButtonProps {
   onOpen: () => void;
+  /** The button itself, so the shell can give focus back after a close. */
+  buttonRef?: Ref<HTMLButtonElement> | undefined;
 }
 
 /**
  * The `?` that reopens the manual from anywhere in the shell. It is a plain
  * button: the shell renders it in the header next to the other views.
  */
-export function ManualButton({ onOpen }: ManualButtonProps) {
+export function ManualButton({ onOpen, buttonRef }: ManualButtonProps) {
   return (
     <button
       type="button"
+      ref={buttonRef}
       className="manual-open"
       onClick={onOpen}
       aria-label="Open the manual"

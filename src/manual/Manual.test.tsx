@@ -179,3 +179,58 @@ describe('the ? button', () => {
     expect(html).toContain('>?</button>');
   });
 });
+
+/**
+ * The manual as a dialog.
+ *
+ * The shell marks the page behind it `inert` (tested in the shell's own suite),
+ * so the manual is the only thing reachable while it is open. Static markup can
+ * still show the three facts that make that true: it is a `dialog`, it is
+ * `aria-modal`, and it can take focus itself — `tabIndex={-1}` is what places
+ * the first read on the dialog rather than on the controls behind it.
+ */
+describe('the manual is a dialog', () => {
+  it('declares itself the modal dialog it is', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+    expect(html).toContain('aria-labelledby="manual-title"');
+    expect(html).toContain('id="manual-title"');
+  });
+
+  it('can take focus when it opens, so the first read is its own title', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).toContain('tabindex="-1"');
+    expect(html).toMatch(/<section class="manual"[^>]*tabindex="-1"/);
+  });
+
+  it('is the same dialog when reopened from the ? button', () => {
+    const { store } = memoryStore();
+    const html = renderToStaticMarkup(
+      <Manual onDone={() => {}} store={store} reopened />,
+    );
+
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+  });
+
+  it('promises no 23- or 25-hour day it cannot draw', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).not.toContain('23 or 25 hours');
+    expect(html).not.toContain('crosses midnight stays one block');
+  });
+
+  it('says persist() is asked for from Storage, not on the first write', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).not.toContain('on the first write');
+    expect(html).toContain('does not ask the browser to keep this storage on its own');
+  });
+});
