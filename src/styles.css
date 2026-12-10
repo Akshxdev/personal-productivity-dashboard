@@ -149,8 +149,8 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -221,7 +221,7 @@ body {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
-  transition: color 160ms ease-out;
+  transition: color var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .current-strip[data-state='current'] .strip-state {
@@ -298,8 +298,8 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -347,8 +347,8 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    color 140ms ease-out,
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -395,8 +395,8 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    color 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -494,8 +494,8 @@ body {
   touch-action: none;
   user-select: none;
   transition:
-    background-color 140ms ease-out,
-    box-shadow 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    box-shadow var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -785,7 +785,7 @@ body {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .block:focus-visible .block-coverage-label {
@@ -883,8 +883,8 @@ body {
   font: inherit;
   font-size: 13px;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .quick-start-input::placeholder {
@@ -912,8 +912,8 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1052,8 +1052,8 @@ body {
   border-radius: 4px;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out,
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1110,7 +1110,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-size: 12px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .sheet-slot-input:focus-visible {
@@ -1151,7 +1151,7 @@ body {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background-color 140ms ease-out,
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1175,7 +1175,7 @@ body {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1212,17 +1212,6 @@ body {
     opacity: 0;
     transform: translateX(12px);
   }
-}
-
-.note-drawer[data-starting-style] {
-  opacity: 0;
-  transform: translateX(12px);
-}
-
-.note-drawer[data-ending-style] {
-  opacity: 0;
-  transform: translateX(12px);
-  transition-duration: var(--ui-motion-fast);
 }
 
 /* At 375 px the drawer is the screen. Below the frame it would sit under the
@@ -1330,9 +1319,9 @@ body {
   line-height: 1;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
-    background-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1400,8 +1389,8 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1615,17 +1604,6 @@ body {
   }
 }
 
-.log-drawer[data-starting-style] {
-  opacity: 0;
-  transform: translateX(12px);
-}
-
-.log-drawer[data-ending-style] {
-  opacity: 0;
-  transform: translateX(12px);
-  transition-duration: var(--ui-motion-fast);
-}
-
 .log-head {
   display: flex;
   align-items: flex-start;
@@ -1665,7 +1643,7 @@ body {
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1727,8 +1705,8 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1805,8 +1783,8 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -1892,6 +1870,14 @@ body {
   gap: 8px;
   padding: 9px 0 10px;
   border-top: 1px solid var(--hairline);
+}
+
+/* The one stagger, kept only for a genuine first arrival: the log's first
+   opening in a page session, before any filter or day change (LogDrawer
+   carries data-first-arrival only then). A re-opened or filtered log renders
+   its rows at once, so keyboard filtering is never delayed by untamable
+   transition delays. */
+.log-drawer[data-first-arrival] .log-row {
   transition:
     opacity var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-fast) var(--ui-ease-out);
@@ -1903,43 +1889,43 @@ body {
 }
 
 /* A short, uneven cascade; only the log rows stagger. */
-.log-row:nth-child(1) {
+.log-drawer[data-first-arrival] .log-row:nth-child(1) {
   transition-delay: 0ms;
 }
 
-.log-row:nth-child(2) {
+.log-drawer[data-first-arrival] .log-row:nth-child(2) {
   transition-delay: 35ms;
 }
 
-.log-row:nth-child(3) {
+.log-drawer[data-first-arrival] .log-row:nth-child(3) {
   transition-delay: 55ms;
 }
 
-.log-row:nth-child(4) {
+.log-drawer[data-first-arrival] .log-row:nth-child(4) {
   transition-delay: 30ms;
 }
 
-.log-row:nth-child(5) {
+.log-drawer[data-first-arrival] .log-row:nth-child(5) {
   transition-delay: 65ms;
 }
 
-.log-row:nth-child(6) {
+.log-drawer[data-first-arrival] .log-row:nth-child(6) {
   transition-delay: 45ms;
 }
 
-.log-row:nth-child(7) {
+.log-drawer[data-first-arrival] .log-row:nth-child(7) {
   transition-delay: 75ms;
 }
 
-.log-row:nth-child(8) {
+.log-drawer[data-first-arrival] .log-row:nth-child(8) {
   transition-delay: 40ms;
 }
 
-.log-row:nth-child(9) {
+.log-drawer[data-first-arrival] .log-row:nth-child(9) {
   transition-delay: 60ms;
 }
 
-.log-row:nth-child(n + 10) {
+.log-drawer[data-first-arrival] .log-row:nth-child(n + 10) {
   transition-delay: 30ms;
 }
 
@@ -2085,7 +2071,7 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2145,8 +2131,8 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2222,7 +2208,7 @@ body {
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2260,8 +2246,8 @@ body {
   letter-spacing: 0.03em;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out,
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2297,7 +2283,7 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2327,7 +2313,7 @@ body {
   font: inherit;
   font-size: 12px;
   line-height: 1.4;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .idea-input::placeholder {
@@ -2410,8 +2396,8 @@ body {
   letter-spacing: 0.04em;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2467,7 +2453,7 @@ body {
 .idea-card {
   padding: 11px 0 13px;
   border-bottom: 1px solid var(--hairline);
-  transition: background-color 160ms ease-out;
+  transition: background-color var(--ui-motion-press) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2616,9 +2602,9 @@ body {
   text-transform: uppercase;
   color: var(--muted);
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
-    background-color 140ms ease-out,
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2799,7 +2785,7 @@ body {
 /*
  * The queue is pinned bottom-left. Collapsed it is one small pill; expanded it
  * grows upward on its own layer, so opening it never moves the day grid. Motion
- * belongs only to the disclosure a person opened (150ms ease-out); the
+ * belongs only to the disclosure a person opened (the fast token); the
  * reduced-motion rule at the end of this file removes it.
  */
 .backlog {
@@ -2833,8 +2819,8 @@ body {
   cursor: pointer;
   box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out,
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -2875,24 +2861,13 @@ body {
   background: var(--panel);
   box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
   transition:
-    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
-    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+    opacity var(--ui-motion-fast) var(--ui-ease-drawer),
+    transform var(--ui-motion-fast) var(--ui-ease-drawer);
 
   @starting-style {
     opacity: 0;
     transform: translateY(4px);
   }
-}
-
-.backlog-panel[data-starting-style] {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
-.backlog-panel[data-ending-style] {
-  opacity: 0;
-  transform: translateY(4px);
-  transition-duration: var(--ui-motion-fast);
 }
 
 .backlog-head {
@@ -2925,7 +2900,7 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-  transition: color 140ms ease-out,
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -3079,7 +3054,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-size: 11px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .backlog-day-input:focus-visible,
@@ -3196,7 +3171,7 @@ body {
   color: var(--ink);
   font-family: var(--mono);
   font-size: 11px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3270,8 +3245,8 @@ body {
   border-radius: 4px;
   background: var(--panel);
   transition:
-    border-color 150ms ease-out,
-    background-color 150ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .week-column[data-today='true'] {
@@ -3415,8 +3390,8 @@ body {
   cursor: grab;
   touch-action: none;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3650,8 +3625,8 @@ body {
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out,
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
@@ -3840,7 +3815,7 @@ body {
 /* Whole Monday-to-Sunday weeks around a month. Every cell is one 05:00 day
    drawn as a twin bar, so a month of honesty is scannable without opening it.
    Nothing animates on arrival: the grid is a read, not a change a person made.
-   Only hover and focus move, at 150 ms ease-out, and reduced motion turns even
+   Only hover and focus move, on the fast token, and reduced motion turns even
    those off. */
 .month-board {
   display: flex;
@@ -3952,8 +3927,8 @@ body {
   border-radius: 3px;
   background: var(--panel);
   transition:
-    border-color 150ms ease-out,
-    background-color 150ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 /* A cell in the current week says so, so the place is never lost. The raised
@@ -4511,22 +4486,25 @@ body {
   }
 }
 
-/* Press feedback on everything a person can press: subtle, never bouncy. */
-button:active,
-[role='button']:active,
-[role='tab']:active,
-[role='switch']:active,
-[role='checkbox']:active,
-[role='radio']:active,
-[data-slot='switch']:active,
-[role='combobox']:active,
-[role='option']:active,
-.block:active:not(:has(:active)),
-.sheet-choice input:active,
-.note-check-box:active,
-.idea-status-option:active span,
-summary:active,
-a:active {
+/* Press feedback on everything a person can press: subtle, never bouncy.
+   Gated, not waived: the press scale applies only while the last input was a
+   pointer (see pressModality.ts), so a Space/Enter activation never animates.
+   CSS alone cannot tell a pointer :active from a keyboard :active. */
+html[data-input-modality='pointer'] button:active,
+html[data-input-modality='pointer'] [role='button']:active,
+html[data-input-modality='pointer'] [role='tab']:active,
+html[data-input-modality='pointer'] [role='switch']:active,
+html[data-input-modality='pointer'] [role='checkbox']:active,
+html[data-input-modality='pointer'] [role='radio']:active,
+html[data-input-modality='pointer'] [data-slot='switch']:active,
+html[data-input-modality='pointer'] [role='combobox']:active,
+html[data-input-modality='pointer'] [role='option']:active,
+html[data-input-modality='pointer'] .block:active:not(:has(:active)),
+html[data-input-modality='pointer'] .sheet-choice input:active,
+html[data-input-modality='pointer'] .note-check-box:active,
+html[data-input-modality='pointer'] .idea-status-option:active span,
+html[data-input-modality='pointer'] summary:active,
+html[data-input-modality='pointer'] a:active {
   transform: scale(0.97);
 }
 
@@ -4540,21 +4518,25 @@ a:active {
     transition-duration: 0.01ms !important;
   }
 
-  button:active,
-  [role='button']:active,
-  [role='tab']:active,
-  [role='switch']:active,
-  [role='checkbox']:active,
-  [role='radio']:active,
-  [data-slot='switch']:active,
-  [role='combobox']:active,
-  [role='option']:active,
-  .block:active,
-  .sheet-choice input:active,
-  .note-check-box:active,
-  .idea-status-option:active span,
-  summary:active,
-  a:active {
+  /* The same gated selectors as the press rule above, at equal specificity
+     and later in the file, so reduced motion wins. The .block selector keeps
+     its :not(:has(:active)): a plainer .block:active lost to the press rule
+     and left scale(0.97) alive under reduced motion. */
+  html[data-input-modality='pointer'] button:active,
+  html[data-input-modality='pointer'] [role='button']:active,
+  html[data-input-modality='pointer'] [role='tab']:active,
+  html[data-input-modality='pointer'] [role='switch']:active,
+  html[data-input-modality='pointer'] [role='checkbox']:active,
+  html[data-input-modality='pointer'] [role='radio']:active,
+  html[data-input-modality='pointer'] [data-slot='switch']:active,
+  html[data-input-modality='pointer'] [role='combobox']:active,
+  html[data-input-modality='pointer'] [role='option']:active,
+  html[data-input-modality='pointer'] .block:active:not(:has(:active)),
+  html[data-input-modality='pointer'] .sheet-choice input:active,
+  html[data-input-modality='pointer'] .note-check-box:active,
+  html[data-input-modality='pointer'] .idea-status-option:active span,
+  html[data-input-modality='pointer'] summary:active,
+  html[data-input-modality='pointer'] a:active {
     transform: none;
   }
 }
@@ -4567,20 +4549,10 @@ a:active {
     }
   }
 
-  .note-drawer[data-starting-style],
-  .note-drawer[data-ending-style] {
-    transform: none;
-  }
-
   .log-drawer {
     @starting-style {
       transform: none;
     }
-  }
-
-  .log-drawer[data-starting-style],
-  .log-drawer[data-ending-style] {
-    transform: none;
   }
 
   .sheet-panel {
@@ -4600,21 +4572,11 @@ a:active {
     }
   }
 
-  .backlog-panel[data-starting-style],
-  .backlog-panel[data-ending-style] {
-    transform: none;
-  }
-
-  .log-row {
+  .log-drawer[data-first-arrival] .log-row {
     @starting-style {
       transform: none;
     }
 
     transition-delay: 0s !important;
-  }
-
-  .log-row[data-starting-style],
-  .log-row[data-ending-style] {
-    transform: none;
   }
 }

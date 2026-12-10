@@ -386,6 +386,11 @@
   background: var(--ui-scrim);
 }
 
+/* An edge-anchored sheet, never a centred modal: it slides in from its own
+   edge (translate by its own size) with its transform-origin on that edge, so
+   a full-height panel never detaches from the edge it is anchored to. The
+   genuinely centred modal is .sheet-panel (styles.css), which keeps its
+   centred scale. Exit runs the same slide, faster. */
 .shell-sheet {
   display: flex;
   flex-direction: column;
@@ -399,38 +404,77 @@
   transition:
     opacity var(--ui-motion-slow) var(--ui-ease-drawer),
     transform var(--ui-motion-slow) var(--ui-ease-drawer);
-
-  @starting-style {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-}
-
-.shell-sheet[data-starting-style] {
-  opacity: 0;
-  transform: scale(0.97);
 }
 
 .shell-sheet[data-ending-style] {
-  opacity: 0;
-  transform: scale(0.97);
   transition-duration: var(--ui-motion-fast);
 }
 
 .shell-sheet[data-side='right'] {
   inline-size: min(var(--ui-rail-right), 92vw);
   border-radius: var(--ui-radius-lg) 0 0 var(--ui-radius-lg);
+  transform-origin: right center;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+}
+
+.shell-sheet[data-side='right'][data-starting-style],
+.shell-sheet[data-side='right'][data-ending-style] {
+  opacity: 0;
+  transform: translateX(100%);
 }
 
 .shell-sheet[data-side='left'] {
   inline-size: min(var(--ui-rail-right), 92vw);
   border-radius: 0 var(--ui-radius-lg) var(--ui-radius-lg) 0;
+  transform-origin: left center;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+}
+
+.shell-sheet[data-side='left'][data-starting-style],
+.shell-sheet[data-side='left'][data-ending-style] {
+  opacity: 0;
+  transform: translateX(-100%);
 }
 
 .shell-sheet[data-side='bottom'] {
   inline-size: 100%;
   max-block-size: min(82dvh, var(--available-height, 82dvh));
   border-radius: var(--ui-radius-lg) var(--ui-radius-lg) 0 0;
+  transform-origin: center bottom;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+
+.shell-sheet[data-side='bottom'][data-starting-style],
+.shell-sheet[data-side='bottom'][data-ending-style] {
+  opacity: 0;
+  transform: translateY(100%);
+}
+
+.shell-sheet[data-side='top'] {
+  transform-origin: center top;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+}
+
+.shell-sheet[data-side='top'][data-starting-style],
+.shell-sheet[data-side='top'][data-ending-style] {
+  opacity: 0;
+  transform: translateY(-100%);
 }
 
 .shell-sheet-grip {
@@ -742,25 +786,13 @@
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
   color: var(--ui-ink);
-  transition:
-    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
-    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+  /* Opacity only: an alert arrival is news to read, not motion to watch, and
+     a plain div gets no SDK starting/ending attributes to hook an exit on. */
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-out);
 
   @starting-style {
     opacity: 0;
-    transform: translateY(4px);
   }
-}
-
-.alerts-banner[data-starting-style] {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
-.alerts-banner[data-ending-style] {
-  opacity: 0;
-  transform: translateY(4px);
-  transition-duration: var(--ui-motion-fast);
 }
 
 .alerts-banner[data-type='catch-up'] {
@@ -1315,24 +1347,24 @@
     transform: none;
   }
 
-  .shell-sheet {
+  /* Per-side, at the same specificity as the entry rules they cancel. */
+  .shell-sheet[data-side='right'],
+  .shell-sheet[data-side='left'],
+  .shell-sheet[data-side='bottom'],
+  .shell-sheet[data-side='top'] {
     @starting-style {
       transform: none;
     }
   }
 
-  .shell-sheet[data-starting-style],
-  .shell-sheet[data-ending-style] {
-    transform: none;
-  }
-
-  .alerts-banner {
-    @starting-style {
-      transform: none;
-    }
-  }
-
-  .alerts-banner[data-ending-style] {
+  .shell-sheet[data-side='right'][data-starting-style],
+  .shell-sheet[data-side='right'][data-ending-style],
+  .shell-sheet[data-side='left'][data-starting-style],
+  .shell-sheet[data-side='left'][data-ending-style],
+  .shell-sheet[data-side='bottom'][data-starting-style],
+  .shell-sheet[data-side='bottom'][data-ending-style],
+  .shell-sheet[data-side='top'][data-starting-style],
+  .shell-sheet[data-side='top'][data-ending-style] {
     transform: none;
   }
 }

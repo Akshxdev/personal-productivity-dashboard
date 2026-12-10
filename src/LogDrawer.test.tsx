@@ -140,8 +140,10 @@ function mountLog(payload: DayLogPayload): void {
   });
 }
 
-function render(day: string = DAY): string {
-  return renderToStaticMarkup(<LogDrawer day={day} onClose={() => undefined} />);
+function render(day: string = DAY, firstArrival = false): string {
+  return renderToStaticMarkup(
+    <LogDrawer day={day} onClose={() => undefined} firstArrival={firstArrival} />,
+  );
 }
 
 afterEach(() => {
@@ -149,6 +151,12 @@ afterEach(() => {
 });
 
 describe('LogDrawer', () => {
+  it('carries the first-arrival gate only when asked for it, so re-opens never stagger', () => {
+    mountLog(base);
+    expect(render(DAY, true)).toContain('data-first-arrival="true"');
+    expect(render()).not.toContain('data-first-arrival');
+  });
+
   it('groups the day by the hour it happened in, newest hour first', () => {
     mountLog(base);
     const html = render();

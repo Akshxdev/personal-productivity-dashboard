@@ -100,9 +100,16 @@ export interface LogDrawerProps {
   /** The day the page is showing. The drawer starts here and can move. */
   day: string;
   onClose: () => void;
+  /**
+   * True only for the log's genuine first arrival (its first opening in a
+   * page session): its rows may stagger in once. A re-open, a filter change
+   * and a day change clear it, so rows a person is waiting on never replay
+   * the cascade.
+   */
+  firstArrival?: boolean;
 }
 
-export function LogDrawer({ day, onClose }: LogDrawerProps) {
+export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps) {
   const today = todayKey();
   const [openDay, setOpenDay] = useState(day);
   const [payload, setPayload] = useState<DayLogPayload | null>(() => {
@@ -113,6 +120,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   const [failure, setFailure] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [filter, setFilter] = useState<LogFilter>('all');
+  const [staggerArrival, setStaggerArrival] = useState(firstArrival);
 
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -145,6 +153,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
    * form belongs to the day it was opened on, so it is dropped here.
    */
   const selectDay = useCallback((next: string) => {
+    setStaggerArrival(false);
     setOpenDay(next);
     setFilter('all');
     setAnnotatingId(null);
@@ -358,6 +367,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
       aria-labelledby="log-heading"
       data-status={status}
       data-day={openDay}
+      data-first-arrival={staggerArrival ? 'true' : undefined}
     >
       <header className="log-head">
         <div className="log-head-text">
@@ -453,6 +463,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
                 data-filter={option.id}
                 aria-pressed={filter === option.id}
                 onClick={() => {
+                  setStaggerArrival(false);
                   setFilter(option.id);
                   // A filter that hides the row being annotated would leave a
                   // form nobody can see, and an Escape that cancels nothing
