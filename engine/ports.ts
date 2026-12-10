@@ -44,13 +44,6 @@ export interface Journal {
   loadCheckpoint(): Promise<Checkpoint | null>
   saveCheckpoint(checkpoint: Checkpoint): Promise<void>
   deleteCheckpoint(): Promise<void>
-  /**
-   * Replace the whole record — every event and the checkpoint — with `rows`, in
-   * one atomic step. Import uses this instead of `wipe()` followed by
-   * `append()`: two commits are two chances to leave the record empty or half
-   * replaced, and an import that fails must leave what it was replacing.
-   */
-  replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void>
   wipe(): Promise<void>
   close(): void
 }

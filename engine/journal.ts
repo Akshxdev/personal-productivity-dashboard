@@ -180,30 +180,6 @@ export class IdbJournal implements Journal {
     })
   }
 
-  /**
-   * Replace the record in one transaction: the old rows and checkpoint go, the
-   * new rows land, and IndexedDB commits all of it or none of it. A tab that
-   * closes mid-import aborts the transaction, so the record it was replacing is
-   * still the record.
-   *
-   * One transaction for the whole import rather than one per batch: a batch is
-   * an atomic step only for itself, which is exactly the half-import this
-   * exists to prevent. An import is rare and one commit is the price of that.
-   */
-  async replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void> {
-    const transaction = this.db.transaction(
-      [EVENTS_STORE, CHECKPOINTS_STORE],
-      'readwrite',
-      { durability },
-    )
-    await runTransaction(transaction, async () => {
-      transaction.objectStore(EVENTS_STORE).clear()
-      transaction.objectStore(CHECKPOINTS_STORE).clear()
-      const store = transaction.objectStore(EVENTS_STORE)
-      for (const row of rows) store.add(row)
-    })
-  }
-
   /** Wipe all local data: both stores in one transaction. */
   async wipe(): Promise<void> {
     const transaction = this.db.transaction(

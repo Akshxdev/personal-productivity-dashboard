@@ -500,7 +500,12 @@ export class Engine {
       }
     }
 
-    this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
+    // A distinct notice, not `events-appended`: an import swaps the whole
+    // generation, so another tab must reload rather than replay a tail onto
+    // its old view. The engine posts this at commit time, before any reply
+    // reaches the importing tab's main thread — a tab that closes in between
+    // therefore cannot strand the others on the replaced record.
+    this.post({ type: 'replaced', lastSeq: this.lastLocalSeq })
     return { seqs: rows.map((row) => row.seq), lastSeq: this.lastLocalSeq }
   }
 
@@ -599,80 +604,6 @@ export class Engine {
     this.clearIdleCheckpoint()
     if (wrote) this.writesSinceCheckpoint = 0
     return wrote
-  }
-
-  /**
-   * Replace the record with one validated generation, atomically. Every row is
-   * proved before anything is touched: `assertEventRow` and the projectors run
-   * against a scratch view, and only a generation that replays cleanly is
-   * handed to the journal's single-transaction swap. The write lock is held
-   * across the swap, so no other tab can append into the middle of it.
-   */
-  async replaceAll(inputs: readonly EventInput[]): Promise<AppendResult> {
-    if (this.closed) throw new EngineError('engine is closed')
-    if (this.readOnlyFlag) {
-      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
-    }
-    const snapshot = this.snapshotInputs(inputs)
-    if (snapshot.length === 0) {
-      throw new EngineError('an import must hold at least one event')
-    }
-
-    let seqs: number[] = []
-    let lastSeq = 0
-    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
-      if (this.closed) throw new EngineError('engine is closed')
-      const madeAt = this.clock()
-      const ts = new Date(madeAt).toISOString()
-      const rows = snapshot.map((input, index) =>
-        eventRow(input, index + 1, {
-          id: this.makeId(madeAt),
-          ts,
-          schema: SUPPORTED_SCHEMA,
-        }),
-      )
-
-      // Build the generation in a scratch view first. If a projector refuses a
-      // row, nothing has been written and the old record is still the record.
-      const fresh = await View.open()
-      try {
-        for (const row of rows) {
-          if (row.schema > SUPPORTED_SCHEMA) {
-            throw new EngineError(
-              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
-            )
-          }
-          fresh.validate(row)
-          fresh.applyMany([row])
-        }
-      } catch (error) {
-        fresh.close()
-        throw error
-      }
-
-      try {
-        await this.journal.replaceAll(rows, 'relaxed')
-      } catch (error) {
-        fresh.close()
-        throw error
-      }
-
-      const previous = this.view
-      this.view = fresh
-      previous.close()
-      this.lastLocalSeq = rows[rows.length - 1]!.seq
-      this.writesSinceCheckpoint = 0
-      seqs = rows.map((row) => row.seq)
-      lastSeq = this.lastLocalSeq
-    })
-
-    // A distinct notice, not `events-appended`: an import swaps the whole
-    // generation, so another tab must reload rather than replay a tail onto
-    // its old view. The engine posts this at commit time, before any reply
-    // reaches the importing tab's main thread — a tab that closes in between
-    // therefore cannot strand the others on the replaced record.
-    this.post({ type: 'replaced', lastSeq })
-    return { seqs, lastSeq }
   }
 
   /** Wipe the journal and the checkpoint, and rebuild an empty view. */

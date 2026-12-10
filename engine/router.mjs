@@ -1,7 +1,11 @@
 import schemaSql from '../service/schema.sql?raw'
 import { loadSqlJs } from './sql.ts'
 import { View } from './view.ts'
-import { assertEventInput, parseEventsJsonl } from '../core/events.ts'
+import {
+  assertEventInput,
+  assertEventRow,
+  parseEventsJsonl,
+} from '../core/events.ts'
 import { VIEW_SCHEMA_VERSION } from '../core/schema.ts'
 import { dayBounds, dayOf, isDayKey } from '../service/day.mjs'
 import {
@@ -1056,11 +1060,10 @@ export async function createRouter(options) {
     return answer(200, bytes)
   }
 
-  /**
-   * Read `events.jsonl` as rows, through the one parser `core/events` owns:
-   * the archive reader and this router must not disagree about which rows a
-   * log holds, or an import could be refused here after being confirmed
-   * there (or the reverse).
+  // `events.jsonl` is read through the one parser `core/events` owns: the
+  // archive reader and this router must not disagree about which rows a log
+  // holds, or an import could be refused here after being confirmed there
+  // (or the reverse).
 
   /**
    * Replay the archive's own log into a scratch view and compare it with the
@@ -1118,45 +1121,81 @@ export async function createRouter(options) {
   }
 
   /**
-   * Replace the record with an archive's own `events.jsonl`, after proving it
-   * against `state.sqlite`. The read of the archive, the replay, the parity
-   * check and the generation swap all happen before the answer; a failure at
-   * any step leaves the previous record exactly as it was.
+   * Replace the record with one committed generation. Two bodies are accepted:
+   * an archive's two halves (`events.jsonl` + `state.sqlite`, proved against
+   * each other), and the single SQLite file `GET /api/export` still serves the
+   * HTTP fallback. Both reduce to the same proved rows before anything is
+   * touched; a failure at any step leaves the previous record exactly as it
+   * was.
    */
   async function handleImport(body) {
-    const eventsBytes =
-      isRecord(body) && body.events instanceof Uint8Array ? body.events : null
-    const stateBytes =
-      isRecord(body) && body.state instanceof Uint8Array ? body.state : null
-    if (!eventsBytes || !stateBytes) {
-      return answer(400, {
-        error: 'invalid_body',
-        detail: 'Expected the archive\u2019s events.jsonl and state.sqlite bytes.',
-      })
-    }
-
     let rows
-    try {
-      rows = parseEventsJsonl(eventsBytes)
-    } catch (error) {
-      return answer(400, {
-        error: 'invalid_import',
-        detail: error instanceof Error ? error.message : String(error),
-      })
-    }
-    if (rows.length === 0) {
-      return answer(400, {
-        error: 'invalid_import',
-        detail: 'The file holds no events.',
-      })
+    let failure = null
+
+    if (isRecord(body) && body.events instanceof Uint8Array) {
+      // The archive the worker builds: two halves from one snapshot, so the
+      // log can be proved against the view that was written beside it.
+      const stateBytes = body.state instanceof Uint8Array ? body.state : null
+      if (!stateBytes) {
+        return answer(400, {
+          error: 'invalid_body',
+          detail: 'Expected the archive\u2019s events.jsonl and state.sqlite bytes.',
+        })
+      }
+      try {
+        rows = parseEventsJsonl(body.events)
+        if (rows.length === 0) throw new Error('The file holds no events.')
+        await proveParity(stateBytes, rows)
+      } catch (error) {
+        failure = error
+      }
+    } else {
+      // `GET /api/export` answers the view's SQLite bytes alone. The log and
+      // its projections are in that one file, so read its events directly and
+      // prove every row; there is no second half to compare against.
+      const bytes =
+        body instanceof Uint8Array
+          ? body
+          : body instanceof ArrayBuffer
+            ? new Uint8Array(body)
+            : isRecord(body) && body.bytes instanceof Uint8Array
+              ? body.bytes
+              : null
+      if (!bytes) {
+        return answer(400, {
+          error: 'invalid_body',
+          detail:
+            'Expected the archive\u2019s events.jsonl and state.sqlite bytes, or exported SQLite bytes.',
+        })
+      }
+      try {
+        const exported = new SQL.Database(bytes)
+        try {
+          const result = exported.exec(
+            'SELECT seq, id, ts, kind, payload, schema FROM events ORDER BY seq',
+          )
+          rows = (result[0]?.values ?? []).map((row) => ({
+            seq: Number(row[0]),
+            id: String(row[1]),
+            ts: String(row[2]),
+            kind: String(row[3]),
+            payload: String(row[4]),
+            schema: Number(row[5]),
+          }))
+        } finally {
+          exported.close()
+        }
+        if (rows.length === 0) throw new Error('The file holds no events.')
+        for (const row of rows) assertEventRow(row)
+      } catch (error) {
+        failure = error
+      }
     }
 
-    try {
-      await proveParity(stateBytes, rows)
-    } catch (error) {
+    if (failure) {
       return answer(400, {
         error: 'invalid_import',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: failure instanceof Error ? failure.message : String(failure),
       })
     }
 
