@@ -234,6 +234,9 @@ describe('import', () => {
     expect(reading).toMatch(
       /<button[^>]*disabled=""[^>]*>Replace everything · 41 events<\/button>/,
     );
+    // The preview is the focus target that replaces the file input once the
+    // archive has been read; it must accept programmatic focus.
+    expect(reading).toContain('class="storage-preview" tabindex="-1"');
 
     // During the swap the copy must say what is happening, and Cancel must not
     // offer to stop something the page can no longer stop.

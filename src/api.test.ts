@@ -6,6 +6,7 @@ import {
   createIdea,
   exportArchive,
   exportState,
+  exportEvents,
   fetchDay,
   fetchDayLog,
   fetchIdeas,
@@ -1436,6 +1437,35 @@ describe('the archive over the worker transport', () => {
     expect([...sent.state.subarray(0, 16)]).toEqual([...MAGIC]);
     const jsonl = new TextDecoder().decode(sent.events);
     expect(JSON.parse(jsonl.trim())).toMatchObject({ seq: 1, kind: 'block.created' });
+  });
+
+  it('refuses a log row the journal would not accept', async () => {
+    const listeners: Array<(event: MessageEvent) => void> = [];
+    const worker = {
+      postMessage(message: unknown) {
+        const request = message as { requestId: string; path: string };
+        const body =
+          request.path === '/api/events'
+            ? { events: [{ ...rows[0], schema: 0 }], count: 1, lastSeq: 1 }
+            : { error: 'not_found' };
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener({
+              data: { type: 'result', requestId: request.requestId, status: 200, body },
+            } as MessageEvent);
+          }
+        });
+      },
+      addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+        listeners.push(listener);
+      },
+    };
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    // The page proves a row with the same rule the journal uses, not a second
+    // field check that accepts a schema the engine would refuse.
+    await expect(exportEvents()).rejects.toThrow(/malformed event log/);
   });
 
   it('wipes through the worker and reports the empty seq', async () => {

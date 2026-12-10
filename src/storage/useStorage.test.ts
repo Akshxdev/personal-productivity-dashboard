@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
-import { autoExportDue, folderAfterCancel, watchForReload } from './useStorage';
+import { autoExportDue, folderAfterCancel, watchForReload, writePreferences } from './useStorage';
 
 /**
  * The daily backup's due rule, without a browser: once per local day, and then
@@ -96,5 +96,28 @@ describe('another tab replacing the record', () => {
       (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = previous;
       (globalThis as { location?: unknown }).location = previousLocation;
     }
+  });
+});
+
+describe('a preference write', () => {
+  it('is claimed only when setItem returned', () => {
+    const refused = {
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(writePreferences(refused, EMPTY_PREFERENCES)).toBe(false);
+
+    const written: string[] = [];
+    const accepted = {
+      setItem: (_key: string, value: string) => {
+        written.push(value);
+      },
+    } as unknown as Storage;
+    expect(writePreferences(accepted, EMPTY_PREFERENCES)).toBe(true);
+    expect(written).toHaveLength(1);
+
+    // No storage at all is a refusal, not a silent success.
+    expect(writePreferences(null, EMPTY_PREFERENCES)).toBe(false);
   });
 });

@@ -202,6 +202,13 @@ describe('refusing an archive that cannot be trusted', () => {
     await expect(readArchive(newer)).rejects.toThrow(/Update the page before importing/i);
   });
 
+  it('refuses a row the journal would not accept, through the same rule', async () => {
+    // `buildArchive` writes whatever it is given; the reader is the gate. A
+    // schema of 0 passed the old hand-written field checks and must not now.
+    const file = await archiveOf([{ ...event(1), schema: 0 }]);
+    await expect(readArchive(file)).rejects.toThrow(/not an event this build reads/i);
+  });
+
   it('refuses a manifest that is not JSON', async () => {
     const file = await archiveOf([event(1)]);
     const broken = await replaceEntry(

@@ -179,6 +179,25 @@ function storageOf(): Storage | null {
   }
 }
 
+/**
+ * Write the device state, and say whether it landed. Nothing in the hook may
+ * update `preferences` on anything but a successful `setItem`: a full or
+ * blocked profile still opens the page, but the panel must not claim the
+ * preference was remembered.
+ */
+export function writePreferences(
+  store: Storage | null,
+  next: StoragePreferences,
+): boolean {
+  if (store === null) return false;
+  try {
+    store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function loadPreferences(): { preferences: StoragePreferences; writable: boolean } {
   const store = storageOf();
   if (!store) return { preferences: EMPTY_PREFERENCES, writable: false };
@@ -304,24 +323,9 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     typeof navigator.storage?.persist === 'function';
 
   const persistPreferences = useCallback((next: StoragePreferences) => {
-    const store = storageOf();
-    if (!store) {
-      // Nothing can be remembered. The panel says so instead of showing a
-      // last-export line that the next open would contradict.
-      setPreferencesWritable(false);
-      return;
-    }
-    try {
-      // The record and the device state share one JSON object, and this is the
-      // only writer: a half-written preference is read back as "nothing known".
-      store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(next));
-      setPreferencesWritable(true);
-      setPreferences(next);
-    } catch {
-      // A full or blocked profile still opens the page; the panel must not
-      // claim the preference landed when it did not.
-      setPreferencesWritable(false);
-    }
+    const written = writePreferences(storageOf(), next);
+    setPreferencesWritable(written);
+    if (written) setPreferences(next);
   }, []);
 
   /* ------------------------------ persist ----------------------------- */
