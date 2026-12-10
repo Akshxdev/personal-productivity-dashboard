@@ -2,12 +2,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { NoteMarkdown } from './NoteMarkdown';
 import {
+  applyChecksToText,
   applyFormat,
   checkboxKey,
   parseInline,
   parseNote,
   plainText,
   safeHref,
+  setCheckboxInText,
   type Span,
 } from './markdown';
 
@@ -185,10 +187,84 @@ describe('NoteMarkdown', () => {
     expect(ticked).toContain('data-ticked="true"');
   });
 
+  it('names a checkbox that has no words of its own', () => {
+    // The format strip inserts `- [ ] ` with no label; an unnamed checkbox has
+    // no accessible name at all, so the parser's fallback is rendered.
+    const html = render('- [ ] ');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('aria-label="Checkbox"');
+  });
+
+  it('lets the visible label name a checkbox that has words', () => {
+    const html = render('- [ ] ship it');
+    expect(html).toContain('ship it');
+    // One name, not two: the wrapping label already names it.
+    expect(html).not.toContain('aria-label=');
+  });
+
+  it('renders a read-only preview as disabled rather than silently ignored', () => {
+    const html = renderToStaticMarkup(<NoteMarkdown markdown="- [ ] ship it" />);
+    expect(html).toContain('disabled=""');
+  });
+
   it('renders a link with noreferrer and a new target', () => {
     const html = render('[the docs](https://example.com)');
     expect(html).toContain('href="https://example.com"');
     expect(html).toContain('rel="noreferrer noopener"');
+  });
+});
+
+describe('a tick is an edit of the text', () => {
+  const checklist = '# Day\n- [ ] ship it\n- [x] done already\n- [ ] ship it';
+
+  it('flips the mark on the line the key names, and nothing else', () => {
+    const ticked = setCheckboxInText(checklist, checkboxKey('ship it', 0), true);
+    expect(ticked).toBe('# Day\n- [x] ship it\n- [x] done already\n- [ ] ship it');
+  });
+
+  it('does not reorder the text, so a tick survives a reload', () => {
+    const ticked = setCheckboxInText(checklist, checkboxKey('ship it', 0), true);
+    const lines = ticked.split('\n');
+    expect(lines).toHaveLength(checklist.split('\n').length);
+    expect(lines.map((line) => line.replace(/\[[x ]\]/, '[ ]'))).toEqual(
+      checklist.split('\n').map((line) => line.replace(/\[[x ]\]/, '[ ]')),
+    );
+
+    // Read it back the way the drawer renders it: the text now holds the tick.
+    const boxes = parseNote(ticked).filter((node) => node.type === 'checkbox');
+    expect(boxes.map((node) => node.type === 'checkbox' && node.checkedInText)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it('unticking writes a blank box back', () => {
+    const cleared = setCheckboxInText(checklist, checkboxKey('done already', 0), false);
+    expect(cleared).toContain('- [ ] done already');
+  });
+
+  it('is idempotent and leaves an unknown key alone', () => {
+    const once = setCheckboxInText(checklist, checkboxKey('ship it', 1), true);
+    expect(setCheckboxInText(once, checkboxKey('ship it', 1), true)).toBe(once);
+    expect(setCheckboxInText(checklist, 'not-a-key', true)).toBe(checklist);
+    expect(setCheckboxInText('', 'not-a-key', true)).toBe('');
+  });
+
+  it('keeps indentation and every character around the mark', () => {
+    const indented = '  - [ ] nested **bold** label';
+    expect(setCheckboxInText(indented, checkboxKey('nested **bold** label', 0), true)).toBe(
+      '  - [x] nested **bold** label',
+    );
+  });
+
+  it('folds tick state stored beside an older note into its text once', () => {
+    const folded = applyChecksToText('- [ ] one\n- [ ] two', {
+      [checkboxKey('one', 0)]: true,
+      [checkboxKey('two', 0)]: false,
+    });
+    expect(folded).toBe('- [x] one\n- [ ] two');
+    expect(applyChecksToText(folded, { [checkboxKey('one', 0)]: true })).toBe(folded);
   });
 });
 

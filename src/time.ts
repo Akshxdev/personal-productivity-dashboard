@@ -1,4 +1,4 @@
-import { DAY_START_HOUR } from '../service/day.mjs';
+import { DAY_START_HOUR, isDayKey } from '../service/day.mjs';
 
 /**
  * One clock rule for every surface. Minutes are counted from the start of the
@@ -54,4 +54,32 @@ export function clockLabel(date: Date): string {
 /** True for a minute offset the grid can hold. */
 export function isGridMinute(minutes: number): boolean {
   return Number.isInteger(minutes) && minutes % GRID_MINUTES === 0;
+}
+
+const LONG_DAY = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+});
+
+const LONG_DAY_WITH_YEAR = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+/**
+ * A day key (`YYYY-MM-DD`) read as the calendar date it names. The date is
+ * built from its own parts, not parsed from the string, so a day key never
+ * shifts with the machine's timezone. Anything that is not a real day key —
+ * including one no calendar has, such as `2026-02-31` — is returned unchanged
+ * rather than turned into an invented date.
+ */
+export function formatDayKey(day: string, options: { year?: boolean } = {}): string {
+  if (!isDayKey(day)) return day;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return (options.year === true ? LONG_DAY_WITH_YEAR : LONG_DAY).format(date);
 }

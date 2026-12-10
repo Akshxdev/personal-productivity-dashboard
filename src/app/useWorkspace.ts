@@ -17,6 +17,7 @@ import { formatDayMinutes } from '../time';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DayRequestError,
+  isRefused,
   REQUEST_TIMEOUT_MS,
   completeBacklogItemLate,
   copyDayPlan as copyDayPlanRequest,
@@ -114,19 +115,6 @@ import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
 
-
-/**
- * A 4xx is the service answering, not the service being unreachable. The two
- * facts are different and the page says which one happened.
- */
-function isRefused(error: unknown): boolean {
-  return (
-    error instanceof DayRequestError &&
-    error.status !== null &&
-    error.status >= 400 &&
-    error.status < 500
-  );
-}
 
 /** The service's own sentence when it gave one; a plain fallback otherwise. */
 function failureDetail(error: unknown, fallback: string): string {
@@ -271,7 +259,9 @@ export function useWorkspace() {
   // seven day projections and draws them side by side. It reads only when the
   // tab is open, so the page's first paint never waits on seven days. The
   // month is a third view over the same day projections, read the same way.
-  const [view, setView] = useState<'day' | 'week' | 'month'>('day');
+  // Cadence is a fourth view, over the log and the ideas list; it reads the log
+  // only while it is open.
+  const [view, setView] = useState<'day' | 'week' | 'month' | 'cadence'>('day');
   // The day the Day surface shows. It defaults to today, and a Month cell sets
   // it: opening a cell must open that day's schedule, not just its note beside
   // today's. `today` below stays the real day, for the clock, the now line and
@@ -304,6 +294,10 @@ export function useWorkspace() {
   // The view that had focus before a switch, so the day returns to the tab that
   // asked for it rather than to the top of the document.
   const viewTabsRef = useRef<HTMLDivElement | null>(null);
+  // Cadence's search box, registered by the archive itself. The `c` shortcut
+  // focuses it; arriving by the tab strip's arrows must not, or roving tab
+  // focus is ripped out of the tablist on every arrow key.
+  const cadenceSearchRef = useRef<HTMLInputElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
   const habitsToggleRef = useRef<HTMLButtonElement | null>(null);
   const logToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -341,7 +335,10 @@ export function useWorkspace() {
   // The view as of the last render, mirrored for the broadcast listener: it
   // must refresh the board that is open without re-subscribing (and losing a
   // pending timer) on every view change.
-  const viewRef = useRef<'day' | 'week' | 'month'>('day');
+  const viewRef = useRef<'day' | 'week' | 'month' | 'cadence'>('day');
+  // Bumped whenever the record grows, by this tab or another one. Surfaces that
+  // read the log (the archive, an open note) follow it instead of polling.
+  const [logRevision, setLogRevision] = useState(0);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -411,7 +408,9 @@ export function useWorkspace() {
 
   // Switching views is a change the person made, so focus follows it: the
   // board's range heading when the week or the month opens, and the Day tab
-  // when the day comes back. `w`, `m` and the header tabs share this path.
+  // when the day comes back. `w`, `m`, `c` and the header tabs share this path.
+  // Cadence takes its own focus, on its search box, because that is where its
+  // one job starts.
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
@@ -424,7 +423,7 @@ export function useWorkspace() {
     }
     if (view === 'week') weekRef.current?.focus();
     else if (view === 'month') monthRef.current?.focus();
-    else viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
+    else if (view === 'day') viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
   }, [view]);
 
   const openNote = useCallback((day: string) => {
@@ -773,6 +772,8 @@ export function useWorkspace() {
       const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
       if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
       if (message.lastSeq > ownLastSeq.current) ownLastSeq.current = message.lastSeq;
+      // The log grew. Whoever reads it (the archive, an open note) re-reads.
+      setLogRevision((revision) => revision + 1);
     };
     worker.addEventListener('message', onMessage);
     return () => worker.removeEventListener?.('message', onMessage);
@@ -804,6 +805,7 @@ export function useWorkspace() {
         // The direct worker notice may have arrived first; then this was this
         // tab's own write and the screen already has it.
         if (maxRemoteSeq.current <= ownLastSeq.current) return;
+        setLogRevision((revision) => revision + 1);
         reload();
         // The Day read is not the whole page: the Week board's copy preview
         // and the Month rail would run against stale facts for as long as
@@ -1103,6 +1105,20 @@ export function useWorkspace() {
         return;
       }
 
+      // C is the Cadence archive: every note and every idea in one place.
+      // Toggling away returns to the day; toggling in lands in its search
+      // box, the one place the archive's focus is taken on purpose. The
+      // tab strip never does this: arrows there keep focus in the tablist.
+      if (event.key === 'c' || event.key === 'C') {
+        event.preventDefault();
+        setView((current) => (current === 'cadence' ? 'day' : 'cadence'));
+        requestAnimationFrame(() => {
+          if (view === 'cadence') return;
+          cadenceSearchRef.current?.focus();
+        });
+        return;
+      }
+
       // The backlog is a disclosure, so its toggle is a button; B reaches the
       // same button without a mouse. The panel moves focus itself.
       if (event.key === 'b' || event.key === 'B') {
@@ -1148,6 +1164,7 @@ export function useWorkspace() {
     present.named,
     present.openSession,
     toggleCurrent,
+    view,
   ]);
 
   const handleCreate = useCallback(
@@ -1784,6 +1801,8 @@ export function useWorkspace() {
     setSessionError,
     noteDay,
     setNoteDay,
+    logRevision,
+    cadenceSearchRef,
     logOpen,
     setLogOpen,
     view,

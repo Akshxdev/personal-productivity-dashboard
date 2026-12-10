@@ -1,52 +1,71 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
-  DayRequestError,
-  fetchNote,
-  saveNote,
-  setNoteCheck,
-  type DayNote,
-} from './api';
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type {
+  ChangeEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  FocusEvent as ReactFocusEvent,
+} from 'react';
+import { fetchNote, saveNote } from './api';
 import { NoteMarkdown } from './NoteMarkdown';
-import { NOTE_FORMATS, applyFormat, type NoteFormat } from './markdown';
+import {
+  NOTE_FORMATS,
+  applyFormat,
+  type NoteFormat,
+} from './markdown';
+import {
+  NoteSession,
+  SAVE_DEBOUNCE_MS,
+  type NoteSessionView,
+  type SaveState,
+} from './noteSession';
+import { formatDayKey } from './time';
+import { useViewport } from './app/useViewport';
 
 /**
  * The note drawer: opened beside the schedule, never in place of it (ticket 10).
  * It holds one date's note as markdown text with a small format strip above the
- * editor and the rendered view below it. Ticks are stored separately from the
- * text (ADR 0003), so editing the text does not drop a box.
+ * editor and the rendered view below it.
+ *
+ * This file is the view. The write state — the debounce, the queue, the draft
+ * in localStorage, the one sentence about what happened — lives in
+ * `NoteSession`, which is DOM-free and tested directly. The editor is honest
+ * about the words on screen: `Saving…` while a write is in flight, `Saved` only
+ * once the record has answered, `Not saved` when the text on screen is not what
+ * the record holds. A tick is an edit of the text (the fix #23 owes ADR 0003)
+ * and is not drawn as ticked until its own write lands.
  */
-
-type LoadState = 'loading' | 'ready' | 'offline';
-type SaveState = 'clean' | 'dirty' | 'saving' | 'refused' | 'offline';
 
 /**
- * A 4xx is the service answering, not the service being unreachable. The drawer
- * shows a different sentence for each, like the day does.
+ * The one line under the editor. It says which of the three things happened,
+ * in the three words the ticket asks for, and adds the reason only when there
+ * is one: a save that failed must never read as a save.
  */
-function isRefused(error: unknown): boolean {
-  return (
-    error instanceof DayRequestError &&
-    error.status !== null &&
-    error.status >= 400 &&
-    error.status < 500
-  );
+export function saveLabel(
+  state: SaveState,
+  note: { saved: boolean; at: string | null },
+): string {
+  if (state === 'saving') return 'Saving…';
+  if (state === 'dirty') return 'Not saved · edited';
+  if (state === 'refused') return 'Not saved · change refused';
+  if (state === 'offline') return 'Not saved · the record is unreachable';
+  if (!note.saved) return 'Not saved · never written';
+  const at = clockTime(note.at);
+  return at ? `Saved · ${at}` : 'Saved';
 }
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** The day key as the header reads it, in local calendar terms. */
+/** The day key as the drawer's header reads it, in local calendar terms. */
 export function formatNoteDay(day: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!match) return day;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  return new Intl.DateTimeFormat('en-GB', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-  }).format(date);
+  return formatDayKey(day);
 }
 
 function clockTime(iso: string | null): string | null {
@@ -57,70 +76,111 @@ function clockTime(iso: string | null): string | null {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
-function withCheck(
-  checks: Readonly<Record<string, boolean>>,
-  key: string,
-  checked: boolean,
-): Record<string, boolean> {
-  const next: Record<string, boolean> = { ...checks };
-  if (checked) next[key] = true;
-  else delete next[key];
-  return next;
+/**
+ * What the drawer can promise when the record is out of reach. It promises
+ * exactly as much as happened: a browser that refused a draft keeps nothing,
+ * and saying "kept on this device" then would be a lie.
+ */
+export function unreadCopy(view: NoteSessionView): string | null {
+  const offline = view.load === 'unread' || view.save === 'offline';
+  if (!offline) return null;
+  if (!view.draftKept) {
+    return 'The note cannot be reached, and this browser refused to keep a draft: what you type stays on this screen only.';
+  }
+  return 'The note cannot be reached. What you type is kept as a draft on this device, so a reload finds it.';
+}
+
+const FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/** Keep Tab inside an overlay, so the page behind it is never reached. */
+function trapTab(event: ReactKeyboardEvent<HTMLElement>, container: HTMLElement): void {
+  const items = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
+  if (items.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (first === undefined || last === undefined) return;
+
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !container.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+    return;
+  }
+  if (active === last || !container.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 export interface NoteDrawerProps {
   /** The date whose note is open. A month-grid cell passes its own date here. */
   day: string;
   onClose: () => void;
+  /**
+   * A counter the page bumps when the record grows, from this tab or another.
+   * The drawer re-reads while it is clean; typing always wins over a refresh.
+   */
+  revision?: number;
 }
 
-export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
-  const [load, setLoad] = useState<LoadState>('loading');
-  const [saveState, setSaveState] = useState<SaveState>('clean');
-  const [note, setNote] = useState<DayNote | null>(null);
-  const [draft, setDraft] = useState('');
-  const [checks, setChecks] = useState<Record<string, boolean>>({});
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
+  const viewport = useViewport();
+  // Below 768 px the drawer covers the page, so it is a modal dialog and Tab
+  // must not reach the schedule behind it. Above that it sits beside the day
+  // and leaves the page usable, so it stays a plain complementary region.
+  const overlay = viewport === 'narrow';
 
-  // The last rendered values, read by callbacks that run after an await.
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const noteRef = useRef<DayNote | null>(note);
-  noteRef.current = note;
-  const checksRef = useRef(checks);
-  checksRef.current = checks;
-  const savingRef = useRef(false);
+  const session = useMemo(
+    () =>
+      new NoteSession({
+        day,
+        read: () => fetchNote(day),
+        write: (text) => saveNote(day, text),
+      }),
+    [day],
+  );
 
-  // A new day is a new note: nothing from the previous one carries over.
+  const view = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot,
+  );
+
+  // Where the cursor came from, so closing puts it back. Declared before the
+  // editor's own focus effect so the opener is read first.
+  const openerRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    let active = true;
-    setLoad('loading');
-    setSaveState('clean');
-    setNote(null);
-    setDraft('');
-    setChecks({});
-
-    fetchNote(day)
-      .then((payload) => {
-        if (!active) return;
-        setNote(payload);
-        setDraft(payload.markdown);
-        setChecks(payload.checks);
-        setLoad('ready');
-        setSaveState('clean');
-      })
-      .catch(() => {
-        if (!active) return;
-        // The page still opens. The editor stays usable, and a failed save
-        // says so instead of pretending the note reached disk.
-        setLoad('offline');
-        setSaveState('offline');
-      });
-
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      openerRef.current = active;
+    }
     return () => {
-      active = false;
+      const opener = openerRef.current;
+      if (opener?.isConnected) opener.focus();
     };
-  }, [day]);
+  }, []);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    void session.start();
+    // Leaving, or switching dates, writes what is owed before the old note
+    // stops being painted: a date switch must not drop a pending debounce.
+    return () => session.close();
+  }, [session]);
 
   // The drawer was opened by a person, so taking focus is expected; the editor
   // is the thing they came to type in.
@@ -128,84 +188,84 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
     textareaRef.current?.focus();
   }, [day]);
 
-  /** Write the draft and adopt the service's answer. Null when it did not land. */
-  const persist = useCallback(async (): Promise<DayNote | null> => {
-    if (savingRef.current) return null;
-    setSaveState('saving');
-    savingRef.current = true;
-    try {
-      const saved = await saveNote(day, draftRef.current);
-      setNote(saved);
-      setChecks(saved.checks);
-      setLoad('ready');
-      setSaveState(draftRef.current === saved.markdown ? 'clean' : 'dirty');
-      return saved;
-    } catch (error) {
-      setSaveState(isRefused(error) ? 'refused' : 'offline');
-      return null;
-    } finally {
-      savingRef.current = false;
-    }
-  }, [day]);
+  useEffect(() => {
+    if (revision === 0) return;
+    void session.refresh();
+  }, [session, revision]);
 
   const close = useCallback(() => {
-    // Leaving with a dirty draft writes it on the way out. A failure cannot be
-    // reported on a drawer that is gone, so the page's status mark carries the
-    // last confirmed state instead of a misleading "saved".
-    if (draftRef.current !== (noteRef.current?.markdown ?? null)) void persist();
+    session.close();
     onClose();
-  }, [onClose, persist]);
+  }, [onClose, session]);
 
-  const change = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
-    const value = event.target.value;
-    setDraft(value);
-    setSaveState(value === (noteRef.current?.markdown ?? null) ? 'clean' : 'dirty');
+  const change = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => {
+      session.adopt(event.target.value);
+    },
+    [session],
+  );
+
+  const flush = useCallback(() => session.flush(), [session]);
+
+  // The format strip is one toolbar: a single Tab stop, arrows move within
+  // it. The active button is the one the roving index names; focusing any
+  // button restates the index, so mouse and keyboard agree.
+  const [stripIndex, setStripIndex] = useState(0);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+
+  const focusStripButton = useCallback((index: number) => {
+    const buttons = stripRef.current?.querySelectorAll<HTMLButtonElement>('.format-button');
+    const count = buttons?.length ?? 0;
+    if (count === 0) return;
+    const wrapped = ((index % count) + count) % count;
+    setStripIndex(wrapped);
+    buttons?.[wrapped]?.focus();
   }, []);
 
-  const applyStrip = useCallback((format: NoteFormat) => {
-    const element = textareaRef.current;
-    if (!element) return;
+  const onStripKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      let next: number | null = null;
+      if (event.key === 'ArrowRight') next = stripIndex + 1;
+      else if (event.key === 'ArrowLeft') next = stripIndex - 1;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = NOTE_FORMATS.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      focusStripButton(next);
+    },
+    [focusStripButton, stripIndex],
+  );
 
-    const result = applyFormat(
-      { text: element.value, start: element.selectionStart, end: element.selectionEnd },
-      format,
+  const onStripFocus = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
+    const buttons = Array.from(
+      stripRef.current?.querySelectorAll<HTMLButtonElement>('.format-button') ?? [],
     );
-    setDraft(result.text);
-    setSaveState(result.text === (noteRef.current?.markdown ?? null) ? 'clean' : 'dirty');
-    element.focus();
-    // React writes the new value on the next render; select after that paint.
-    requestAnimationFrame(() => {
-      element.setSelectionRange(result.start, result.end);
-    });
+    const index = buttons.indexOf(event.target as unknown as HTMLButtonElement);
+    if (index >= 0) setStripIndex(index);
   }, []);
 
   const toggleCheck = useCallback(
-    (key: string, checked: boolean) => {
-      void (async () => {
-        // A tick is stored against saved text, so a dirty draft is written
-        // first. The tick then belongs to the line the saved note contains.
-        const unsaved = draftRef.current !== (noteRef.current?.markdown ?? null);
-        if (unsaved || !noteRef.current?.saved) {
-          if (savingRef.current) return;
-          const saved = await persist();
-          if (!saved) return;
-        }
+    (key: string, checked: boolean) => session.tick(key, checked),
+    [session],
+  );
 
-        const previous = checksRef.current;
-        setChecks(withCheck(previous, key, checked));
-        try {
-          const written = await setNoteCheck(day, key, checked);
-          setNote(written);
-          setChecks(written.checks);
-          setSaveState('clean');
-        } catch (error) {
-          // The box goes back to where it was; the drawer marks the failure.
-          setChecks(previous);
-          setSaveState(isRefused(error) ? 'refused' : 'offline');
-        }
-      })();
+  const applyStrip = useCallback(
+    (format: NoteFormat) => {
+      const element = textareaRef.current;
+      if (!element) return;
+
+      const result = applyFormat(
+        { text: element.value, start: element.selectionStart, end: element.selectionEnd },
+        format,
+      );
+      session.adopt(result.text);
+      element.focus();
+      // React writes the new value on the next render; select after that paint.
+      requestAnimationFrame(() => {
+        element.setSelectionRange(result.start, result.end);
+      });
     },
-    [day, persist],
+    [session],
   );
 
   const onKeyDown = useCallback(
@@ -216,40 +276,35 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
         close();
         return;
       }
+      if (event.key === 'Tab' && overlay) {
+        const container = asideRef.current;
+        if (container) trapTab(event, container);
+        return;
+      }
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        void persist();
+        flush();
       }
     },
-    [close, persist],
+    [close, flush, overlay],
   );
 
-  const savedAt = clockTime(note?.updatedAt ?? null);
-  const statusLabel =
-    saveState === 'dirty'
-      ? 'not saved yet'
-      : saveState === 'saving'
-        ? 'saving…'
-        : saveState === 'refused'
-          ? 'change refused'
-          : saveState === 'offline'
-            ? load === 'offline' && note === null
-              ? 'service unreachable · note not read'
-              : 'not saved · service unreachable'
-            : note === null || !note.saved
-              ? 'never written'
-              : savedAt
-                ? `saved ${savedAt}`
-                : 'saved';
-
-  const dirty = draft !== (note?.markdown ?? '');
+  const statusLabel = saveLabel(view.save, {
+    saved: view.note?.saved ?? false,
+    at: view.note?.updatedAt ?? null,
+  });
+  const unread = unreadCopy(view);
 
   return (
     <aside
       id="note-drawer"
+      ref={asideRef}
       className="note-drawer"
       aria-label={`Note for ${formatNoteDay(day)}`}
-      data-load={load}
+      role="dialog"
+      aria-modal={overlay ? true : undefined}
+      data-load={view.load}
+      data-overlay={overlay ? 'true' : undefined}
       onKeyDown={onKeyDown}
     >
       <header className="note-head">
@@ -268,19 +323,26 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
         </button>
       </header>
 
-      {load === 'loading' ? (
+      {view.load === 'loading' ? (
         <p className="note-status" role="status">
           Reading the note
         </p>
       ) : null}
-      {load === 'offline' ? (
+      {unread ? (
         <p className="note-status note-status-warn" role="status">
-          Service unreachable. You can type, but nothing saves until it returns.
+          {unread}
         </p>
       ) : null}
 
-      <div className="format-strip" role="toolbar" aria-label="Note formatting">
-        {NOTE_FORMATS.map((action) => (
+      <div
+        className="format-strip"
+        role="toolbar"
+        aria-label="Note formatting"
+        ref={stripRef}
+        onKeyDown={onStripKeyDown}
+        onFocus={onStripFocus}
+      >
+        {NOTE_FORMATS.map((action, index) => (
           <button
             key={action.format}
             type="button"
@@ -288,6 +350,7 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
             data-format={action.format}
             aria-label={action.label}
             title={action.label}
+            tabIndex={index === stripIndex ? 0 : -1}
             onClick={() => applyStrip(action.format)}
           >
             {action.glyph}
@@ -298,8 +361,9 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
       <textarea
         ref={textareaRef}
         className="note-editor"
-        value={draft}
+        value={view.text}
         onChange={change}
+        onBlur={flush}
         aria-label="Note text, in markdown"
         placeholder="Write the day…"
         spellCheck
@@ -309,35 +373,33 @@ export function NoteDrawer({ day, onClose }: NoteDrawerProps) {
         <button
           type="button"
           className="note-save"
-          onClick={() => void persist()}
-          aria-disabled={saveState === 'saving' ? true : undefined}
-          aria-busy={saveState === 'saving' ? true : undefined}
+          onClick={flush}
+          aria-disabled={view.save === 'saving' ? true : undefined}
+          aria-busy={view.save === 'saving' ? true : undefined}
           aria-keyshortcuts="Control+Enter"
         >
-          {saveState === 'saving' ? 'Saving…' : 'Save'}
+          {view.save === 'saving' ? 'Saving…' : 'Save'}
         </button>
         <span
           className="note-save-state"
-          data-save={saveState}
+          data-save={view.save}
+          data-written={view.note?.saved === true ? 'true' : 'false'}
           role="status"
           aria-live="polite"
         >
           {statusLabel}
         </span>
-        {dirty && saveState !== 'saving' ? (
-          <span className="note-dirty" aria-hidden="true">
-            edited
-          </span>
-        ) : null}
       </div>
 
       <section className="note-preview" aria-label="Rendered note">
         <NoteMarkdown
-          markdown={draft}
-          checks={checks}
+          markdown={view.text}
+          checks={view.pendingChecks}
           onToggleCheck={toggleCheck}
         />
       </section>
     </aside>
   );
 }
+
+export { SAVE_DEBOUNCE_MS };

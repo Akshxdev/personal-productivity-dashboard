@@ -36,6 +36,7 @@ import { RadioPlayer } from '../radio/RadioPlayer';
 import { useStorage } from '../storage/useStorage';
 import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
 import { NoteDrawer } from '../NoteDrawer';
+import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
 import { countOpen } from '../ideas';
@@ -73,7 +74,7 @@ import './Shell.css';
  * act on the view rather than on a surface inside it.
  */
 
-export type ShellView = 'day' | 'week' | 'month';
+export type ShellView = 'day' | 'week' | 'month' | 'cadence';
 
 interface ViewDefinition {
   value: ShellView;
@@ -86,6 +87,7 @@ const VIEWS: readonly ViewDefinition[] = [
   { value: 'day', label: 'Day', keys: 'd' },
   { value: 'week', label: 'Week', keys: 'w' },
   { value: 'month', label: 'Month', keys: 'm' },
+  { value: 'cadence', label: 'Cadence', keys: 'c' },
 ];
 
 /** The day key (`YYYY-MM-DD`) for a date, in the person's own timezone. */
@@ -625,6 +627,18 @@ export function Shell() {
                 onOpenDay={ws.openDay}
               />
             </TabsPanel>
+            <TabsPanel className="shell-view" value="cadence">
+              {/* The archive reads the whole log, so it waits for the page to
+                  be open. Opening an entry's day puts its note beside it. */}
+              <Cadence
+                ideas={ws.ideas}
+                ideasStatus={ws.ideasStatus}
+                active={ws.view === 'cadence'}
+                revision={ws.logRevision}
+                searchRef={ws.cadenceSearchRef}
+                onOpenDay={ws.openNote}
+              />
+            </TabsPanel>
           </main>
 
           {wide ? (
@@ -682,7 +696,11 @@ export function Shell() {
       </Tabs>
 
       {ws.noteDay ? (
-        <NoteDrawer day={ws.noteDay} onClose={() => ws.setNoteDay(null)} />
+        <NoteDrawer
+          day={ws.noteDay}
+          revision={ws.logRevision}
+          onClose={() => ws.setNoteDay(null)}
+        />
       ) : null}
       {ws.logOpen ? (
         <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />

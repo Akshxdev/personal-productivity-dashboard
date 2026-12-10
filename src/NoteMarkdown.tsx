@@ -37,13 +37,20 @@ function renderSpans(spans: readonly Span[], prefix: string): ReactNode[] {
 
 export interface NoteMarkdownProps {
   markdown: string;
-  /** Stored tick state by checkbox key. Absent means "not ticked". */
-  checks: Readonly<Record<string, boolean>>;
-  /** Store a tick, or clear it. The drawer persists it separately from the text. */
-  onToggleCheck: (key: string, checked: boolean) => void;
+  /**
+   * Tick state stored beside the text, read by older notes. Absent means none.
+   * A tick now lives in the text (`- [x]`), so the drawer does not pass this;
+   * it is still honoured when a surface hands it in, because the store has
+   * notes written before the fix.
+   */
+  checks?: Readonly<Record<string, boolean>>;
+  /** Store a tick, or clear it. Absent renders the boxes read-only. */
+  onToggleCheck?: (key: string, checked: boolean) => void;
 }
 
-export function NoteMarkdown({ markdown, checks, onToggleCheck }: NoteMarkdownProps) {
+const NO_CHECKS: Readonly<Record<string, boolean>> = {};
+
+export function NoteMarkdown({ markdown, checks = NO_CHECKS, onToggleCheck }: NoteMarkdownProps) {
   const nodes = useMemo(() => parseNote(markdown), [markdown]);
 
   if (nodes.length === 0) {
@@ -81,18 +88,31 @@ export function NoteMarkdown({ markdown, checks, onToggleCheck }: NoteMarkdownPr
                 ))}
               </ul>
             );
-          case 'checkbox':
+          case 'checkbox': {
+            const checked = checks[node.key] ?? node.checkedInText;
+            // A box whose line has no words has no label text to name it, so
+            // it gets the one name the parser has (`'Checkbox'`). With words,
+            // the wrapping label already names it and a second name would
+            // replace what the person reads.
+            const empty = node.spans.length === 0;
             return (
-              <label key={key} className="note-check" data-ticked={checks[node.key] === true ? 'true' : undefined}>
+              <label
+                key={key}
+                className="note-check"
+                data-ticked={checked ? 'true' : undefined}
+              >
                 <input
                   type="checkbox"
                   className="note-check-box"
-                  checked={checks[node.key] ?? node.checkedInText}
-                  onChange={(event) => onToggleCheck(node.key, event.target.checked)}
+                  checked={checked}
+                  disabled={onToggleCheck === undefined}
+                  onChange={(event) => onToggleCheck?.(node.key, event.target.checked)}
+                  aria-label={empty ? node.label : undefined}
                 />
                 <span className="note-check-label">{renderSpans(node.spans, key)}</span>
               </label>
             );
+          }
         }
       })}
     </div>

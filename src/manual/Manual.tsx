@@ -371,6 +371,12 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                 </div>
                 <div className="manual-key">
                   <dt>
+                    <kbd>C</kbd>
+                  </dt>
+                  <dd>Cadence: every note and every idea, searchable.</dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
                     <kbd>B</kbd>
                   </dt>
                   <dd>Backlog.</dd>

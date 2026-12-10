@@ -117,10 +117,12 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('now-line');
     expect(html).toContain('00:00');
 
-    // The header's three tabs and the manual button.
+    // The header's four tabs — the three boards and the archive — and the
+    // manual button.
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-label="View"');
-    expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(3);
+    expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(4);
+    expect(html).toContain('Cadence');
     expect(html).toContain('aria-label="Open the manual"');
   });
 

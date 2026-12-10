@@ -36,6 +36,16 @@ async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
   }
 }
 
+/**
+ * Wait for the boot to answer. A fixed sleep is a bet on how fast SQLite
+ * compiles under whatever else the suite is doing; polling settles the moment
+ * the answer arrives and fails with the same assertion when it never does.
+ */
+async function waitForAnswer(responses: readonly unknown[], ms = 5000): Promise<void> {
+  const deadline = Date.now() + ms
+  while (responses.length === 0 && Date.now() < deadline) await sleep(5)
+}
+
 function fakePort(): {
   scope: WorkerScope
   responses: EngineResponse[]
@@ -125,7 +135,7 @@ describe('worker: a failed boot still answers every request', () => {
       return engine
     })
 
-    await waitFor(() => responses.some((response) => response.type === 'ready'))
+    await waitForAnswer(responses)
     expect(responses[0]).toMatchObject({ type: 'ready' })
 
     send({ type: 'nonsense', requestId: 'unknown-1' })
@@ -155,7 +165,7 @@ describe('worker: a request is answered from the router', () => {
       return engine
     })
 
-    await sleep(20)
+    await waitForAnswer(responses)
     expect(responses[0]).toMatchObject({ type: 'ready' })
 
     send({

@@ -1137,6 +1137,23 @@ body {
   overflow-y: auto;
 }
 
+/* At 375 px the drawer is the screen. Below the frame it would sit under the
+   fixed sheet bar, and a tick at the bottom of the note could not be reached;
+   one full-height sheet over the shell is the only shape that keeps every line
+   and every box usable. */
+@media (max-width: 767px) {
+  .note-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    flex: 1 1 auto;
+    inline-size: 100%;
+    block-size: 100dvh;
+    padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
+    border-left: 0;
+  }
+}
+
 @keyframes note-drawer-in {
   from {
     opacity: 0;
@@ -1320,8 +1337,10 @@ body {
   color: var(--muted);
 }
 
-.note-save-state[data-save='saved'],
-.note-save-state[data-save='clean'] {
+/* The confirmed colour is for a note the record actually holds. A clean editor
+   on a date nobody has written yet reads "Not saved · never written", which
+   must not be painted as a save. */
+.note-save-state[data-save='clean'][data-written='true'] {
   color: var(--sage);
 }
 
@@ -3723,6 +3742,310 @@ body {
 
   .month-cell-head {
     gap: 2px;
+  }
+}
+
+/* ---------- Cadence: every note and idea ---------- */
+
+/* The archive is a reading surface: a search line, a filter, then days. Every
+   colour here is a token; the page owns no palette of its own. */
+.cadence {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+.cadence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.cadence-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cadence-count {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.cadence-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.cadence-search {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.cadence-search-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.cadence-search-input::placeholder {
+  color: var(--muted);
+}
+
+.cadence-clear {
+  flex: 0 0 auto;
+  padding: 5px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-clear:hover {
+  color: var(--ink);
+}
+
+.cadence-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  margin-inline-start: auto;
+  padding: var(--ui-space-1);
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+}
+
+.cadence-filter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-filter:hover {
+  color: var(--ink);
+}
+
+.cadence-filter[aria-pressed='true'] {
+  border-color: var(--hairline);
+  background: var(--ui-raised);
+  color: var(--ink);
+}
+
+.cadence-filter-count {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.cadence-clear:focus-visible,
+.cadence-filter:focus-visible,
+.cadence-search-input:focus-visible,
+.cadence-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cadence-reading,
+.cadence-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.cadence-warn {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--warning);
+}
+
+.cadence-days {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+.cadence-day {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.cadence-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding-block-end: 5px;
+  border-block-end: 1px solid var(--hairline);
+}
+
+.cadence-day-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.cadence-day-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.cadence-entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+.cadence-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-inline-size: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+}
+
+.cadence-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+}
+
+.cadence-chip {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cadence-entry[data-kind='note'] .cadence-chip {
+  color: var(--accent);
+}
+
+.cadence-entry[data-kind='idea'] .cadence-chip {
+  color: var(--sage);
+}
+
+.cadence-status {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cadence-time {
+  margin-inline-start: auto;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cadence-entry-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.cadence-entry-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.cadence-open {
+  align-self: flex-start;
+  margin-block-start: 2px;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-open:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+@media (max-width: 480px) {
+  /* 375 px: the filter drops under the search line and the counts stay with
+     their words rather than widening the row. */
+  .cadence-filters {
+    inline-size: 100%;
+    margin-inline-start: 0;
+    justify-content: space-between;
   }
 }
 

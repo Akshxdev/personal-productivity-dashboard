@@ -27,7 +27,7 @@ import {
   reorderIdeas,
   updateIdea,
 } from '../service/ideas.mjs'
-import { readNote, writeCheck, writeNote } from '../service/notes.mjs'
+import { listNotes, readNote, writeCheck, writeNote } from '../service/notes.mjs'
 import {
   completeBacklogItemLate,
   dropBacklogItem,
@@ -645,6 +645,10 @@ export async function createRouter(options) {
       })
     }
     return answer(200, readDayLog(db(), dayKey, now))
+  }
+
+  function sendNotes() {
+    return answer(200, { notes: listNotes(db()) })
   }
 
   function sendNote(dayKey) {
@@ -1296,6 +1300,11 @@ export async function createRouter(options) {
         })
       }
       return handleWriteCheck(dayKey, body)
+    }
+
+    if (pathname === '/api/notes') {
+      if (method !== 'GET') return methodNotAllowed()
+      return sendNotes()
     }
 
     match = NOTE_PATH.exec(pathname)

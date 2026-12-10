@@ -538,7 +538,19 @@
 }
 
 .shell[data-viewport='narrow'] .shell-head-actions {
+  flex-wrap: wrap;
   justify-content: space-between;
+}
+
+/* Four views at 375 px: the tabs take their own line and drop their key
+   hints, so no tab is clipped and nothing scrolls sideways. */
+.shell[data-viewport='narrow'] .shell-tabs {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+
+.shell[data-viewport='narrow'] .shell-tab-key {
+  display: none;
 }
 
 .shell[data-viewport='narrow'] .shell-main {

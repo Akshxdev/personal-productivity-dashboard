@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import type { Idea, ListedNote } from './api';
+import {
+  cadenceDays,
+  countKind,
+  filterEntries,
+  groupByDay,
+  ideaEntries,
+  localDayKey,
+  ideaExcerpt,
+  noteEntries,
+  noteExcerpt,
+  noteTitle,
+  plainNoteText,
+  queryWords,
+  searchEntries,
+  sortEntries,
+  type CadenceEntry,
+} from './cadence';
+import { checkboxKey } from './markdown';
+
+/**
+ * The archive's rules, as pure functions: what the log holds, what a word
+ * finds, and how the days are counted. A note from six months ago is not a
+ * special case here, which is the point.
+ */
+
+/** One projection row, as `GET /api/notes` answers it. */
+function listed(date: string, markdown: string, updatedAt = `${date}T09:00:00.000Z`): ListedNote {
+  return { date, markdown, updatedAt };
+}
+
+function idea(overrides: Partial<Idea> = {}): Idea {
+  return {
+    id: 'idea-1',
+    title: 'A standing idea',
+    body: 'The body of the idea',
+    status: 'open',
+    actionTaken: '',
+    qOrder: 1,
+    tags: [],
+    createdAt: '2026-06-14T08:00:00.000Z',
+    updatedAt: '2026-06-14T08:00:00.000Z',
+    droppedAt: null,
+    dropReason: null,
+    picks: [],
+    ...overrides,
+  };
+}
+
+function entry(overrides: Partial<CadenceEntry> = {}): CadenceEntry {
+  return {
+    kind: 'note',
+    id: '2026-06-01',
+    day: '2026-06-01',
+    at: '2026-06-01T09:00:00.000Z',
+    title: 'A title',
+    text: 'A title\n\nsome words',
+    status: null,
+    ...overrides,
+  };
+}
+
+describe('noteEntries', () => {
+  it('reads one entry per projection row, under the day the note is about', () => {
+    const entries = noteEntries([
+      listed('2026-06-01', 'edited words', '2026-06-01T10:00:00.000Z'),
+      listed('2026-06-02', 'another day'),
+    ]);
+
+    expect(entries).toHaveLength(2);
+    const june1 = entries.find((item) => item.day === '2026-06-01');
+    expect(june1?.text).toBe('edited words');
+    expect(june1?.title).toBe('edited words');
+    expect(june1?.at).toBe('2026-06-01T10:00:00.000Z');
+  });
+
+  it('drops a blank note, because there is nothing to read', () => {
+    expect(noteEntries([listed('2026-06-01', '   ')])).toEqual([]);
+  });
+
+  it('drops a row whose day no calendar has', () => {
+    expect(noteEntries([listed('2026-02-31', 'words')])).toEqual([]);
+    expect(noteEntries([listed('not-a-day', 'words')])).toEqual([]);
+  });
+});
+
+describe('ideaEntries', () => {
+  it('files an idea on the local day it was created, with its status', () => {
+    const [entry] = ideaEntries([idea()]);
+    expect(entry?.kind).toBe('idea');
+    expect(entry?.day).toBe(localDayKey('2026-06-14T08:00:00.000Z'));
+    expect(entry?.status).toBe('Open');
+    expect(entry?.title).toBe('A standing idea');
+  });
+
+  it('does not invent a title for an untitled idea', () => {
+    expect(ideaEntries([idea({ title: '  ' })])[0]?.title).toBe('Untitled idea');
+  });
+
+  it('keeps a one-line idea body whole, because it has no title line to skip', () => {
+    const [entry] = ideaEntries([idea({ body: 'The only line' })]);
+    expect(ideaExcerpt(entry?.text ?? '')).toBe('The only line');
+    // The note rule would have dropped it: the first line is the note's title.
+    expect(noteExcerpt('The only line')).toBe('');
+  });
+
+  it('clips a long idea body and collapses its whitespace', () => {
+    expect(ideaExcerpt('  one\n\n  two  ')).toBe('one two');
+    expect(ideaExcerpt('x'.repeat(300), 10)).toBe(`${'x'.repeat(9)}…`);
+    expect(ideaExcerpt('short', 10)).toBe('short');
+  });
+});
+
+describe('search', () => {
+  const entries = [
+    entry({ id: 'old', day: '2026-06-01', text: 'A title\n\nWe spoke to the harbourmaster' }),
+    entry({ id: 'new', day: '2026-12-01', text: 'A title\n\nsomething else' }),
+  ];
+
+  it('finds a word inside a note from six months ago', () => {
+    const found = searchEntries(entries, 'harbourmaster');
+    expect(found.map((item) => item.id)).toEqual(['old']);
+    expect(found[0]?.day).toBe('2026-06-01');
+  });
+
+  it('ignores case and surrounding space', () => {
+    expect(searchEntries(entries, '  HARBOURMASTER  ')).toHaveLength(1);
+  });
+
+  it('requires every word but not in order', () => {
+    expect(searchEntries(entries, 'spoke harbourmaster')).toHaveLength(1);
+    expect(searchEntries(entries, 'spoke nothing')).toHaveLength(0);
+  });
+
+  it('reads every entry for an empty query', () => {
+    expect(searchEntries(entries, '   ')).toHaveLength(2);
+    expect(queryWords(' a  b ')).toEqual(['a', 'b']);
+  });
+
+  it('searches the day key, so a month can be found', () => {
+    expect(searchEntries(entries, '2026-06')).toHaveLength(1);
+  });
+});
+
+describe('filter and grouping', () => {
+  const entries = [
+    entry({ kind: 'note', id: 'n1', day: '2026-06-01', at: '2026-06-01T09:00:00.000Z' }),
+    entry({ kind: 'idea', id: 'i1', day: '2026-06-01', at: '2026-06-01T10:00:00.000Z', status: 'Open' }),
+    entry({ kind: 'note', id: 'n2', day: '2026-06-03', at: '2026-06-03T09:00:00.000Z' }),
+    entry({ kind: 'idea', id: 'i2', day: '2026-06-03', at: '2026-06-03T11:00:00.000Z', status: 'Done' }),
+    entry({ kind: 'note', id: 'n3', day: '2026-06-03', at: '2026-06-03T12:00:00.000Z' }),
+  ];
+
+  it('filters to notes or to ideas', () => {
+    expect(filterEntries(entries, 'notes').map((item) => item.id)).toEqual(['n1', 'n2', 'n3']);
+    expect(filterEntries(entries, 'ideas').map((item) => item.id)).toEqual(['i1', 'i2']);
+    expect(filterEntries(entries, 'all')).toHaveLength(5);
+  });
+
+  it('counts each kind for the filter labels', () => {
+    expect(countKind(entries, 'note')).toBe(3);
+    expect(countKind(entries, 'idea')).toBe(2);
+  });
+
+  it('groups by day, newest day first, with a count per day', () => {
+    const days = groupByDay(entries);
+    expect(days.map((day) => day.day)).toEqual(['2026-06-03', '2026-06-01']);
+    expect(days.map((day) => day.count)).toEqual([3, 2]);
+    expect(days[0]?.entries.map((item) => item.id)).toEqual(['n3', 'i2', 'n2']);
+  });
+
+  it('keeps the filter and the query in one pass', () => {
+    const days = cadenceDays(entries, { filter: 'ideas', query: 'done' });
+    expect(days).toHaveLength(1);
+    expect(days[0]?.entries.map((item) => item.id)).toEqual(['i2']);
+  });
+
+  it('sorts within a day without changing the day order', () => {
+    const sorted = sortEntries(entries);
+    expect(sorted.map((item) => item.id)).toEqual(['n3', 'i2', 'n2', 'i1', 'n1']);
+  });
+});
+
+describe('reading a note as words', () => {
+  it('strips the grammar for the archive', () => {
+    const markdown = '# Plan\n\n- [ ] ship it\n- a bullet\n**bold** and `code`';
+    expect(noteTitle(markdown)).toBe('Plan');
+    expect(plainNoteText(markdown)).toBe('Plan ship it a bullet bold and code');
+    expect(noteExcerpt(markdown)).toBe('ship it a bullet bold and code');
+  });
+
+  it('uses the renderer\'s grammar, neither more nor less', () => {
+    // Italic, a link and an unstripped blockquote read the way they render.
+    expect(plainNoteText('*italic* and [the docs](https://example.com)')).toBe(
+      'italic and the docs',
+    );
+    expect(noteTitle('> quoted words')).toBe('> quoted words');
+    // An unclosed marker is literal text, which is what a person sees.
+    expect(plainNoteText('**unclosed bold')).toBe('**unclosed bold');
+  });
+
+  it('keeps a ticked box readable and its mark out of the words', () => {
+    expect(noteTitle('- [x] done already')).toBe('done already');
+    expect(plainNoteText(`- [ ] ${checkboxKey('x', 0)}`)).toBe(checkboxKey('x', 0));
+  });
+
+  it('says there is no title rather than showing nothing', () => {
+    expect(noteTitle('   \n\n')).toBe('Untitled note');
+    expect(noteExcerpt('')).toBe('');
+  });
+});

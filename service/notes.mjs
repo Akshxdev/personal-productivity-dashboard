@@ -122,9 +122,49 @@ export function readNote(db, dayKey) {
 }
 
 /**
+ * Every note the projection holds, newest day first. This is the Cadence
+ * archive's single source: the `notes` table itself, never a second replay
+ * of the log in the page, so the archive and the drawer cannot disagree
+ * about ordering, day-key validity, or a write they cannot read.
+ *
+ * Blank notes are excluded here rather than by the caller: a cleared note
+ * is a note with nothing to read, and every reader agrees on that.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {{ date: string, markdown: string, updatedAt: string }[]}
+ */
+export function listNotes(db) {
+  const rows = db
+    .prepare(
+      `SELECT day, markdown, updated_at FROM notes
+        ORDER BY day DESC`,
+    )
+    .all();
+  return rows
+    .map((row) => ({
+      date: String(row.day),
+      markdown: String(row.markdown),
+      updatedAt: String(row.updated_at),
+    }))
+    // Blank means what JavaScript calls blank. SQLite's `trim()` removes only
+    // the space character, so a note of tabs, newlines or non-breaking spaces
+    // would survive the SQL filter while every reader in the page — which
+    // tests `.trim().length` — calls it empty. Filter here, with the same
+    // `.trim()` the readers use, so the archive and the drawer agree.
+    .filter((note) => note.markdown.trim().length > 0);
+}
+
+/**
  * Write a date's note. A second write is an edit of the same single row, never
- * a duplicate: the date is the primary key. Tick state is untouched here, which
- * is what keeps an edited text from dropping the boxes the text still contains.
+ * a duplicate: the date is the primary key.
+ *
+ * The text is the record of its own ticks (ADR 0003, the fix #23 owes): a tick
+ * is written as `- [x]` in the line it belongs to, and `note_checks` is only
+ * the place older notes kept it. So a write folds that legacy state into the
+ * text and clears the table: without the clear, `readNote` would hand back a
+ * tick for a box the new text has unticked, and the box would spring back on
+ * the next open. The page folds the ticks into the text before it edits
+ * (`applyChecksToText`), so a box the edit left alone is still ticked.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
@@ -147,6 +187,9 @@ export function writeNote(db, dayKey, input, now = new Date()) {
          SET markdown = excluded.markdown,
              updated_at = excluded.updated_at`,
     ).run(dayKey, markdown, at);
+
+    // The text now says which boxes are ticked; the old table must not.
+    db.prepare('DELETE FROM note_checks WHERE day = ?').run(dayKey);
 
     appendEvent(db, {
       at,

@@ -116,6 +116,42 @@ describe('GET /api/notes/:date', () => {
   });
 });
 
+describe('GET /api/notes', () => {
+  it('lists every non-blank note from the projection, newest day first', async () => {
+    const server = await boot();
+    await writeNote(server, 'june words', '2026-06-01');
+    await writeNote(server, 'december words', '2026-12-04');
+    await writeNote(server, '   ', '2026-09-09');
+    // Tabs, newlines, a non-breaking space and an em space: JavaScript's
+    // `.trim()` calls this blank, SQLite's `trim()` (spaces only) does not.
+    // The projection must agree with the readers, so it is excluded too.
+    await writeNote(server, '\t\n' + String.fromCharCode(160, 8195), '2026-09-10');
+    await writeNote(server, '  padded words  ', '2026-06-02');
+
+    const response = await fetch(`${server.url}/api/notes`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.notes.map((note) => note.date)).toEqual(['2026-12-04', '2026-06-02', '2026-06-01']);
+    expect(body.notes[0]).toMatchObject({ markdown: 'december words' });
+    // Padding around real words is not blank, and is kept verbatim.
+    expect(body.notes[1]).toMatchObject({ markdown: '  padded words  ' });
+    expect(typeof body.notes[0].updatedAt).toBe('string');
+  });
+
+  it('answers an empty list before any note is written', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/notes`);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ notes: [] });
+  });
+
+  it('answers 405 for a method the path does not take', async () => {
+    const server = await boot();
+    const response = await request(`${server.url}/api/notes`, { markdown: 'x' }, 'POST');
+    expect(response.status).toBe(405);
+  });
+});
+
 describe('PUT /api/notes/:date', () => {
   it('saves an empty note as a real note', async () => {
     const server = await boot();
@@ -235,19 +271,35 @@ describe('POST /api/notes/:date/checks', () => {
     });
   });
 
-  it('keeps ticked boxes when the text is edited', async () => {
+  it('folds the legacy ticks into the text and clears the table on a write', async () => {
     const server = await boot();
     await writeNote(server, '- [ ] one\n- [ ] two');
     await writeCheck(server, { key: 'aaa-0', checked: true });
     await writeCheck(server, { key: 'bbb-1', checked: true });
 
-    // An edit that leaves both lines intact must not drop either tick.
-    const edited = await writeNote(server, 'A new line first\n\n- [ ] one\n- [ ] two');
-    expect(edited.checks).toEqual({ 'aaa-0': true, 'bbb-1': true });
+    // The page folds the ticks into the text before it edits (`applyChecksToText`),
+    // so the edit that leaves both lines intact carries both ticks in the text
+    // and the old table is cleared: one place decides what is ticked.
+    const edited = await writeNote(server, '- [x] one\n- [x] two');
+    expect(edited.checks).toEqual({});
+    expect(edited.markdown).toBe('- [x] one\n- [x] two');
+    await expect(readNote(server)).resolves.toEqual(edited);
+  });
 
-    // A tick whose line is gone is kept, so undoing the edit brings it back.
-    const removed = await writeNote(server, '- [ ] one');
-    expect(removed.checks).toEqual({ 'aaa-0': true, 'bbb-1': true });
+  it('keeps an untick unticked after a reload', async () => {
+    const server = await boot();
+    await writeNote(server, '- [ ] write the ticket');
+    // A note written before the fix: its tick lives beside the text.
+    await writeCheck(server, { key: 'aaa-0', checked: true });
+    await expect(readNote(server)).resolves.toMatchObject({ checks: { 'aaa-0': true } });
+
+    // The page hands the folded text back with the box unticked. Without the
+    // clear in `writeNote`, the stored tick would flip it back on every open.
+    const written = await writeNote(server, '- [ ] write the ticket');
+    expect(written.checks).toEqual({});
+    const read = await readNote(server);
+    expect(read.markdown).toBe('- [ ] write the ticket');
+    expect(read.checks).toEqual({});
   });
 
   it('unticks by removing the stored tick', async () => {

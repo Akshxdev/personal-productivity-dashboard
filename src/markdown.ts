@@ -94,6 +94,70 @@ export function checkboxKey(label: string, occurrence: number): string {
   return `${hashLabel(normalizeCheckLabel(label))}-${count}`;
 }
 
+const CHECKBOX_LINE = /^(\s*[-*]\s+\[)([ xX])(\]\s*)(.*)$/;
+
+/**
+ * Flip one checkbox line in the text itself.
+ *
+ * The text is the record: a tick is an edit of the note, not a second store
+ * beside it (the fix #23 owes ADR 0003). Only the mark inside the brackets
+ * changes — the line keeps its position, its indentation and its label — so a
+ * tick can never reorder the text, and a reload reads the tick back out of the
+ * same line. A key that is not in the text changes nothing.
+ */
+export function setCheckboxInText(markdown: string, key: string, checked: boolean): string {
+  if (typeof markdown !== 'string' || markdown.length === 0) return markdown;
+
+  const lines = markdown.split('\n');
+  const occurrences = new Map<string, number>();
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? '';
+    const match = CHECKBOX_LINE.exec(line);
+    if (!match) continue;
+
+    const label = (match[4] ?? '').trim();
+    const normalized = normalizeCheckLabel(label);
+    const occurrence = occurrences.get(normalized) ?? 0;
+    occurrences.set(normalized, occurrence + 1);
+    if (checkboxKey(label, occurrence) !== key) continue;
+
+    const mark = checked ? 'x' : ' ';
+    lines[index] = `${match[1] ?? ''}${mark}${match[3] ?? ''}${match[4] ?? ''}`;
+    return lines.join('\n');
+  }
+
+  return markdown;
+}
+
+/**
+ * The tick state a key has in the text: `true`, `false`, or `null` when the
+ * text has no such box. It goes through `parseNote`, so the key means the same
+ * thing here as it does in the preview.
+ */
+export function checkStateInText(markdown: string, key: string): boolean | null {
+  for (const node of parseNote(markdown)) {
+    if (node.type === 'checkbox' && node.key === key) return node.checkedInText;
+  }
+  return null;
+}
+
+/**
+ * Fold tick state stored beside an older note into its text, once. Older notes
+ * kept their ticks in `note_checks`; the text is where a tick belongs now, so
+ * the drawer writes each ticked box into its line before it edits the note.
+ */
+export function applyChecksToText(
+  markdown: string,
+  checks: Readonly<Record<string, boolean>>,
+): string {
+  let text = markdown;
+  for (const [key, checked] of Object.entries(checks)) {
+    if (checked === true) text = setCheckboxInText(text, key, true);
+  }
+  return text;
+}
+
 /** The words a span tree reads as, for labels and for a plain-text fallback. */
 export function plainText(spans: readonly Span[]): string {
   let text = '';

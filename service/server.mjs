@@ -23,7 +23,7 @@ import {
   reorderIdeas,
   updateIdea,
 } from './ideas.mjs';
-import { readNote, writeCheck, writeNote } from './notes.mjs';
+import { listNotes, readNote, writeCheck, writeNote } from './notes.mjs';
 import {
   completeBacklogItemLate,
   dropBacklogItem,
@@ -572,6 +572,17 @@ async function handleAnnotateEvent(req, res, db, id, now) {
   }
 
   sendJson(res, 201, readDayLog(db, written.day, now));
+}
+
+/**
+ * Answer GET /api/notes. Every non-blank note in the projection, newest day
+ * first: the Cadence archive reads this rather than replaying the log.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+function sendNotes(res, db) {
+  sendJson(res, 200, { notes: listNotes(db) });
 }
 
 /**
@@ -1443,6 +1454,17 @@ async function handleRequest(req, res, db, context) {
       return;
     }
     await handleWriteCheck(req, res, db, dayKey);
+    return;
+  }
+
+  const notesMatch = pathname === '/api/notes';
+  if (notesMatch) {
+    if (req.method === 'GET') {
+      sendNotes(res, db);
+      return;
+    }
+    res.setHeader('Allow', 'GET, OPTIONS');
+    sendJson(res, 405, { error: 'method_not_allowed' });
     return;
   }
 
