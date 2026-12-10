@@ -779,7 +779,16 @@ body {
   border-color: var(--muted);
 }
 
-.block-unsaved-mark {
+/* A write on its way to the record. The block is drawn where the person put
+   it and the mark says the service has not answered yet; nothing here says
+   saved. */
+.block[data-saving='true'] {
+  border-color: var(--muted);
+  border-block-end-style: dashed;
+}
+
+.block-unsaved-mark,
+.block-saving-mark {
   position: absolute;
   right: 8px;
   bottom: 13px;
@@ -3762,13 +3771,21 @@ body {
 }
 
 /* A neighbouring month's day is readable but quiet: the month on screen is
-   the subject, and its padding is not. Quiet, never faded below legibility:
-   the cell is still a button, so its text must clear 4.5:1 on panel and on
-   the raised ground of a current-week row. The quiet-ink token on panel is 5.05:1
-   (4.56:1 on raised); the sealed word takes the same colour. */
+   the subject, and its padding is not. Quiet is a colour, never an opacity:
+   dimming the whole cell put the day number at 3.75:1 and the "sealed" mark at
+   2.33:1, both under the 4.5:1 a label needs. The cell drops to the ground
+   colour instead and keeps its text on `--muted`, measured 6.9:1 on the
+   ground (6.42:1 on panel, 5.79:1 on a current week's raised row), and the
+   sealed word takes the same colour, so it clears 4.5:1 on every ground the
+   cell can sit on. */
+.month-cell[data-in-month='false'] {
+  background: var(--ground);
+}
+
 .month-cell[data-in-month='false'] .month-cell-day,
-.month-cell[data-in-month='false'] .month-cell-sealed {
-  color: var(--quiet-ink);
+.month-cell[data-in-month='false'] .month-cell-sealed,
+.month-cell[data-in-month='false'] .month-cell-button {
+  color: var(--muted);
 }
 
 /* Today is outlined, and only today. */

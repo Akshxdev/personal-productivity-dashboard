@@ -267,8 +267,12 @@ export function HabitsPanel({
                 <th scope="row" className="habits-name">
                   <span className="habits-name-text">{habit.title}</span>
                   <details className="habits-retire-details">
+                    {/* Every row had a control called "retire": three buttons
+                        with the same name, and no way to tell which habit each
+                        one retires. The name says the habit. */}
                     <summary
                       className="habits-retire"
+                      aria-label={`Open retire confirmation for ${habit.title}`}
                       title="Retire this habit. Its ticks are kept."
                     >
                       retire
@@ -282,6 +286,7 @@ export function HabitsPanel({
                         <button
                           type="button"
                           className="panel-button"
+                          aria-label={`Retire ${habit.title}`}
                           onClick={() => retire(habit.id)}
                           disabled={retiringId === habit.id || busy}
                         >
@@ -290,6 +295,7 @@ export function HabitsPanel({
                         <button
                           type="button"
                           className="habits-retire-cancel"
+                          aria-label={`Keep ${habit.title}`}
                           onClick={(event) => {
                             event.currentTarget.closest('details')?.removeAttribute('open');
                           }}

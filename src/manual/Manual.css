@@ -61,6 +61,13 @@
   color-scheme: dark;
 }
 
+/* The dialog itself takes focus when it opens (`tabIndex={-1}`), so the first
+   thing read is the title. A focus ring around the whole page would be noise:
+   the ring belongs to the Skip and Close buttons, which are real controls. */
+.manual:focus {
+  outline: none;
+}
+
 .manual-bar {
   display: flex;
   flex: 0 0 auto;

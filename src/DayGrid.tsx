@@ -24,6 +24,8 @@ import {
 } from './blocks';
 import { OUTCOME_LABEL, coverageLabel } from './coverage';
 import { formatDayMinutes } from './time';
+import { focusBlock as focusBlockRef } from './app/focus';
+import { withPendingPatches } from './app/writes';
 
 /**
  * The clock label lives in a pure module (src/time.ts) so alert, backlog and
@@ -34,6 +36,11 @@ export { formatDayMinutes };
 
 export const HOUR_HEIGHT = 54;
 export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
+
+/** The sealed notice's id, so the grid can point at the sentence. */
+const SEALED_NOTE_ID = 'day-grid-sealed';
+/** No pending patches, in one object, so the memo is not rebuilt each render. */
+const EMPTY_PATCHES: ReadonlyMap<string, BlockPatch> = new Map();
 
 // One rule per hour, plus the closing rule at 24:00.
 const HOUR_OFFSETS = Array.from({ length: MINUTES_PER_DAY / 60 + 1 }, (_, index) => index);
@@ -73,11 +80,16 @@ export interface DayGridProps {
   elapsed: string | null;
   /** A sealed day is over and immutable: every write is refused. */
   sealed: boolean;
+  /**
+   * Blocks whose patch the service has not answered yet. Each is drawn where
+   * the person put it and marked as pending; nothing here says saved.
+   */
+  pendingPatches?: ReadonlyMap<string, BlockPatch> | undefined;
   /** Start or stop the block's session; the caller decides which. */
   onToggleSession: (block: DayBlock) => void;
   /** Persist a new block; resolves with it, or null when the write failed. */
   onCreate: (range: MinuteRange, title: string) => Promise<DayBlock | null>;
-  /** Persist a move, resize or rename. The caller updates optimistically. */
+  /** Persist a move, resize or rename. The row changes when the answer does. */
   onPatch: (id: string, patch: BlockPatch) => void;
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
@@ -96,6 +108,7 @@ export function DayGrid({
   runningId,
   elapsed,
   sealed,
+  pendingPatches,
   onToggleSession,
   onCreate,
   onPatch,
@@ -187,14 +200,23 @@ export function DayGrid({
     [sealed],
   );
 
+  /**
+   * End the rename. The title input goes away on the next paint, so focus is
+   * handed back to the block it renamed — but only when the keyboard ended the
+   * edit. A click elsewhere blurred the input on purpose, and pulling focus back
+   * would undo where the person just went.
+   */
   const finishEditing = useCallback(
-    (commit: boolean) => {
+    (commit: boolean, restoreFocus: boolean) => {
       if (editFinished.current) return;
       editFinished.current = true;
 
       const id = editingId;
       const block = blocks.find((candidate) => candidate.id === id);
       setEditingId(null);
+      if (id && restoreFocus) {
+        requestAnimationFrame(() => focusBlockRef(blockRefs.current, id));
+      }
       if (!commit || sealed || !id || !block) return;
 
       const title = editTitle.trim();
@@ -210,10 +232,10 @@ export function DayGrid({
       event.stopPropagation();
       if (event.key === 'Enter') {
         event.preventDefault();
-        finishEditing(true);
+        finishEditing(true, true);
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        finishEditing(false);
+        finishEditing(false, true);
       }
     },
     [finishEditing],
@@ -342,9 +364,12 @@ export function DayGrid({
     setDraft(failed);
   }, [focusBlock, onCreate]);
 
+  // Escape on a new block's title throws the draft away. The input unmounts
+  // with it, so focus goes back to the grid the draft was started from.
   const cancelDraft = useCallback(() => {
     draftRef.current = null;
     setDraft(null);
+    requestAnimationFrame(() => gridRef.current?.focus());
   }, []);
 
   const startDraft = useCallback((minute: number) => {
@@ -379,6 +404,8 @@ export function DayGrid({
   const onDraftBlur = useCallback(() => {
     if (draftRef.current?.status === 'editing') void commitDraft();
   }, [commitDraft]);
+
+  const pending = pendingPatches ?? EMPTY_PATCHES;
 
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -436,14 +463,17 @@ export function DayGrid({
 
   // ---------------- render ----------------
 
+  // A drag previews where the block will go; a patch already sent keeps the
+  // block where the person put it while the service answers. Both are drawn
+  // marks, never a claim that the record has changed.
   const displayedBlocks = useMemo(
     () =>
-      blocks.map((block) =>
+      withPendingPatches(blocks, pending).map((block) =>
         drag && drag.id === block.id
           ? { ...block, startMin: drag.startMin, endMin: drag.endMin }
           : block,
       ),
-    [blocks, drag],
+    [blocks, drag, pending],
   );
 
   const conflicts = useMemo(() => {
@@ -497,9 +527,9 @@ export function DayGrid({
       className="day-grid"
       ref={gridRef}
       style={{ height: GRID_HEIGHT }}
-      role="grid"
+      role="group"
       aria-label="Day schedule"
-      aria-readonly={sealed ? true : undefined}
+      aria-describedby={sealed ? SEALED_NOTE_ID : undefined}
       data-sealed={sealed ? 'true' : undefined}
       tabIndex={0}
       onKeyDown={onGridKeyDown}
@@ -532,6 +562,7 @@ export function DayGrid({
           const editing = editingId === block.id;
           const dragging = drag?.id === block.id;
           const unsaved = unsavedIds.has(block.id);
+          const saving = !unsaved && pending.has(block.id);
           const running = runningId === block.id;
           // A block picked from an idea carries that idea's id, not a task id.
           const fromIdea = block.ideaId !== null;
@@ -568,6 +599,7 @@ export function DayGrid({
               data-conflict={conflict ? 'true' : undefined}
               data-dragging={dragging ? 'true' : undefined}
               data-unsaved={unsaved ? 'true' : undefined}
+              data-saving={saving ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
               data-candidate={fromIdea ? 'true' : undefined}
               data-outcome={block.outcome ?? undefined}
@@ -575,9 +607,12 @@ export function DayGrid({
               data-later={later ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
-              aria-selected={selected}
+              // A block is an article, not a grid cell: `aria-current` is the
+              // selection a screen reader can read on it, `data-selected` is the
+              // outline the page draws.
+              aria-current={selected ? 'true' : undefined}
               aria-keyshortcuts="S"
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -590,7 +625,7 @@ export function DayGrid({
                   aria-label={`Title for ${block.title}`}
                   onChange={(event) => setEditTitle(event.target.value)}
                   onKeyDown={onEditKeyDown}
-                  onBlur={() => finishEditing(true)}
+                  onBlur={() => finishEditing(true, false)}
                   onPointerDown={(event) => event.stopPropagation()}
                 />
               ) : (
@@ -621,6 +656,7 @@ export function DayGrid({
                 </span>
               ) : null}
               {later ? <span className="block-later-mark">later</span> : null}
+              {saving ? <span className="block-saving-mark">saving…</span> : null}
               {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
               <span
                 className="block-handle"
@@ -673,13 +709,13 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <p className="grid-empty">
+          <p className="grid-empty" id={sealed ? SEALED_NOTE_ID : undefined}>
             {sealed
               ? 'This day is sealed. Its plan cannot change.'
               : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
           </p>
         ) : sealed ? (
-          <p className="grid-sealed" role="status">
+          <p className="grid-sealed" id={SEALED_NOTE_ID} role="status">
             Sealed · this plan cannot change
           </p>
         ) : null}

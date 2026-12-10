@@ -22,20 +22,6 @@ import {
 
 afterEach(closeEngines)
 
-/**
- * A fixed sleep is a race with the machine: it passes on an idle host and fails
- * on a busy one for no reason that has anything to do with the code. Poll for
- * the condition instead, with a bound, so a slow host makes the test slower
- * rather than red.
- */
-async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('timed out waiting for the worker')
-    await sleep(5)
-  }
-}
-
 function fakePort(): {
   scope: WorkerScope
   responses: EngineResponse[]
@@ -120,12 +106,13 @@ describe('worker: a failed boot still answers every request', () => {
     )
 
     send({ type: 'count', requestId: 'later-1' })
-    await waitFor(() =>
-      responses.some((response) => 'requestId' in response && response.requestId === 'later-1'),
-    )
-    expect(responses).toContainEqual(
-      expect.objectContaining({ type: 'error', requestId: 'later-1' }),
-    )
+    expect(
+      await waitForResponse(
+        responses,
+        (row) => 'requestId' in row && row.requestId === 'later-1',
+        'later request',
+      ),
+    ).toMatchObject({ type: 'error', requestId: 'later-1' })
   })
 
   it('answers an unknown request type instead of leaving the page waiting', async () => {
@@ -176,8 +163,9 @@ describe('worker: a request is answered from the router', () => {
       return engine
     })
 
-    await waitFor(() => responses.some((response) => response.type === 'ready'))
-    expect(responses[0]).toMatchObject({ type: 'ready' })
+    expect(await waitForResponse(responses, (row) => row.type === 'ready', 'ready')).toMatchObject({
+      type: 'ready',
+    })
 
     send({
       type: 'request',
@@ -235,8 +223,9 @@ describe('worker: a wipe drops the router mirror', () => {
       track(engine)
       return engine
     })
-    await sleep(20)
-    expect(responses[0]).toMatchObject({ type: 'ready' })
+    expect(await waitForResponse(responses, (row) => row.type === 'ready', 'ready')).toMatchObject({
+      type: 'ready',
+    })
 
     const ask = async (
       requestId: string,

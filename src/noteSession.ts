@@ -258,18 +258,15 @@ export class NoteSession {
    */
   tick(key: string, checked: boolean): void {
     if (this.disposed) return;
-    // A tick for this box is already on its way. A second click is not a
-    // second opinion: it would queue the same flip again and could land
-    // after a newer edit, so it is ignored until the write settles.
     const existing = this.tickHold.get(key);
-    if (existing && !existing.failed) return;
-
     const current = this.view.text;
     const next = setCheckboxInText(current, key, checked);
+
     if (next === current) {
-      // The text already carries the flip — the retry after a refusal. The
-      // box is held unticked, so clicking it asks for the tick again; send
-      // the text as it stands instead of pretending nothing changed.
+      // The text already carries the state. After a refusal that is a retry:
+      // the box is held at the record's value, so the click asks again. While
+      // a write is in flight it is a second press for the state already sent,
+      // and there is nothing more to queue.
       if (existing?.failed && checked !== existing.value) {
         this.rememberDraft(current, this.view.note?.updatedAt ?? null);
         void this.persist(current, key);
@@ -277,11 +274,16 @@ export class NoteSession {
       return;
     }
 
-    // Hold the box at the value the record has — `false` when the record has
-    // no such box yet — so an uncommitted tick never draws as ticked.
-    const confirmedState = checkStateInText(this.confirmed, key);
-    this.tickHold.set(key, { count: 0, value: confirmedState ?? false, failed: false });
-
+    if (existing === undefined) {
+      // Hold the box at the value the record has — `false` when the record has
+      // no such box yet — so an uncommitted tick never draws as ticked.
+      const confirmedState = checkStateInText(this.confirmed, key);
+      this.tickHold.set(key, { count: 0, value: confirmedState ?? false, failed: false });
+    }
+    // A second press while the first write is in flight is queued behind it,
+    // not dropped: `holdTick` counts it and `persist` chains the writes in
+    // press order, so a reload agrees with the last press on screen. The box
+    // stays at the record's value until the last one lands.
     this.set({ text: next, save: this.stateForEdit(next), pendingChecks: this.holdsChecks() });
     this.rememberDraft(next, this.view.note?.updatedAt ?? null);
     this.clearTimer();

@@ -377,3 +377,57 @@ describe('the token file is the only place a colour is written', () => {
     }
   });
 });
+
+/**
+ * The manual over the shell: while it is open the page behind it is `inert`, so
+ * nothing under the overlay can be reached by Tab, by a pointer or by a screen
+ * reader. The dialog is rendered as a sibling of the shell for exactly that
+ * reason — inside it, `inert` would swallow the manual too.
+ */
+describe('the manual puts the shell out of reach', () => {
+  it('marks the page behind the manual inert on the first run', () => {
+    const html = renderShell(1280);
+
+    expect(html).toContain('class="manual"');
+    expect(html).toMatch(/class="shell"[^>]*inert/);
+  });
+
+  it('renders the dialog outside the inert shell', () => {
+    const html = renderShell(1280);
+
+    expect(html).toMatch(/inert[^>]*>[\s\S]*<\/div>\s*<section class="manual"/);
+  });
+
+  it('leaves the shell live once the manual has been seen', () => {
+    const html = renderShell(1280, SEEN);
+
+    expect(html).not.toContain('inert');
+    expect(html).not.toContain('class="manual"');
+    expect(html).toContain('aria-label="Open the manual"');
+  });
+});
+
+describe('the rails read the workspace for what they draw', () => {
+  /**
+   * `H` toggles `habitsOpen` in the workspace. The shell has to ask before it
+   * draws the panel, or the key is a promise nothing keeps: this is the line
+   * that decides it. The disclosure's own behaviour is tested beside it, in
+   * `DisclosurePanel.test.tsx`.
+   */
+  it('draws the habits and ideas panels from the workspace state', () => {
+    const shell = Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1];
+    expect(shell).toBeTruthy();
+
+    expect(shell).toContain('open={ws.habitsOpen}');
+    expect(shell).toContain('open={ws.ideasOpen}');
+    // The toggles exist in both states, so a close has somewhere to put focus.
+    expect(shell).toContain('toggleRef={ws.habitsToggleRef}');
+    expect(shell).toContain('toggleRef={ws.ideasToggleRef}');
+    expect(shell).toContain('ref={ws.logToggleRef}');
+    expect(shell).toContain('ref={ws.viewTabsRef}');
+    expect(shell).toContain('boardRef={ws.weekRef}');
+    expect(shell).toContain('boardRef={ws.monthRef}');
+  });
+});
