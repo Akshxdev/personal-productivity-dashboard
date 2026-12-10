@@ -676,6 +676,20 @@ export class DayRequestError extends Error {
   }
 }
 
+/**
+ * A 4xx is the record answering, not the record being unreachable. The two
+ * facts are different and every surface says which one happened, so the test
+ * lives here once instead of in each caller.
+ */
+export function isRefused(error: unknown): boolean {
+  return (
+    error instanceof DayRequestError &&
+    error.status !== null &&
+    error.status >= 400 &&
+    error.status < 500
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -2529,6 +2543,57 @@ export async function importState(
   return { imported: body.imported, lastSeq: body.lastSeq };
 }
 
+
+/** One row of the notes projection, as `GET /api/notes` answers it. */
+export interface ListedNote {
+  date: string;
+  markdown: string;
+  updatedAt: string;
+}
+
+/**
+ * Every non-blank note, from the projection the record maintains — the same
+ * table `fetchNote` reads one day from — so the archive and the drawer can
+ * never disagree about which note a day holds. A malformed row fails the
+ * whole read rather than silently dropping a day.
+ */
+export async function fetchNotes(options: FetchDayOptions = {}): Promise<ListedNote[]> {
+  const port = workerPort();
+  const response = port
+    ? await askWorker(port, '/api/notes', { method: 'GET', signal: signalFor(options) })
+    : await fetch(`${SERVICE_BASE}/api/notes`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+        signal: signalFor(options),
+      });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'notes');
+  if (!isRecord(body) || !Array.isArray(body.notes)) {
+    throw new DayRequestError('Service answered with a malformed notes list');
+  }
+
+  const notes: ListedNote[] = [];
+  for (const entry of body.notes) {
+    if (!isRecord(entry)) {
+      throw new DayRequestError('Service answered with a malformed notes list');
+    }
+    const { date, markdown, updatedAt } = entry;
+    if (typeof date !== 'string' || typeof markdown !== 'string' || typeof updatedAt !== 'string') {
+      throw new DayRequestError('Service answered with a malformed notes list');
+    }
+    notes.push({ date, markdown, updatedAt });
+  }
+  return notes;
+}
 
 /**
  * The log as rows. `events.jsonl` is written from this, and the Storage panel

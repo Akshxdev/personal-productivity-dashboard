@@ -1,12 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CadenceView } from './Cadence';
+import { CadenceView, archiveStatus, ideasReadable } from './Cadence';
 import type { CadenceEntry } from './cadence';
 
 /**
- * The archive's first paint: the head, the search line, the filter and the
- * grouped list, rendered from entries the test hands it. Effects do not run in
- * static markup, which is why the entries are a prop and not a read.
+ * The archive's two halves: the sentences it owes for what it does and does not
+ * know (pure, and tested for every filter), and the list it draws from entries
+ * the test hands it. Effects do not run in static markup, which is why the
+ * entries are a prop and not a read.
  */
 
 const ENTRIES: readonly CadenceEntry[] = [
@@ -30,12 +31,16 @@ const ENTRIES: readonly CadenceEntry[] = [
   },
 ];
 
-function render(entries: readonly CadenceEntry[] = ENTRIES, unread = false): string {
+function render(
+  entries: readonly CadenceEntry[] = ENTRIES,
+  notesStatus: 'loading' | 'ready' | 'unread' = 'ready',
+  ideasStatus: 'ok' | 'offline' | 'loading' = 'ok',
+): string {
   return renderToStaticMarkup(
     <CadenceView
       entries={entries}
-      notesStatus={unread ? 'unread' : 'ready'}
-      ideasStatus="ok"
+      notesStatus={notesStatus}
+      ideasStatus={ideasStatus}
       onOpenDay={() => undefined}
     />,
   );
@@ -77,14 +82,94 @@ describe('Cadence', () => {
     expect(html).toContain('>Open<');
   });
 
-  it('says the log could not be read instead of claiming an empty archive', () => {
-    const html = render([], true);
-    expect(html).toContain('The event log cannot be read here');
-    expect(html).toContain('No notes and no ideas yet.');
+  it('shows both the rest of a note and the whole body of an idea', () => {
+    const html = render();
+    // A note's first block is its title, so its excerpt is the rest.
+    expect(html).toContain('We spoke to the harbourmaster.');
+    expect(html).not.toContain('>Harbour notes We spoke');
+    // An idea's title is its own field; its first body line is body text and
+    // must not be dropped, even when it is the whole body.
+    expect(html).toContain('The body of the idea');
+  });
+});
+
+describe('the empty state each filter owes', () => {
+  const empty = { query: '', reading: false, notesUnread: false, ideasOk: true, shown: 0, total: 0 };
+
+  it('names the kind the filter asked for', () => {
+    expect(archiveStatus({ ...empty, filter: 'all' }).empty).toBe('No notes and no ideas yet.');
+    expect(archiveStatus({ ...empty, filter: 'notes' }).empty).toBe('No notes yet.');
+    expect(archiveStatus({ ...empty, filter: 'ideas' }).empty).toBe('No ideas yet.');
   });
 
-  it('writes the empty states for each filter', () => {
-    expect(render([])).toContain('No notes and no ideas yet.');
-    expect(render()).toContain('Harbour notes');
+  it('does not call a half it could not read empty', () => {
+    const notesUnread = archiveStatus({ ...empty, filter: 'notes', notesUnread: true });
+    expect(notesUnread.empty).toBe('The notes cannot be read here, so there is nothing to show.');
+    expect(notesUnread.empty).not.toContain('No notes yet');
+    expect(notesUnread.count).not.toBe('nothing archived yet');
+    expect(notesUnread.warning).toContain('Ideas are still listed.');
+
+    const ideasOffline = archiveStatus({ ...empty, filter: 'ideas', ideasOk: false });
+    expect(ideasOffline.empty).toBe('The ideas cannot be read here, so there is nothing to show.');
+    expect(ideasOffline.warning).toBe('The ideas could not be read, so the list is missing them.');
+
+    const bothUnread = archiveStatus({
+      ...empty,
+      filter: 'all',
+      notesUnread: true,
+      ideasOk: false,
+    });
+    expect(bothUnread.empty).toBe('Neither the notes nor the ideas can be read here.');
+    expect(bothUnread.warning).not.toContain('Ideas are still listed.');
+  });
+
+  it('says what a search found nothing for, and that a half was missing', () => {
+    const searched = archiveStatus({ ...empty, filter: 'all', query: 'harbour', notesUnread: true });
+    expect(searched.empty).toContain('Nothing matches “harbour”.');
+    expect(searched.empty).toContain('Part of the archive cannot be read here.');
+    expect(searched.warning).toContain('The notes cannot be read here');
+  });
+
+  it('says nothing in place of a list that has rows', () => {
+    expect(archiveStatus({ ...empty, filter: 'all', shown: 2, total: 2 }).empty).toBeNull();
+    expect(archiveStatus({ ...empty, filter: 'ideas', shown: 2, total: 2 }).count).toBe(
+      '2 of 2 entries',
+    );
+  });
+
+  it('reads as "reading" while the halves are still coming in', () => {
+    const reading = archiveStatus({ ...empty, filter: 'all', reading: true });
+    expect(reading.count).toBe('reading the record…');
+    expect(reading.empty).toBeNull();
+  });
+});
+
+describe('the ideas half', () => {
+  it('is only trusted when the list answered', () => {
+    expect(ideasReadable('ok')).toBe(true);
+    expect(ideasReadable('loading')).toBe(true);
+    expect(ideasReadable('offline')).toBe(false);
+    expect(ideasReadable('bad-answer')).toBe(false);
+  });
+});
+
+describe('an archive that cannot be read', () => {
+  it('warns instead of claiming an empty archive', () => {
+    const html = render([], 'unread');
+    expect(html).toContain('The notes cannot be read here');
+    expect(html).not.toContain('No notes and no ideas yet.');
+    expect(html).toContain('not everything here could be read');
+  });
+
+  it('names the ideas as missing when their list failed too', () => {
+    const html = render([], 'unread', 'offline');
+    expect(html).toContain('the ideas could not be read either');
+    expect(html).not.toContain('Ideas are still listed');
+  });
+
+  it('still lists what it has', () => {
+    const html = render(ENTRIES, 'unread');
+    expect(html).toContain('Tuesday, 2 June 2026');
+    expect(html).toContain('The notes cannot be read here');
   });
 });

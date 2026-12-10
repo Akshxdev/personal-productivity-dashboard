@@ -187,6 +187,26 @@ describe('NoteMarkdown', () => {
     expect(ticked).toContain('data-ticked="true"');
   });
 
+  it('names a checkbox that has no words of its own', () => {
+    // The format strip inserts `- [ ] ` with no label; an unnamed checkbox has
+    // no accessible name at all, so the parser's fallback is rendered.
+    const html = render('- [ ] ');
+    expect(html).toContain('type="checkbox"');
+    expect(html).toContain('aria-label="Checkbox"');
+  });
+
+  it('lets the visible label name a checkbox that has words', () => {
+    const html = render('- [ ] ship it');
+    expect(html).toContain('ship it');
+    // One name, not two: the wrapping label already names it.
+    expect(html).not.toContain('aria-label=');
+  });
+
+  it('renders a read-only preview as disabled rather than silently ignored', () => {
+    const html = renderToStaticMarkup(<NoteMarkdown markdown="- [ ] ship it" />);
+    expect(html).toContain('disabled=""');
+  });
+
   it('renders a link with noreferrer and a new target', () => {
     const html = render('[the docs](https://example.com)');
     expect(html).toContain('href="https://example.com"');

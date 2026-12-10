@@ -131,6 +131,18 @@ export function setCheckboxInText(markdown: string, key: string, checked: boolea
 }
 
 /**
+ * The tick state a key has in the text: `true`, `false`, or `null` when the
+ * text has no such box. It goes through `parseNote`, so the key means the same
+ * thing here as it does in the preview.
+ */
+export function checkStateInText(markdown: string, key: string): boolean | null {
+  for (const node of parseNote(markdown)) {
+    if (node.type === 'checkbox' && node.key === key) return node.checkedInText;
+  }
+  return null;
+}
+
+/**
  * Fold tick state stored beside an older note into its text, once. Older notes
  * kept their ticks in `note_checks`; the text is where a tick belongs now, so
  * the drawer writes each ticked box into its line before it edits the note.

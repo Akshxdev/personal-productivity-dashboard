@@ -1,21 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  NoteDrawer,
-  SAVE_DEBOUNCE_MS,
-  clearDraft,
-  draftKey,
-  formatNoteDay,
-  readDraft,
-  saveLabel,
-  writeDraft,
-  type SaveState,
-} from './NoteDrawer';
+import { describe, expect, it } from 'vitest';
+import { NoteDrawer, formatNoteDay, saveLabel, unreadCopy } from './NoteDrawer';
+import type { NoteSessionView } from './noteSession';
 
 /**
- * A render smoke test for the drawer's shell. Effects do not run in static
- * markup, which is exactly the first paint: the drawer opens with its date and
- * the "Reading the note" state before any service call has answered.
+ * The drawer's shell as it is first drawn, before any effect runs: that is
+ * exactly what `renderToStaticMarkup` produces, and it is what the person sees
+ * while the note is being read. The write itself is `noteSession.test.ts`.
  */
 describe('NoteDrawer', () => {
   it('opens on its date in the reading state, with the strip and the editor', () => {
@@ -33,8 +24,28 @@ describe('NoteDrawer', () => {
     const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
 
     expect(html).toContain('data-save="clean"');
+    expect(html).toContain('data-written="false"');
     expect(html).toContain('Not saved · never written');
     expect(html).not.toContain('Saved</span>');
+  });
+
+  it('is a dialog that names the note it holds', () => {
+    const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-label="Note for Friday 4 December"');
+  });
+
+  it('gives the format strip one tab stop, the first button', () => {
+    const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+
+    expect(html).toContain('role="toolbar"');
+    // The roving index starts on Bold: it is the one Tab stop, the rest of
+    // the strip is reached with the arrow keys.
+    expect(html).toMatch(/aria-label="Bold"[^>]*tabindex="0"/);
+    expect(html).toMatch(/aria-label="Italic"[^>]*tabindex="-1"/);
+    expect(html).toMatch(/aria-label="Checkbox"[^>]*tabindex="-1"/);
+    expect(html.match(/tabindex="0"/g)).toHaveLength(1);
   });
 
   it('reads a day key as the local calendar date', () => {
@@ -44,6 +55,8 @@ describe('NoteDrawer', () => {
 
   it('leaves an unparseable day key alone rather than inventing a date', () => {
     expect(formatNoteDay('not-a-day')).toBe('not-a-day');
+    // A date no calendar has is not rolled over into the next month.
+    expect(formatNoteDay('2026-02-31')).toBe('2026-02-31');
   });
 });
 
@@ -65,82 +78,47 @@ describe('the save line', () => {
   it('says Not saved when the text on screen is not the record', () => {
     expect(saveLabel('dirty', written)).toContain('Not saved');
     expect(saveLabel('refused', written)).toBe('Not saved · change refused');
-    expect(saveLabel('offline', written)).toBe('Not saved · service unreachable');
+    expect(saveLabel('offline', written)).toBe('Not saved · the record is unreachable');
   });
 
   it('never lets a failed write read as Saved', () => {
-    const states: SaveState[] = ['dirty', 'saving', 'refused', 'offline'];
+    const states = ['dirty', 'saving', 'refused', 'offline'] as const;
     for (const state of states) {
-      expect(saveLabel(state, never)).not.toBe('Saved');
+      expect(saveLabel(state, never)).not.toContain('Saved');
       expect(saveLabel(state, written)).not.toMatch(/^Saved/);
     }
   });
-
-  it('debounces typing by 500 ms', () => {
-    expect(SAVE_DEBOUNCE_MS).toBe(500);
-  });
 });
 
-describe('the draft beside the record', () => {
-  const store = new Map<string, string>();
-
-  function stubStorage(): void {
-    vi.stubGlobal('window', {
-      localStorage: {
-        getItem: (key: string): string | null => store.get(key) ?? null,
-        setItem: (key: string, value: string): void => {
-          store.set(key, value);
-        },
-        removeItem: (key: string): void => {
-          store.delete(key);
-        },
-      },
-    });
+describe('the words when the note cannot be read', () => {
+  function view(overrides: Partial<NoteSessionView> = {}): NoteSessionView {
+    return {
+      load: 'unread',
+      save: 'offline',
+      text: '',
+      note: null,
+      pendingChecks: {},
+      draftKept: true,
+      ...overrides,
+    };
   }
 
-  afterEach(() => {
-    store.clear();
-    vi.unstubAllGlobals();
+  it('promises a draft only when the browser kept one', () => {
+    expect(unreadCopy(view())).toContain('kept as a draft on this device');
+    expect(unreadCopy(view({ draftKept: false }))).toContain('stays on this screen only');
+    expect(unreadCopy(view({ draftKept: false }))).not.toContain(
+      'kept as a draft on this device',
+    );
   });
 
-  it('keys a draft by the date it belongs to', () => {
-    expect(draftKey('2026-12-04')).toBe('ppd.note.draft.2026-12-04');
-    expect(draftKey('2026-12-04')).not.toBe(draftKey('2026-12-05'));
+  it('says nothing when the note was read and no write failed', () => {
+    expect(unreadCopy(view({ load: 'ready', save: 'clean' }))).toBeNull();
+    expect(unreadCopy(view({ load: 'ready', save: 'dirty' }))).toBeNull();
   });
 
-  it('gives an unsent draft back after a reload', () => {
-    stubStorage();
-    writeDraft('2026-12-04', 'half a thought');
-
-    expect(readDraft('2026-12-04')).toBe('half a thought');
-    expect(readDraft('2026-12-05')).toBeNull();
-  });
-
-  it('clears the draft once the note has landed', () => {
-    stubStorage();
-    writeDraft('2026-12-04', 'text');
-    clearDraft('2026-12-04');
-
-    expect(readDraft('2026-12-04')).toBeNull();
-  });
-
-  it('keeps the editor usable when storage refuses', () => {
-    vi.stubGlobal('window', {
-      localStorage: {
-        getItem: (): string | null => {
-          throw new Error('denied');
-        },
-        setItem: (): void => {
-          throw new Error('denied');
-        },
-        removeItem: (): void => {
-          throw new Error('denied');
-        },
-      },
-    });
-
-    expect(readDraft('2026-12-04')).toBeNull();
-    expect(() => writeDraft('2026-12-04', 'text')).not.toThrow();
-    expect(() => clearDraft('2026-12-04')).not.toThrow();
+  it('still says it when the note was read but a write could not land', () => {
+    expect(unreadCopy(view({ load: 'ready', save: 'offline' }))).toContain(
+      'cannot be reached',
+    );
   });
 });

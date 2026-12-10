@@ -1332,8 +1332,10 @@ body {
   color: var(--muted);
 }
 
-.note-save-state[data-save='saved'],
-.note-save-state[data-save='clean'] {
+/* The confirmed colour is for a note the record actually holds. A clean editor
+   on a date nobody has written yet reads "Not saved · never written", which
+   must not be painted as a save. */
+.note-save-state[data-save='clean'][data-written='true'] {
   color: var(--sage);
 }
 

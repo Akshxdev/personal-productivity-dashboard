@@ -222,6 +222,20 @@ describe('the router: a command is in the journal before the answer', () => {
 
     const keptNote = await request(second, 'GET', `/api/notes/${DAY}`)
     expect(keptNote.body).toMatchObject({ markdown: 'still here', saved: true })
+
+    // The archive reads the same projection: this note is in the list, and
+    // a blank one written beside it is not.
+    await request(second, 'PUT', '/api/notes/2026-06-01', { markdown: 'older words' })
+    await request(second, 'PUT', '/api/notes/2026-09-09', { markdown: '   ' })
+    const listed = await request(second, 'GET', '/api/notes')
+    expect(listed.status).toBe(200)
+    expect(listed.body.notes.map((note: { date: string }) => note.date)).toEqual([
+      DAY,
+      '2026-06-01',
+    ])
+    expect(listed.body.notes[0]).toMatchObject({ markdown: 'still here' })
+    const wrong = await request(second, 'POST', '/api/notes', { markdown: 'x' })
+    expect(wrong.status).toBe(405)
   })
 
   it('answers a refused write without writing anything', async () => {

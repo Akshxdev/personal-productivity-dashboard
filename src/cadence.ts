@@ -1,21 +1,28 @@
-import type { EventRow } from '../core/events';
-import type { Idea } from './api';
+import { dayOf, isDayKey } from '../service/day.mjs';
+import type { Idea, ListedNote } from './api';
 import { STATUS_LABEL } from './ideas';
+import { parseNote, plainText } from './markdown';
 import { formatDayKey } from './time';
 
 /**
  * The Cadence archive: every Note and every Idea in one list (#23).
  *
  * This module is pure. It turns the two facts the page already has — the
- * append-only event log (`note.written` carries the day and the text) and the
- * ideas read — into one list of entries, then answers the three questions the
- * page asks of it: which kind, which words, which day.
+ * notes projection (`GET /api/notes`, the same SQLite table the drawer reads)
+ * and the ideas read — into one list of entries, then answers the three
+ * questions the page asks of it: which kind, which words, which day.
  *
- * A note's text lives in the log, so the archive is read rather than guessed:
- * the last `note.written` for a day is that day's note, and an empty write
- * after a full one means the note was cleared. The date a note belongs to is
- * the date it was written *about* (`payload.day`), never the day the tab was
- * open.
+ * The projection is the single source for a day's note: the archive never
+ * replays `note.written` events itself, so it cannot disagree with the
+ * drawer about ordering, day-key validity, or a write it cannot read. The
+ * date a note belongs to is the date it was written *about* (its row's day),
+ * never the day the tab was open, and a blank note is not an entry because
+ * there is nothing to read.
+ *
+ * Two rules are imported, never re-derived here: the day a timestamp belongs to
+ * (`dayOf`/`isDayKey`, `service/day.mjs`) and what a note's text reads as
+ * (`parseNote`/`plainText`, `src/markdown.ts`). The archive shows the words the
+ * renderer shows, so a grammar change cannot leave the two disagreeing.
  */
 
 export type CadenceKind = 'note' | 'idea';
@@ -51,34 +58,46 @@ export interface CadenceDay {
   entries: CadenceEntry[];
 }
 
-const DAY_KEY = /^(\d{4})-(\d{2})-(\d{2})$/;
+/**
+ * The notes the projection holds, as archive entries. One row per day is the
+ * record's current word on that day; a row whose day is no real calendar day,
+ * or whose text is blank, has nothing to show and is dropped.
+ */
+export function noteEntries(notes: readonly ListedNote[]): CadenceEntry[] {
+  const entries: CadenceEntry[] = [];
+  for (const note of notes) {
+    if (!isDayKey(note.date)) continue;
+    if (note.markdown.trim().length === 0) continue;
+    entries.push({
+      kind: 'note',
+      id: note.date,
+      day: note.date,
+      at: note.updatedAt,
+      title: noteTitle(note.markdown),
+      text: note.markdown,
+      status: null,
+    });
+  }
+  return entries;
+}
 
 /**
- * The markers the note grammar understands. Stripping them here is a display
- * rule, not a second parser: the archive shows words, so a heading reads as its
- * words and a checkbox as its label.
+ * A note's blocks as plain words, in reading order. A heading, a paragraph, a
+ * bullet or a checkbox line is one item; an empty one is not shown at all.
  */
-const NOTE_MARKER = /^\s*(?:#{1,3}\s+|[-*]\s+\[[ xX]\]\s*|[-*]\s+|>\s+)/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function blockTexts(markdown: string): string[] {
+  const blocks: string[] = [];
+  for (const node of parseNote(markdown)) {
+    const spans = node.type === 'list' ? node.items.flat() : node.spans;
+    const text = plainText(spans).replace(/\s+/g, ' ').trim();
+    if (text.length > 0) blocks.push(text);
+  }
+  return blocks;
 }
 
-function stripInline(text: string): string {
-  return text.replace(/\*\*/g, '').replace(/`/g, '').trim();
-}
-
-function stripLine(line: string): string {
-  return stripInline(line.replace(NOTE_MARKER, ''));
-}
-
-/** A note's text as words: markers removed, blank lines dropped. */
+/** A note's text as words: the grammar removed, blank lines dropped. */
 export function plainNoteText(markdown: string): string {
-  return markdown
-    .split('\n')
-    .map(stripLine)
-    .filter((line) => line.length > 0)
-    .join(' ');
+  return blockTexts(markdown).join(' ');
 }
 
 function clip(text: string, limit: number): string {
@@ -86,81 +105,32 @@ function clip(text: string, limit: number): string {
   return `${text.slice(0, limit - 1).trimEnd()}…`;
 }
 
-/** The first readable line of a note, or the sentence that says there is none. */
+/** The first readable block of a note, or the sentence that says there is none. */
 export function noteTitle(markdown: string): string {
-  for (const line of markdown.split('\n')) {
-    const stripped = stripLine(line);
-    if (stripped.length > 0) return clip(stripped, 90);
-  }
-  return 'Untitled note';
+  const [first] = blockTexts(markdown);
+  return first === undefined ? 'Untitled note' : clip(first, 90);
 }
 
-/** What the archive shows under an entry's title. */
+/** What the archive shows under a note's title. */
 export function noteExcerpt(markdown: string, limit = 220): string {
-  const title = noteTitle(markdown);
-  const all = plainNoteText(markdown);
-  const rest = all.startsWith(title) ? all.slice(title.length).trimStart() : all;
-  return clip(rest, limit);
+  const blocks = blockTexts(markdown);
+  return clip(blocks.slice(1).join(' '), limit);
+}
+
+/**
+ * An idea's body as words. An idea is not a note: it has its own title beside
+ * its body, so the first line is body text and is never treated as a heading to
+ * skip. Single-line bodies are the common case and must still show.
+ */
+export function ideaExcerpt(body: string, limit = 220): string {
+  return clip(body.replace(/\s+/g, ' ').trim(), limit);
 }
 
 /** The local day key of an ISO timestamp; the string itself when unreadable. */
 export function localDayKey(iso: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso.slice(0, 10);
-  const date = new Date(parsed);
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/**
- * The notes the log holds: the last write for each day wins, so an edit is an
- * edit and a cleared note is a note with nothing in it. A day whose last write
- * is blank is dropped from the archive, because there is nothing to read.
- */
-export function noteEntriesFromEvents(events: readonly EventRow[]): CadenceEntry[] {
-  const latest = new Map<string, { at: string; seq: number; markdown: string }>();
-
-  for (const event of events) {
-    if (event.kind !== 'note.written') continue;
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(event.payload);
-    } catch {
-      continue;
-    }
-    if (!isRecord(payload)) continue;
-
-    const day =
-      typeof payload.day === 'string'
-        ? payload.day
-        : typeof payload.dayKey === 'string'
-          ? payload.dayKey
-          : (DAY_KEY.test(localDayKey(event.ts)) ? localDayKey(event.ts) : '');
-    if (!DAY_KEY.test(day)) continue;
-
-    const markdown = typeof payload.markdown === 'string' ? payload.markdown : '';
-    const previous = latest.get(day);
-    // The log is in seq order, but a `ts` can repeat; seq is the tie-break.
-    if (previous && (previous.seq > event.seq || previous.at > event.ts)) continue;
-    latest.set(day, { at: event.ts, seq: event.seq, markdown });
-  }
-
-  const entries: CadenceEntry[] = [];
-  for (const [day, note] of latest) {
-    if (note.markdown.trim().length === 0) continue;
-    entries.push({
-      kind: 'note',
-      id: day,
-      day,
-      at: note.at,
-      title: noteTitle(note.markdown),
-      text: note.markdown,
-      status: null,
-    });
-  }
-  return entries;
+  return dayOf(new Date(parsed));
 }
 
 /** The ideas list as archive entries: grouped by the day each was created. */

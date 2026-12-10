@@ -90,6 +90,11 @@ export function NoteMarkdown({ markdown, checks = NO_CHECKS, onToggleCheck }: No
             );
           case 'checkbox': {
             const checked = checks[node.key] ?? node.checkedInText;
+            // A box whose line has no words has no label text to name it, so
+            // it gets the one name the parser has (`'Checkbox'`). With words,
+            // the wrapping label already names it and a second name would
+            // replace what the person reads.
+            const empty = node.spans.length === 0;
             return (
               <label
                 key={key}
@@ -100,8 +105,9 @@ export function NoteMarkdown({ markdown, checks = NO_CHECKS, onToggleCheck }: No
                   type="checkbox"
                   className="note-check-box"
                   checked={checked}
-                  readOnly={onToggleCheck === undefined}
+                  disabled={onToggleCheck === undefined}
                   onChange={(event) => onToggleCheck?.(node.key, event.target.checked)}
+                  aria-label={empty ? node.label : undefined}
                 />
                 <span className="note-check-label">{renderSpans(node.spans, key)}</span>
               </label>

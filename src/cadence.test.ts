@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EventRow } from '../core/events';
-import type { Idea } from './api';
+import type { Idea, ListedNote } from './api';
 import {
   cadenceDays,
   countKind,
@@ -8,7 +7,8 @@ import {
   groupByDay,
   ideaEntries,
   localDayKey,
-  noteEntriesFromEvents,
+  ideaExcerpt,
+  noteEntries,
   noteExcerpt,
   noteTitle,
   plainNoteText,
@@ -25,22 +25,9 @@ import { checkboxKey } from './markdown';
  * special case here, which is the point.
  */
 
-let seq = 0;
-
-function event(ts: string, kind: string, payload: Record<string, unknown>): EventRow {
-  seq += 1;
-  return {
-    seq,
-    id: `01900000-0000-7000-8000-${String(seq).padStart(12, '0')}`,
-    ts,
-    kind,
-    payload: JSON.stringify(payload),
-    schema: 1,
-  };
-}
-
-function noteEvent(day: string, markdown: string, at = `${day}T09:00:00.000Z`): EventRow {
-  return event(at, 'note.written', { dayKey: day, day, markdown });
+/** One projection row, as `GET /api/notes` answers it. */
+function listed(date: string, markdown: string, updatedAt = `${date}T09:00:00.000Z`): ListedNote {
+  return { date, markdown, updatedAt };
 }
 
 function idea(overrides: Partial<Idea> = {}): Idea {
@@ -71,52 +58,27 @@ function entry(overrides: Partial<CadenceEntry> = {}): CadenceEntry {
   };
 }
 
-describe('noteEntriesFromEvents', () => {
-  it('reads a note per day from the log and keeps only its last write', () => {
-    const entries = noteEntriesFromEvents([
-      noteEvent('2026-06-01', 'first words', '2026-06-01T09:00:00.000Z'),
-      noteEvent('2026-06-01', 'edited words', '2026-06-01T10:00:00.000Z'),
-      noteEvent('2026-06-02', 'another day'),
+describe('noteEntries', () => {
+  it('reads one entry per projection row, under the day the note is about', () => {
+    const entries = noteEntries([
+      listed('2026-06-01', 'edited words', '2026-06-01T10:00:00.000Z'),
+      listed('2026-06-02', 'another day'),
     ]);
 
     expect(entries).toHaveLength(2);
     const june1 = entries.find((item) => item.day === '2026-06-01');
     expect(june1?.text).toBe('edited words');
     expect(june1?.title).toBe('edited words');
+    expect(june1?.at).toBe('2026-06-01T10:00:00.000Z');
   });
 
-  it('drops a day whose last write cleared the note', () => {
-    const entries = noteEntriesFromEvents([
-      noteEvent('2026-06-01', 'something', '2026-06-01T09:00:00.000Z'),
-      noteEvent('2026-06-01', '   ', '2026-06-01T10:00:00.000Z'),
-    ]);
-    expect(entries).toEqual([]);
+  it('drops a blank note, because there is nothing to read', () => {
+    expect(noteEntries([listed('2026-06-01', '   ')])).toEqual([]);
   });
 
-  it('ignores other events and unreadable payloads', () => {
-    const broken: EventRow = {
-      seq: 99,
-      id: '01900000-0000-7000-8000-000000000099',
-      ts: '2026-06-03T09:00:00.000Z',
-      kind: 'note.written',
-      payload: 'not json',
-      schema: 1,
-    };
-    const entries = noteEntriesFromEvents([
-      event('2026-06-03T09:00:00.000Z', 'block.created', { dayKey: '2026-06-03' }),
-      broken,
-      noteEvent('2026-06-02', 'a real note'),
-    ]);
-    expect(entries.map((item) => item.day)).toEqual(['2026-06-02']);
-  });
-
-  it('names the day the note is about, never the day it was typed', () => {
-    const writtenLater = noteEvent(
-      '2026-01-02',
-      'about january second',
-      '2026-12-01T09:00:00.000Z',
-    );
-    expect(noteEntriesFromEvents([writtenLater])[0]?.day).toBe('2026-01-02');
+  it('drops a row whose day no calendar has', () => {
+    expect(noteEntries([listed('2026-02-31', 'words')])).toEqual([]);
+    expect(noteEntries([listed('not-a-day', 'words')])).toEqual([]);
   });
 });
 
@@ -131,6 +93,19 @@ describe('ideaEntries', () => {
 
   it('does not invent a title for an untitled idea', () => {
     expect(ideaEntries([idea({ title: '  ' })])[0]?.title).toBe('Untitled idea');
+  });
+
+  it('keeps a one-line idea body whole, because it has no title line to skip', () => {
+    const [entry] = ideaEntries([idea({ body: 'The only line' })]);
+    expect(ideaExcerpt(entry?.text ?? '')).toBe('The only line');
+    // The note rule would have dropped it: the first line is the note's title.
+    expect(noteExcerpt('The only line')).toBe('');
+  });
+
+  it('clips a long idea body and collapses its whitespace', () => {
+    expect(ideaExcerpt('  one\n\n  two  ')).toBe('one two');
+    expect(ideaExcerpt('x'.repeat(300), 10)).toBe(`${'x'.repeat(9)}…`);
+    expect(ideaExcerpt('short', 10)).toBe('short');
   });
 });
 
@@ -210,6 +185,16 @@ describe('reading a note as words', () => {
     expect(noteTitle(markdown)).toBe('Plan');
     expect(plainNoteText(markdown)).toBe('Plan ship it a bullet bold and code');
     expect(noteExcerpt(markdown)).toBe('ship it a bullet bold and code');
+  });
+
+  it('uses the renderer\'s grammar, neither more nor less', () => {
+    // Italic, a link and an unstripped blockquote read the way they render.
+    expect(plainNoteText('*italic* and [the docs](https://example.com)')).toBe(
+      'italic and the docs',
+    );
+    expect(noteTitle('> quoted words')).toBe('> quoted words');
+    // An unclosed marker is literal text, which is what a person sees.
+    expect(plainNoteText('**unclosed bold')).toBe('**unclosed bold');
   });
 
   it('keeps a ticked box readable and its mark out of the words', () => {

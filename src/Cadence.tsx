@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { exportEvents, type Idea } from './api';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { fetchNotes, type Idea } from './api';
 import type { IdeasStatus } from './IdeasPanel';
 import {
   CADENCE_FILTERS,
   cadenceDays,
   countKind,
   ideaEntries,
-  noteEntriesFromEvents,
+  ideaExcerpt,
+  noteEntries,
   noteExcerpt,
   sortEntries,
   type CadenceEntry,
@@ -20,15 +21,17 @@ import { formatDayKey } from './time';
  * The page has two halves, like the rest of the product. `CadenceView` is the
  * page and holds only what a page owns — the query and the filter — so it
  * renders from a list it is given. `Cadence` reads the two facts the archive is
- * made of: the event log (a note's text is in `note.written`) and the ideas
- * list the shell already read.
+ * made of: the notes projection (`GET /api/notes`, the same table the drawer
+ * reads one day from) and the ideas list the shell already read.
  *
  * Reading waits until the page is actually open. The archive is the most
  * expensive read on the page — the whole log — and it must never stand between
- * the person and the day at boot.
+ * the person and the day at boot. It also re-reads when the record grows, so a
+ * note edited beside the archive (or in another tab) is in the list it is on.
  *
- * Every state is written: reading, unread (the log cannot be reached here),
- * nothing yet, nothing matching, and the filtered list.
+ * Every state is written, and each state says only what is known: reading,
+ * unread (a half of the archive cannot be reached here), nothing yet, nothing
+ * matching, and the filtered list.
  */
 
 type NotesStatus = 'loading' | 'ready' | 'unread';
@@ -37,10 +40,14 @@ export interface CadenceViewProps {
   entries: readonly CadenceEntry[];
   notesStatus: NotesStatus;
   ideasStatus: IdeasStatus;
-  /** True while this page is the view on screen; it takes the focus then. */
-  active?: boolean;
   /** Open a note's day in the drawer, from an entry. */
   onOpenDay: (day: string) => void;
+  /**
+   * The search box, registered by whoever owns the `c` shortcut. It is
+   * focused only by that shortcut — never by tab activation, so arrowing
+   * through the tablist keeps its focus where the arrows put it.
+   */
+  searchRef?: RefObject<HTMLInputElement | null> | undefined;
 }
 
 const CLOCK = new Intl.DateTimeFormat('en-GB', {
@@ -63,30 +70,104 @@ function entriesWord(count: number): string {
   return count === 1 ? 'entry' : 'entries';
 }
 
-export function CadenceView({
-  entries,
-  notesStatus,
-  ideasStatus,
-  active = false,
-  onOpenDay,
-}: CadenceViewProps) {
+/** True when the ideas half of the archive is a list this page can trust. */
+export function ideasReadable(status: IdeasStatus): boolean {
+  return status !== 'offline' && status !== 'bad-answer';
+}
+
+export interface ArchiveState {
+  filter: CadenceFilter;
+  query: string;
+  reading: boolean;
+  notesUnread: boolean;
+  ideasOk: boolean;
+  /** Entries the filter and the query leave; zero means the list is empty. */
+  shown: number;
+  /** Entries the archive holds at all, as far as it could be read. */
+  total: number;
+}
+
+export interface ArchiveStatus {
+  /** The head's count line. */
+  count: string;
+  /** What could not be read, or null when the whole archive answered. */
+  warning: string | null;
+  /** The sentence in place of an empty list, or null when the list has rows. */
+  empty: string | null;
+}
+
+/**
+ * The archive's three sentences, from what is actually known. A half that could
+ * not be read is never described as empty: "No notes yet" is a claim about the
+ * record, and this page may have no record to look at.
+ */
+export function archiveStatus(state: ArchiveState): ArchiveStatus {
+  const { filter, query, reading, notesUnread, ideasOk, shown, total } = state;
+  const searching = query.trim().length > 0;
+
+  const count =
+    total > 0
+      ? `${shown} of ${total} ${entriesWord(total)}`
+      : reading
+        ? 'reading the record…'
+        : !notesUnread && ideasOk
+          ? 'nothing archived yet'
+          : 'not everything here could be read';
+
+  let warning: string | null = null;
+  if (notesUnread && ideasOk) {
+    warning =
+      'The notes cannot be read here, so the notes are missing. Ideas are still listed.';
+  } else if (notesUnread) {
+    warning =
+      'The notes cannot be read here, so the notes are missing, and the ideas could not be read either.';
+  } else if (!ideasOk) {
+    warning = 'The ideas could not be read, so the list is missing them.';
+  }
+
+  let empty: string | null = null;
+  if (shown === 0 && !reading) {
+    if (searching) {
+      empty = `Nothing matches “${query.trim()}”.`;
+      if (notesUnread || !ideasOk) empty += ' Part of the archive cannot be read here.';
+    } else if (filter === 'notes' && notesUnread) {
+      empty = 'The notes cannot be read here, so there is nothing to show.';
+    } else if (filter === 'ideas' && !ideasOk) {
+      empty = 'The ideas cannot be read here, so there is nothing to show.';
+    } else if (filter === 'all' && notesUnread && !ideasOk) {
+      empty = 'Neither the notes nor the ideas can be read here.';
+    } else if (notesUnread) {
+      empty = 'The notes cannot be read here, and no ideas are archived yet.';
+    } else if (!ideasOk) {
+      empty = 'The ideas cannot be read here, and no notes are archived yet.';
+    } else {
+      empty = EMPTY[filter];
+    }
+  }
+
+  return { count, warning, empty };
+}
+
+export function CadenceView({ entries, notesStatus, ideasStatus, onOpenDay, searchRef: sharedSearchRef }: CadenceViewProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CadenceFilter>('all');
-  const searchRef = useRef<HTMLInputElement | null>(null);
-
-  // Reaching the page is a change the person made, so the cursor is where the
-  // page's one job starts: the search box. `c` lands here too.
-  useEffect(() => {
-    if (active) searchRef.current?.focus();
-  }, [active]);
+  const ownSearchRef = useRef<HTMLInputElement | null>(null);
+  const searchRef = sharedSearchRef ?? ownSearchRef;
 
   const days = useMemo(() => cadenceDays(entries, { filter, query }), [entries, filter, query]);
   const shown = days.reduce((total, day) => total + day.count, 0);
   const notes = countKind(entries, 'note');
   const ideas = countKind(entries, 'idea');
 
-  const searching = query.trim().length > 0;
-  const loading = notesStatus === 'loading' || ideasStatus === 'loading';
+  const status = archiveStatus({
+    filter,
+    query,
+    reading: notesStatus === 'loading' || ideasStatus === 'loading',
+    notesUnread: notesStatus === 'unread',
+    ideasOk: ideasReadable(ideasStatus),
+    shown,
+    total: entries.length,
+  });
 
   return (
     <section className="cadence" aria-labelledby="cadence-title">
@@ -95,11 +176,7 @@ export function CadenceView({
           Cadence
         </h2>
         <p className="cadence-count" role="status">
-          {entries.length === 0
-            ? loading
-              ? 'reading the record…'
-              : 'nothing archived yet'
-            : `${shown} of ${entries.length} ${entriesWord(entries.length)}`}
+          {status.count}
         </p>
       </header>
 
@@ -119,7 +196,7 @@ export function CadenceView({
             autoComplete="off"
             spellCheck={false}
           />
-          {searching ? (
+          {query.trim().length > 0 ? (
             <button
               type="button"
               className="cadence-clear"
@@ -156,10 +233,9 @@ export function CadenceView({
         </div>
       </div>
 
-      {notesStatus === 'unread' ? (
+      {status.warning ? (
         <p className="cadence-warn" role="status">
-          The event log cannot be read here, so the notes are missing. Ideas are
-          still listed.
+          {status.warning}
         </p>
       ) : null}
       {notesStatus === 'loading' || ideasStatus === 'loading' ? (
@@ -168,14 +244,8 @@ export function CadenceView({
         </p>
       ) : null}
 
-      {days.length === 0 ? (
-        <p className="cadence-empty">
-          {searching
-            ? `Nothing matches “${query.trim()}”.`
-            : loading
-              ? 'The archive is still being read.'
-              : EMPTY[filter]}
-        </p>
+      {status.empty !== null ? (
+        <p className="cadence-empty">{status.empty}</p>
       ) : (
         <ol className="cadence-days">
           {days.map((day) => (
@@ -191,7 +261,11 @@ export function CadenceView({
 
               <ol className="cadence-entries">
                 {day.entries.map((entry) => {
-                  const excerpt = noteExcerpt(entry.text);
+                  // A note's first block is its title, so the excerpt is the
+                  // rest. An idea has its title beside the body: its first line
+                  // is body text, and skipping it would hide a one-line idea.
+                  const excerpt =
+                    entry.kind === 'note' ? noteExcerpt(entry.text) : ideaExcerpt(entry.text);
                   const at = clock(entry.at);
                   return (
                     <li className="cadence-entry" key={`${entry.kind}-${entry.id}`} data-kind={entry.kind}>
@@ -238,35 +312,39 @@ export interface CadenceProps {
   ideas: readonly Idea[] | null;
   ideasStatus: IdeasStatus;
   active?: boolean;
+  /** Bumped when the record grows, so the archive re-reads. */
+  revision?: number;
   onOpenDay: (day: string) => void;
+  /** The search box the `c` shortcut focuses; see `CadenceViewProps`. */
+  searchRef?: RefObject<HTMLInputElement | null> | undefined;
 }
 
-export function Cadence({ ideas, ideasStatus, active = false, onOpenDay }: CadenceProps) {
+export function Cadence({ ideas, ideasStatus, active = false, revision = 0, onOpenDay, searchRef }: CadenceProps) {
   const [notes, setNotes] = useState<CadenceEntry[] | null>(null);
   const [notesStatus, setNotesStatus] = useState<NotesStatus>('loading');
   const readSeq = useRef(0);
 
-  // The log is read when the page opens, not at boot.
+  // The log is read when the page opens, not at boot, and read again whenever
+  // the record grows while it is open.
   useEffect(() => {
     if (!active) return;
     const seq = readSeq.current + 1;
     readSeq.current = seq;
     setNotesStatus('loading');
 
-    exportEvents()
-      .then((events) => {
+    fetchNotes()
+      .then((listed) => {
         if (readSeq.current !== seq) return;
-        setNotes(noteEntriesFromEvents(events));
+        setNotes(noteEntries(listed));
         setNotesStatus('ready');
       })
       .catch(() => {
         if (readSeq.current !== seq) return;
-        setNotes([]);
-        // The HTTP fallback has no `/api/events`: the record is not readable
-        // here, and the page says that instead of claiming an empty archive.
+        // The archive keeps what it had rather than claiming it is empty: a
+        // half that cannot be read is said plainly, never wiped to [].
         setNotesStatus('unread');
       });
-  }, [active]);
+  }, [active, revision]);
 
   const entries = useMemo(
     () => sortEntries([...(notes ?? []), ...ideaEntries(ideas ?? [])]),
@@ -278,8 +356,8 @@ export function Cadence({ ideas, ideasStatus, active = false, onOpenDay }: Caden
       entries={entries}
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
-      active={active}
       onOpenDay={onOpenDay}
+      searchRef={searchRef}
     />
   );
 }

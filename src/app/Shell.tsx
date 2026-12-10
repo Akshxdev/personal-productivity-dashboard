@@ -633,6 +633,8 @@ export function Shell() {
                 ideas={ws.ideas}
                 ideasStatus={ws.ideasStatus}
                 active={ws.view === 'cadence'}
+                revision={ws.logRevision}
+                searchRef={ws.cadenceSearchRef}
                 onOpenDay={ws.openNote}
               />
             </TabsPanel>
@@ -693,7 +695,11 @@ export function Shell() {
       </Tabs>
 
       {ws.noteDay ? (
-        <NoteDrawer day={ws.noteDay} onClose={() => ws.setNoteDay(null)} />
+        <NoteDrawer
+          day={ws.noteDay}
+          revision={ws.logRevision}
+          onClose={() => ws.setNoteDay(null)}
+        />
       ) : null}
       {ws.logOpen ? (
         <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />
