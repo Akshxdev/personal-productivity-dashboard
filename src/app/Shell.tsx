@@ -294,6 +294,7 @@ function RightRail({ ws }: { ws: Workspace }) {
           onCreate={ws.handleCreateIdea}
           onPatch={ws.handlePatchIdea}
           onPick={ws.handlePickIdea}
+          onReorder={ws.handleReorderIdeas}
           onRetry={ws.retryIdeas}
           onClose={ws.closeIdeas}
         />

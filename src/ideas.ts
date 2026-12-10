@@ -4,6 +4,9 @@ import type { Idea, IdeaPatch, IdeaStatus } from './api';
  * Pure list rules for the ideas surface. The service already sorts, but the
  * page also sorts optimistically written ideas before the next read answers,
  * so the same order has to live here, without a DOM.
+ *
+ * The queue is explicit: `qOrder` is the position, 0 first (Q1 on screen).
+ * Status and tags are filters over that one queue, never a second ordering.
  */
 
 export const STATUS_LABEL: Record<IdeaStatus, string> = {
@@ -12,15 +15,25 @@ export const STATUS_LABEL: Record<IdeaStatus, string> = {
   dropped: 'Dropped',
 };
 
-const STATUS_RANK: Record<IdeaStatus, number> = { open: 0, done: 1, dropped: 2 };
-
 /** A write result the panel can render: the idea, or the detail to show. */
 export type IdeaWriteResult = { ok: true; value: Idea } | { ok: false; detail: string };
 
-/** Open first, then done, then dropped; newest first inside each status. */
+/** The reorder answer is the whole list, not one idea. */
+export type IdeaListWriteResult =
+  | { ok: true; value: Idea[] }
+  | { ok: false; detail: string };
+
+/** Which ideas a person asked to see. `all` keeps every status in the queue. */
+export interface IdeaFilter {
+  status: IdeaStatus | 'all';
+  tag: string | null;
+}
+
+export const DEFAULT_IDEA_FILTER: IdeaFilter = { status: 'open', tag: null };
+
+/** Queue order, Q1 first; ties fall back to newest first, then id. */
 export function compareIdeas(a: Idea, b: Idea): number {
-  const byStatus = STATUS_RANK[a.status] - STATUS_RANK[b.status];
-  if (byStatus !== 0) return byStatus;
+  if (a.qOrder !== b.qOrder) return a.qOrder - b.qOrder;
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
   return a.id.localeCompare(b.id);
 }
@@ -31,6 +44,11 @@ export function sortIdeas(ideas: readonly Idea[]): Idea[] {
 
 export function countOpen(ideas: readonly Idea[]): number {
   return ideas.filter((idea) => idea.status === 'open').length;
+}
+
+/** The Q number shown on a card: the queue position, one-based. */
+export function queueNumber(index: number): number {
+  return index + 1;
 }
 
 /** Replace one idea and keep the list in order; append it if it is new. */
@@ -48,5 +66,74 @@ export function replaceIdea(ideas: readonly Idea[], updated: Idea): Idea[] {
  * confirmed idea replaces this one a moment later.
  */
 export function applyIdeaPatch(idea: Idea, patch: IdeaPatch): Idea {
-  return { ...idea, ...patch, updatedAt: new Date().toISOString() };
+  const { reason, ...fields } = patch;
+  const next: Idea = { ...idea, ...fields, updatedAt: new Date().toISOString() };
+  if (patch.status === 'dropped' && patch.status !== idea.status) {
+    next.droppedAt = next.updatedAt;
+    next.dropReason = reason?.trim() ? reason.trim() : idea.dropReason;
+  }
+  if (patch.status === 'open' || patch.status === 'done') {
+    next.droppedAt = null;
+    next.dropReason = null;
+  }
+  return next;
+}
+
+/** The tags that appear on at least one idea, alphabetically. */
+export function tagsOf(ideas: readonly Idea[]): string[] {
+  const seen = new Map<string, string>();
+  for (const idea of ideas) {
+    for (const tag of idea.tags) {
+      const key = tag.toLowerCase();
+      if (!seen.has(key)) seen.set(key, tag);
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * The visible list and how many the filter hid. The count is what the panel
+ * says out loud, so a filter never looks like data loss.
+ */
+export function filterIdeas(
+  ideas: readonly Idea[],
+  filter: IdeaFilter,
+): { visible: Idea[]; hidden: number } {
+  const sorted = sortIdeas(ideas);
+  const tag = filter.tag?.toLowerCase() ?? null;
+  const visible = sorted.filter((idea) => {
+    if (filter.status !== 'all' && idea.status !== filter.status) return false;
+    if (tag === null) return true;
+    return idea.tags.some((entry) => entry.toLowerCase() === tag);
+  });
+  return { visible, hidden: sorted.length - visible.length };
+}
+
+/**
+ * The full queue order after moving one idea one visible step. `visibleIds`
+ * is the filtered list: moving an open idea down past a hidden done idea moves
+ * it past the next *visible* idea, so one press is always one visible step.
+ * Returns null at either end.
+ */
+export function moveInQueue(
+  ideas: readonly Idea[],
+  id: string,
+  delta: -1 | 1,
+  visibleIds?: readonly string[],
+): string[] | null {
+  const full = sortIdeas(ideas);
+  const visible = visibleIds ?? full.map((idea) => idea.id);
+  const from = visible.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= visible.length) return null;
+
+  const a = full.findIndex((idea) => idea.id === visible[from]);
+  const b = full.findIndex((idea) => idea.id === visible[to]);
+  if (a < 0 || b < 0) return null;
+
+  const next = [...full];
+  const held = next[a] as Idea;
+  next[a] = next[b] as Idea;
+  next[b] = held;
+  return next.map((idea) => idea.id);
 }

@@ -99,7 +99,7 @@ describe('checkpoint: a doubtful checkpoint is rebuilt, never trusted', () => {
     }
 
     const engine = await expectRebuilt(store, hash, 6)
-    expect(engine.report.warnings.join(' ')).toMatch(/view schema 1 is not 2/)
+    expect(engine.report.warnings.join(' ')).toMatch(/view schema 1 is not 3/)
   })
 
   it('a checkpoint whose seqs do not start at 1 is rebuilt from seq 0', async () => {

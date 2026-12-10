@@ -1942,6 +1942,92 @@ body {
   gap: 8px;
 }
 
+/* ---------- queue filters ---------- */
+
+.idea-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.idea-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-filter-select {
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.idea-filter-select:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.idea-tag-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.idea-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.idea-tag:hover {
+  color: var(--ink);
+}
+
+.idea-tag[aria-pressed='true'] {
+  color: var(--ink);
+  border-color: var(--muted);
+  background: var(--panel);
+}
+
+.idea-tag:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.idea-filter-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.idea-filter-clear {
+  font-size: 9px;
+}
+
 .idea-error {
   margin: 0;
   font-size: 11px;
@@ -1987,6 +2073,14 @@ body {
   overflow-wrap: anywhere;
 }
 
+.idea-q {
+  flex: 0 0 auto;
+  min-width: 2.4em;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
 .idea-body {
   margin: 3px 0 0;
   font-size: 12px;
@@ -1994,6 +2088,72 @@ body {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* ---------- tags ---------- */
+
+.idea-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
+}
+
+.idea-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.idea-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.idea-tag-remove {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.idea-tag-remove:hover {
+  color: var(--warning);
+}
+
+.idea-tag-remove:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.idea-tag-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.idea-tag-input {
+  width: 8em;
+  min-width: 0;
+  padding: 2px 6px;
+  font-family: var(--mono);
+  font-size: 9px;
 }
 
 .idea-status {
@@ -2067,6 +2227,35 @@ body {
   color: var(--muted);
 }
 
+.idea-pick-notice {
+  margin: 7px 0 0;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--sage);
+}
+
+/* ---------- dropping ---------- */
+
+.idea-drop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.idea-drop-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.idea-drop-input {
+  flex: 1 1 9em;
+  min-width: 0;
+  font-size: 11px;
+}
+
 .idea-picks {
   display: flex;
   flex-wrap: wrap;
@@ -2103,6 +2292,16 @@ body {
   align-items: center;
   gap: 8px;
   margin-top: 9px;
+}
+
+.idea-move {
+  display: flex;
+  gap: 2px;
+}
+
+.idea-move-button {
+  padding: 2px 6px;
+  line-height: 1.1;
 }
 
 .idea-hint,

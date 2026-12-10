@@ -63,14 +63,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_session
 
 -- ideas is also a PROJECTION of the event log, never an authored record. The
 -- idea events are `idea_created`, `idea_edited`, `idea_status_changed`,
--- `idea_action_taken` and `idea_picked`. Dropping an idea changes its status
--- and records `dropped_at`; no row is ever deleted here.
+-- `idea_action_taken`, `idea_tags_changed`, `idea_reordered` and
+-- `idea_picked`. Dropping an idea changes its status and records the reason
+-- and `dropped_at`; no row is ever deleted here. `q_order` is the queue
+-- position, 0 first; a reorder rewrites the whole order in one event.
 CREATE TABLE IF NOT EXISTS ideas (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK (status IN ('open', 'done', 'dropped')),
   action_taken TEXT NOT NULL DEFAULT '',
+  q_order INTEGER NOT NULL DEFAULT 0,
+  -- A JSON array of short tags. Kept as text because a tag is a label, not a
+  -- relation: it is always read with the idea it belongs to.
+  tags TEXT NOT NULL DEFAULT '[]',
+  drop_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   dropped_at TEXT

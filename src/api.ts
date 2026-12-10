@@ -369,9 +369,9 @@ export interface IdeaPick {
 }
 
 /**
- * An idea is not scheduled: a title, a body, a status and the action-taken
- * line that stays blank until something is actually done. Dropped ideas stay
- * in the list, with the time they were dropped.
+ * An idea is not scheduled: a title, a body, a status, an action-taken line
+ * that stays blank until something is actually done, a queue position and
+ * short tags. Dropped ideas stay in the list, with the time and the reason.
  */
 export interface Idea {
   id: string;
@@ -379,6 +379,10 @@ export interface Idea {
   body: string;
   status: IdeaStatus;
   actionTaken: string;
+  /** 0 is the first slot: Q1 on screen. */
+  qOrder: number;
+  tags: string[];
+  dropReason: string | null;
   createdAt: string;
   updatedAt: string;
   droppedAt: string | null;
@@ -455,6 +459,14 @@ export interface IdeaPatch {
   body?: string;
   status?: IdeaStatus;
   actionTaken?: string;
+  tags?: string[];
+  /** Required when the status becomes `dropped`; ignored otherwise. */
+  reason?: string;
+}
+
+export interface ReorderIdeasInput {
+  /** Every idea id, in the new queue order; Q1 is index 0. */
+  order: string[];
 }
 
 export interface PickIdeaInput {
@@ -1379,8 +1391,20 @@ export function stopSession(
 export function parseIdea(value: unknown): Idea | null {
   if (!isRecord(value)) return null;
 
-  const { id, title, body, status, actionTaken, createdAt, updatedAt, droppedAt, picks } =
-    value;
+  const {
+    id,
+    title,
+    body,
+    status,
+    actionTaken,
+    qOrder,
+    tags,
+    dropReason,
+    createdAt,
+    updatedAt,
+    droppedAt,
+    picks,
+  } = value;
   if (
     typeof id !== 'string' ||
     typeof title !== 'string' ||
@@ -1393,6 +1417,18 @@ export function parseIdea(value: unknown): Idea | null {
   }
   if (status !== 'open' && status !== 'done' && status !== 'dropped') return null;
   if (droppedAt !== null && typeof droppedAt !== 'string') return null;
+  if (dropReason !== undefined && dropReason !== null && typeof dropReason !== 'string') {
+    return null;
+  }
+
+  const parsedTags: string[] = [];
+  if (tags !== undefined) {
+    if (!Array.isArray(tags)) return null;
+    for (const tag of tags) {
+      if (typeof tag !== 'string') return null;
+      parsedTags.push(tag);
+    }
+  }
 
   const parsedPicks: IdeaPick[] = [];
   if (picks !== undefined) {
@@ -1412,6 +1448,11 @@ export function parseIdea(value: unknown): Idea | null {
     body,
     status,
     actionTaken,
+    // A snapshot written before the queue existed carries no qOrder; reading it
+    // as 0 keeps the cached list readable until the next confirmed read.
+    qOrder: isFiniteNumber(qOrder) ? qOrder : 0,
+    tags: parsedTags,
+    dropReason: typeof dropReason === 'string' ? dropReason : null,
     createdAt,
     updatedAt,
     droppedAt,
@@ -1620,6 +1661,37 @@ export function patchIdea(
     patch,
     options,
   );
+}
+
+/**
+ * Move an idea in the queue. The body carries the whole queue in order, so a
+ * move is one write; the answer is the re-read list in its new order.
+ */
+export async function reorderIdeas(
+  input: ReorderIdeasInput,
+  options: FetchDayOptions = {},
+): Promise<IdeasPayload> {
+  const response = await call(`${SERVICE_BASE}/api/ideas/reorder`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    cache: 'no-store',
+    signal: signalFor(options),
+  });
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const payload = parseIdeasPayload(await readServiceJson(response, 'ideas payload'));
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed ideas payload');
+  }
+  return payload;
 }
 
 /**

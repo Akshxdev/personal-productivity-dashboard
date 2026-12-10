@@ -224,6 +224,81 @@ describe('the router: a command is in the journal before the answer', () => {
     expect(keptNote.body).toMatchObject({ markdown: 'still here', saved: true })
   })
 
+  it('keeps an idea queue, its tags, its drop reason and a pick across a reload', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const a = await request(router, 'POST', '/api/ideas', { title: 'A' })
+    const b = await request(router, 'POST', '/api/ideas', { title: 'B' })
+    const c = await request(router, 'POST', '/api/ideas', { title: 'C' })
+    expect([a.status, b.status, c.status]).toEqual([201, 201, 201])
+
+    const tagged = await request(router, 'PATCH', `/api/ideas/${a.body.id}`, {
+      tags: ['work', 'reading'],
+      actionTaken: 'Wrote the outline.',
+    })
+    expect(tagged.status).toBe(200)
+
+    const dropped = await request(router, 'PATCH', `/api/ideas/${b.body.id}`, {
+      status: 'dropped',
+      reason: 'Not this quarter.',
+    })
+    expect(dropped.status).toBe(200)
+    expect(dropped.body.dropReason).toBe('Not this quarter.')
+
+    const reordered = await request(router, 'POST', '/api/ideas/reorder', {
+      order: [c.body.id, a.body.id, b.body.id],
+    })
+    expect(reordered.status).toBe(200)
+    expect(reordered.body.ideas.map((entry: any) => entry.id)).toEqual([
+      c.body.id,
+      a.body.id,
+      b.body.id,
+    ])
+
+    const picked = await request(router, 'POST', `/api/ideas/${a.body.id}/pick`, {
+      day: DAY,
+    })
+    expect(picked.status).toBe(201)
+    expect(picked.body.block).toMatchObject({ startMin: 540, endMin: 570 })
+
+    // Three creations, a tags + action change, a drop, a reorder and a pick.
+    expect(store.bySeq.size).toBe(8)
+
+    engine.close()
+    const reloaded = await bootEngine(store)
+    const second = await createRouter({ engine: reloaded, now: NOW })
+
+    const ideas = await request(second, 'GET', '/api/ideas')
+    expect(ideas.status).toBe(200)
+    expect(ideas.body.ideas.map((entry: any) => entry.id)).toEqual([
+      c.body.id,
+      a.body.id,
+      b.body.id,
+    ])
+    expect(ideas.body.ideas.map((entry: any) => entry.qOrder)).toEqual([0, 1, 2])
+    expect(ideas.body.ideas[1]).toMatchObject({
+      tags: ['work', 'reading'],
+      actionTaken: 'Wrote the outline.',
+      picks: [{ day: DAY, startMin: 540, endMin: 570 }],
+    })
+    expect(ideas.body.ideas[2]).toMatchObject({
+      status: 'dropped',
+      dropReason: 'Not this quarter.',
+    })
+
+    const day = await request(second, 'GET', `/api/day/${DAY}`)
+    expect(day.body.blocks).toEqual([
+      expect.objectContaining({
+        ideaId: a.body.id,
+        title: 'A',
+        startMin: 540,
+        endMin: 570,
+      }),
+    ])
+  })
+
   it('answers a refused write without writing anything', async () => {
     const store = createStore()
     const engine = await bootEngine(store)

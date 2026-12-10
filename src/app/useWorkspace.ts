@@ -34,6 +34,7 @@ import {
   patchHabit as patchHabitRequest,
   patchIdea as patchIdeaRequest,
   pickIdea as pickIdeaRequest,
+  reorderIdeas as reorderIdeasRequest,
   rescheduleBacklogItem,
   saveBacklogNote,
   startSession,
@@ -80,6 +81,7 @@ import {
   applyIdeaPatch,
   replaceIdea,
   sortIdeas,
+  type IdeaListWriteResult,
   type IdeaWriteResult,
 } from '../ideas';
 import {
@@ -1346,6 +1348,33 @@ export function useWorkspace() {
     [displayedDay, pickIdeaOn],
   );
 
+  // A reorder is one write carrying the whole queue. The list takes the
+  // service's answer; until then the queue on screen is the last one that was
+  // saved, so a failed write never leaves a false order behind.
+  const handleReorderIdeas = useCallback(
+    async (order: string[]): Promise<IdeaListWriteResult> => {
+      setPendingIdeaWrites((count) => count + 1);
+      try {
+        const payload = await reorderIdeasRequest({ order });
+        setIdeas(sortIdeas(payload.ideas));
+        setIdeasStatus('ok');
+        ensureIdeasRead();
+        return { ok: true, value: payload.ideas };
+      } catch (error) {
+        setIdeasStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The queue could not be reordered.')
+            : 'The service did not answer. The order was not saved.',
+        };
+      } finally {
+        setPendingIdeaWrites((count) => Math.max(0, count - 1));
+      }
+    },
+    [ensureIdeasRead],
+  );
+
   const applyBacklogItem = useCallback((item: BacklogItem) => {
     setBacklog((previous) => replaceBacklogItem(previous ?? [], item));
   }, []);
@@ -1726,6 +1755,7 @@ export function useWorkspace() {
     handlePatchIdea,
     pickIdeaOn,
     handlePickIdea,
+    handleReorderIdeas,
     applyBacklogItem,
     backlogWrite,
     handleBacklogNote,

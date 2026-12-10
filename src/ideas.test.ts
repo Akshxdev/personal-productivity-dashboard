@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Idea } from './api';
-import { applyIdeaPatch, compareIdeas, countOpen, replaceIdea, sortIdeas } from './ideas';
+import {
+  DEFAULT_IDEA_FILTER,
+  applyIdeaPatch,
+  compareIdeas,
+  countOpen,
+  filterIdeas,
+  moveInQueue,
+  queueNumber,
+  replaceIdea,
+  sortIdeas,
+  tagsOf,
+} from './ideas';
 
 function idea(overrides: Partial<Idea> = {}): Idea {
   return {
@@ -9,6 +20,9 @@ function idea(overrides: Partial<Idea> = {}): Idea {
     body: '',
     status: 'open',
     actionTaken: '',
+    qOrder: 0,
+    tags: [],
+    dropReason: null,
     createdAt: '2026-12-04T10:00:00.000Z',
     updatedAt: '2026-12-04T10:00:00.000Z',
     droppedAt: null,
@@ -22,17 +36,17 @@ describe('sortIdeas', () => {
     expect(sortIdeas([])).toEqual([]);
   });
 
-  it('puts open first, then done, then dropped', () => {
+  it('puts the queue first, Q1 before Q2, whatever the status', () => {
     const sorted = sortIdeas([
-      idea({ id: 'd', status: 'dropped' }),
-      idea({ id: 'o', status: 'open' }),
-      idea({ id: 'n', status: 'done' }),
+      idea({ id: 'third', qOrder: 2, status: 'dropped' }),
+      idea({ id: 'first', qOrder: 0, status: 'open' }),
+      idea({ id: 'second', qOrder: 1, status: 'done' }),
     ]);
 
-    expect(sorted.map((entry) => entry.id)).toEqual(['o', 'n', 'd']);
+    expect(sorted.map((entry) => entry.id)).toEqual(['first', 'second', 'third']);
   });
 
-  it('keeps the newest idea first inside a status and does not mutate the input', () => {
+  it('breaks a queue tie newest first and does not mutate the input', () => {
     const older = idea({ id: 'older', createdAt: '2026-12-01T09:00:00.000Z' });
     const newer = idea({ id: 'newer', createdAt: '2026-12-04T09:00:00.000Z' });
     const input = [older, newer];
@@ -41,7 +55,7 @@ describe('sortIdeas', () => {
     expect(input.map((entry) => entry.id)).toEqual(['older', 'newer']);
   });
 
-  it('compares by id when the timestamps tie, so the order is stable', () => {
+  it('compares by id when the position and timestamps tie, so the order is stable', () => {
     const a = idea({ id: 'aaa' });
     const b = idea({ id: 'bbb' });
     expect(compareIdeas(a, b)).toBeLessThan(0);
@@ -64,22 +78,29 @@ describe('countOpen', () => {
   });
 });
 
+describe('queueNumber', () => {
+  it('shows the first queue slot as Q1', () => {
+    expect(queueNumber(0)).toBe(1);
+    expect(queueNumber(4)).toBe(5);
+  });
+});
+
 describe('replaceIdea', () => {
   it('replaces an idea in place and keeps the list ordered', () => {
-    const open = idea({ id: 'open' });
-    const done = idea({ id: 'done', status: 'done' });
+    const open = idea({ id: 'open', qOrder: 0 });
+    const done = idea({ id: 'done', qOrder: 1, status: 'done' });
 
-    const next = replaceIdea([open, done], { ...open, status: 'dropped' });
+    const next = replaceIdea([open, done], { ...open, qOrder: 2, status: 'dropped' });
     expect(next.map((entry) => entry.id)).toEqual(['done', 'open']);
     expect(next[1]?.status).toBe('dropped');
   });
 
   it('appends an idea it has not seen', () => {
     const next = replaceIdea(
-      [idea({ id: 'a' })],
-      idea({ id: 'b', createdAt: '2026-12-05T10:00:00.000Z' }),
+      [idea({ id: 'a', qOrder: 0 })],
+      idea({ id: 'b', qOrder: 1, createdAt: '2026-12-05T10:00:00.000Z' }),
     );
-    expect(next.map((entry) => entry.id)).toEqual(['b', 'a']);
+    expect(next.map((entry) => entry.id)).toEqual(['a', 'b']);
   });
 });
 
@@ -101,5 +122,106 @@ describe('applyIdeaPatch', () => {
     });
     expect(after.updatedAt).not.toBe(before.updatedAt);
     expect(before.title).toBe('Old');
+  });
+
+  it('keeps the drop reason and time on screen until the service answers', () => {
+    const after = applyIdeaPatch(idea(), {
+      status: 'dropped',
+      reason: '  Not worth a slot.  ',
+    });
+    expect(after.status).toBe('dropped');
+    expect(after.dropReason).toBe('Not worth a slot.');
+    expect(after.droppedAt).toBe(after.updatedAt);
+  });
+
+  it('clears the drop reason when the idea is reopened', () => {
+    const dropped = idea({
+      status: 'dropped',
+      dropReason: 'Stale',
+      droppedAt: '2026-12-05T10:00:00.000Z',
+    });
+    const after = applyIdeaPatch(dropped, { status: 'open' });
+    expect(after.dropReason).toBeNull();
+    expect(after.droppedAt).toBeNull();
+  });
+
+  it('does not put the reason on the idea as a stray field', () => {
+    const after = applyIdeaPatch(idea(), {
+      status: 'dropped',
+      reason: 'Clear enough',
+    });
+    expect(after).not.toHaveProperty('reason');
+  });
+});
+
+describe('filterIdeas', () => {
+  const ideas = [
+    idea({ id: 'a', qOrder: 0, status: 'open', tags: ['Work'] }),
+    idea({ id: 'b', qOrder: 1, status: 'open', tags: ['home', 'Work'] }),
+    idea({ id: 'c', qOrder: 2, status: 'done', tags: ['home'] }),
+    idea({ id: 'd', qOrder: 3, status: 'dropped', tags: [] }),
+  ];
+
+  it('defaults to open ideas and says how many it hid', () => {
+    const { visible, hidden } = filterIdeas(ideas, DEFAULT_IDEA_FILTER);
+    expect(visible.map((entry) => entry.id)).toEqual(['a', 'b']);
+    expect(hidden).toBe(2);
+  });
+
+  it('filters by a tag without case and counts what is hidden', () => {
+    const { visible, hidden } = filterIdeas(ideas, { status: 'all', tag: 'HOME' });
+    expect(visible.map((entry) => entry.id)).toEqual(['b', 'c']);
+    expect(hidden).toBe(2);
+  });
+
+  it('combines a status and a tag', () => {
+    const { visible, hidden } = filterIdeas(ideas, { status: 'done', tag: 'home' });
+    expect(visible.map((entry) => entry.id)).toEqual(['c']);
+    expect(hidden).toBe(3);
+  });
+
+  it('keeps the queue order among the visible ideas', () => {
+    const { visible } = filterIdeas(ideas, { status: 'all', tag: null });
+    expect(visible.map((entry) => entry.qOrder)).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe('tagsOf', () => {
+  it('collects distinct tags alphabetically, ignoring case', () => {
+    expect(
+      tagsOf([
+        idea({ tags: ['Work', 'home'] }),
+        idea({ tags: ['work', 'admin'] }),
+      ]),
+    ).toEqual(['admin', 'home', 'Work']);
+  });
+
+  it('answers an empty list when nothing is tagged', () => {
+    expect(tagsOf([idea(), idea()])).toEqual([]);
+  });
+});
+
+describe('moveInQueue', () => {
+  const ideas = [
+    idea({ id: 'a', qOrder: 0 }),
+    idea({ id: 'b', qOrder: 1 }),
+    idea({ id: 'c', qOrder: 2 }),
+  ];
+
+  it('moves one visible step and answers the whole order', () => {
+    expect(moveInQueue(ideas, 'b', -1)).toEqual(['b', 'a', 'c']);
+    expect(moveInQueue(ideas, 'b', 1)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('answers null at either end so the buttons can be disabled', () => {
+    expect(moveInQueue(ideas, 'a', -1)).toBeNull();
+    expect(moveInQueue(ideas, 'c', 1)).toBeNull();
+    expect(moveInQueue(ideas, 'missing', 1)).toBeNull();
+  });
+
+  it('steps past the next visible idea, not past a hidden one', () => {
+    // b is hidden by the filter; moving a down should land it after c.
+    const order = moveInQueue(ideas, 'a', 1, ['a', 'c']);
+    expect(order).toEqual(['c', 'b', 'a']);
   });
 });

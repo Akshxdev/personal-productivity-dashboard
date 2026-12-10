@@ -235,16 +235,21 @@ describe('GET /api/ideas', () => {
     await expect(refused.json()).resolves.toMatchObject({ error: 'invalid_status' });
   });
 
-  it('keeps open ideas first and dropped ideas last', async () => {
+  it('keeps the queue, Q1 first, whatever the status', async () => {
     const server = await boot();
     const dropped = await create(server, { title: 'Dropped' });
     const open = await create(server, { title: 'Open' });
     const done = await create(server, { title: 'Done' });
-    await request(`${server.url}/api/ideas/${dropped.id}`, { status: 'dropped' }, 'PATCH');
+    await request(
+      `${server.url}/api/ideas/${dropped.id}`,
+      { status: 'dropped', reason: 'Not this quarter.' },
+      'PATCH',
+    );
     await request(`${server.url}/api/ideas/${done.id}`, { status: 'done' }, 'PATCH');
 
     const payload = await list(server);
-    expect(payload.ideas.map((idea) => idea.status)).toEqual(['open', 'done', 'dropped']);
+    expect(payload.ideas.map((idea) => idea.id)).toEqual([dropped.id, open.id, done.id]);
+    expect(payload.ideas.map((idea) => idea.qOrder)).toEqual([0, 1, 2]);
   });
 });
 
@@ -333,7 +338,7 @@ describe('PATCH /api/ideas/:id', () => {
 
     const response = await request(
       `${server.url}/api/ideas/${idea.id}`,
-      { status: 'dropped' },
+      { status: 'dropped', reason: 'No longer worth a slot.' },
       'PATCH',
     );
 
@@ -356,7 +361,11 @@ describe('PATCH /api/ideas/:id', () => {
   it('clears dropped_at when the idea is reopened, but keeps the drop in the log', async () => {
     const server = await boot();
     const idea = await create(server);
-    await request(`${server.url}/api/ideas/${idea.id}`, { status: 'dropped' }, 'PATCH');
+    await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { status: 'dropped', reason: 'Stale idea.' },
+      'PATCH',
+    );
 
     const response = await request(
       `${server.url}/api/ideas/${idea.id}`,
@@ -679,7 +688,11 @@ describe('rebuildIdeas', () => {
     await request(`${server.url}/api/ideas/${edited.id}`, { status: 'done' }, 'PATCH');
 
     const dropped = await create(server, { title: 'Second' });
-    await request(`${server.url}/api/ideas/${dropped.id}`, { status: 'dropped' }, 'PATCH');
+    await request(
+      `${server.url}/api/ideas/${dropped.id}`,
+      { status: 'dropped', reason: 'Not this quarter.' },
+      'PATCH',
+    );
 
     const before = await list(server);
     expect(before.ideas).toHaveLength(2);
@@ -819,6 +832,8 @@ describe('the schema holds the idea invariants', () => {
         `CREATE TABLE ideas (
            id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
            status TEXT NOT NULL, action_taken TEXT NOT NULL DEFAULT '',
+           q_order INTEGER NOT NULL DEFAULT 0, tags TEXT NOT NULL DEFAULT '[]',
+           drop_reason TEXT,
            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, dropped_at TEXT)`,
       );
       db.exec(
@@ -827,12 +842,15 @@ describe('the schema holds the idea invariants', () => {
            start_min INTEGER NOT NULL, end_min INTEGER NOT NULL, title TEXT NOT NULL)`,
       );
       const at = '2026-12-04T10:00:00.000Z';
-      db.prepare('INSERT INTO ideas VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+      db.prepare('INSERT INTO ideas VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
         'corrupt',
         'Corrupt',
         '',
         'archived',
         '',
+        0,
+        '[]',
+        null,
         at,
         at,
         null,
@@ -937,5 +955,264 @@ describe('the schema holds the idea invariants', () => {
 
     expect(() => openDb(path)).toThrow(/CHECK constraint failed/i);
     await rm(dir, { recursive: true, force: true });
+  });
+});
+
+describe('PATCH /api/ideas/:id tags', () => {
+  it('adds and removes tags, one idea_tags_changed event per change', async () => {
+    const server = await boot();
+    const idea = await create(server);
+
+    const added = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { tags: ['  Work  ', 'home', 'work'] },
+      'PATCH',
+    );
+
+    expect(added.status).toBe(200);
+    const tagged = await added.json();
+    // Trimmed and deduplicated without case, in the order the person typed.
+    expect(tagged.tags).toEqual(['Work', 'home']);
+
+    const log = events(server);
+    expect(log.map((event) => event.type)).toEqual([
+      'idea_created',
+      'idea_tags_changed',
+    ]);
+    expect(log[1].payload).toEqual({
+      ideaId: idea.id,
+      from: [],
+      to: ['Work', 'home'],
+    });
+
+    const removed = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { tags: ['Work'] },
+      'PATCH',
+    );
+    await expect(removed.json()).resolves.toMatchObject({ tags: ['Work'] });
+    expect(events(server).map((event) => event.type)).toEqual([
+      'idea_created',
+      'idea_tags_changed',
+      'idea_tags_changed',
+    ]);
+    expect(events(server)[2].payload).toEqual({
+      ideaId: idea.id,
+      from: ['Work', 'home'],
+      to: ['Work'],
+    });
+  });
+
+  it.each([
+    ['a string instead of a list', 'work', 'invalid_tags'],
+    ['an empty tag', [''], 'invalid_tags'],
+    ['a tag over 24 characters', ['x'.repeat(25)], 'invalid_tags'],
+    ['more than eight tags', Array.from({ length: 9 }, (_, i) => `t${i}`), 'invalid_tags'],
+    ['a non-string tag', [42], 'invalid_tags'],
+  ])('refuses %s without writing an event', async (_label, tags, error) => {
+    const server = await boot();
+    const idea = await create(server);
+
+    const response = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { tags },
+      'PATCH',
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error });
+    expect(events(server)).toHaveLength(1);
+  });
+
+  it('restores tags from the log alone', async () => {
+    const server = await boot();
+    const idea = await create(server);
+    await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { tags: ['Work', 'home'] },
+      'PATCH',
+    );
+
+    server.db.prepare('DELETE FROM ideas').run();
+    expect((await list(server)).ideas).toEqual([]);
+
+    const response = await fetch(`${server.url}/api/ideas/rebuild`, { method: 'POST' });
+    await expect(response.json()).resolves.toEqual({ rebuilt: 2 });
+    await expect(list(server)).resolves.toMatchObject({
+      ideas: [
+        expect.objectContaining({ id: idea.id, tags: ['Work', 'home'] }),
+      ],
+    });
+  });
+});
+
+describe('PATCH /api/ideas/:id dropping', () => {
+  it('refuses a drop without a reason and leaves the idea open', async () => {
+    const server = await boot();
+    const idea = await create(server);
+
+    const response = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { status: 'dropped' },
+      'PATCH',
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'invalid_reason' });
+    expect(events(server)).toHaveLength(1);
+    await expect(list(server)).resolves.toMatchObject({
+      ideas: [expect.objectContaining({ status: 'open', dropReason: null })],
+    });
+  });
+
+  it('records the reason with the drop and clears it on reopen', async () => {
+    const server = await boot();
+    const idea = await create(server);
+
+    const dropped = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { status: 'dropped', reason: '  No longer worth a slot.  ' },
+      'PATCH',
+    );
+    expect(dropped.status).toBe(200);
+    await expect(dropped.json()).resolves.toMatchObject({
+      status: 'dropped',
+      dropReason: 'No longer worth a slot.',
+    });
+
+    const dropEvent = events(server).find(
+      (event) => event.type === 'idea_status_changed',
+    );
+    expect(dropEvent.payload).toEqual({
+      ideaId: idea.id,
+      from: 'open',
+      to: 'dropped',
+      reason: 'No longer worth a slot.',
+    });
+
+    const reopened = await request(
+      `${server.url}/api/ideas/${idea.id}`,
+      { status: 'open' },
+      'PATCH',
+    );
+    await expect(reopened.json()).resolves.toMatchObject({
+      status: 'open',
+      dropReason: null,
+      droppedAt: null,
+    });
+    // The reason stays in the log even though the projection cleared it.
+    expect(dropEvent.payload.reason).toBe('No longer worth a slot.');
+  });
+});
+
+describe('POST /api/ideas/reorder', () => {
+  async function three(server) {
+    const a = await create(server, { title: 'A' });
+    const b = await create(server, { title: 'B' });
+    const c = await create(server, { title: 'C' });
+    return [a, b, c];
+  }
+
+  it('moves an idea with one event carrying the whole queue', async () => {
+    const server = await boot();
+    const [a, b, c] = await three(server);
+
+    const response = await request(`${server.url}/api/ideas/reorder`, {
+      order: [c.id, a.id, b.id],
+    });
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.ideas.map((idea) => idea.id)).toEqual([c.id, a.id, b.id]);
+    expect(payload.ideas.map((idea) => idea.qOrder)).toEqual([0, 1, 2]);
+    expect(typeof payload.generatedAt).toBe('string');
+
+    const log = events(server);
+    expect(log.map((event) => event.type)).toEqual([
+      'idea_created',
+      'idea_created',
+      'idea_created',
+      'idea_reordered',
+    ]);
+    expect(log[3].payload).toEqual({ order: [c.id, a.id, b.id] });
+
+    // A new idea joins the end of the queue, not its creation-day position.
+    const d = await create(server, { title: 'D' });
+    expect((await list(server)).ideas.map((idea) => idea.id)).toEqual([
+      c.id,
+      a.id,
+      b.id,
+      d.id,
+    ]);
+  });
+
+  it('survives a rebuild from the log alone', async () => {
+    const server = await boot();
+    const [a, b, c] = await three(server);
+    await request(`${server.url}/api/ideas/reorder`, { order: [c.id, a.id, b.id] });
+
+    server.db.prepare('DELETE FROM ideas').run();
+    expect((await list(server)).ideas).toEqual([]);
+
+    const response = await fetch(`${server.url}/api/ideas/rebuild`, { method: 'POST' });
+    await expect(response.json()).resolves.toEqual({ rebuilt: 4 });
+
+    const after = await list(server);
+    expect(after.ideas.map((idea) => idea.id)).toEqual([c.id, a.id, b.id]);
+    expect(after.ideas.map((idea) => idea.qOrder)).toEqual([0, 1, 2]);
+  });
+
+  it('writes nothing when the order is already the queue', async () => {
+    const server = await boot();
+    const [a, b, c] = await three(server);
+
+    const response = await request(`${server.url}/api/ideas/reorder`, {
+      order: [a.id, b.id, c.id],
+    });
+
+    expect(response.status).toBe(200);
+    expect(events(server)).toHaveLength(3);
+  });
+
+  it.each([
+    ['a missing idea', { order: ['only-one'] }, 409],
+    ['an unknown idea', { order: ['nope', 'and-nope', 'still-nope'] }, 409],
+  ])('refuses %s without writing an event', async (_label, body, status) => {
+    const server = await boot();
+    const [a, b, c] = await three(server);
+
+    const response = await request(`${server.url}/api/ideas/reorder`, body);
+    expect(response.status).toBe(status);
+    await expect(response.json()).resolves.toMatchObject({ error: 'invalid_order' });
+    expect(events(server)).toHaveLength(3);
+    expect((await list(server)).ideas.map((idea) => idea.id)).toEqual([
+      a.id,
+      b.id,
+      c.id,
+    ]);
+  });
+
+  it('refuses a duplicate or non-list order', async () => {
+    const server = await boot();
+    const [a, b, c] = await three(server);
+
+    for (const body of [
+      { order: [a.id, a.id, b.id] },
+      { order: 'a,b,c' },
+      { order: [a.id, 42, b.id] },
+      {},
+    ]) {
+      const response = await request(`${server.url}/api/ideas/reorder`, body);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: 'invalid_order' });
+    }
+    expect(events(server)).toHaveLength(3);
+  });
+
+  it('answers 405 for a method the reorder path does not take', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/ideas/reorder`);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('POST, OPTIONS');
   });
 });
