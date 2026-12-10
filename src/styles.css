@@ -911,6 +911,19 @@ body {
   color: var(--warning);
 }
 
+/* The started state in words: a running session is not only its timer. */
+.quick-start-notice {
+  flex: 0 0 100%;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.quick-start-notice-title {
+  color: var(--ink);
+}
+
 /* ---------- the interruption sheet ---------- */
 
 /* The sheet is opened by a person, so it may slide in; 150ms ease-out, and the

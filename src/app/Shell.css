@@ -199,6 +199,11 @@
   padding: var(--ui-space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* The rail is a scroll port at a short window. A thin, always-coloured bar
+     is the visible affordance that content continues below the fold; the
+     default overlay bar only appears while scrolling. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
   background: var(--ui-panel);
 }
 
@@ -457,6 +462,8 @@
   padding-block-end: var(--ui-space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-line-strong) transparent;
 }
 
 /* ---------- the manual's content ---------- */

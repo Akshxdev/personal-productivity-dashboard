@@ -283,3 +283,14 @@ describe('the habits rail content', () => {
     expect(html).toMatch(/data-day-index="1"[^>]*aria-disabled="true"/);
   });
 });
+
+describe('the new-habit field', () => {
+  it('is named by its label, not only by its placeholder', () => {
+    const html = render(payload(), 'ok');
+    expect(html).toMatch(/<label[^>]*for="habit-new-title"[^>]*>New habit<\/label>/);
+    expect(html).toMatch(/<input[^>]*id="habit-new-title"/);
+
+    const withoutPlaceholder = html.replace(/placeholder="[^"]*"/g, '');
+    expect(withoutPlaceholder).toContain('for="habit-new-title"');
+  });
+});

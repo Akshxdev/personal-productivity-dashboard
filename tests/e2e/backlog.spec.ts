@@ -143,6 +143,9 @@ async function seedBlock(
  */
 async function interrupt(page: Page, blockId: string): Promise<void> {
   const entered = await call(page, 'POST', `/api/blocks/${blockId}/interrupt`);
+  // The standing sweep may already have put a past-window block in the queue;
+  // either way, this helper's postcondition is one open item for the block.
+  if (entered.status === 409 && entered.body?.error === 'already_in_backlog') return;
   expect(entered.status).toBe(201);
 }
 
