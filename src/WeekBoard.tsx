@@ -496,6 +496,13 @@ export function WeekBoard({
   const openIdeas = ideas ? ideas.filter((idea) => idea.status === 'open') : null;
   // Oldest first: the wait is the reason the strip is pinned beside the week.
   const openBacklog = backlog ? openBacklogItems(backlog) : null;
+  // The sentence line exists only when it says something: an empty live
+  // region held a 17px gap under the toolbar on every ordinary week.
+  const sentenceText =
+    sentence ??
+    (emptyWeek
+      ? 'Nothing planned this week yet. Drag a block from another day, copy a plan, or pull an idea.'
+      : '');
 
   return (
     <section
@@ -618,12 +625,11 @@ export function WeekBoard({
         </button>
       ) : null}
 
-      <p className="week-sentence" role="status" aria-live="polite">
-        {sentence ??
-          (emptyWeek
-            ? 'Nothing planned this week yet. Drag a block from another day, copy a plan, or pull an idea.'
-            : '')}
-      </p>
+      {sentenceText ? (
+        <p className="week-sentence" role="status" aria-live="polite">
+          {sentenceText}
+        </p>
+      ) : null}
 
       {confirmCopy ? (
         <CopyPlanConfirm
@@ -637,7 +643,9 @@ export function WeekBoard({
       {pickerOpen ? (
         <div className="week-picker" id="week-idea-picker">
           <div className="week-picker-head">
-            <h3 className="week-picker-heading">Pull an open idea in</h3>
+            {/* No heading inside the picker: the «Pull from ideas» toggle in
+                the toolbar already titles it, and restating that above the
+                list was one more fact said twice. */}
             <label className="week-field">
               <span>onto</span>
               <select
@@ -715,9 +723,8 @@ export function WeekBoard({
         <aside className="week-backlog" aria-label="Backlog strip">
           <header className="week-backlog-head">
             <h3 className="week-backlog-heading">Backlog</h3>
-            <span className="week-backlog-count mono">
-              {openBacklog ? `${openBacklog.length} open` : '—'}
-            </span>
+            {/* No «N open» beside the heading: the strip below lists exactly
+                those open items, so the count only restated the list. */}
           </header>
 
           {backlogStatus !== 'ok' ? (
@@ -931,9 +938,9 @@ function WeekColumn({
           >
             <span className="week-column-weekday">{weekdayLabel(day.day)}</span>{' '}
             <span className="week-column-date">{dayMonthLabel(day.day)}</span>
-            <span className="week-column-open-hint" aria-hidden="true">
-              Open in Day view
-            </span>
+            {/* No «Open in Day view» line under every date: the button's own
+                aria-label and title already name its destination, and the
+                date underlines on hover and the button rings on focus. */}
           </button>
         </h3>
         {isToday ? <span className="week-today">today</span> : null}

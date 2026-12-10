@@ -123,14 +123,6 @@ function entriesWord(count: number): string {
   return count === 1 ? 'entry' : 'entries';
 }
 
-function noteWord(count: number): string {
-  return count === 1 ? 'note' : 'notes';
-}
-
-function ideaWord(count: number): string {
-  return count === 1 ? 'idea' : 'ideas';
-}
-
 /** How a range is named inside a sentence: today, this week, or not at all. */
 function rangeSuffix(range: CadenceRange): string {
   if (range === 'today') return ' today';
@@ -518,10 +510,15 @@ export function CadenceView({
               <h3 className="cadence-column-title" id="cadence-notes-title">
                 Notes
               </h3>
-              {notesShown > 0 ? (
+              {/* Shown beside the title only while a range or the search
+                  actually narrows this column: at the whole archive it
+                  would only restate the Notes count on the filter above. */}
+              {notesShown > 0 && notesShown !== notesTotal ? (
                 <span className="cadence-column-count">{notesShown}</span>
               ) : null}
-              <span className="cadence-column-meta">attached to a day</span>
+              {/* No «attached to a day» beside the title: every entry below
+                  sits under its day heading, and the capture line above
+                  already says «Attach a note to a day…». */}
             </header>
 
             <RangeControl
@@ -600,11 +597,10 @@ export function CadenceView({
                   >
                     Show all notes
                   </button>
-                ) : (
-                  <p className="cadence-pane-hint">
-                    Write one above and it lands under its day.
-                  </p>
-                )}
+                ) : null}
+                {/* No hint under the lead when the archive is simply empty:
+                    the capture line directly above is the one action, and
+                    pointing at it again said nothing new. */}
               </div>
             ) : (
               <ol className="cadence-note-days">
@@ -614,9 +610,8 @@ export function CadenceView({
                       <h4 className="cadence-note-day-label">
                         <time dateTime={day.day}>{day.label}</time>
                       </h4>
-                      <span className="cadence-note-day-count">
-                        {day.count} {noteWord(day.count)}
-                      </span>
+                      {/* No «N notes» beside the day: the cards directly
+                          below are exactly that count, listed. */}
                     </div>
                     <ol className="cadence-note-list">
                       {day.entries.map((entry) => {
@@ -665,10 +660,11 @@ export function CadenceView({
               <h3 className="cadence-column-title" id="cadence-ideas-title">
                 Ideas
               </h3>
-              {ideasShown > 0 ? (
+              {ideasShown > 0 && ideasShown !== ideasTotal ? (
                 <span className="cadence-column-count">{ideasShown}</span>
               ) : null}
-              <span className="cadence-column-meta">the Q queue</span>
+              {/* No «the Q queue» beside the title: every card below carries
+                  its Q number, which is the queue stated where it counts. */}
             </header>
 
             <RangeControl
@@ -796,11 +792,7 @@ export function CadenceView({
                   >
                     Show all ideas
                   </button>
-                ) : (
-                  <p className="cadence-pane-hint">
-                    Queue one above; an idea needs no time until it is picked.
-                  </p>
-                )}
+                ) : null}
               </div>
             ) : (
               <ol className="cadence-idea-days">
@@ -810,9 +802,8 @@ export function CadenceView({
                       <h4 className="cadence-idea-day-label">
                         <time dateTime={day.day}>{day.label}</time>
                       </h4>
-                      <span className="cadence-idea-day-count">
-                        {day.count} {ideaWord(day.count)}
-                      </span>
+                      {/* No «N ideas» beside the day, as on the notes side:
+                          the cards below are exactly that count, listed. */}
                     </div>
                     <ol className="cadence-idea-list">
                       {day.entries.map((entry) => {

@@ -108,7 +108,10 @@ describe('the month grid', () => {
     const html = render();
     expect(html).toContain('Nothing planned in December 2026 yet');
     expect(html).not.toContain('not read');
-    expect(html).toContain('1–31');
+    // No range note under the toolbar: «December 2026 · 1–31» restated the
+    // heading's month above a grid whose first and last cells are 1 and 31.
+    expect(html).not.toContain('month-range-note');
+    expect(html).not.toContain('1–31');
   });
 
   it('marks today with its ring, and the current week not at all', () => {
@@ -135,6 +138,8 @@ describe('the month grid', () => {
     // the worked fill is empty: the cell says planned-but-not-worked honestly.
     expect(html).toContain('width:100%');
     expect(html).toContain('2h planned, 0m worked, none worked yet');
+    // A month with something in it holds no sentence line at all.
+    expect(html).not.toContain('month-sentence');
     // A planned day has entries, so it carries the one entries dot.
     expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(1);
   });

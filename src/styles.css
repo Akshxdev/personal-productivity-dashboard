@@ -3129,37 +3129,51 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 0 30px 18px;
+  /* No inset of its own: the shell main already insets this surface by
+     --ui-edge-page, the same edge the header and rails land on. A second
+     30px here put the week columns 30px inside every other view's edge. */
+  padding: 0;
+}
+
+/* The standalone Week and Month boards read their small buttons and status
+   lines at the metadata step, as the rail panels do: the 10px data step is
+   for hour labels and timers on the timeline, and would be a fourth size
+   here. (Ticket 53, second slice — the first slice left these boards on
+   the data step until their own slice.) */
+.week-board .panel-button,
+.month-board .panel-button,
+.week-board .panel-mark,
+.month-board .panel-mark {
+  font-size: var(--ui-type-meta);
 }
 
 .week-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 14px;
-  padding-bottom: 10px;
+  gap: var(--ui-gap-panel);
+  padding-block-end: var(--ui-gap-inner);
   border-bottom: 1px solid var(--hairline);
 }
 
 .week-nav {
   display: flex;
   align-items: baseline;
-  gap: 9px;
+  gap: var(--ui-gap-inner);
 }
 
 .week-range {
   margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .week-total {
   display: flex;
-  gap: 12px;
+  gap: var(--ui-gap-inner);
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -3176,7 +3190,7 @@ body {
 .week-copy {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
   margin-left: auto;
 }
 
@@ -3185,9 +3199,7 @@ body {
   flex-direction: column;
   gap: 2px;
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3198,7 +3210,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
@@ -3214,21 +3226,20 @@ body {
 }
 
 .week-retry {
-  margin-top: 8px;
+  margin-top: var(--ui-gap-inner);
 }
 
 /* The way back to the day sits with the week controls, so it is never scrolled
    away with the columns. It reads as the last link in the nav, not a button. */
 .week-back {
-  font-weight: 500;
   color: var(--ink);
 }
 
-/* One line for the last fact the board recorded, never a banner. */
+/* One line for the last fact the board recorded, never a banner. It is
+   rendered only when it has words (see WeekBoard.tsx). */
 .week-sentence {
-  min-height: 17px;
-  margin: 7px 0 0;
-  font-size: 11px;
+  margin: var(--ui-gap-inner) 0 0;
+  font-size: var(--ui-type-meta);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -3236,9 +3247,9 @@ body {
 .week-main {
   display: flex;
   flex: 1;
-  gap: 16px;
+  gap: var(--ui-gap-panel);
   min-height: 0;
-  margin-top: 10px;
+  margin-top: var(--ui-gap-inner);
 }
 
 /* Seven columns, never narrower than a block can be read in. When the frame's
@@ -3250,11 +3261,11 @@ body {
   flex: 1;
   grid-auto-flow: column;
   grid-auto-columns: minmax(118px, 1fr);
-  gap: 8px;
+  gap: var(--ui-gap-inner);
   min-width: 0;
   min-height: 0;
   margin: 0;
-  padding: 0 0 10px;
+  padding: 0 0 var(--ui-gap-inner);
   list-style: none;
   overflow-x: auto;
   overflow-y: auto;
@@ -3265,9 +3276,9 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
   min-height: 0;
-  padding: 8px;
+  padding: var(--ui-gap-inner);
   scroll-snap-align: start;
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -3303,14 +3314,17 @@ body {
   flex-direction: column;
   gap: 1px;
   margin: 0;
-  font-size: 12px;
-  font-weight: 400;
+  /* The date is the column's section step; the weekday over it is metadata
+     (below), and block titles are the label step — three sizes, no more. */
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   line-height: 1.25;
 }
 
 /* The heading is the way into the day (ticket 51): a native button, styled
-   as the heading it wraps, with its destination written under the date so
-   the affordance is visible before anyone hovers or tabs to it. */
+   as the heading it wraps. Its destination is named by its aria-label and
+   title; the date underlines on hover, so no «Open in Day view» line needs
+   to repeat it under every one of the seven dates. */
 .week-column-open {
   display: flex;
   flex-direction: column;
@@ -3325,23 +3339,10 @@ body {
   cursor: pointer;
 }
 
-.week-column-open-hint {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--muted);
-  transition: color var(--ui-motion-fast) var(--ui-ease-out);
-}
-
 @media (hover: hover) and (pointer: fine) {
   .week-column-open:hover .week-column-date {
     text-decoration: underline;
     text-underline-offset: 2px;
-  }
-
-  .week-column-open:hover .week-column-open-hint {
-    color: var(--ink);
   }
 }
 
@@ -3350,15 +3351,12 @@ body {
   outline-offset: 2px;
 }
 
-.week-column-open:focus-visible .week-column-open-hint {
-  color: var(--ink);
-}
-
 .week-column-weekday {
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
+  /* 400, not the section weight it inherits from the h3: metadata reads
+     at the regular weight at every level of the board. */
+  font-weight: 400;
   color: var(--muted);
 }
 
@@ -3369,9 +3367,7 @@ body {
 .week-today,
 .week-sealed {
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3426,7 +3422,7 @@ body {
 
 .week-bar-figures {
   margin: 1px 0 0;
-  font-size: 9px;
+  font-size: var(--ui-type-meta);
   line-height: 1.35;
   color: var(--muted);
 }
@@ -3437,7 +3433,7 @@ body {
 
 .week-column-empty {
   margin: 0;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -3459,7 +3455,7 @@ body {
   border: 1px solid var(--hairline);
   border-radius: 3px;
   background: var(--panel);
-  font-size: 11px;
+  font-size: var(--ui-type-label);
   line-height: 1.35;
   cursor: grab;
   touch-action: none;
@@ -3490,19 +3486,18 @@ body {
 }
 
 .week-block-title {
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
 .week-block-time {
-  font-size: 9px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
 .week-block-flag {
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3528,9 +3523,7 @@ body {
   padding: 2px 0;
   border-top: 1px dashed var(--accent);
   font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
   text-align: center;
   color: var(--accent);
 }
@@ -3541,10 +3534,13 @@ body {
   display: flex;
   flex: 0 0 268px;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
   width: 268px;
   min-height: 0;
-  padding: 0 0 10px 14px;
+  /* Its border is the --ui-gap-panel gutter from the columns (week-main's
+     gap); the content inside starts one panel gap further in. */
+  padding-block-end: var(--ui-gap-inner);
+  padding-inline-start: var(--ui-gap-panel);
   overflow-y: auto;
   border-left: 1px solid var(--hairline);
 }
@@ -3552,28 +3548,19 @@ body {
 .week-backlog-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
 }
 
 .week-backlog-heading {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.week-backlog-count {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--muted);
+  font-size: var(--ui-type-section);
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .week-backlog-empty {
   margin: 0;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   line-height: 1.45;
   color: var(--muted);
 }
@@ -3581,7 +3568,7 @@ body {
 .week-backlog-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3615,15 +3602,15 @@ body {
 }
 
 .week-backlog-title {
-  font-size: 12px;
+  font-size: var(--ui-type-label);
+  font-weight: 500;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 /* The cause and the age, in the order a person asks: why, how long. */
 .week-backlog-meta {
-  font-size: 9px;
-  letter-spacing: 0.02em;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3642,9 +3629,9 @@ body {
 .week-picker {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-  padding: 10px 12px;
+  gap: var(--ui-gap-inner);
+  margin-top: var(--ui-gap-inner);
+  padding: var(--ui-edge-panel);
   border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--panel);
@@ -3653,17 +3640,7 @@ body {
 .week-picker-head {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
-}
-
-.week-picker-heading {
-  margin: 0;
-  font-family: var(--mono);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
+  gap: var(--ui-gap-inner);
 }
 
 .week-picker-head .week-field {
@@ -3672,7 +3649,7 @@ body {
 
 .week-picker-empty {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3722,12 +3699,12 @@ body {
 }
 
 .week-picker-title {
-  font-size: 12px;
+  font-size: var(--ui-type-label);
   line-height: 1.35;
 }
 
 .week-picker-body {
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   line-height: 1.4;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -3739,12 +3716,12 @@ body {
 .week-copy-confirm {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--ui-gap-inner);
 }
 
 .week-copy-clear {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -3752,7 +3729,7 @@ body {
    minutes and how many; the list scrolls inside the dialog when a copy is
    busy rather than pushing the two answers off screen. */
 .week-copy-collisions {
-  padding: 8px 10px;
+  padding: var(--ui-gap-inner) var(--ui-edge-panel);
   border: 1px solid var(--warning);
   border-radius: 4px;
   background: var(--panel);
@@ -3760,7 +3737,7 @@ body {
 
 .week-copy-collisions-lead {
   margin: 0 0 5px;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--warning);
 }
 
@@ -3769,7 +3746,7 @@ body {
   margin: 0;
   padding-left: 16px;
   overflow-y: auto;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.45;
   color: var(--ink);
 }
@@ -3781,7 +3758,7 @@ body {
 
 .week-copy-collisions-note {
   margin: 6px 0 0;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -3790,12 +3767,10 @@ body {
    seven and the board scrolls sideways inside its own height, so a block keeps
    a readable width and the page never scrolls sideways. */
 @media (max-width: 720px) {
-  .week-board {
-    padding: 0 12px 14px;
-  }
-
+  /* No board padding of its own: the shell's narrow page edge (12px) is
+     already the inset, as on the Day view. */
   .week-toolbar {
-    gap: 10px;
+    gap: var(--ui-gap-inner);
   }
 
   .week-copy {
@@ -3804,10 +3779,6 @@ body {
 
   .week-columns {
     grid-auto-columns: minmax(148px, 1fr);
-  }
-
-  .week-block {
-    font-size: 12px;
   }
 }
 
@@ -3836,7 +3807,8 @@ body {
   .week-backlog {
     flex: 0 0 auto;
     width: auto;
-    padding: 10px 0 0;
+    padding: 0;
+    padding-block-start: var(--ui-gap-panel);
     border-top: 1px solid var(--hairline);
     border-left: 0;
   }
@@ -3898,7 +3870,11 @@ body {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 0 30px 18px;
+  /* No inset of its own, as on the Week board: the shell main insets this
+     surface by --ui-edge-page, and a second 30px here set the month grid
+     30px inside the header's, the rails' and Cadence's edge. The rail
+     month already took its inset from its panel the same way. */
+  padding: 0;
   overflow: hidden;
 }
 
@@ -3906,8 +3882,8 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 14px;
-  padding-bottom: 10px;
+  gap: var(--ui-gap-panel);
+  padding-block-end: var(--ui-gap-inner);
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -3974,25 +3950,23 @@ body {
   grid-area: title;
   margin: 0;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   text-align: center;
   white-space: normal;
   overflow-wrap: break-word;
 }
 
 .month-back {
-  font-weight: 500;
   color: var(--ink);
 }
 
 .month-total {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--ui-gap-inner);
   margin: 0 0 0 auto;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -4007,23 +3981,15 @@ body {
 }
 
 .month-retry {
-  margin-top: 8px;
+  margin-top: var(--ui-gap-inner);
 }
 
-/* One line for the month's own sentence, never a banner. */
+/* One line for the month's own sentence, never a banner. Rendered only
+   when it has words (see MonthBoard.tsx). */
 .month-sentence {
-  min-height: 17px;
-  margin: 7px 0 0;
-  font-size: 11px;
+  margin: var(--ui-gap-inner) 0 0;
+  font-size: var(--ui-type-meta);
   line-height: 1.45;
-  color: var(--muted);
-}
-
-.month-range-note {
-  margin: 0 0 6px;
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--muted);
 }
 
@@ -4043,13 +4009,11 @@ body {
 .month-weekday-head {
   padding: 0 0 4px;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--ui-type-meta);
   font-weight: 400;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
   text-align: left;
-  /* Ink: the weekday initials are the smallest text on the month surface
-     (9px) and sit on raised in the rail; ink clears 12:1 there. */
+  /* Ink: the weekday heads sit on raised in the rail; ink clears 12:1
+     there, where a muted tracking-caps style would have read dim. */
   color: var(--ink);
 }
 
@@ -4186,7 +4150,7 @@ body {
   padding: 0 3px;
   border: 2px solid transparent;
   border-radius: 50%;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--ink);
 }
 
@@ -4295,9 +4259,8 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 10px 0 0;
-  font-size: 9px;
-  letter-spacing: 0.05em;
+  margin: var(--ui-gap-inner) 0 0;
+  font-size: var(--ui-type-meta);
   color: var(--ink);
 }
 
@@ -4356,10 +4319,8 @@ body {
 }
 
 @media (max-width: 720px) {
-  .month-board {
-    padding: 0 14px 14px;
-  }
-
+  /* No board padding of its own: the shell's narrow page edge (12px) is
+     already the inset, as on the Day and Week views. */
   .month-total {
     margin-left: 0;
   }
@@ -4394,9 +4355,11 @@ body {
      the stacked halves overlap at 375 px. */
   flex: 1 0 auto;
   flex-direction: column;
-  gap: var(--ui-space-4);
+  gap: var(--ui-gap-panel);
   min-inline-size: 0;
   min-block-size: 0;
+  /* No inset of its own: the shell main insets this page by --ui-edge-page,
+     the edge the Week and Month boards now land on too. */
 }
 
 .cadence-head {
@@ -4404,31 +4367,30 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-2) var(--ui-space-4);
+  gap: var(--ui-gap-inner) var(--ui-gap-panel);
   min-inline-size: 0;
 }
 
 .cadence-head-title {
   display: flex;
   align-items: baseline;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
 }
 
 .cadence-title {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  /* The section step, sentence case: a page title is a heading, not a
+     tracked mono label. The count beside it is the metadata step. */
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   color: var(--ink);
 }
 
 .cadence-count {
   margin: 0;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -4439,7 +4401,7 @@ body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
 }
 
@@ -4461,7 +4423,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-type-label);
   transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
@@ -4481,7 +4443,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition: color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
@@ -4515,7 +4477,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -4537,7 +4499,7 @@ body {
 
 .cadence-filter-count {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
   opacity: 0.75;
 }
@@ -4568,7 +4530,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -4597,7 +4559,7 @@ body {
   display: grid;
   flex: 1 0 auto;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--ui-space-5);
+  gap: var(--ui-gap-panel);
   align-items: stretch;
   min-block-size: 0;
 }
@@ -4605,7 +4567,7 @@ body {
 .cadence-column {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-3);
+  gap: var(--ui-gap-panel);
   min-inline-size: 0;
   min-block-size: 0;
 }
@@ -4623,22 +4585,22 @@ body {
   }
 
   .cadence-columns[data-layout='two'] .cadence-notes {
-    padding-inline-end: var(--ui-space-5);
+    padding-inline-end: var(--ui-edge-panel);
   }
 
   .cadence-columns[data-layout='two'] .cadence-ideas {
-    padding-inline-start: var(--ui-space-5);
+    padding-inline-start: var(--ui-edge-panel);
     border-inline-start: 1px solid var(--hairline);
   }
 }
 
 @media (max-width: 899px) {
   .cadence-columns[data-layout='two'] {
-    gap: var(--ui-space-4);
+    gap: var(--ui-gap-panel);
   }
 
   .cadence-columns[data-layout='two'] .cadence-ideas {
-    padding-block-start: var(--ui-space-4);
+    padding-block-start: var(--ui-gap-panel);
     border-block-start: 1px solid var(--hairline);
   }
 }
@@ -4653,26 +4615,16 @@ body {
 
 .cadence-column-title {
   margin: 0;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 400;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   color: var(--ink);
 }
 
 .cadence-column-count {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--accent);
   font-variant-numeric: tabular-nums;
-}
-
-.cadence-column-meta {
-  margin-inline-start: auto;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--muted);
 }
 
 /* ---------- capture ---------- */
@@ -4682,7 +4634,7 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-space-1);
-  padding: var(--ui-space-2);
+  padding: var(--ui-gap-inner);
   border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--panel);
@@ -4698,7 +4650,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-type-label);
   transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
@@ -4710,13 +4662,13 @@ body {
   flex: 0 1 90px;
   min-inline-size: 56px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
 }
 
 .cadence-capture-date {
   flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
 }
 
 .cadence-capture-input::placeholder,
@@ -4738,12 +4690,11 @@ body {
   background: var(--sage);
   color: var(--ground);
   font: inherit;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     opacity var(--ui-motion-fast) var(--ui-ease-out),
-    transform 160ms var(--ui-ease-out);
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .cadence-capture-go:hover:not(:disabled) {
@@ -4757,7 +4708,7 @@ body {
 
 .cadence-notice {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -4775,9 +4726,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.5;
   color: var(--warning);
 }
@@ -4790,7 +4741,7 @@ body {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -4807,12 +4758,12 @@ body {
 .cadence-pane-reading {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
 }
 
 .cadence-reading {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -4820,7 +4771,7 @@ body {
 .cadence-skeleton {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
 }
 
 .cadence-skeleton-row {
@@ -4837,23 +4788,16 @@ body {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--ui-space-1);
-  padding: var(--ui-space-4);
+  padding: var(--ui-edge-panel);
   border: 1px dashed var(--hairline);
   border-radius: var(--ui-radius-md);
 }
 
 .cadence-pane-lead {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ui-type-label);
   line-height: 1.5;
   color: var(--ink);
-}
-
-.cadence-pane-hint {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--muted);
 }
 
 /* ---------- notes ---------- */
@@ -4872,14 +4816,14 @@ body {
 
 .cadence-note-days,
 .cadence-idea-days {
-  gap: var(--ui-space-4);
+  gap: var(--ui-gap-panel);
 }
 
 .cadence-note-day,
 .cadence-idea-day {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
 }
 
@@ -4888,8 +4832,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   padding-block-end: 5px;
   border-block-end: 1px solid var(--hairline);
 }
@@ -4898,29 +4841,21 @@ body {
 .cadence-idea-day-label {
   margin: 0;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   font-weight: 400;
   color: var(--muted);
 }
 
-.cadence-note-day-count,
-.cadence-idea-day-count {
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .cadence-note-list {
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
 }
 
 .cadence-note-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-panel);
   border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-md);
   background: var(--panel);
@@ -4931,12 +4866,12 @@ body {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
 }
 
 .cadence-note-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ui-type-label);
   font-weight: 500;
   line-height: 1.4;
   color: var(--ink);
@@ -4945,14 +4880,14 @@ body {
 
 .cadence-note-time {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .cadence-note-text {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   line-height: 1.55;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -4968,7 +4903,7 @@ body {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -4976,7 +4911,6 @@ body {
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.cadence-open:hover,
 .cadence-note-open:hover {
   color: var(--ink);
   border-color: var(--muted);
@@ -4999,7 +4933,7 @@ body {
   color: var(--muted);
   font: inherit;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -5017,7 +4951,7 @@ body {
 }
 
 .cadence-idea-list {
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
 }
 
 .cadence-idea-card {
@@ -5025,7 +4959,7 @@ body {
   flex-direction: column;
   gap: var(--ui-space-1);
   min-inline-size: 0;
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-panel);
   border: 1px solid color-mix(in srgb, var(--sage) 40%, var(--hairline));
   border-radius: var(--ui-radius-md);
   background: var(--panel);
@@ -5033,7 +4967,7 @@ body {
 
 .cadence-idea-title {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--ui-type-label);
   font-weight: 500;
   line-height: 1.4;
   color: var(--ink);
@@ -5046,7 +4980,7 @@ body {
   -webkit-line-clamp: 2;
   overflow: hidden;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   line-height: 1.5;
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -5056,9 +4990,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--ui-space-1) var(--ui-space-2);
+  gap: var(--ui-space-1) var(--ui-gap-inner);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
 }
 
@@ -5094,8 +5028,7 @@ body {
 
 .cadence-idea-unsaved {
   font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 0.03em;
+  font-size: var(--ui-type-meta);
   color: var(--warning);
 }
 

@@ -10,7 +10,6 @@ import {
   monthCells,
   monthDayOf,
   monthLabel,
-  monthRangeLabel,
   monthWeeks,
   moveCell,
 } from './month';
@@ -326,13 +325,18 @@ export function MonthBoard({
         </button>
       ) : null}
 
-      <p className="month-sentence" role="status" aria-live="polite">
-        {emptyMonth
-          ? `Nothing planned in ${monthLabel(month.month)} yet. A day gets a dot when it has entries.`
-          : ''}
-      </p>
+      {/* The sentence line exists only for an empty month: held empty, it
+          was a 17px gap under the toolbar on every other month. */}
+      {emptyMonth ? (
+        <p className="month-sentence" role="status" aria-live="polite">
+          {`Nothing planned in ${monthLabel(month.month)} yet. A day gets a dot when it has entries.`}
+        </p>
+      ) : null}
 
-      <p className="month-range-note mono">{monthRangeLabel(month.month)}</p>
+      {/* No range note under the toolbar: it restated the month the heading
+          already names («December 2026 · 1–31») above a grid whose first
+          and last cells are those very days. The rail month never showed
+          it either. */}
 
       <div className="month-scroll">
         <table className="month-grid" ref={gridRef} onKeyDown={onGridKeyDown}>

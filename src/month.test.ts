@@ -14,7 +14,6 @@ import {
   monthDayOf,
   monthKeyOf,
   monthLabel,
-  monthRangeLabel,
   monthWeeks,
   moveCell,
   readMonthFor,
@@ -199,11 +198,6 @@ describe('the month grid is whole Monday-to-Sunday weeks', () => {
     const cells = monthCells(DECEMBER);
     expect(cells).toContain('2026-12-01');
     expect(cells).toContain('2026-12-31');
-  });
-
-  it('names the range the grid covers', () => {
-    expect(monthRangeLabel(DECEMBER)).toBe('December 2026 · 1–31');
-    expect(monthRangeLabel('2026-02')).toBe('February 2026 · 1–28');
   });
 
   it('moves the focused cell with the arrow keys and stops at the edges', () => {

@@ -1328,7 +1328,7 @@
 
 .shell-panel-month .month-range {
   min-inline-size: 0;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
 }
 
 .shell-panel-month .month-nav-actions {
@@ -1338,7 +1338,6 @@
 
 .shell-panel-month .month-total,
 .shell-panel-month .month-back,
-.shell-panel-month .month-range-note,
 .shell-panel-month .month-sentence,
 .shell-panel-month .month-legend {
   display: none;
@@ -1359,7 +1358,7 @@
 }
 
 .shell-panel-month .month-cell-day {
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 .shell-panel-month .month-bars {
@@ -1416,8 +1415,9 @@
 
 /* Inside a rail panel the small panel buttons read at the metadata step:
    the timeline's 10px data step is for hour labels and timers, and a
-   fourth size in these panels. Standalone panels (Cadence, Week) keep
-   the data step until their own slices. */
+   fourth size in these panels. The standalone Week and Month boards take
+   the same step from styles.css (ticket 53, second slice), so this rule
+   now covers only the rail's own ideas, habits and backlog panels. */
 .shell-rail .ideas-rail .panel-button,
 .shell-sheet-body .ideas-rail .panel-button,
 .shell-rail .habits-rail .panel-button,

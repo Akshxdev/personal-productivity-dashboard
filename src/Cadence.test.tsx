@@ -138,7 +138,7 @@ describe('the archive page', () => {
     expect(ideas).toContain('id="cadence-ideas-title"');
   });
 
-  it('groups notes by day, newest day first, with a per-day count', () => {
+  it('groups notes by day, newest day first, the cards themselves under each', () => {
     const html = render();
     const june2 = html.indexOf('Tuesday, 2 June 2026');
     const june1 = html.indexOf('Monday, 1 June 2026');
@@ -146,7 +146,10 @@ describe('the archive page', () => {
     expect(june2).toBeGreaterThan(-1);
     expect(june1).toBeGreaterThan(-1);
     expect(june2).toBeLessThan(june1);
-    expect(html).toContain('1 note');
+    // No «1 note» beside the day: the card listed under it is that count.
+    expect(html).not.toContain('1 note');
+    expect(html).not.toContain('cadence-note-day-count');
+    expect(html).toContain('Second day');
     expect(html).toContain('Open the note for Tuesday, 2 June 2026');
   });
 
@@ -165,7 +168,8 @@ describe('the archive page', () => {
     expect(june4).toBeGreaterThan(-1);
     expect(june4).toBeLessThan(june3);
     expect(html).toContain('cadence-idea-day-head');
-    expect(html).toContain('1 idea');
+    expect(html).not.toContain('1 idea');
+    expect(html).not.toContain('cadence-idea-day-count');
     // The tag bar and the cards read from the same tags.
     expect(html).toContain('aria-label="Filter ideas by tag"');
     expect(html).toContain('>research<');
@@ -181,6 +185,14 @@ describe('the archive page', () => {
     expect(counts).toHaveLength(3);
     expect(full).toContain('>4<');
     expect(full).toContain('>2<');
+    // No flavour meta beside a column title, and no column count at the
+    // whole archive: «attached to a day» restated the capture placeholder,
+    // «the Q queue» restated every card's Q number, and a column count at
+    // «all» restated the filter count directly above it (ticket 53).
+    expect(full).not.toContain('cadence-column-meta');
+    expect(full).not.toContain('attached to a day');
+    expect(full).not.toContain('the Q queue');
+    expect(full).not.toContain('cadence-column-count');
   });
 });
 
@@ -238,14 +250,17 @@ describe('the range in each column', () => {
     expect(html).not.toContain('Monday idea one');
     expect(html).not.toContain('Previous Sunday');
     expect(html).not.toContain('Next Monday idea');
-    expect(html).toContain('1 note');
-    expect(html).toContain('1 idea');
+    expect(html).not.toContain('1 note');
+    expect(html).not.toContain('1 idea');
+    // Narrowed by the range, each column's shown count earns its place
+    // beside its title: it is no longer the filter's total restated.
+    expect(html).toContain('cadence-column-count');
     expect(html).toContain('id="cadence-note-text"');
     expect(html).toContain('id="cadence-idea-text"');
     expect(html).toContain('data-checked="">Today<');
   });
 
-  it('week keeps Monday to Sunday, grouped by day with a count, newest first', () => {
+  it('week keeps Monday to Sunday, grouped by day, newest first', () => {
     const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
       notes: 'week',
       ideas: 'week',
@@ -259,7 +274,8 @@ describe('the range in each column', () => {
     const ideas = ideasHalf(html);
     expect(ideas).toContain('Monday idea one');
     expect(ideas).toContain('Monday idea two');
-    expect(ideas).toContain('2 ideas');
+    expect(ideas).not.toContain('2 ideas');
+    expect(ideas).not.toContain('cadence-idea-day-count');
     const tuesday = ideas.indexOf('Tuesday, 2 June 2026');
     const monday = ideas.indexOf('Monday, 1 June 2026');
     expect(tuesday).toBeGreaterThan(-1);
@@ -362,6 +378,11 @@ describe('the empty archive, once per half', () => {
     expect(html).toContain('No notes yet.');
     expect(html).toContain('No ideas yet.');
     expect(html).not.toContain('nothing archived yet');
+    // No hint line under either lead: the capture line directly above each
+    // empty column is the one action, and pointing at it again was bloat.
+    expect(html).not.toContain('cadence-pane-hint');
+    expect(html).not.toContain('Write one above');
+    expect(html).not.toContain('Queue one above');
     // The count line is absent at zero: the empty state is the one message.
     expect(html).not.toContain('cadence-count');
   });
