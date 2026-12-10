@@ -141,11 +141,14 @@ describe('the habits rail states', () => {
 
 describe('the habits rail content', () => {
   it('draws the streak with its rule and the best run', () => {
-    const text = strip(render(payload(), 'ok'));
+    const html = render(payload(), 'ok');
+    const text = strip(html);
     expect(text).toContain('4');
     expect(text).toContain('clean days in a row');
     expect(text).toContain('best 9');
     expect(text).not.toContain('last judged');
+    // The save state is stated once, not once per fragment that shows it.
+    expect(html.split('habits-save').length - 1).toBe(1);
   });
 
   it('says clean day, singular, for a streak of one', () => {

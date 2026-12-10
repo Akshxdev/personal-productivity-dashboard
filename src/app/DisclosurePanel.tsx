@@ -31,8 +31,10 @@ export interface DisclosurePanelProps {
   shortcut?: string | undefined;
   /** The id of the surface inside, for `aria-controls`. */
   controls?: string | undefined;
-  /** What the panel says instead of an open surface. */
-  closedNote: string;
+  /** What the panel says instead of an open surface. Omit it when the
+   *  closed panel has nothing to add: the toggle beside the heading
+   *  already says how to open it, and restating that is not a fact. */
+  closedNote?: string | undefined;
   /** The wrapper's class. Defaults to the shell's own panel. */
   className?: string | undefined;
   /** Optional icon, decorative beside the title. */
@@ -77,11 +79,11 @@ export function DisclosurePanel({
       </div>
       {open ? (
         children
-      ) : (
+      ) : closedNote ? (
         <p className="shell-panel-note" data-slot={`${name}-closed`}>
           {closedNote}
         </p>
-      )}
+      ) : null}
     </section>
   );
 }

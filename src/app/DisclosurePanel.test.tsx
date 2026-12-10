@@ -50,6 +50,18 @@ describe('DisclosurePanel', () => {
     expect(html).toContain('data-open="false"');
   });
 
+  it('says nothing extra when closed without a note, beyond the toggle', () => {
+    const html = renderToStaticMarkup(
+      <DisclosurePanel title="Habits" open={false} onToggle={() => {}}>
+        <aside>the habit grid</aside>
+      </DisclosurePanel>,
+    );
+
+    expect(html).not.toContain('the habit grid');
+    expect(html).not.toContain('shell-panel-note');
+    expect(html).toContain('>Show habits</button>');
+  });
+
   it('keeps the toggle in the document in both states, so focus has a home', () => {
     for (const open of [true, false]) {
       const html = render(open);

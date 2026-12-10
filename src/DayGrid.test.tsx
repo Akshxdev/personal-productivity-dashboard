@@ -102,14 +102,16 @@ describe('the grid a screen reader is given', () => {
     expect(html).toContain('10:00 – 11:00');
   });
 
-  it('advertises the block keys and offers its actions', () => {
+  it('advertises the block keys on the block itself and offers its actions', () => {
     const html = render();
 
     expect(html).toContain('aria-keyshortcuts="S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown"');
     expect(html).toContain('keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize');
     expect(html).toContain('Actions for Read');
-    expect(html).toContain('Block keys');
-    expect(html).toContain('Ctrl+Z');
+    // No permanent line in the grid repeats the keys: the block's own
+    // label and keyshortcuts carry them, and the manual lists them. Undo
+    // is still offered where the eye is, in the notice after a removal.
+    expect(html).not.toContain('Block keys');
   });
 
   it('advertises no block keys on a sealed day', () => {

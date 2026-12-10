@@ -137,7 +137,6 @@ export function LogRailPreview({ day, revision }: { day: string; revision: numbe
   }, [day, retry, revision]);
 
   const latest = latestLogEntry(payload);
-  const count = payload?.entries.length ?? 0;
 
   return (
     <div className="shell-rail-preview" data-state={status}>
@@ -159,15 +158,10 @@ export function LogRailPreview({ day, revision }: { day: string; revision: numbe
           </button>
         </>
       ) : latest ? (
-        <>
-          <p className="shell-rail-preview-meta">
-            {count} {count === 1 ? 'event' : 'events'} · latest
-          </p>
-          <p className="shell-rail-preview-text">
+        <p className="shell-rail-preview-text">
             <span className="shell-rail-preview-time mono">{latest.timeLabel}</span>{' '}
             {latest.sentence}
           </p>
-        </>
       ) : (
         <p>Nothing has happened on this day yet.</p>
       )}

@@ -11,14 +11,15 @@
 
 .radio {
   display: grid;
-  gap: 8px;
+  gap: var(--ui-gap-inner);
+  inline-size: 100%;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  background: var(--panel);
-  color: var(--ink);
-  font: inherit;
+  padding: var(--ui-edge-panel);
+  border: 1px solid var(--ui-hairline, var(--hairline));
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised, var(--panel));
+  color: var(--ui-ink, var(--ink));
+  font-size: var(--ui-type-meta);
 }
 
 .radio *,
@@ -45,8 +46,8 @@
 }
 
 .radio-name-text {
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--ui-type-section);
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -60,8 +61,7 @@
 .radio-label {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
+  font-size: var(--ui-type-meta);
 }
 
 .radio-line {
@@ -80,8 +80,7 @@
   background: var(--ground);
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -112,7 +111,7 @@
   min-width: 0;
   min-height: 1.2em;
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -142,7 +141,7 @@
   background: var(--ground);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -164,7 +163,7 @@
 .radio-caret {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--ui-type-meta);
   transition: transform var(--ui-motion-fast) var(--ui-ease-out);
 }
 
@@ -183,7 +182,7 @@
   background: var(--panel);
   color: var(--ink);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
   transform-origin: var(--transform-origin);
   transition:
@@ -242,7 +241,7 @@
 
 .radio-percent {
   min-width: 3ch;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   color: var(--muted);
   text-align: right;
 }
@@ -261,7 +260,7 @@
   background: transparent;
   color: var(--warning);
   font: inherit;
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
@@ -282,7 +281,7 @@
   margin-left: auto;
   border-bottom: 1px solid transparent;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--ui-type-meta);
   text-decoration: none;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -307,7 +306,7 @@
    squeezing the station name to an ellipsis. */
 @media (max-width: 420px) {
   .radio {
-    padding: 8px 10px;
+    padding: var(--ui-gap-inner) var(--ui-edge-panel);
   }
 }
 
