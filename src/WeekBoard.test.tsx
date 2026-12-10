@@ -80,6 +80,7 @@ function props(overrides: Partial<WeekBoardProps> = {}): WeekBoardProps {
     backlog: [] as BacklogItem[],
     backlogStatus: 'ok',
     onBackToDay: () => undefined,
+    onOpenDay: () => undefined,
     onPrevWeek: () => undefined,
     onNextWeek: () => undefined,
     onThisWeek: () => undefined,
@@ -278,6 +279,55 @@ describe('the copy form refuses before the round trip', () => {
 });
 
 /**
+ * Ticket #51: the week board's only way into a day was Back to the day, which
+ * lands on the selected day, never on a column you are looking at. Each
+ * column heading is now a real button — a native button, so Tab, Enter and
+ * Space come from the element, not a role written by hand — naming the day
+ * it opens and the Day view it opens it in.
+ */
+describe('ticket 51: a column heading opens its day in the Day view', () => {
+  it('makes every day heading a button that names its day and the Day view', () => {
+    const html = render({ week: emptyWeek, hasRead: true, status: 'ok' });
+
+    // One heading button per column, Wednesday's included.
+    expect(html.match(/class="week-column-open"/g)).toHaveLength(7);
+    expect(html).toContain('aria-label="Open Wed 2 Dec in the Day view"');
+    expect(html).toContain('aria-label="Open Mon 30 Nov in the Day view"');
+    expect(html).toContain('aria-label="Open Sun 6 Dec in the Day view"');
+    // A native button: reachable and activatable by keyboard with no
+    // hand-rolled role or key handler.
+    expect(html).toMatch(
+      /<button[^>]*type="button"[^>]*class="week-column-open"/,
+    );
+    // The mouse hint is the visible words, not only a tooltip.
+    expect(html).toContain('title="Open Wed 2 Dec in the Day view"');
+    expect(html).toContain('class="week-column-open-hint"');
+    expect(html).toContain('Open in Day view');
+  });
+
+  it('still opens a sealed day to look at: sealed bars writes, not viewing', () => {
+    const sealed = week([day({ day: WEDNESDAY, sealed: true, blocks: [block()] })]);
+    const html = render({ week: sealed, hasRead: true, status: 'ok' });
+    expect(html).toContain('aria-label="Open Wed 2 Dec in the Day view"');
+    expect(html).not.toMatch(/<button[^>]*class="week-column-open"[^>]*disabled/);
+  });
+
+  it('wires the heading button to opening that column day', () => {
+    expect(weekBoardSource).toContain('onClick={() => onOpenDay(day.day)}');
+    expect(weekBoardSource).toContain('onOpenDay={onOpenDay}');
+  });
+
+  it('gives the heading button a visible focus and a visible hint', () => {
+    const focusAt = stylesSource.indexOf('.week-column-open:focus-visible');
+    expect(focusAt).toBeGreaterThanOrEqual(0);
+    const focusRule = stylesSource.slice(focusAt, stylesSource.indexOf('}', focusAt));
+    expect(focusRule).toContain('outline:');
+    expect(focusRule).toContain('var(--accent)');
+    expect(stylesSource).toContain('.week-column-open-hint {');
+  });
+});
+
+/**
  * The confirm stands between the copy form and the service. A copy creates one
  * block per event and replaces nothing, so the dialog says both facts and lists
  * every minute range the copy would land on top of. These tests read the dialog
@@ -374,6 +424,13 @@ const weekBoardSource =
     import: 'default',
     eager: true,
   }) as Record<string, string>)['./WeekBoard.tsx'] ?? '';
+
+const stylesSource =
+  (import.meta.glob('./styles.css', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./styles.css'] ?? '';
 
 describe('the busy guard covers every week write', () => {
   it('refuses a keyboard block move while another write is in flight', () => {

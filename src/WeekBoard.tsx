@@ -81,6 +81,8 @@ export interface WeekBoardProps {
   backlog: readonly BacklogItem[] | null;
   backlogStatus: BacklogFeedStatus;
   onBackToDay: () => void;
+  /** A column heading was chosen: that day on the Day surface. */
+  onOpenDay: (day: string) => void;
   onPrevWeek: () => void;
   onNextWeek: () => void;
   onThisWeek: () => void;
@@ -156,6 +158,7 @@ export function WeekBoard({
   backlog,
   backlogStatus,
   onBackToDay,
+  onOpenDay,
   onPrevWeek,
   onNextWeek,
   onThisWeek,
@@ -704,6 +707,7 @@ export function WeekBoard({
               busy={busy}
               onBlockPointerDown={beginDrag}
               onBlockKeyDown={onBlockKeyDown}
+              onOpenDay={onOpenDay}
             />
           ))}
         </ol>
@@ -884,6 +888,7 @@ function WeekColumn({
   busy,
   onBlockPointerDown,
   onBlockKeyDown,
+  onOpenDay,
 }: {
   day: WeekDay;
   today: string;
@@ -900,6 +905,7 @@ function WeekColumn({
     block: DayBlock,
     fromDay: string,
   ) => void;
+  onOpenDay: (day: string) => void;
 }) {
   const bars = barRatio(day.stats, scale);
   const target = drag?.targetDay === day.day;
@@ -916,8 +922,19 @@ function WeekColumn({
     >
       <header className="week-column-head">
         <h3 className="week-column-day">
-          <span className="week-column-weekday">{weekdayLabel(day.day)}</span>{' '}
-          <span className="week-column-date">{dayMonthLabel(day.day)}</span>
+          <button
+            type="button"
+            className="week-column-open"
+            aria-label={`Open ${columnLabel(day.day)} in the Day view`}
+            title={`Open ${columnLabel(day.day)} in the Day view`}
+            onClick={() => onOpenDay(day.day)}
+          >
+            <span className="week-column-weekday">{weekdayLabel(day.day)}</span>{' '}
+            <span className="week-column-date">{dayMonthLabel(day.day)}</span>
+            <span className="week-column-open-hint" aria-hidden="true">
+              Open in Day view
+            </span>
+          </button>
         </h3>
         {isToday ? <span className="week-today">today</span> : null}
         {day.sealed ? <span className="week-sealed">sealed</span> : null}

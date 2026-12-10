@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Shell } from './Shell';
+import { HeaderDate, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
 import { MANUAL_SEEN_KEY } from '../manual/Manual';
@@ -789,5 +789,96 @@ describe('the frame bounds each rail and lets it scroll', () => {
     const body = rule('.shell-sheet-body');
     expect(body).toContain('min-block-size: 0');
     expect(body).toContain('overflow-y: auto');
+  });
+});
+
+/**
+ * Ticket #52: opening 9 December from the month grid left the Day surface on
+ * 2026-12-09 under a header still naming today in full — two competing
+ * dates, one of them wrong for the surface. The header now names the day
+ * being viewed (`displayedDay`, the same day its planned/worked figures
+ * describe) in every view, and today survives only as the one return
+ * action beside it, never as a second full date.
+ */
+describe('ticket 52: the header names the day being viewed', () => {
+  const viewedOtherDay = renderToStaticMarkup(
+    <HeaderDate viewedDay="2026-12-09" today="2026-12-11" onToday={() => undefined} />,
+  );
+
+  it('shows the viewed day, with today only as the return chip', () => {
+    expect(viewedOtherDay).toContain('class="shell-date"');
+    expect(viewedOtherDay).toContain('dateTime="2026-12-09"');
+    expect(viewedOtherDay).toMatch(/December 9|9 December/);
+    // Today is never also stated as a full date beside the viewed one.
+    expect(viewedOtherDay).not.toContain('December 11');
+    expect(viewedOtherDay).not.toContain('11 December');
+    expect(viewedOtherDay).not.toContain('2026-12-11');
+    // The one marker: a native button that goes back to today.
+    expect(viewedOtherDay).toContain('class="shell-today"');
+    expect(viewedOtherDay).toContain('>Today<');
+    expect(viewedOtherDay).toContain('aria-label="Back to today"');
+    expect(viewedOtherDay).toMatch(/<button[^>]*type="button"[^>]*class="shell-today"/);
+  });
+
+  it('shows today plainly, with no return chip, when today is the viewed day', () => {
+    const html = renderToStaticMarkup(
+      <HeaderDate viewedDay="2026-12-11" today="2026-12-11" onToday={() => undefined} />,
+    );
+    expect(html).toContain('dateTime="2026-12-11"');
+    expect(html).toMatch(/December 11|11 December/);
+    expect(html).not.toContain('shell-today');
+    expect(html).not.toContain('Back to today');
+  });
+
+  it('falls back to the key itself for a day that is not a date', () => {
+    const html = renderToStaticMarkup(
+      <HeaderDate viewedDay="not-a-day" today="2026-12-11" onToday={() => undefined} />,
+    );
+    expect(html).toContain('dateTime="not-a-day"');
+    expect(html).toContain('>not-a-day<');
+  });
+
+  it('wires the header to the displayed day in the shell, not to the clock', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    expect(shell).toContain('viewedDay={ws.displayedDay}');
+    expect(shell).toContain('today={ws.today}');
+    expect(shell).toContain('onToday={backToToday}');
+    expect(shell).not.toContain('dayLabel(today)');
+    expect(shell).not.toContain('dateTime={dayKey(today)}');
+    // And the week board opens days through the same workspace path the
+    // month grids already used (ticket 51): rail month, centre month, week.
+    expect(occurrences(shell, 'onOpenDay={ws.openDay}')).toBe(3);
+  });
+
+  it('returns the viewed day — and the week or month on show — to today', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    const start = shell.indexOf('const backToToday');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = shell.slice(start, shell.indexOf('};', start));
+    expect(body).toContain('ws.setSelectedDay(null)');
+    expect(body).toContain('ws.setWeekAnchor(ws.today)');
+    expect(body).toContain('ws.setMonthAnchor(ws.today)');
+  });
+
+  it('draws the Today chip as a control with a visible focus', () => {
+    const css =
+      Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ??
+      '';
+    const chipAt = css.indexOf('.shell-today {');
+    expect(chipAt).toBeGreaterThanOrEqual(0);
+    const chip = css.slice(chipAt, css.indexOf('}', chipAt));
+    expect(chip).toContain('border: 1px solid var(--ui-line-strong)');
+    expect(chip).toContain('cursor: pointer');
+    const focusAt = css.indexOf('.shell-today:focus-visible');
+    expect(focusAt).toBeGreaterThanOrEqual(0);
+    const focus = css.slice(focusAt, css.indexOf('}', focusAt));
+    expect(focus).toContain('outline:');
+    expect(focus).toContain('var(--ui-accent)');
   });
 });

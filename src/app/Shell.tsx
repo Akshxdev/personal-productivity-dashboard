@@ -91,20 +91,65 @@ const VIEWS: readonly ViewDefinition[] = [
   { value: 'cadence', label: 'Cadence', keys: 'c' },
 ];
 
-/** The day key (`YYYY-MM-DD`) for a date, in the person's own timezone. */
-function dayKey(date: Date): string {
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
+/** A day key (`YYYY-MM-DD`) as a local-noon date, or null when it is not a day key. Noon keeps DST edges off the label. */
+function dateForDayKey(key: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return null;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** The header's date, in the person's own locale and timezone. */
-function dayLabel(date: Date): string {
+/** The header's date for a day key, in the person's own locale; the key itself when it is not a date. */
+export function headerDateLabel(dayKey: string): string {
+  const date = dateForDayKey(dayKey);
+  if (!date) return dayKey;
   return new Intl.DateTimeFormat(undefined, {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
   }).format(date);
+}
+
+/**
+ * The header's date (ticket 52): the day being viewed, not the clock's day
+ * dressed as it, so the date and the planned/worked figures under it always
+ * describe the same day in the Day, Week and Month views. Today survives
+ * only as the return chip beside a viewed day that is not today — one full
+ * date on the header, never two competing ones.
+ */
+export function HeaderDate({
+  viewedDay,
+  today,
+  onToday,
+}: {
+  viewedDay: string;
+  today: string;
+  onToday: () => void;
+}) {
+  const label = headerDateLabel(viewedDay);
+  if (viewedDay === today) {
+    return (
+      <time className="shell-date" dateTime={viewedDay}>
+        {label}
+      </time>
+    );
+  }
+  return (
+    <span className="shell-date-line">
+      <time className="shell-date" dateTime={viewedDay}>
+        {label}
+      </time>
+      <button
+        type="button"
+        className="shell-today"
+        aria-label="Back to today"
+        title="Back to today"
+        onClick={onToday}
+      >
+        Today
+      </button>
+    </span>
+  );
 }
 
 function ViewTab({ value, label, keys }: ViewDefinition) {
@@ -481,7 +526,6 @@ export function Shell() {
     setManualOpen(true);
   }, { description: 'Open the manual' });
 
-  const today = new Date();
   const wide = viewport === 'wide';
   const narrow = viewport === 'narrow';
 
@@ -495,6 +539,14 @@ export function Shell() {
       : snapshotScope === 'day'
         ? ws.visiblePlan !== null
         : false;
+
+  // The header's Today chip (ticket 52): return the day being viewed to
+  // today, and the week or month on show with it in those views.
+  const backToToday = () => {
+    ws.setSelectedDay(null);
+    if (ws.view === 'week') ws.setWeekAnchor(ws.today);
+    if (ws.view === 'month') ws.setMonthAnchor(ws.today);
+  };
 
   const exportSnapshot = () => {
     if (snapshotScope === 'week') {
@@ -535,9 +587,7 @@ export function Shell() {
         >
           <header className="shell-head">
             <div className="shell-head-date">
-              <time className="shell-date" dateTime={dayKey(today)}>
-                {dayLabel(today)}
-              </time>
+              <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
               <div className="shell-stats">
                 <span className="shell-stat">
                   <span className="shell-stat-label">planned</span>
@@ -665,6 +715,7 @@ export function Shell() {
                   backlog={ws.backlog}
                   backlogStatus={ws.backlogStatus}
                   onBackToDay={() => ws.setView('day')}
+                  onOpenDay={ws.openDay}
                   onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
                   onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
                   onThisWeek={() => ws.setWeekAnchor(ws.today)}
