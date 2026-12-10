@@ -1360,6 +1360,10 @@ export async function createRouter(options) {
    */
   async function handle(request) {
     try {
+      // Every request, read or write, starts from the journal's committed
+      // prefix. A write would catch up anyway; a read has to ask, or a second
+      // tab keeps drawing the state before the other tab's last write.
+      await engine.sync()
       await ensureOpen()
       const now = clock()
       await sweep(now)

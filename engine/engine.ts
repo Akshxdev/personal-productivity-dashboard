@@ -403,6 +403,22 @@ export class Engine {
   }
 
   /**
+   * Bring this tab's view up to the journal before a read. A write already
+   * catches up under the lock; a read did not, so a second tab could keep
+   * answering from a view that stopped at its own last write. The lock is the
+   * same one writes take, so a read sees a committed prefix and never a row
+   * another tab is in the middle of assigning.
+   */
+  async sync(): Promise<number> {
+    if (this.closed || this.readOnlyFlag) return this.lastLocalSeq
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed || this.readOnlyFlag) return
+      await this.catchUp()
+    })
+    return this.lastLocalSeq
+  }
+
+  /**
    * Write a checkpoint under the lock, and only when this tab's view is ahead
    * of the stored checkpoint. The returned flag says whether anything was
    * written.

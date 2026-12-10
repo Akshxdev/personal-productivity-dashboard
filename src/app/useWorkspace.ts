@@ -315,6 +315,12 @@ export function useWorkspace() {
   const writeSeq = useRef(0);
   // The reload in flight, so a newer one can abort it and the day can drop it.
   const reloadRef = useRef<AbortController | null>(null);
+  // The last seq this tab wrote itself, and the debounced read another tab's
+  // write asks for. The engine broadcasts every commit; a notice at or below
+  // `ownLastSeq` is already on screen, and one above it is a fact from another
+  // tab that this tab's view has not replayed yet.
+  const ownLastSeq = useRef(0);
+  const remoteReadTimer = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -692,6 +698,68 @@ export function useWorkspace() {
       reloadRef.current = null;
     };
   }, [displayedDay]);
+
+  // Every commit this tab makes is also pushed to the page, after the worker
+  // has applied it. Remember the highest one so the broadcast listener below
+  // can tell "my own write, already drawn" from "another tab's write".
+  useEffect(() => {
+    const worker = window.__ppdWorker as
+      | (NonNullable<typeof window.__ppdWorker> & {
+          removeEventListener?: (
+            type: 'message',
+            listener: (event: MessageEvent) => void,
+          ) => void;
+        })
+      | undefined;
+    if (!worker) return;
+
+    const onMessage = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
+      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
+      if (message.lastSeq > ownLastSeq.current) ownLastSeq.current = message.lastSeq;
+    };
+    worker.addEventListener('message', onMessage);
+    return () => worker.removeEventListener?.('message', onMessage);
+  }, []);
+
+  // The other half of a multi-tab page: another tab's committed write reaches
+  // the journal and the `ppd` channel, but this tab's view has not replayed it
+  // and its reads do not catch up on their own. Read the day once for a burst
+  // of notices, and let the write path's existing catch-up cover the case where
+  // this tab is writing too.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    let channel: BroadcastChannel;
+    try {
+      channel = new BroadcastChannel('ppd');
+    } catch {
+      return;
+    }
+
+    const onMessage = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
+      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
+      const lastSeq = message.lastSeq;
+      if (remoteReadTimer.current !== null) return;
+      remoteReadTimer.current = window.setTimeout(() => {
+        remoteReadTimer.current = null;
+        // The direct worker notice may have arrived first; then this was this
+        // tab's own write and the screen already has it.
+        if (lastSeq <= ownLastSeq.current) return;
+        reload();
+      }, 50);
+    };
+
+    channel.addEventListener('message', onMessage);
+    return () => {
+      channel.removeEventListener('message', onMessage);
+      channel.close();
+      if (remoteReadTimer.current !== null) {
+        window.clearTimeout(remoteReadTimer.current);
+        remoteReadTimer.current = null;
+      }
+    };
+  }, [reload]);
 
   const runSessionWrite = useCallback(
     (action: 'start' | 'stop', blockId: string) => {
