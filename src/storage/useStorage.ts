@@ -131,6 +131,19 @@ export const WIPE_WORD = 'wipe';
  */
 const RELOAD_CHANNEL = 'ppd.storage.reload';
 
+/**
+ * What confirming an import (or a wipe) does to this tab once the record has
+ * been replaced: drop every cached read of the old record, tell the other
+ * tabs, then reload. The order is the point — a snapshot left behind would
+ * be rendered, and re-cached, against the replaced record until the worker
+ * answers. Extracted so a test can prove the order without a DOM.
+ */
+export function afterRecordReplaced(clear: () => void, tellTabs: () => void, reload: () => void): void {
+  clear();
+  tellTabs();
+  reload();
+}
+
 function announceReload(): void {
   try {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -497,8 +510,10 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         );
         setImportPreview(null);
         pendingArchive.current = null;
-        announceReload();
-        globalThis.location?.reload();
+        // The replaced record's cached reads go with it, before the reload:
+        // until the worker answers (or if it never starts), this page would
+        // otherwise render — and re-cache — the record this import replaced.
+        afterRecordReplaced(clearSnapshots, announceReload, () => globalThis.location?.reload());
       })
       .catch((error: unknown) => {
         if (!mounted.current) return;

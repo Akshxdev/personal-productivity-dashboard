@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
-import { autoExportDue, folderAfterCancel, watchForReload, writePreferences } from './useStorage';
+import { afterRecordReplaced, autoExportDue, folderAfterCancel, watchForReload, writePreferences } from './useStorage';
 
 /**
  * The daily backup's due rule, without a browser: once per local day, and then
@@ -119,5 +119,19 @@ describe('a preference write', () => {
 
     // No storage at all is a refusal, not a silent success.
     expect(writePreferences(null, EMPTY_PREFERENCES)).toBe(false);
+  });
+});
+
+describe('after the record is replaced', () => {
+  it('clears the snapshots before it tells the other tabs and reloads this one', () => {
+    // The order is the fix: a snapshot left in place would be rendered — and
+    // re-cached — against the replaced record until the new worker answers.
+    const order: string[] = [];
+    afterRecordReplaced(
+      () => order.push('clear'),
+      () => order.push('announce'),
+      () => order.push('reload'),
+    );
+    expect(order).toEqual(['clear', 'announce', 'reload']);
   });
 });
