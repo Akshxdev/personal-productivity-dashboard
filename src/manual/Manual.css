@@ -98,9 +98,9 @@
   line-height: 1;
   cursor: pointer;
   transition:
-    background-color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out),
-    transform var(--ui-motion-slow) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 /* One primary style: it commits the first run and closes the manual. */
@@ -112,10 +112,12 @@
   padding-inline: var(--ui-space-5);
 }
 
-.manual-skip:hover,
-.manual-open:hover {
-  border-color: var(--ui-ink);
-  background: var(--ui-panel);
+@media (hover: hover) and (pointer: fine) {
+  .manual-skip:hover,
+  .manual-open:hover {
+    border-color: var(--ui-ink);
+    background: var(--ui-panel);
+  }
 }
 
 .manual-start:hover {

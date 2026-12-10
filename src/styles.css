@@ -155,13 +155,16 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.note-open:hover {
-  color: var(--ink);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .note-open:hover {
+    color: var(--ink);
+    border-color: var(--muted);
+  }
 }
 
 .note-open:focus-visible {
@@ -224,7 +227,7 @@ body {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
-  transition: color 160ms ease-out;
+  transition: color var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .current-strip[data-state='current'] .strip-state {
@@ -301,13 +304,16 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.strip-button:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--panel);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .strip-button:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--panel);
+    border-color: var(--muted);
+  }
 }
 
 .strip-button:disabled,
@@ -347,18 +353,25 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.ideas-toggle:hover,
 .ideas-toggle[aria-expanded='true'],
-.habits-toggle:hover,
 .habits-toggle[aria-expanded='true'],
-.log-toggle:hover,
 .log-toggle[aria-expanded='true'] {
   color: var(--ink);
   border-color: var(--hairline);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ideas-toggle:hover,
+  .habits-toggle:hover,
+  .log-toggle:hover {
+    color: var(--ink);
+    border-color: var(--hairline);
+  }
 }
 
 .ideas-toggle:focus-visible,
@@ -388,16 +401,19 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .view-tab + .view-tab {
   border-left: 1px solid var(--hairline);
 }
 
-.view-tab:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .view-tab:hover {
+    color: var(--ink);
+  }
 }
 
 .view-tab[aria-pressed='true'] {
@@ -486,8 +502,9 @@ body {
   touch-action: none;
   user-select: none;
   transition:
-    background-color 140ms ease-out,
-    box-shadow 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    box-shadow var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .block[data-outcome='done'] {
@@ -709,9 +726,14 @@ body {
   border-radius: 1px;
 }
 
-.block:hover .block-handle::after,
 .block:focus-visible .block-handle::after {
   background: var(--muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block:hover .block-handle::after {
+    background: var(--muted);
+  }
 }
 
 .block-time {
@@ -736,8 +758,9 @@ body {
 
 .block-coverage > span {
   display: block;
+  width: 100%;
   height: 100%;
-  transition: width 160ms ease-out;
+  transition: clip-path var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .block[data-outcome='done'] .block-coverage > span {
@@ -770,12 +793,17 @@ body {
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.block:hover .block-coverage-label,
 .block:focus-visible .block-coverage-label {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block:hover .block-coverage-label {
+    opacity: 1;
+  }
 }
 
 .block-draft {
@@ -862,8 +890,8 @@ body {
   font: inherit;
   font-size: 13px;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .quick-start-input::placeholder {
@@ -891,13 +919,16 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.quick-start-go:hover:not([aria-disabled='true']) {
-  background: var(--panel);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .quick-start-go:hover:not([aria-disabled='true']) {
+    background: var(--panel);
+    border-color: var(--muted);
+  }
 }
 
 .quick-start-go[aria-disabled='true'] {
@@ -933,14 +964,25 @@ body {
 
 /* ---------- the interruption sheet ---------- */
 
-/* The sheet is opened by a person, so it may slide in; 150ms ease-out, and the
-   reduced-motion rule at the end of this file removes it. */
 .sheet-scrim {
   position: fixed;
   inset: 0;
   z-index: 40;
   background: rgb(8 10 9 / 62%);
-  animation: sheet-scrim-in 150ms ease-out;
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.sheet-scrim[data-starting-style] {
+  opacity: 0;
+}
+
+.sheet-scrim[data-ending-style] {
+  opacity: 0;
+  transition-duration: var(--ui-motion-fast);
 }
 
 /* One panel for every question the page asks mid-action: the interruption
@@ -960,27 +1002,25 @@ body {
   color: var(--ink);
   box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
   transform: translate(-50%, -50%);
-  animation: sheet-in 150ms ease-out;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
 }
 
-@keyframes sheet-scrim-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+.sheet-panel[data-starting-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
 }
 
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translate(-50%, calc(-50% + 8px));
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, -50%);
-  }
+.sheet-panel[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
+  transition-duration: var(--ui-motion-fast);
 }
 
 .sheet-title {
@@ -1019,12 +1059,15 @@ body {
   border-radius: 4px;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.sheet-choice:hover {
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .sheet-choice:hover {
+    border-color: var(--muted);
+  }
 }
 
 .sheet-choice[data-selected='true'] {
@@ -1035,6 +1078,7 @@ body {
 .sheet-choice input {
   margin: 2px 0 0;
   accent-color: var(--accent);
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .sheet-choice-text {
@@ -1073,7 +1117,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-size: 12px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .sheet-slot-input:focus-visible {
@@ -1114,7 +1158,8 @@ body {
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background-color 140ms ease-out;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .sheet-submit[aria-disabled='true'] {
@@ -1137,11 +1182,14 @@ body {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.sheet-cancel:hover:not(:disabled) {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .sheet-cancel:hover:not(:disabled) {
+    color: var(--ink);
+  }
 }
 
 .sheet-cancel:disabled {
@@ -1152,9 +1200,8 @@ body {
 /* ---------- the note drawer ---------- */
 
 /* The drawer sits beside the schedule and takes its own width: the day never
-   disappears behind a note. It opens on a person's action, so the 160 ms
-   slide-in is allowed; the reduced-motion rule at the end of this file stops
-   it for anyone who asks. */
+   disappears behind a note. It opens on a person's action; entries use the
+   shared drawer curve and tokens, and reduced motion removes movement. */
 .note-drawer {
   display: flex;
   flex: 0 0 380px;
@@ -1163,9 +1210,16 @@ body {
   padding: 18px 20px 20px;
   border-left: 1px solid var(--hairline);
   background: var(--panel);
-  animation: note-drawer-in 160ms ease-out;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
   overflow-y: auto;
   overscroll-behavior: contain;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateX(12px);
+  }
 }
 
 /* At 375 px the drawer is the screen. Below the frame it would sit under the
@@ -1182,17 +1236,6 @@ body {
     block-size: 100dvh;
     padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
     border-left: 0;
-  }
-}
-
-@keyframes note-drawer-in {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
   }
 }
 
@@ -1233,10 +1276,13 @@ body {
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.note-close:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .note-close:hover {
+    color: var(--ink);
+  }
 }
 
 .note-close:focus-visible,
@@ -1281,15 +1327,18 @@ body {
   line-height: 1;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.format-button:hover {
-  color: var(--ink);
-  border-color: var(--hairline);
-  background: var(--ground);
+@media (hover: hover) and (pointer: fine) {
+  .format-button:hover {
+    color: var(--ink);
+    border-color: var(--hairline);
+    background: var(--ground);
+  }
 }
 
 .format-button[data-format='bold'] {
@@ -1348,13 +1397,16 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.note-save:hover:not([aria-disabled='true']) {
-  background: var(--ground);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .note-save:hover:not([aria-disabled='true']) {
+    background: var(--ground);
+    border-color: var(--muted);
+  }
 }
 
 .note-save[aria-disabled='true'] {
@@ -1447,6 +1499,7 @@ body {
   margin: 3px 0 0;
   accent-color: var(--accent);
   cursor: pointer;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .note-check-label {
@@ -1537,9 +1590,8 @@ body {
 /*
  * The Log sits beside the schedule like the note drawer: the day is never
  * covered, and a read of what happened is never mistaken for the plan. It
- * opens on a person's action, so the 160 ms slide-in is allowed; nothing
- * animates on load, and the reduced-motion rule at the end of this file stops
- * it for anyone who asks.
+ * opens on a person's action; entries use the shared drawer curve and tokens,
+ * nothing animates on load, and reduced motion removes movement.
  */
 .log-drawer {
   display: flex;
@@ -1549,19 +1601,15 @@ body {
   padding: 18px 20px 28px;
   border-left: 1px solid var(--hairline);
   background: var(--panel);
-  animation: log-drawer-in 160ms ease-out;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
 
-@keyframes log-drawer-in {
-  from {
+  @starting-style {
     opacity: 0;
     transform: translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
   }
 }
 
@@ -1604,11 +1652,14 @@ body {
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.log-close:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .log-close:hover {
+    color: var(--ink);
+  }
 }
 
 .log-close:focus-visible {
@@ -1663,12 +1714,15 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.log-today:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .log-today:hover {
+    color: var(--ink);
+  }
 }
 
 .log-today:focus-visible {
@@ -1738,12 +1792,15 @@ body {
   text-transform: uppercase;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.log-filter:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .log-filter:hover {
+    color: var(--ink);
+  }
 }
 
 .log-filter[aria-pressed='true'] {
@@ -1799,6 +1856,7 @@ body {
   padding: 4px 9px;
   border-color: var(--line-strong);
   margin-top: 8px;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .log-empty {
@@ -1821,6 +1879,63 @@ body {
   gap: 8px;
   padding: 9px 0 10px;
   border-top: 1px solid var(--hairline);
+}
+
+/* The one stagger, kept only for a genuine first arrival: the log's first
+   opening in a page session, before any filter or day change (LogDrawer
+   carries data-first-arrival only then). A re-opened or filtered log renders
+   its rows at once, so keyboard filtering is never delayed by untamable
+   transition delays. */
+.log-drawer[data-first-arrival] .log-row {
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-fast) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* A short, uneven cascade; only the log rows stagger. */
+.log-drawer[data-first-arrival] .log-row:nth-child(1) {
+  transition-delay: 0ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(2) {
+  transition-delay: 35ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(3) {
+  transition-delay: 55ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(4) {
+  transition-delay: 30ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(5) {
+  transition-delay: 65ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(6) {
+  transition-delay: 45ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(7) {
+  transition-delay: 75ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(8) {
+  transition-delay: 40ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(9) {
+  transition-delay: 60ms;
+}
+
+.log-drawer[data-first-arrival] .log-row:nth-child(n + 10) {
+  transition-delay: 30ms;
 }
 
 .log-row-body {
@@ -1965,11 +2080,14 @@ body {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.log-annotate:hover {
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .log-annotate:hover {
+    color: var(--accent);
+  }
 }
 
 .log-annotate:focus-visible,
@@ -2022,8 +2140,9 @@ body {
   line-height: 1.5;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .log-annotate-save {
@@ -2035,10 +2154,12 @@ body {
   cursor: default;
 }
 
-.log-annotate-save:hover:not(:disabled),
-.log-annotate-cancel:hover {
-  color: var(--ink);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .log-annotate-save:hover:not(:disabled),
+  .log-annotate-cancel:hover {
+    color: var(--ink);
+    border-color: var(--muted);
+  }
 }
 
 .log-error {
@@ -2096,11 +2217,14 @@ body {
   font-size: 17px;
   line-height: 1;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.ideas-close:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .ideas-close:hover {
+    color: var(--ink);
+  }
 }
 
 .ideas-close:focus-visible {
@@ -2133,13 +2257,16 @@ body {
   letter-spacing: 0.03em;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.panel-button:hover:not(:disabled) {
-  border-color: var(--muted);
-  background: var(--panel);
+@media (hover: hover) and (pointer: fine) {
+  .panel-button:hover:not(:disabled) {
+    border-color: var(--muted);
+    background: var(--panel);
+  }
 }
 
 .panel-button:disabled {
@@ -2167,11 +2294,14 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.panel-link:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .panel-link:hover {
+    color: var(--ink);
+  }
 }
 
 /* ---------- new idea ---------- */
@@ -2194,7 +2324,7 @@ body {
   font: inherit;
   font-size: 12px;
   line-height: 1.4;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .idea-input::placeholder {
@@ -2277,12 +2407,15 @@ body {
   letter-spacing: 0.04em;
   cursor: pointer;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.idea-tag:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .idea-tag:hover {
+    color: var(--ink);
+  }
 }
 
 .idea-tag[aria-pressed='true'] {
@@ -2310,6 +2443,7 @@ body {
 
 .idea-filter-clear {
   font-size: 9px;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .idea-error {
@@ -2330,11 +2464,13 @@ body {
 .idea-card {
   padding: 11px 0 13px;
   border-bottom: 1px solid var(--hairline);
-  transition: background-color 160ms ease-out;
+  transition: background-color var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.idea-card:hover {
-  background: var(--panel);
+@media (hover: hover) and (pointer: fine) {
+  .idea-card:hover {
+    background: var(--panel);
+  }
 }
 
 .idea-card[data-unsaved='true'] {
@@ -2415,10 +2551,13 @@ body {
   font: inherit;
   line-height: 1;
   cursor: pointer;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.idea-tag-remove:hover {
-  color: var(--warning);
+@media (hover: hover) and (pointer: fine) {
+  .idea-tag-remove:hover {
+    color: var(--warning);
+  }
 }
 
 .idea-tag-remove:focus-visible {
@@ -2474,13 +2613,16 @@ body {
   text-transform: uppercase;
   color: var(--muted);
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.idea-status-option:hover span {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .idea-status-option:hover span {
+    color: var(--ink);
+  }
 }
 
 .idea-status-option input:checked + span {
@@ -2586,6 +2728,7 @@ body {
 .idea-move-button {
   padding: 2px 6px;
   line-height: 1.1;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .idea-hint,
@@ -2653,7 +2796,7 @@ body {
 /*
  * The queue is pinned bottom-left. Collapsed it is one small pill; expanded it
  * grows upward on its own layer, so opening it never moves the day grid. Motion
- * belongs only to the disclosure a person opened (150ms ease-out); the
+ * belongs only to the disclosure a person opened (the fast token); the
  * reduced-motion rule at the end of this file removes it.
  */
 .backlog {
@@ -2687,13 +2830,16 @@ body {
   cursor: pointer;
   box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.backlog-toggle:hover {
-  border-color: var(--hairline);
-  background: var(--panel);
+@media (hover: hover) and (pointer: fine) {
+  .backlog-toggle:hover {
+    border-color: var(--hairline);
+    background: var(--panel);
+  }
 }
 
 .backlog-toggle:focus-visible {
@@ -2725,17 +2871,13 @@ body {
   border-radius: 8px;
   background: var(--panel);
   box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
-  animation: backlog-in 150ms ease-out;
-}
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-drawer),
+    transform var(--ui-motion-fast) var(--ui-ease-drawer);
 
-@keyframes backlog-in {
-  from {
+  @starting-style {
     opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateY(4px);
   }
 }
 
@@ -2769,11 +2911,14 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-  transition: color 140ms ease-out;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.backlog-hide:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .backlog-hide:hover {
+    color: var(--ink);
+  }
 }
 
 .backlog-hide:focus-visible {
@@ -2920,7 +3065,7 @@ body {
   background: var(--ground);
   color: var(--ink);
   font-size: 11px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .backlog-day-input:focus-visible,
@@ -2938,6 +3083,7 @@ body {
 
 .backlog-drop-open {
   padding: 3px 0;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 @media (max-width: 900px) {
@@ -3036,11 +3182,13 @@ body {
   color: var(--ink);
   font-family: var(--mono);
   font-size: 11px;
-  transition: border-color 140ms ease-out;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.week-select:hover {
-  border-color: var(--hairline);
+@media (hover: hover) and (pointer: fine) {
+  .week-select:hover {
+    border-color: var(--hairline);
+  }
 }
 
 .week-select:focus-visible {
@@ -3108,8 +3256,8 @@ body {
   border-radius: 4px;
   background: var(--panel);
   transition:
-    border-color 150ms ease-out,
-    background-color 150ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .week-column[data-today='true'] {
@@ -3188,8 +3336,9 @@ body {
 
 .week-bar > span {
   display: block;
+  width: 100%;
   height: 100%;
-  transition: width 160ms ease-out;
+  transition: clip-path var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 /* The plan is an outline: a 1px hairline ring around a faint fill, so a planned
@@ -3252,12 +3401,14 @@ body {
   cursor: grab;
   touch-action: none;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.week-block:hover {
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .week-block:hover {
+    border-color: var(--muted);
+  }
 }
 
 .week-block:focus-visible {
@@ -3387,6 +3538,7 @@ body {
   gap: 2px;
   cursor: grab;
   touch-action: none;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .week-backlog-grip:focus-visible {
@@ -3484,13 +3636,16 @@ body {
   text-align: left;
   cursor: pointer;
   transition:
-    background-color 140ms ease-out,
-    border-color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.week-picker-item:hover:not(:disabled) {
-  border-color: var(--hairline);
-  background: var(--panel);
+@media (hover: hover) and (pointer: fine) {
+  .week-picker-item:hover:not(:disabled) {
+    border-color: var(--hairline);
+    background: var(--panel);
+  }
 }
 
 .week-picker-item:disabled {
@@ -3671,7 +3826,7 @@ body {
 /* Whole Monday-to-Sunday weeks around a month. Every cell is one 05:00 day
    drawn as a twin bar, so a month of honesty is scannable without opening it.
    Nothing animates on arrival: the grid is a read, not a change a person made.
-   Only hover and focus move, at 150 ms ease-out, and reduced motion turns even
+   Only hover and focus move, on the fast token, and reduced motion turns even
    those off. */
 .month-board {
   display: flex;
@@ -3841,8 +3996,8 @@ body {
   border-radius: 3px;
   background: var(--panel);
   transition:
-    border-color 150ms ease-out,
-    background-color 150ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 /* A cell in the current week says so, so the place is never lost. The raised
@@ -3879,12 +4034,16 @@ body {
   border-color: var(--hairline);
 }
 
-.month-cell:hover {
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .month-cell:hover {
+    border-color: var(--muted);
+  }
 }
 
-.month-cell[data-today='true']:hover {
-  border-color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .month-cell[data-today='true']:hover {
+    border-color: var(--accent);
+  }
 }
 
 .month-cell-button {
@@ -3901,6 +4060,7 @@ body {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .month-cell-button:focus-visible {
@@ -3979,8 +4139,9 @@ body {
 
 .month-bar > span {
   display: block;
+  width: 100%;
   height: 100%;
-  transition: width 160ms ease-out;
+  transition: clip-path var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 /* The same twin bar the week draws, one scale down: the plan is a faint outline,
@@ -4160,11 +4321,14 @@ body {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: color var(--ui-motion-fast) var(--ui-ease-out);
+  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.cadence-clear:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .cadence-clear:hover {
+    color: var(--ink);
+  }
 }
 
 .cadence-filters {
@@ -4193,11 +4357,14 @@ body {
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.cadence-filter:hover {
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .cadence-filter:hover {
+    color: var(--ink);
+  }
 }
 
 .cadence-filter[aria-pressed='true'] {
@@ -4367,12 +4534,15 @@ body {
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out);
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.cadence-open:hover {
-  color: var(--ink);
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .cadence-open:hover {
+    color: var(--ink);
+    border-color: var(--muted);
+  }
 }
 
 @media (max-width: 480px) {
@@ -4385,7 +4555,29 @@ body {
   }
 }
 
-/* Motion is limited to changes a person caused; this page animates nothing. */
+/* Press feedback on everything a person can press: subtle, never bouncy.
+   Gated, not waived: the press scale applies only while the last input was a
+   pointer (see pressModality.ts), so a Space/Enter activation never animates.
+   CSS alone cannot tell a pointer :active from a keyboard :active. */
+html[data-input-modality='pointer'] button:active,
+html[data-input-modality='pointer'] [role='button']:active,
+html[data-input-modality='pointer'] [role='tab']:active,
+html[data-input-modality='pointer'] [role='switch']:active,
+html[data-input-modality='pointer'] [role='checkbox']:active,
+html[data-input-modality='pointer'] [role='radio']:active,
+html[data-input-modality='pointer'] [data-slot='switch']:active,
+html[data-input-modality='pointer'] [role='combobox']:active,
+html[data-input-modality='pointer'] [role='option']:active,
+html[data-input-modality='pointer'] .block:active:not(:has(:active)),
+html[data-input-modality='pointer'] .sheet-choice input:active,
+html[data-input-modality='pointer'] .note-check-box:active,
+html[data-input-modality='pointer'] .idea-status-option:active span,
+html[data-input-modality='pointer'] summary:active,
+html[data-input-modality='pointer'] a:active {
+  transform: scale(0.97);
+}
+
+/* Motion is limited to changes a person caused; reduced motion removes it. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -4393,5 +4585,67 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+
+  /* The same gated selectors as the press rule above, at equal specificity
+     and later in the file, so reduced motion wins. The .block selector keeps
+     its :not(:has(:active)): a plainer .block:active lost to the press rule
+     and left scale(0.97) alive under reduced motion. */
+  html[data-input-modality='pointer'] button:active,
+  html[data-input-modality='pointer'] [role='button']:active,
+  html[data-input-modality='pointer'] [role='tab']:active,
+  html[data-input-modality='pointer'] [role='switch']:active,
+  html[data-input-modality='pointer'] [role='checkbox']:active,
+  html[data-input-modality='pointer'] [role='radio']:active,
+  html[data-input-modality='pointer'] [data-slot='switch']:active,
+  html[data-input-modality='pointer'] [role='combobox']:active,
+  html[data-input-modality='pointer'] [role='option']:active,
+  html[data-input-modality='pointer'] .block:active:not(:has(:active)),
+  html[data-input-modality='pointer'] .sheet-choice input:active,
+  html[data-input-modality='pointer'] .note-check-box:active,
+  html[data-input-modality='pointer'] .idea-status-option:active span,
+  html[data-input-modality='pointer'] summary:active,
+  html[data-input-modality='pointer'] a:active {
+    transform: none;
+  }
+}
+
+/* New entries keep no transform under reduced motion; opacity only, or nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .note-drawer {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .log-drawer {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .sheet-panel {
+    @starting-style {
+      transform: translate(-50%, -50%);
+    }
+  }
+
+  .sheet-panel[data-starting-style],
+  .sheet-panel[data-ending-style] {
+    transform: translate(-50%, -50%);
+  }
+
+  .backlog-panel {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .log-drawer[data-first-arrival] .log-row {
+    @starting-style {
+      transform: none;
+    }
+
+    transition-delay: 0s !important;
   }
 }

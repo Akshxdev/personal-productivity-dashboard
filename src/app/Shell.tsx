@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import {
   Drawer,
@@ -451,6 +451,14 @@ export function Shell() {
     setManualOpen(false);
     requestAnimationFrame(() => manualButtonRef.current?.focus());
   };
+  // The log rows stagger in only on the genuine first arrival: the first
+  // opening in this page session flips this ref after that mount commits,
+  // so its stagger still plays, and every re-open mounts the LogDrawer
+  // without the stagger. LogDrawer itself clears it on a filter or day change.
+  const logFirstArrivalRef = useRef(true);
+  useEffect(() => {
+    if (ws.logOpen) logFirstArrivalRef.current = false;
+  }, [ws.logOpen]);
   const [rightRailOpen, setRightRailOpen] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
@@ -757,7 +765,12 @@ export function Shell() {
           />
         ) : null}
         {ws.logOpen ? (
-          <LogDrawer key={ws.displayedDay} day={ws.displayedDay} onClose={ws.closeLog} />
+          <LogDrawer
+            key={ws.displayedDay}
+            day={ws.displayedDay}
+            onClose={ws.closeLog}
+            firstArrival={logFirstArrivalRef.current}
+          />
         ) : null}
         {ws.interrupt ? (
           <InterruptSheet

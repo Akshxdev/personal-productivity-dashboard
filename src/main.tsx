@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { startDataWorker } from './worker-boot';
+import { installPressModality } from './app/pressModality';
 import { Shell } from './app/Shell';
 
 const container = document.getElementById('root');
@@ -22,6 +23,12 @@ if (!container) {
  * there is no port for `api.ts` to prefer.
  */
 startDataWorker(window.location.search);
+
+/**
+ * Records the last input modality on <html> so the press scale applies to
+ * pointer presses only, never to a keyboard Space/Enter activation.
+ */
+installPressModality();
 
 /**
  * The shell is the app. It renders the real surfaces in its slots, and the

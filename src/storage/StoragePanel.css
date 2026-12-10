@@ -134,11 +134,14 @@
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
     background-color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out);
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.storage-action:hover:not(:disabled) {
-  background: var(--ui-panel);
+@media (hover: hover) and (pointer: fine) {
+  .storage-action:hover:not(:disabled) {
+    background: var(--ui-panel);
+  }
 }
 
 .storage-action:disabled {

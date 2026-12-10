@@ -5,8 +5,8 @@
  *
  * Layout is a grid of three rows. Every row has a reserved height, so going
  * from off to playing, or to "stream unavailable", never moves the rail. The
- * only thing that changes on a person's action is colour, over 140 ms,
- * ease-out; reduced motion turns the transitions off.
+ * only thing that changes on a person's action is colour, over the fast
+ * token; reduced motion turns the transitions off.
  */
 
 .radio {
@@ -56,13 +56,16 @@
   letter-spacing: 0.04em;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    color 140ms ease-out,
-    background-color 140ms ease-out;
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.radio-play:hover:not(:disabled) {
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .radio-play:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
 }
 
 .radio-play[aria-pressed='true'] {
@@ -113,11 +116,15 @@
   font: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: border-color 140ms ease-out;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.radio-station:hover {
-  border-color: var(--muted);
+@media (hover: hover) and (pointer: fine) {
+  .radio-station:hover {
+    border-color: var(--muted);
+  }
 }
 
 .radio-station [data-slot='select-value'] {
@@ -130,7 +137,7 @@
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 9px;
-  transition: transform 140ms ease-out;
+  transition: transform var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .radio-station[aria-expanded='true'] .radio-caret {
@@ -150,6 +157,25 @@
   font: inherit;
   font-size: 12px;
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.radio-stations[data-starting-style],
+.radio-stations[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.radio-stations[data-ending-style] {
+  transition-duration: var(--ui-motion-fast);
 }
 
 .radio-stations [data-slot='select-item'] {
@@ -208,11 +234,14 @@
   font: inherit;
   font-size: 10px;
   cursor: pointer;
-  transition: background-color 140ms ease-out;
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.radio-retry:hover:not(:disabled) {
-  background: rgb(224 138 92 / 0.12);
+@media (hover: hover) and (pointer: fine) {
+  .radio-retry:hover:not(:disabled) {
+    background: rgb(224 138 92 / 0.12);
+  }
 }
 
 .radio-retry:disabled {
@@ -227,13 +256,16 @@
   font-size: 10px;
   text-decoration: none;
   transition:
-    color 140ms ease-out,
-    border-color 140ms ease-out;
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.radio-credit:hover {
-  border-bottom-color: var(--hairline);
-  color: var(--ink);
+@media (hover: hover) and (pointer: fine) {
+  .radio-credit:hover {
+    border-bottom-color: var(--hairline);
+    color: var(--ink);
+  }
 }
 
 /* Focus is visible on every real control, including the SDK's combobox. */
@@ -273,6 +305,19 @@
   }
 
   .radio-station[aria-expanded='true'] .radio-caret {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radio-stations {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .radio-stations[data-starting-style],
+  .radio-stations[data-ending-style] {
     transform: none;
   }
 }

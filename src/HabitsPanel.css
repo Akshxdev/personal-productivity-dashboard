@@ -180,11 +180,14 @@
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.habits-tick:hover:not([aria-disabled='true']) {
-  border-color: var(--ui-accent);
+@media (hover: hover) and (pointer: fine) {
+  .habits-tick:hover:not([aria-disabled='true']) {
+    border-color: var(--ui-accent);
+  }
 }
 
 .habits-tick:focus-visible {
@@ -248,14 +251,17 @@
   font-size: var(--ui-text-xs);
   cursor: pointer;
   list-style: none;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .habits-retire::-webkit-details-marker {
   display: none;
 }
 
-.habits-retire:hover {
-  color: var(--ui-warn);
+@media (hover: hover) and (pointer: fine) {
+  .habits-retire:hover {
+    color: var(--ui-warn);
+  }
 }
 
 .habits-retire:focus-visible {
@@ -294,10 +300,13 @@
   font: inherit;
   font-size: var(--ui-text-xs);
   cursor: pointer;
+  transition: transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.habits-retire-cancel:hover {
-  color: var(--ui-ink);
+@media (hover: hover) and (pointer: fine) {
+  .habits-retire-cancel:hover {
+    color: var(--ui-ink);
+  }
 }
 
 .habits-retire-cancel:focus-visible {

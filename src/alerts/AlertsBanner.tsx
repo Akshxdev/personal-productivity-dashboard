@@ -23,8 +23,8 @@ import type { InPageAlert } from './schedule';
  * that button is pressed. The page never prompts on its own, and every state
  * works if the answer is no.
  *
- * Nothing animates on arrival: an alert is not a change the person made. The
- * banner's colours live in `Shell.css`, from the tokens, and the popover's
+ * Banner and popover entries use short token-based motion; exits are quicker.
+ * The banner's colours live in `Shell.css`, from the tokens, and the popover's
  * behaviour is the UI SDK's.
  */
 

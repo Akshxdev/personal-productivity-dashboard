@@ -925,10 +925,20 @@ function WeekColumn({
 
       <div className="week-bars" data-known={hasRead ? 'true' : 'false'}>
         <span className="week-bar week-bar-planned" aria-hidden="true">
-          <span style={{ width: `${hasRead ? bars.plannedPct : 0}%` }} />
+          <span
+            style={{
+              width: '100%',
+              clipPath: `inset(0 ${100 - (hasRead ? bars.plannedPct : 0)}% 0 0)`,
+            }}
+          />
         </span>
         <span className="week-bar week-bar-worked" aria-hidden="true">
-          <span style={{ width: `${hasRead ? bars.workedPct : 0}%` }} />
+          <span
+            style={{
+              width: '100%',
+              clipPath: `inset(0 ${100 - (hasRead ? bars.workedPct : 0)}% 0 0)`,
+            }}
+          />
         </span>
         <p className="week-bar-figures mono">
           {hasRead

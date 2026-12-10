@@ -75,8 +75,10 @@
      components run their own spring; this token is for ours. */
   --ui-motion-fast: 140ms;
   --ui-motion-slow: 180ms;
+  --ui-motion-press: 160ms;
   --ui-motion-drag: 220ms;
-  --ui-ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ui-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* Layout. The rails are the frame's own widths, not a surface's. */
@@ -109,6 +111,7 @@
   :root {
     --ui-motion-fast: 0ms;
     --ui-motion-slow: 0ms;
+    --ui-motion-press: 0ms;
     --ui-motion-drag: 0ms;
   }
 }
