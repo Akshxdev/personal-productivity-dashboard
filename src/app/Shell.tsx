@@ -152,6 +152,16 @@ function DaySurface({ ws }: { ws: Workspace }) {
         title={ws.quickTitle}
         busy={ws.quickBusy || ws.interrupt !== null}
         error={ws.quickError}
+        running={
+          ws.present.state === 'current'
+            ? {
+                title:
+                  ws.present.named?.title ??
+                  ws.present.openSession?.title ??
+                  'This block',
+              }
+            : null
+        }
         inputRef={ws.quickInputRef}
         onTitleChange={(value) => {
           ws.setQuickTitle(value);

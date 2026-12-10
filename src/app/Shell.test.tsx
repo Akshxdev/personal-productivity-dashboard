@@ -431,3 +431,41 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).toContain('boardRef={ws.monthRef}');
   });
 });
+
+/**
+ * The frame is a fixed-height grid and each rail is its own scroll port. This
+ * is the contract the 923x836 dogfood pass depends on: the document stays one
+ * viewport tall while the rail's content scrolls inside it. The real geometry
+ * is proved in `tests/e2e/layout.spec.ts`; this reads the rules that make it so.
+ */
+describe('the frame bounds each rail and lets it scroll', () => {
+  const css =
+    Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ??
+    '';
+
+  function rule(selector: string): string {
+    const start = css.indexOf(`${selector} {`);
+    expect(start, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+    const end = css.indexOf('}', start);
+    return css.slice(start, end + 1);
+  }
+
+  it('keeps the frame one viewport tall with a row that may shrink', () => {
+    expect(rule('.shell-frame')).toContain('minmax(0, 1fr)');
+    expect(rule('.shell-frame')).toContain('block-size: 100dvh');
+    expect(rule('.shell-body')).toContain('min-block-size: 0');
+  });
+
+  it('gives the rail overflow of its own, with a visible scrollbar', () => {
+    const rail = rule('.shell-rail');
+    expect(rail).toContain('min-block-size: 0');
+    expect(rail).toContain('overflow-y: auto');
+    expect(rail).toContain('scrollbar-width: thin');
+  });
+
+  it('lets a sheet body scroll too', () => {
+    const body = rule('.shell-sheet-body');
+    expect(body).toContain('min-block-size: 0');
+    expect(body).toContain('overflow-y: auto');
+  });
+});

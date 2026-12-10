@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 
 /**
@@ -7,9 +8,38 @@ import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from '
  *
  * The line is honest about what it cannot do: with the service down, or on a
  * sealed day, the answer comes back as a sentence rather than a silent no-op.
+ * It is honest before that too: text that cannot start anything says why, and
+ * a running session is stated in words beside the line, not only as a timer.
  */
 
 export const MAX_QUICK_TITLE_LENGTH = 200;
+
+const START_IN_FLIGHT_ERROR = 'The last start is still in flight. Wait for its answer.';
+
+/** What the line will start, or why it cannot start anything. */
+export type QuickTitleRead =
+  | { ok: true; title: string }
+  | { ok: false; error: string };
+
+/**
+ * Read the quick-start text. There is no duration syntax to get wrong: the
+ * whole line is the task's title, and the service plans its default window.
+ * Blank text and titles past the service's length cap are refused in words
+ * rather than doing nothing.
+ */
+export function readQuickTitle(value: string): QuickTitleRead {
+  const title = value.trim();
+  if (title.length === 0) {
+    return { ok: false, error: 'Type what you want to start.' };
+  }
+  if (title.length > MAX_QUICK_TITLE_LENGTH) {
+    return {
+      ok: false,
+      error: `Keep the task under ${MAX_QUICK_TITLE_LENGTH} characters.`,
+    };
+  }
+  return { ok: true, title };
+}
 
 export interface QuickStartProps {
   title: string;
@@ -17,6 +47,8 @@ export interface QuickStartProps {
   busy: boolean;
   /** The service's sentence, or the page's, when a start was refused. */
   error: string | null;
+  /** The session that is running now, so the line states it in words. */
+  running: { title: string } | null;
   inputRef: RefObject<HTMLInputElement | null>;
   onTitleChange: (title: string) => void;
   onStart: () => void;
@@ -26,14 +58,34 @@ export function QuickStart({
   title,
   busy,
   error,
+  running,
   inputRef,
   onTitleChange,
   onStart,
 }: QuickStartProps) {
+  // The page's own refusal, for text it can judge without the service. It is
+  // cleared the moment the person edits the line, so it never outlives the
+  // text it was about.
+  const [localError, setLocalError] = useState<string | null>(null);
+  const shownError = localError ?? error;
+
+  // An in-flight notice must not outlive the start it was waiting on.
+  useEffect(() => {
+    if (!busy && localError === START_IN_FLIGHT_ERROR) setLocalError(null);
+  }, [busy, localError]);
+
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
-    if (title.trim().length === 0) return;
+    if (busy) {
+      setLocalError(START_IN_FLIGHT_ERROR);
+      return;
+    }
+    const read = readQuickTitle(title);
+    if (!read.ok) {
+      setLocalError(read.error);
+      return;
+    }
+    setLocalError(null);
     onStart();
   };
 
@@ -42,6 +94,7 @@ export function QuickStart({
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
+    setLocalError(null);
     onTitleChange('');
   };
 
@@ -56,13 +109,16 @@ export function QuickStart({
         className="quick-start-input"
         type="text"
         value={title}
-        maxLength={MAX_QUICK_TITLE_LENGTH}
         placeholder="Urgent? Type it and press Enter"
+        aria-label="Task to start now"
         autoComplete="off"
         spellCheck={false}
-        aria-describedby={error ? 'quick-start-error' : undefined}
-        aria-invalid={error ? true : undefined}
-        onChange={(event) => onTitleChange(event.target.value)}
+        aria-describedby={shownError ? 'quick-start-error' : undefined}
+        aria-invalid={shownError ? true : undefined}
+        onChange={(event) => {
+          setLocalError(null);
+          onTitleChange(event.target.value);
+        }}
         onKeyDown={onKeyDown}
       />
       <button
@@ -74,9 +130,14 @@ export function QuickStart({
       >
         {busy ? 'Starting…' : 'Start'}
       </button>
-      {error ? (
+      {running ? (
+        <p className="quick-start-notice" role="status">
+          Running now: <span className="quick-start-notice-title">{running.title}</span>
+        </p>
+      ) : null}
+      {shownError ? (
         <p className="quick-start-error" id="quick-start-error" role="alert">
-          {error}
+          {shownError}
         </p>
       ) : null}
     </form>
