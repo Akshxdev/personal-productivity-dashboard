@@ -13,8 +13,11 @@
  *      may then be drawn, marked "not saved", because the record has spoken.
  *
  * `showAfterWrite` is that order, in one place. The block patch, the habit
- * tick, the idea patch and the note tick all run through it, so re-adding an
- * optimistic mutation is a failing test rather than a quiet lie on screen.
+ * tick and the idea patch all run through it, so re-adding an optimistic
+ * mutation is a failing test rather than a quiet lie on screen. The note tick
+ * is the one exception: it runs through `NoteSession`, which holds the box at
+ * the record's value in `pendingChecks` until its own write lands — the same
+ * order, kept in the session that owns the note's text.
  */
 
 import type { BlockPatch, DayBlock } from '../api';

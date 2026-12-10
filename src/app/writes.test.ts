@@ -201,6 +201,13 @@ const drawerSource =
     eager: true,
   }) as Record<string, string>)['../NoteDrawer.tsx'] ?? '';
 
+const sessionSource =
+  (import.meta.glob('../noteSession.ts', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['../noteSession.ts'] ?? '';
+
 /** The body of `const <name> = useCallback(`, up to its closing brace. */
 function handlerBody(source: string, name: string): string {
   const start = source.indexOf(`const ${name} = useCallback(`);
@@ -247,10 +254,17 @@ describe('the ordered write is what the handlers use', () => {
     expect(body.indexOf('setIdeas((')).toBeGreaterThan(body.indexOf('patchIdeaRequest('));
   });
 
-  it('sends a note tick through it, so the box moves after the answer', () => {
-    const body = handlerBody(drawerSource, 'toggleCheck');
-
-    expect(body).toContain('showAfterWrite');
-    expect(body.indexOf('showAfterWrite')).toBeLessThan(body.indexOf('setChecks('));
+  it('sends a note tick through the session, so the box moves after the answer', () => {
+    // The drawer no longer carries its own tick write: `NoteSession.tick` is
+    // main's successor to the old `showAfterWrite` tick, and the drawer only
+    // delegates. No local checks state flips the box before the answer.
+    expect(drawerSource).toContain('(key: string, checked: boolean) => session.tick(key, checked)');
+    expect(drawerSource).not.toContain('setChecks(');
+    // The session holds the box at the record's value while the write is out,
+    // and only a settled write whose text the record echoed may read clean:
+    // the same order `showAfterWrite` enforces, in the session's own terms.
+    expect(sessionSource).toContain('value: confirmedState ?? false');
+    expect(sessionSource).toContain('pendingChecks: this.holdsChecks()');
+    expect(sessionSource).toContain('if (this.view.text === saved.markdown)');
   });
 });
