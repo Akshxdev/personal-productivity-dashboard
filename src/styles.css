@@ -4479,6 +4479,56 @@ body {
   opacity: 0.75;
 }
 
+/* One column's range: the same rail as the view filter, one checked cell.
+   The SDK owns the radio behaviour; the checked fill is ours, from the
+   data-checked state it sets, never a second pressed flag here. */
+.cadence-range {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
+}
+
+.cadence-range-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cadence-range-item:hover {
+    color: var(--ink);
+  }
+}
+
+.cadence-range-item[data-checked] {
+  background: var(--accent);
+  color: var(--ground);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cadence-range-item[data-checked]:hover {
+    color: var(--ground);
+  }
+}
+
 /* Two parallel halves, divided; one half alone keeps a reading measure. */
 .cadence-columns {
   display: grid;
@@ -4746,6 +4796,7 @@ body {
 /* ---------- notes ---------- */
 
 .cadence-note-days,
+.cadence-idea-days,
 .cadence-note-list,
 .cadence-idea-list {
   display: flex;
@@ -4756,18 +4807,21 @@ body {
   min-inline-size: 0;
 }
 
-.cadence-note-days {
+.cadence-note-days,
+.cadence-idea-days {
   gap: var(--ui-space-4);
 }
 
-.cadence-note-day {
+.cadence-note-day,
+.cadence-idea-day {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
   min-inline-size: 0;
 }
 
-.cadence-note-day-head {
+.cadence-note-day-head,
+.cadence-idea-day-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -4777,7 +4831,8 @@ body {
   border-block-end: 1px solid var(--hairline);
 }
 
-.cadence-note-day-label {
+.cadence-note-day-label,
+.cadence-idea-day-label {
   margin: 0;
   font-family: var(--mono);
   font-size: 11px;
@@ -4785,7 +4840,8 @@ body {
   color: var(--muted);
 }
 
-.cadence-note-day-count {
+.cadence-note-day-count,
+.cadence-idea-day-count {
   font-family: var(--mono);
   font-size: 10px;
   color: var(--muted);
@@ -4998,6 +5054,7 @@ body {
 
 .cadence-clear:focus-visible,
 .cadence-filter:focus-visible,
+.cadence-range-item:focus-visible,
 .cadence-tag:focus-visible,
 .cadence-capture-go:focus-visible,
 .cadence-note-open:focus-visible,
@@ -5022,6 +5079,14 @@ body {
   .cadence-filter {
     flex: 1 1 auto;
     justify-content: center;
+  }
+
+  .cadence-range {
+    inline-size: 100%;
+  }
+
+  .cadence-range-item {
+    flex: 1 1 auto;
   }
 
   .cadence-capture-input {

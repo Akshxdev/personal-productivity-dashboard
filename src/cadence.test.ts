@@ -8,8 +8,11 @@ import {
   countKind,
   entryTags,
   filterByTag,
+  filterByRange,
   filterEntries,
   groupByDay,
+  inRange,
+  rangeWindow,
   ideaEntries,
   isNoteConflict,
   localDayKey,
@@ -219,6 +222,89 @@ describe('filter and grouping', () => {
   it('sorts within a day without changing the day order', () => {
     const sorted = sortEntries(entries);
     expect(sorted.map((item) => item.id)).toEqual(['n3', 'i2', 'n2', 'i1', 'n1']);
+  });
+});
+
+describe('the range: today, this week, all', () => {
+  // 2026-06-03 is a Wednesday; its week runs Monday 1 June to Sunday 7 June.
+  const today = '2026-06-03';
+  const days = ['2026-05-31', '2026-06-01', '2026-06-03', '2026-06-07', '2026-06-08'];
+  const ranged = days.map((day, index) =>
+    entry({ id: `d${index}`, day, at: `${day}T09:00:00.000Z` }),
+  );
+
+  it('names today as its own day and all as no window', () => {
+    expect(rangeWindow('today', today)).toEqual({ start: today, end: today });
+    expect(rangeWindow('all', today)).toBeNull();
+  });
+
+  it('reads the calendar week containing today, Monday to Sunday', () => {
+    expect(rangeWindow('week', today)).toEqual({
+      start: '2026-06-01',
+      end: '2026-06-07',
+    });
+    // On Sunday the week is still the one ending today, not the next one.
+    expect(rangeWindow('week', '2026-06-07')).toEqual({
+      start: '2026-06-01',
+      end: '2026-06-07',
+    });
+    // On Monday it is the week starting today.
+    expect(rangeWindow('week', '2026-06-01')).toEqual({
+      start: '2026-06-01',
+      end: '2026-06-07',
+    });
+  });
+
+  it('keeps the day itself, both week edges, and nothing outside them', () => {
+    expect(filterByRange(ranged, 'today', today).map((item) => item.day)).toEqual([
+      '2026-06-03',
+    ]);
+    expect(filterByRange(ranged, 'week', today).map((item) => item.day)).toEqual([
+      '2026-06-01',
+      '2026-06-03',
+      '2026-06-07',
+    ]);
+    expect(filterByRange(ranged, 'all', today).map((item) => item.day)).toEqual(days);
+    expect(inRange('2026-06-01', 'week', today)).toBe(true);
+    expect(inRange('2026-06-08', 'week', today)).toBe(false);
+  });
+
+  it('reads everything when today is no day a calendar has', () => {
+    expect(rangeWindow('week', '2026-02-31')).toBeNull();
+    expect(rangeWindow('today', 'not-a-day')).toBeNull();
+    expect(filterByRange(ranged, 'today', 'not-a-day')).toHaveLength(ranged.length);
+  });
+
+  it('groups a range by day with its count, newest day first', () => {
+    const daysInWeek = cadenceDays(ranged, { range: 'week', today });
+    expect(daysInWeek.map((day) => day.day)).toEqual([
+      '2026-06-07',
+      '2026-06-03',
+      '2026-06-01',
+    ]);
+    expect(daysInWeek.map((day) => day.count)).toEqual([1, 1, 1]);
+
+    const onlyToday = cadenceDays(ranged, { range: 'today', today });
+    expect(onlyToday).toHaveLength(1);
+    expect(onlyToday[0]?.label).toBe('Wednesday, 3 June 2026');
+  });
+
+  it('narrows by tag and by range together, before grouping', () => {
+    const tagged = [
+      entry({ id: 'a', kind: 'idea', day: '2026-06-01', status: 'Open', tags: ['infra'] }),
+      entry({ id: 'b', kind: 'idea', day: '2026-06-01', status: 'Open', tags: ['other'], at: '2026-06-01T10:00:00.000Z' }),
+      entry({ id: 'c', kind: 'idea', day: '2026-06-08', status: 'Open', tags: ['infra'], at: '2026-06-08T10:00:00.000Z' }),
+    ];
+    const daysInWeek = cadenceDays(tagged, {
+      filter: 'ideas',
+      range: 'week',
+      today,
+      tag: 'infra',
+    });
+    expect(daysInWeek).toHaveLength(1);
+    expect(daysInWeek[0]?.day).toBe('2026-06-01');
+    expect(daysInWeek[0]?.count).toBe(1);
+    expect(daysInWeek[0]?.entries.map((item) => item.id)).toEqual(['a']);
   });
 });
 

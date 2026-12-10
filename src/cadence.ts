@@ -1,4 +1,4 @@
-import { dayOf, isDayKey } from '../service/day.mjs';
+import { addDays, dayOf, isDayKey, weekStart } from '../service/day.mjs';
 import type { Idea, ListedNote } from './api';
 import { STATUS_LABEL, sortIdeas, tagsOf } from './ideas';
 import { parseNote, plainText } from './markdown';
@@ -33,6 +33,60 @@ export const CADENCE_FILTERS: readonly { value: CadenceFilter; label: string }[]
   { value: 'notes', label: 'Notes' },
   { value: 'ideas', label: 'Ideas' },
 ];
+
+/**
+ * How far back a column reads. `week` is the calendar week containing today,
+ * Monday to Sunday: the same week rule the week board owns (`weekStart`),
+ * never a rolling seven days counted back from the clock.
+ */
+export type CadenceRange = 'today' | 'week' | 'all';
+
+export const CADENCE_RANGES: readonly { value: CadenceRange; label: string }[] = [
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'Week' },
+  { value: 'all', label: 'All' },
+];
+
+export const DEFAULT_CADENCE_RANGE: CadenceRange = 'all';
+
+export interface CadenceRangeWindow {
+  /** First day key, inclusive. */
+  start: string;
+  /** Last day key, inclusive. */
+  end: string;
+}
+
+/**
+ * The inclusive day window a range reads, or null when it reads everything.
+ * A `today` that is no real day key has no window to name, so it reads as
+ * `all` rather than as an empty range invented from a bad value.
+ */
+export function rangeWindow(
+  range: CadenceRange,
+  today: string,
+): CadenceRangeWindow | null {
+  if (range === 'all' || !isDayKey(today)) return null;
+  if (range === 'today') return { start: today, end: today };
+  const start = weekStart(today);
+  return { start, end: addDays(start, 6) };
+}
+
+/** True when a day key falls inside the range's window; `all` keeps every day. */
+export function inRange(day: string, range: CadenceRange, today: string): boolean {
+  const window = rangeWindow(range, today);
+  if (window === null) return true;
+  return day >= window.start && day <= window.end;
+}
+
+/** The entries whose day the range keeps, in the order they arrived. */
+export function filterByRange(
+  entries: readonly CadenceEntry[],
+  range: CadenceRange,
+  today: string = dayOf(new Date()),
+): CadenceEntry[] {
+  if (range === 'all') return [...entries];
+  return entries.filter((entry) => inRange(entry.day, range, today));
+}
 
 export interface CadenceEntry {
   kind: CadenceKind;
@@ -384,10 +438,24 @@ export function groupByDay(entries: readonly CadenceEntry[]): CadenceDay[] {
 /** The page's one question: which entries, grouped by day, in what order. */
 export function cadenceDays(
   entries: readonly CadenceEntry[],
-  options: { filter?: CadenceFilter; query?: string } = {},
+  options: {
+    filter?: CadenceFilter;
+    query?: string;
+    range?: CadenceRange;
+    /** The day today/week are counted from; defaults to the local today. */
+    today?: string;
+    /** Ideas only in effect: entries carry tags, so a tag narrows by it. */
+    tag?: string | null;
+  } = {},
 ): CadenceDay[] {
   const filtered = filterEntries(entries, options.filter ?? 'all');
-  return groupByDay(searchEntries(filtered, options.query ?? ''));
+  const ranged = filterByRange(
+    filtered,
+    options.range ?? DEFAULT_CADENCE_RANGE,
+    options.today ?? dayOf(new Date()),
+  );
+  const tagged = filterByTag(ranged, options.tag ?? null);
+  return groupByDay(searchEntries(tagged, options.query ?? ''));
 }
 
 /** How many entries the page is showing, for the count line and the filter labels. */
