@@ -228,7 +228,8 @@ describe('the manual is the landing page', () => {
   it('opens on the first run, full screen, with a Skip', () => {
     const html = renderShell(1280);
     expect(html).toContain('class="manual"');
-    expect(html).toContain('How this dashboard works');
+    expect(html).toContain('Your day, on one timeline.');
+    expect(html).toContain('>Go to dashboard<');
     expect(html).toContain('manual-skip');
     expect(html).toContain('>Skip<');
   });

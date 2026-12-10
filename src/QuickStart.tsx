@@ -52,6 +52,7 @@ export interface QuickStartProps {
   inputRef: RefObject<HTMLInputElement | null>;
   onTitleChange: (title: string) => void;
   onStart: () => void;
+  inputId?: string | undefined;
 }
 
 export function QuickStart({
@@ -62,7 +63,9 @@ export function QuickStart({
   inputRef,
   onTitleChange,
   onStart,
+  inputId = 'quick-start-input',
 }: QuickStartProps) {
+  const errorId = inputId === 'quick-start-input' ? 'quick-start-error' : inputId + '-error';
   // The page's own refusal, for text it can judge without the service. It is
   // cleared the moment the person edits the line, so it never outlives the
   // text it was about.
@@ -100,11 +103,11 @@ export function QuickStart({
 
   return (
     <form className="quick-start" onSubmit={submit} aria-label="Start a task now">
-      <label className="quick-start-label" htmlFor="quick-start-input">
+      <label className="quick-start-label" htmlFor={inputId}>
         Quick start
       </label>
       <input
-        id="quick-start-input"
+        id={inputId}
         ref={inputRef}
         className="quick-start-input"
         type="text"
@@ -113,7 +116,7 @@ export function QuickStart({
         aria-label="Quick start: task to start now"
         autoComplete="off"
         spellCheck={false}
-        aria-describedby={shownError ? 'quick-start-error' : undefined}
+        aria-describedby={shownError ? errorId : undefined}
         aria-invalid={shownError ? true : undefined}
         onChange={(event) => {
           setLocalError(null);
@@ -136,7 +139,7 @@ export function QuickStart({
         </p>
       ) : null}
       {shownError ? (
-        <p className="quick-start-error" id="quick-start-error" role="alert">
+        <p className="quick-start-error" id={errorId} role="alert">
           {shownError}
         </p>
       ) : null}

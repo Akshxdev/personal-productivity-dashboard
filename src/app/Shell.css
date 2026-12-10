@@ -1626,3 +1626,24 @@
     transform: none;
   }
 }
+
+@keyframes shell-arrive {
+  from {
+    opacity: 0.4;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.shell[data-arriving='true'] .shell-frame {
+  animation: shell-arrive calc(var(--ui-motion-slow) * 2) var(--ui-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell[data-arriving='true'] .shell-frame {
+    animation: none;
+  }
+}

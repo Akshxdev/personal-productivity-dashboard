@@ -42,8 +42,8 @@ describe('the first-run rule', () => {
     const { store } = memoryStore();
     const html = render(store);
 
-    expect(html).toContain('class="manual-start"');
-    expect(html).toContain('>Start using the dashboard<');
+    expect(html).toContain('class="manual-go"');
+    expect(html).toContain('>Go to dashboard<');
     expect(html).toContain('class="manual-skip"');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('class="manual-close"');
@@ -58,15 +58,15 @@ describe('the first-run rule', () => {
 
     expect(html).toContain('class="manual-skip"');
     expect(html).toContain('>Skip<');
-    expect(html).toContain('class="manual-start"');
-    expect(html).toContain('>Close the manual<');
+    expect(html).toContain('class="manual-go"');
+    expect(html).toContain('>Go to dashboard<');
     expect(hasSeenManual(store)).toBe(true);
   });
 
   it('still offers both ways forward when storage is unavailable', () => {
     const html = render(null);
 
-    expect(html).toContain('>Start using the dashboard<');
+    expect(html).toContain('>Go to dashboard<');
     expect(html).toContain('>Skip<');
     expect(hasSeenManual(null)).toBe(false);
     expect(markManualSeen(null)).toBe(false);
@@ -86,8 +86,8 @@ describe('the first-run rule', () => {
       <Manual onDone={() => {}} store={store} reopened />,
     );
 
-    expect(html).not.toContain('>Start using the dashboard<');
-    expect(html).toContain('>Close the manual<');
+    expect(html).toContain('>Go to dashboard<');
+    expect(html).not.toContain('>Close the manual<');
     expect(html).toContain('>Skip<');
   });
 });
@@ -126,7 +126,7 @@ describe('the dashboard', () => {
     const { store } = memoryStore();
     const html = render(store);
 
-    expect(html).toContain('How this dashboard works');
+    expect(html).toContain('Your day, on one timeline.');
     expect(html).toContain('What this is');
     expect(html).toContain('The Day');
     expect(html).toContain('The event log');
@@ -136,14 +136,70 @@ describe('the dashboard', () => {
     expect(html).toContain('Keyboard shortcuts');
   });
 
-  it('opens with a headline, one sentence and the primary action', () => {
+  it('opens with a headline, one sentence and the primary action at the top right', () => {
     const { store } = memoryStore();
     const html = render(store);
 
     expect(html).toContain('<h1 id="manual-title" class="manual-title">');
+    expect(html).toContain('Your day, on one timeline.');
     expect(html).toContain('A plan, a backlog, notes and a log of what happened here.');
     expect(html.indexOf('manual-title')).toBeLessThan(html.indexOf('manual-lead'));
-    expect(html.indexOf('manual-lead')).toBeLessThan(html.indexOf('manual-start'));
+    // The primary action sits in the bar above the hero, so it is visible
+    // at 1280x800 without scrolling: bar first, then Skip, then Go.
+    expect(html.indexOf('manual-skip')).toBeLessThan(html.indexOf('manual-go'));
+    expect(html.indexOf('manual-go')).toBeLessThan(html.indexOf('manual-hero'));
+  });
+
+  it('shows the dashboard alive in a read-only preview before teaching it', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).toContain('manual-preview');
+    expect(html).toContain('This preview writes nothing.');
+    expect(html).toContain('inert=""');
+    // Real components, not a drawn mock: strip, grid with a block and the
+    // now line, the backlog rail and the ideas rail.
+    expect(html).toContain('current-strip');
+    expect(html).toContain('class="day-grid"');
+    expect(html).toContain('Write the week notes');
+    expect(html).toContain('now-line');
+    expect(html).toContain('backlog');
+    expect(html).toContain('ideas-rail');
+    expect(html.indexOf('manual-preview')).toBeLessThan(html.indexOf('manual-walk'));
+  });
+
+  it('walks through every dashboard component in turn, one sentence each', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    const order = [
+      'id="manual-walk-timeline"',
+      'id="manual-walk-quickstart"',
+      'id="manual-walk-backlog"',
+      'id="manual-walk-habits"',
+      'id="manual-walk-notes"',
+      'id="manual-walk-ideas"',
+      'id="manual-walk-log"',
+      'id="manual-walk-radio"',
+      'id="manual-walk-storage"',
+    ];
+    let previous = -1;
+    for (const marker of order) {
+      const at = html.indexOf(marker);
+      expect(at, marker).toBeGreaterThan(previous);
+      previous = at;
+    }
+    for (const sentence of [
+      'A day runs from 00:00 to 24:00, and the line marks where now sits in it.',
+      'Type a task and press Enter to start it now.',
+      'What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.',
+      'A habit is ticked by the day, never by adding a zero-length block.',
+      'Ideas wait in a queue, in order, until you pick one into the day.',
+      'One station plays only when you press Play; nothing streams on load.',
+      'Everything lives in this browser, on this device',
+    ]) {
+      expect(html, sentence).toContain(sentence);
+    }
   });
 
   it('states the Storage facts in the Storage panel order, once', () => {
@@ -186,13 +242,14 @@ describe('the dashboard', () => {
     expect(html).toContain('15 minutes');
   });
 
-  it('has no canvas, external link, image or script', () => {
+  it('has no canvas, image or script of its own', () => {
     const { store } = memoryStore();
     const html = render(store);
 
     expect(html).not.toContain('<canvas');
     expect(html).not.toContain('manual-canvas');
-    expect(html).not.toContain('<a ');
+    // The one link on the page is the radio station credit the real
+    // RadioView names; the manual itself adds no navigation away.
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<script');
   });
@@ -351,9 +408,23 @@ describe('the stylesheet keeps to the locked system', () => {
     }
   });
 
+  it('animates the walkthrough from native scroll position, never from a library or a timer', () => {
+    expect(css).toContain('animation-timeline: view()');
+    expect(css).toContain('@supports (animation-timeline: view())');
+    expect(css).toContain('@keyframes manual-walk-in');
+    expect(css).not.toContain('lenis');
+    expect(css.toLowerCase()).not.toContain('lenis');
+  });
+
+  it('keeps the same walkthrough readable with reduced motion', () => {
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)', css.indexOf('.manual-walk-item')));
+    expect(reduced).toContain('.manual-walk-item');
+    expect(reduced).toContain('animation: none');
+  });
+
   it('gives every control an instant focus ring and a reduced-motion fallback', () => {
     expect(css).toContain('.manual-skip:focus-visible');
-    expect(css).toContain('.manual-start:focus-visible');
+    expect(css).toContain('.manual-go:focus-visible');
     expect(css).toContain('.manual-open:focus-visible');
     expect(css).toContain('prefers-reduced-motion: reduce');
   });
