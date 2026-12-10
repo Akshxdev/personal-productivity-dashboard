@@ -1,5 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import {
+  MAX_BACKLOG_NOTE_LENGTH,
+  MAX_DROP_REASON_LENGTH,
+  ageDays,
+} from '../service/backlog.mjs';
 import type { BacklogItem } from './api';
 import type { BacklogWriteResult } from './backlog';
 import {
@@ -12,8 +17,14 @@ import {
 
 /**
  * The rail's first paint is static markup, so these tests read the words and
- * controls the panel commits to before any effect runs. The three verbs also
- * expose their pure guards here; the service checks every one again.
+ * controls the panel commits to before any effect runs: the compact line, the
+ * rows, the states, and the ARIA facts a render can state.
+ *
+ * The rules the fields check are the service's rules, and they are asserted
+ * against the service's own sentences here. What a click, a key and a refusal
+ * actually do is a browser fact; it is driven in
+ * `tests/e2e/backlog.spec.ts`, where the panel is mounted and typed into for
+ * real.
  */
 
 const NOW = new Date('2026-12-10T12:00:00.000Z');
@@ -93,6 +104,15 @@ describe('the compact rail line', () => {
     expect(html).toContain('aria-expanded="false"');
   });
 
+  it('does not point aria-controls at a panel it has not mounted', () => {
+    const collapsed = render([item()]);
+    expect(collapsed).not.toContain('aria-controls');
+    expect(collapsed).not.toContain('backlog-panel');
+
+    const opened = render([item()], { open: true });
+    expect(opened).toContain('aria-controls="backlog-panel"');
+  });
+
   it('reads an empty queue as clear, not as a missing age', () => {
     const html = render([item({ status: 'dropped' })]);
     expect(text(html)).toContain('Backlog 0 · clear');
@@ -123,15 +143,26 @@ describe('an item in the open queue', () => {
     expect(words).toContain('planned 2026-12-08 09:00–10:00');
     expect(html).toContain('class="idea-input backlog-note-input"');
     expect(html).toContain('value="A deploy took the hour."');
-    expect(html).toMatch(/maxlength="200"/i);
+    // The cap is the service's cap, not a second copy of the number.
+    expect(html).toMatch(new RegExp(`maxlength="${MAX_BACKLOG_NOTE_LENGTH}"`, 'i'));
   });
 
-  it('is a focusable row, and Enter is the documented way to its verbs', () => {
+  it('is a focusable group whose Enter hint names the fields it reaches', () => {
     const html = render([item()], { open: true });
 
     expect(html).toMatch(/<article[^>]*data-backlog-row="backlog-1"/);
     expect(html).toMatch(/<article[^>]*tabindex="0"/);
-    expect(html).toContain('title="Enter opens the verbs"');
+    expect(html).toMatch(/<article[^>]*role="group"/);
+    expect(html).toMatch(/<article[^>]*aria-labelledby="backlog-title-backlog-1"/);
+    expect(html).toContain('title="Enter moves to the day and start fields.');
+  });
+
+  it('says which note is unsaved before anything is written', () => {
+    const html = render([item({ note: 'recorded' })], { open: true });
+
+    expect(html).toContain('role="status"');
+    expect(html).not.toContain('aria-busy');
+    expect(html).not.toContain('aria-invalid');
   });
 
   it('reads an empty queue as an achievement when opened', () => {
@@ -150,36 +181,70 @@ describe('the three verbs', () => {
     expect(html).toContain('>Dismiss<');
   });
 
-  it('Schedule takes a day and a start, and sends both', () => {
-    const html = render([item()], { open: true });
+  it('renders both verb forms with native validation turned off', () => {
+    const open = render([item()], { open: true });
 
-    expect(html).toContain('type="date"');
-    expect(html).toContain('type="time"');
-    expect(html).toContain('step="900"');
-    expect(html).toContain('>Start<');
-    expect(scheduleStartError('09:15')).toBeNull();
-    expect(scheduleStartError('09:07')).toBe('Pick a start on the quarter hour.');
-    expect(scheduleStartError('')).toBe('Pick a start time.');
+    expect(open).toMatch(/class="backlog-reschedule" noValidate/);
+    expect(open).toContain('type="time"');
+    expect(open).toContain('step="900"');
+    // The reason form is mounted only when it is opened; the panel's own
+    // rules then own the sentence instead of the browser's bubble.
+    expect(open).not.toContain('backlog-reason-input');
   });
 
-  it('Defer keeps the note and moves the item out of today', () => {
-    const html = render([item()], { open: true });
+  it('keeps the note cap and the reason cap as the service states them', () => {
+    expect(MAX_BACKLOG_NOTE_LENGTH).toBe(200);
+    expect(MAX_DROP_REASON_LENGTH).toBe(200);
+  });
+});
 
-    expect(html).toContain(
-      'title="Move it out of today and onto tomorrow, keeping its note."',
+describe('the schedule rule, imported from the service', () => {
+  it('accepts a quarter-hour start that fits inside the day', () => {
+    expect(scheduleStartError('09:15', 60)).toBeNull();
+    expect(scheduleStartError('23:00', 60)).toBeNull();
+  });
+
+  it('refuses a start the grid cannot draw', () => {
+    expect(scheduleStartError('09:07', 60)).toBe('Pick a start on the quarter hour.');
+    expect(scheduleStartError('', 60)).toBe('Pick a start time.');
+  });
+
+  it('refuses a block that would end after midnight', () => {
+    // The old panel said yes to this one; `validateRange` says no.
+    expect(scheduleStartError('23:45', 60)).toBe(
+      'That block would end after midnight. Pick an earlier start.',
     );
+  });
+});
+
+describe('the dismiss rule, imported from the service', () => {
+  it('refuses a blank reason in the service’s own words', () => {
+    expect(dismissReasonError('')).toBe('Dropping an item needs a reason.');
+    expect(dismissReasonError('   ')).toBe('Dropping an item needs a reason.');
+  });
+
+  it('refuses a reason longer than the cap', () => {
+    expect(dismissReasonError('x'.repeat(MAX_DROP_REASON_LENGTH + 1))).toBe(
+      `A reason must be at most ${MAX_DROP_REASON_LENGTH} characters.`,
+    );
+  });
+
+  it('accepts a real reason', () => {
+    expect(dismissReasonError('Not worth another hour.')).toBeNull();
+  });
+});
+
+describe('defer', () => {
+  it('targets the next day, across a month and a year', () => {
     expect(deferTargetDay('2026-12-10')).toBe('2026-12-11');
     expect(deferTargetDay('2026-12-31')).toBe('2027-01-01');
   });
 
-  it('Dismiss needs a reason before it writes anything', () => {
+  it('says it lands in the first free slot, which is what the service does', () => {
     const html = render([item()], { open: true });
-
-    expect(html).toContain('aria-controls="backlog-drop-backlog-1"');
-    expect(html).toContain('aria-expanded="false"');
-    expect(dismissReasonError('')).toBe('Dismissing an item needs a reason.');
-    expect(dismissReasonError('   ')).toBe('Dismissing an item needs a reason.');
-    expect(dismissReasonError('Not worth another hour.')).toBeNull();
+    expect(html).toContain(
+      'Move it to tomorrow&#x27;s first free slot. The note stays with the item.',
+    );
   });
 });
 
@@ -189,5 +254,13 @@ describe('keyboard arithmetic', () => {
     expect(nextRowIndex(3, 4, 1)).toBe(0);
     expect(nextRowIndex(0, 4, -1)).toBe(3);
     expect(nextRowIndex(-1, 0, 1)).toBe(-1);
+  });
+});
+
+describe('the age rule, imported from the service', () => {
+  it('counts whole days and never reads backwards', () => {
+    expect(ageDays('2026-12-04T12:00:00.000Z', NOW)).toBe(6);
+    expect(ageDays('2026-12-10T12:00:00.000Z', NOW)).toBe(0);
+    expect(ageDays('not a date', NOW)).toBe(0);
   });
 });

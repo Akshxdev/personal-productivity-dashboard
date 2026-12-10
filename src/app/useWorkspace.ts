@@ -19,7 +19,6 @@ import {
   DayRequestError,
   isRefused,
   REQUEST_TIMEOUT_MS,
-  completeBacklogItemLate,
   copyDayPlan as copyDayPlanRequest,
   createBlock,
   createHabit,
@@ -308,10 +307,12 @@ export function useWorkspace() {
   // cache a one-row grid as the whole history.
   const habitsRead = useRef(false);
   const habitsWrites = useRef(0);
-  // The backlog's write-in-flight count: a sweep that started before a verb
-  // answers with older state and must not put the item back in the queue.
+  // The backlog's write sequence: every verb bumps it, and a sweep that started
+  // before the bump answers with older state than the page holds. A monotonic
+  // number, not an in-flight count: a count returns to zero and then a stale
+  // answer cannot tell itself apart from a fresh one.
   const backlogRead = useRef(false);
-  const backlogWrites = useRef(0);
+  const backlogSeq = useRef(0);
   // One sequence per idea: two fast writes must not let the older answer win.
   const ideaWriteSeq = useRef(new Map<string, number>());
   // Once this render's day has been touched, a slow read must not overwrite it.
@@ -592,6 +593,7 @@ export function useWorkspace() {
     if (!isToday) return;
     let active = true;
     const controller = new AbortController();
+    const seq = backlogSeq.current;
 
     sweepBacklog(displayedDay, {
       signal: controller.signal,
@@ -600,7 +602,7 @@ export function useWorkspace() {
       .then((payload) => {
         if (!active) return;
         // A verb landed while the sweep was in flight; its answer is newer.
-        if (backlogWrites.current > 0) return;
+        if (seq !== backlogSeq.current) return;
         backlogRead.current = true;
         setBacklog(sortBacklog(payload.items));
         setBacklogStatus('ok');
@@ -796,8 +798,9 @@ export function useWorkspace() {
     const onMessage = (event: MessageEvent): void => {
       const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
       if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      // Track the newest seq seen, even while a refresh is already pending:
-      // dropping a higher notice here is how a tab misses another tab's write.
+      // Keep the highest seq of the burst, even while a refresh is already
+      // pending: the debounce is for the read it saves, not a reason to forget
+      // a fact that decides whether a refresh is owed at all.
       if (message.lastSeq > maxRemoteSeq.current) maxRemoteSeq.current = message.lastSeq;
       if (remoteReadTimer.current !== null) return;
       remoteReadTimer.current = window.setTimeout(() => {
@@ -819,6 +822,9 @@ export function useWorkspace() {
         setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
         setMonthReload((count) => count + 1);
+        // A write in another tab moves the backlog too: the queue is a
+        // projection of the same log. The sweep is also its read, so one pass
+        // brings that surface up to date with the day.
       }, 50);
     };
 
@@ -893,6 +899,7 @@ export function useWorkspace() {
 
       const item = result.interruption.backlogItem;
       if (item) {
+        backlogSeq.current += 1;
         setBacklog((previous) => replaceBacklogItem(previous ?? [], item));
         if (result.interruption.resolution === 'backlog') {
           setBacklogOpen(true);
@@ -922,11 +929,11 @@ export function useWorkspace() {
       if (fromSheet) {
         setInterruptBusy(true);
         setInterruptError(null);
-        backlogWrites.current += 1;
+        backlogSeq.current += 1;
       } else {
         setQuickBusy(true);
         setQuickError(null);
-        backlogWrites.current += 1;
+        backlogSeq.current += 1;
       }
       mutated.current = true;
       writeSeq.current += 1;
@@ -970,7 +977,6 @@ export function useWorkspace() {
         })
         .finally(() => {
           urgentInFlight.current = false;
-          backlogWrites.current = Math.max(0, backlogWrites.current - 1);
           setQuickBusy(false);
           setInterruptBusy(false);
         });
@@ -1477,7 +1483,7 @@ export function useWorkspace() {
   /** One place for the three verb answers, so a refusal reads the same way. */
   const backlogWrite = useCallback(
     async (write: () => Promise<BacklogItem>): Promise<BacklogWriteResult> => {
-      backlogWrites.current += 1;
+      backlogSeq.current += 1;
       try {
         const item = await write();
         applyBacklogItem(item);
@@ -1491,8 +1497,6 @@ export function useWorkspace() {
             ? failureDetail(error, 'The change was refused.')
             : 'The service did not answer. Nothing was saved.',
         };
-      } finally {
-        backlogWrites.current = Math.max(0, backlogWrites.current - 1);
       }
     },
     [applyBacklogItem],
@@ -1500,11 +1504,6 @@ export function useWorkspace() {
 
   const handleBacklogNote = useCallback(
     (id: string, note: string) => backlogWrite(() => saveBacklogNote(id, note)),
-    [backlogWrite],
-  );
-
-  const handleBacklogDoneLate = useCallback(
-    (id: string) => backlogWrite(() => completeBacklogItemLate(id)),
     [backlogWrite],
   );
 
@@ -1523,7 +1522,7 @@ export function useWorkspace() {
       day: string,
       startMin?: number,
     ): Promise<BacklogWriteResult> => {
-      backlogWrites.current += 1;
+      backlogSeq.current += 1;
       mutated.current = true;
       writeSeq.current += 1;
       try {
@@ -1550,8 +1549,6 @@ export function useWorkspace() {
             ? failureDetail(error, 'The item was not rescheduled.')
             : 'The service did not answer. Nothing was rescheduled.',
         };
-      } finally {
-        backlogWrites.current = Math.max(0, backlogWrites.current - 1);
       }
     },
     [applyBacklogItem, displayedDay, updateBlocks],
@@ -1837,7 +1834,7 @@ export function useWorkspace() {
     habitsRead,
     habitsWrites,
     backlogRead,
-    backlogWrites,
+    backlogSeq,
     ideaWriteSeq,
     mutated,
     writeSeq,
@@ -1892,7 +1889,6 @@ export function useWorkspace() {
     applyBacklogItem,
     backlogWrite,
     handleBacklogNote,
-    handleBacklogDoneLate,
     handleBacklogDrop,
     handleBacklogReschedule,
     retryBacklog,

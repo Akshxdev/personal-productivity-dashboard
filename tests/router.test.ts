@@ -7,7 +7,7 @@ import { readDaySessions, startSession, stopSession } from '../service/sessions.
 import { createHabit, readHabitsSurface, writeHabitTick } from '../service/habits.mjs'
 import { writeNote } from '../service/notes.mjs'
 import { dayOf } from '../service/day.mjs'
-import { MemoryJournal, createStore } from './support/memory-journal'
+import { MemoryJournal, createStore, rowsInOrder } from './support/memory-journal'
 import type { MemoryStore } from './support/memory-journal'
 import { closeEngines, locks, makeId, track } from './support/harness'
 import type { EngineOptions } from '../engine/engine'
@@ -327,6 +327,120 @@ describe('the router: a command is in the journal before the answer', () => {
     expect(refused.status).toBe(400)
     expect(refused.body.error).toBe('invalid_range')
     expect(store.bySeq.size).toBe(0)
+  })
+})
+
+describe('the router: a schedule is one atomic write', () => {
+  it('commits block.created and the item’s resolution in one journal append', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const created = await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Slipped',
+    })
+    expect(created.status).toBe(201)
+
+    const swept = await request(router, 'POST', `/api/day/${DAY}/backlog`)
+    expect(swept.status).toBe(200)
+    const item = (swept.body.items as Array<Record<string, any>>).find(
+      (entry) => entry.status === 'open',
+    )
+    expect(item).toBeDefined()
+
+    const target = '2026-12-10'
+    const rowsBefore = store.bySeq.size
+    const appendsBefore = store.durabilities.length
+
+    const scheduled = await request(router, 'POST', `/api/backlog/${item!.id}/reschedule`, {
+      day: target,
+      startMin: 600,
+    })
+    expect(scheduled.status).toBe(200)
+    expect(scheduled.body.item).toMatchObject({ status: 'rescheduled', rescheduledDay: target })
+
+    // One action, one commit: two rows reached the journal, and the journal
+    // was asked to append only once for this request.
+    expect(store.bySeq.size).toBe(rowsBefore + 2)
+    expect(store.durabilities.length).toBe(appendsBefore + 1)
+    const written = rowsInOrder(store).slice(rowsBefore)
+    expect(written.map((row) => row.kind)).toEqual(['block.created', 'block.rescheduled'])
+    expect(written[1]!.seq).toBe(written[0]!.seq + 1)
+
+    // The log alone rebuilds both facts: the block is on its day and the item
+    // has left the open queue. Nothing here reads the answer it was sent.
+    engine.close()
+    const reloaded = await bootEngine(store)
+    const second = await createRouter({ engine: reloaded, now: NOW })
+
+    const day = await request(second, 'GET', `/api/day/${target}`)
+    expect(day.status).toBe(200)
+    expect(day.body.blocks).toHaveLength(1)
+    expect(day.body.blocks[0]).toMatchObject({ startMin: 600, endMin: 660, title: 'Slipped' })
+
+    const backlog = await request(second, 'GET', '/api/backlog')
+    const after = (backlog.body.items as Array<Record<string, any>>).find(
+      (entry) => entry.id === item!.id,
+    )
+    expect(after).toMatchObject({ status: 'rescheduled', rescheduledDay: target })
+  })
+})
+
+describe('the router: two tabs cannot both resolve one backlog item', () => {
+  it('holds the write lock across the rule, so the loser is refused', async () => {
+    const store = createStore()
+    const tabA = await bootEngine(store)
+    const tabB = await bootEngine(store)
+    const routerA = await createRouter({ engine: tabA, now: NOW })
+    const routerB = await createRouter({ engine: tabB, now: NOW })
+
+    const created = await request(routerA, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Slipped',
+    })
+    expect(created.status).toBe(201)
+    const swept = await request(routerA, 'POST', `/api/day/${DAY}/backlog`)
+    const item = (swept.body.items as Array<Record<string, any>>).find(
+      (entry) => entry.status === 'open',
+    )
+    expect(item).toBeDefined()
+
+    // Tab B catches up only inside the critical section. Read outside the lock,
+    // both would see an open item and both would commit a new block.
+    const target = '2026-12-10'
+    const answers = await Promise.all([
+      request(routerA, 'POST', `/api/backlog/${item!.id}/reschedule`, {
+        day: target,
+        startMin: 600,
+      }),
+      request(routerB, 'POST', `/api/backlog/${item!.id}/reschedule`, {
+        day: target,
+        startMin: 600,
+      }),
+    ])
+
+    const statuses = answers.map((answer) => answer.status).sort()
+    expect(statuses).toEqual([200, 409])
+    const refused = answers.find((answer) => answer.status === 409)
+    expect(refused?.body.error).toBe('item_resolved')
+
+    // One block on the target day, and one resolved item: the loser wrote
+    // nothing at all.
+    const day = await request(routerA, 'GET', `/api/day/${target}`)
+    expect(day.body.blocks).toHaveLength(1)
+    const backlog = await request(routerA, 'GET', '/api/backlog')
+    const itemAfter = (backlog.body.items as Array<Record<string, any>>).find(
+      (entry) => entry.id === item!.id,
+    )
+    expect(itemAfter).toMatchObject({ status: 'rescheduled' })
+    expect(
+      rowsInOrder(store).filter((row) => row.kind === 'block.rescheduled'),
+    ).toHaveLength(1)
   })
 })
 

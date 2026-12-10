@@ -2852,6 +2852,16 @@ body {
   font-size: 12px;
 }
 
+/* The note's own state: saving while the write is in flight, unsaved while the
+   draft differs from the record. Empty when the two agree, so the row does not
+   change height between keystrokes. */
+.backlog-note-state {
+  min-block-size: 1em;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
 .backlog-verbs {
   display: flex;
   flex-wrap: wrap;

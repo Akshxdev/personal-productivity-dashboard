@@ -1,31 +1,20 @@
-import type {
-  BacklogCause,
-  BacklogItem,
-  BacklogPayload,
-  BacklogStatus,
-} from './api';
+import {
+  MAX_BACKLOG_NOTE_LENGTH,
+  MAX_DROP_REASON_LENGTH,
+  ageDays,
+} from '../service/backlog.mjs';
+import type { BacklogItem, BacklogPayload } from './api';
 
 /**
  * The words and arithmetic for the backlog surface. The rules about what may
- * enter, and what a verb writes, live in the service; this module only sorts,
- * counts and labels what the service already recorded.
+ * enter, what a verb writes, how long a note may be and how old an item is live
+ * in the service; this module only sorts, counts and labels what the service
+ * already recorded. The caps and the age arithmetic are re-exported from
+ * `service/backlog.mjs` rather than re-declared, so the number on the input and
+ * the number the service enforces can never drift apart.
  */
 
-/** Mirrors the service cap; the field is short by design. */
-export const MAX_BACKLOG_NOTE_LENGTH = 200;
-export const MAX_DROP_REASON_LENGTH = 200;
-
-export const CAUSE_LABEL: Record<BacklogCause, string> = {
-  missed: 'missed',
-  interrupted: 'interrupted',
-};
-
-export const BACKLOG_STATUS_LABEL: Record<BacklogStatus, string> = {
-  open: 'Open',
-  rescheduled: 'Rescheduled',
-  done: 'Done late',
-  dropped: 'Dropped',
-};
+export { MAX_BACKLOG_NOTE_LENGTH, MAX_DROP_REASON_LENGTH, ageDays };
 
 /** A write result the panel can render: the item, or the detail to show. */
 export type BacklogWriteResult =
@@ -60,16 +49,6 @@ export function oldestOpenItem(items: readonly BacklogItem[]): BacklogItem | nul
     }
   }
   return oldest;
-}
-
-/**
- * Whole days an item has waited. A clock that jumps back reads 0 rather than a
- * negative age.
- */
-export function ageDays(enteredAt: string, now: Date = new Date()): number {
-  const started = Date.parse(enteredAt);
-  if (!Number.isFinite(started)) return 0;
-  return Math.max(0, Math.floor((now.getTime() - started) / 86_400_000));
 }
 
 /** `today`, `1d`, `5d`. Whole days only; the panel is glanced at. */
