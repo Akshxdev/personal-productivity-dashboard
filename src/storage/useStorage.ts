@@ -320,6 +320,36 @@ export function folderAfterCancel(before: FolderState, hasHandle: boolean): Fold
   return hasHandle ? 'needs-permission' : 'none';
 }
 
+/** What choosing a folder settles, whether or not its handle was kept. */
+export interface FolderChoiceOutcome {
+  readonly folder: FolderState;
+  /** Keep the handle in this tab, usable until it closes. */
+  readonly keepHandleForSession: boolean;
+  /** Persist the folder's name as the remembered backup folder. */
+  readonly persistName: boolean;
+  /** The sentence that says the folder was not remembered, or null. */
+  readonly note: string | null;
+}
+
+/**
+ * A folder this browser could not commit to IndexedDB is not no folder:
+ * `folder.ts` promises it can still be used for this session, so the
+ * choice is granted and the handle kept, while nothing claims the name
+ * was remembered and the note says it will have to be chosen again next
+ * time. A remembered folder persists its name and needs no such note.
+ */
+export function folderChoiceOutcome(remembered: boolean): FolderChoiceOutcome {
+  if (remembered) {
+    return { folder: 'granted', keepHandleForSession: true, persistName: true, note: null };
+  }
+  return {
+    folder: 'granted',
+    keepHandleForSession: true,
+    persistName: false,
+    note: 'This browser could not remember the folder, so it will have to be chosen again next time.',
+  };
+}
+
 /**
  * The auto-export's due rule: once per local day, and only when the day is
  * sealed or a day has passed since the last automatic copy. A page opens for
@@ -722,19 +752,19 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
           setFolder(folderAfterCancel(before, handle.current !== null));
           return;
         }
-        if (!chosen.remembered) {
-          // The folder works for this session, but no text may claim it was
-          // kept when the handle did not commit.
-          setFolder(folderAfterCancel(before, handle.current !== null));
-          setAutoExportNote(
-            'This browser could not remember the folder, so it will have to be chosen again next time.',
-          );
-          return;
-        }
-        handle.current = chosen.handle;
+        // Kept for the session either way (`folder.ts` promises that much):
+        // an unremembered handle is granted and usable now, its name is
+        // just not persisted and the note says so. Discarding it here
+        // would contradict that promise and strand a folder the person
+        // just picked.
+        const outcome = folderChoiceOutcome(chosen.remembered);
+        if (outcome.keepHandleForSession) handle.current = chosen.handle;
         setFolderName(chosen.handle.name);
-        setFolder('granted');
-        persistPreferences(setBackupFolder(preferences, chosen.handle.name));
+        setFolder(outcome.folder);
+        if (outcome.persistName) {
+          persistPreferences(setBackupFolder(preferences, chosen.handle.name));
+        }
+        if (outcome.note !== null) setAutoExportNote(outcome.note);
         if (!autoRan.current) {
           autoRan.current = true;
           runAutoExport(chosen.handle);

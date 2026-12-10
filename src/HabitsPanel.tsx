@@ -56,6 +56,18 @@ function dayNumber(day: string): string {
   return last.startsWith('0') ? last.slice(1) : last;
 }
 
+/**
+ * Close a retire confirmation and give focus back to its summary. The
+ * Keep button is inside the details it closes, so removing `open` while
+ * it holds focus would drop focus to the document body; the summary is
+ * the control that stays on screen, so it takes the focus instead.
+ */
+export function closeRetireDetails(details: HTMLElement | null): void {
+  if (!details) return;
+  details.removeAttribute('open');
+  details.querySelector<HTMLElement>('summary')?.focus();
+}
+
 export interface HabitsPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   payload: HabitsPayload | null;
@@ -297,7 +309,7 @@ export function HabitsPanel({
                           className="habits-retire-cancel"
                           aria-label={`Keep ${habit.title}`}
                           onClick={(event) => {
-                            event.currentTarget.closest('details')?.removeAttribute('open');
+                            closeRetireDetails(event.currentTarget.closest('details'));
                           }}
                         >
                           Keep habit

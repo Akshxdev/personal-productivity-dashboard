@@ -54,6 +54,7 @@ export function saveLabel(
   if (state === 'dirty') return 'Not saved · edited';
   if (state === 'refused') return 'Not saved · change refused';
   if (state === 'offline') return 'Not saved · the record is unreachable';
+  if (state === 'conflict') return 'Not saved · the note changed elsewhere';
   if (!note.saved) return 'Not saved · never written';
   const at = clockTime(note.at);
   return at ? `Saved · ${at}` : 'Saved';
@@ -301,7 +302,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
       ref={asideRef}
       className="note-drawer"
       aria-label={`Note for ${formatNoteDay(day)}`}
-      role="dialog"
+      role={overlay ? 'dialog' : 'complementary'}
       aria-modal={overlay ? true : undefined}
       data-load={view.load}
       data-overlay={overlay ? 'true' : undefined}

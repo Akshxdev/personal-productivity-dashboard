@@ -360,3 +360,45 @@ describe('the copy confirm', () => {
     expect(html).toMatch(/class="sheet-cancel"[^>]*disabled/);
   });
 });
+
+/**
+ * The busy guard, read out of the source the way writes.test.ts reads the
+ * workspace handlers: the keyboard move, the drag end and the backlog row
+ * are component closures with no DOM to drive them in this suite, so the
+ * wiring is asserted where it lives. Each dispatch must check the
+ * synchronous busy ref before it writes.
+ */
+const weekBoardSource =
+  (import.meta.glob('./WeekBoard.tsx', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./WeekBoard.tsx'] ?? '';
+
+describe('the busy guard covers every week write', () => {
+  it('refuses a keyboard block move while another write is in flight', () => {
+    const start = weekBoardSource.indexOf('const onBlockKeyDown');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = weekBoardSource.slice(start, weekBoardSource.indexOf('copyPlanRefusal', start));
+    const guard = body.indexOf('busyRef.current');
+    const dispatch = body.indexOf('onMoveBlock(block.id');
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(dispatch).toBeGreaterThan(guard);
+  });
+
+  it('refuses a drag-end move while another write is in flight', () => {
+    const start = weekBoardSource.indexOf('onEnd:');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = weekBoardSource.slice(start, weekBoardSource.indexOf('const onBlockKeyDown', start));
+    const guard = body.indexOf('busyRef.current');
+    const dispatch = body.indexOf('setBusyGuarded(true)');
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(dispatch).toBeGreaterThan(guard);
+  });
+
+  it('sends the backlog row through the guarded setter, not the bare state', () => {
+    expect(weekBoardSource).toContain('onBusy={setBusyGuarded}');
+    expect(weekBoardSource).not.toContain('onBusy={setBusy}');
+  });
+});
+

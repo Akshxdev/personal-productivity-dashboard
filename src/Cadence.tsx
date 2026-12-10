@@ -105,14 +105,15 @@ export function archiveStatus(state: ArchiveState): ArchiveStatus {
   const { filter, query, reading, notesUnread, ideasOk, shown, total } = state;
   const searching = query.trim().length > 0;
 
-  const count =
-    total > 0
+  // While either half is still loading, `shown`/`total` describe only the
+  // half that answered, so no shown-of-total claim is made until both have.
+  const count = reading
+    ? 'reading the record…'
+    : total > 0
       ? `${shown} of ${total} ${entriesWord(total)}`
-      : reading
-        ? 'reading the record…'
-        : !notesUnread && ideasOk
-          ? 'nothing archived yet'
-          : 'not everything here could be read';
+      : !notesUnread && ideasOk
+        ? 'nothing archived yet'
+        : 'not everything here could be read';
 
   let warning: string | null = null;
   if (notesUnread && ideasOk) {

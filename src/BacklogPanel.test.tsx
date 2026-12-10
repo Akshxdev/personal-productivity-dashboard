@@ -11,6 +11,7 @@ import {
   BacklogPanel,
   deferTargetDay,
   dismissReasonError,
+  flushNoteOnPageHide,
   nextRowIndex,
   scheduleStartError,
 } from './BacklogPanel';
@@ -245,6 +246,79 @@ describe('defer', () => {
     expect(html).toContain(
       'Move it to tomorrow&#x27;s first free slot. The note stays with the item.',
     );
+  });
+});
+
+describe('the pagehide flush, when the tab is going', () => {
+  it('writes the trimmed draft with keepalive so the request outlives the page', async () => {
+    const calls: Array<{ id: string; note: string; options: unknown }> = [];
+    const failures: string[] = [];
+
+    const flushed = await flushNoteOnPageHide({
+      id: 'backlog-1',
+      draft: '  a note typed while closing  ',
+      saved: '',
+      save: async (id, note, options) => {
+        calls.push({ id, note, options });
+        return { ok: true, value: item({ note }) };
+      },
+      onFailure: (detail) => failures.push(detail),
+    });
+
+    expect(flushed).toBe(true);
+    expect(calls).toEqual([
+      { id: 'backlog-1', note: 'a note typed while closing', options: { keepalive: true } },
+    ]);
+    expect(failures).toEqual([]);
+  });
+
+  it('reports a refused pagehide write instead of swallowing it', async () => {
+    const failures: string[] = [];
+
+    const flushed = await flushNoteOnPageHide({
+      id: 'backlog-1',
+      draft: 'typed',
+      saved: '',
+      save: async () => ({ ok: false, detail: 'The change was refused.' }),
+      onFailure: (detail) => failures.push(detail),
+    });
+
+    expect(flushed).toBe(false);
+    expect(failures).toEqual(['The change was refused.']);
+  });
+
+  it('reports a pagehide write that never answered', async () => {
+    const failures: string[] = [];
+
+    const flushed = await flushNoteOnPageHide({
+      id: 'backlog-1',
+      draft: 'typed',
+      saved: '',
+      save: async () => {
+        throw new Error('gone');
+      },
+      onFailure: (detail) => failures.push(detail),
+    });
+
+    expect(flushed).toBe(false);
+    expect(failures).toEqual(['The note was not saved. The record did not answer.']);
+  });
+
+  it('owes nothing when the trimmed draft is already the saved note', async () => {
+    let calls = 0;
+    const flushed = await flushNoteOnPageHide({
+      id: 'backlog-1',
+      draft: '  same  ',
+      saved: 'same',
+      save: async () => {
+        calls += 1;
+        return { ok: true, value: item() };
+      },
+      onFailure: () => undefined,
+    });
+
+    expect(flushed).toBe(true);
+    expect(calls).toBe(0);
   });
 });
 

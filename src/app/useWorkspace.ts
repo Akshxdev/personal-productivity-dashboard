@@ -852,9 +852,14 @@ export function useWorkspace() {
         setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
         setMonthReload((count) => count + 1);
-        // A write in another tab moves the backlog too: the queue is a
-        // projection of the same log. The sweep is also its read, so one pass
-        // brings that surface up to date with the day.
+        // The standing rails project the same log, so they refresh on the
+        // same notice: habits (a tick elsewhere), ideas (an edit or a pick
+        // elsewhere) and the backlog (its sweep is also its read). Without
+        // these, another tab's tick, idea edit or backlog verb stayed stale
+        // here — and a write made from the stale copy could overwrite it.
+        setHabitsReload((count) => count + 1);
+        setIdeasReload((count) => count + 1);
+        setBacklogReload((count) => count + 1);
       }, 50);
     };
 
@@ -1598,7 +1603,8 @@ export function useWorkspace() {
   );
 
   const handleBacklogNote = useCallback(
-    (id: string, note: string) => backlogWrite(() => saveBacklogNote(id, note)),
+    (id: string, note: string, options?: { keepalive?: boolean }) =>
+      backlogWrite(() => saveBacklogNote(id, note, options)),
     [backlogWrite],
   );
 

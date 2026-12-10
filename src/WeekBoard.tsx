@@ -298,6 +298,9 @@ export function WeekBoard({
           if (canceled) return;
           const targetDay = next.targetDay;
           if (!targetDay) return;
+          // A write already in flight owns the board: a drag that ends
+          // underneath it must not dispatch a second move.
+          if (busyRef.current) return;
 
           if (next.kind === 'block') {
             if (targetDay === next.fromDay) return;
@@ -345,6 +348,9 @@ export function WeekBoard({
       if (!event.altKey) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
+      // The same guard the copy and pick paths take: while a write is in
+      // flight a keyboard move must not dispatch a second one.
+      if (busyRef.current) return;
       const direction = event.key === 'ArrowRight' ? 1 : -1;
       const index = week.days.findIndex((day) => day.day === fromDay);
       const target = week.days[index + direction];
@@ -756,7 +762,7 @@ export function WeekBoard({
                   onPointerDown={beginDrag}
                   onReschedule={onRescheduleBacklog}
                   onSentence={setSentence}
-                  onBusy={setBusy}
+                  onBusy={setBusyGuarded}
                 />
               ))}
             </ul>

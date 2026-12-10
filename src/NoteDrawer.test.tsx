@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { NoteDrawer, formatNoteDay, saveLabel, unreadCopy } from './NoteDrawer';
 import type { NoteSessionView } from './noteSession';
 
@@ -29,11 +29,33 @@ describe('NoteDrawer', () => {
     expect(html).not.toContain('Saved</span>');
   });
 
-  it('is a dialog that names the note it holds', () => {
+  it('is a complementary region that names the note it holds at a wide width', () => {
+    // No window in this render, so the viewport reads wide: above 768px the
+    // drawer sits beside the day and leaves the page usable, so it is not a
+    // dialog and carries no aria-modal. The workspace shortcut guard keys off
+    // [role="dialog"], so this role is what stops the guard swallowing
+    // b/h/l/d/w/m/s while the note is open beside a usable page.
     const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
 
-    expect(html).toContain('role="dialog"');
+    expect(html).toContain('role="complementary"');
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain('aria-modal');
     expect(html).toContain('aria-label="Note for Friday 4 December"');
+  });
+
+  it('is a modal dialog below 768px, where it covers the page', () => {
+    vi.stubGlobal('window', {
+      matchMedia: (): { matches: boolean } => ({ matches: false }),
+    });
+    try {
+      const html = renderToStaticMarkup(
+        <NoteDrawer day="2026-12-04" onClose={() => undefined} />,
+      );
+      expect(html).toContain('role="dialog"');
+      expect(html).toContain('aria-modal="true"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('gives the format strip one tab stop, the first button', () => {
@@ -79,10 +101,11 @@ describe('the save line', () => {
     expect(saveLabel('dirty', written)).toContain('Not saved');
     expect(saveLabel('refused', written)).toBe('Not saved · change refused');
     expect(saveLabel('offline', written)).toBe('Not saved · the record is unreachable');
+    expect(saveLabel('conflict', written)).toBe('Not saved · the note changed elsewhere');
   });
 
   it('never lets a failed write read as Saved', () => {
-    const states = ['dirty', 'saving', 'refused', 'offline'] as const;
+    const states = ['dirty', 'saving', 'refused', 'offline', 'conflict'] as const;
     for (const state of states) {
       expect(saveLabel(state, never)).not.toContain('Saved');
       expect(saveLabel(state, written)).not.toMatch(/^Saved/);

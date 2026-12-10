@@ -429,6 +429,12 @@ export interface DayNote {
 export interface FetchDayOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /**
+   * Let the request outlive the page (the `pagehide` flush). The worker
+   * transport already survives navigation; this is for the fetch fallback,
+   * where `keepalive` is what keeps a closing tab's write in flight.
+   */
+  keepalive?: boolean;
 }
 
 export const IDEA_STATUSES = ['open', 'done', 'dropped'] as const;
@@ -2112,6 +2118,7 @@ async function requestBacklogItem(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: 'no-store',
     signal: signalFor(options, 'write'),
+    keepalive: options.keepalive ?? false,
   });
 
   if (!response.ok) {

@@ -4,6 +4,7 @@ import {
   afterRecordReplaced,
   autoExportDue,
   folderAfterCancel,
+  folderChoiceOutcome,
   importOutcomeAfterAbort,
   isAbortFailure,
   watchForReload,
@@ -64,6 +65,26 @@ describe('a cancelled folder picker', () => {
   it('agrees with what the handle says when the ask interrupted a state', () => {
     expect(folderAfterCancel('asking', true)).toBe('needs-permission');
     expect(folderAfterCancel('asking', false)).toBe('none');
+  });
+
+  it('keeps an unremembered folder granted for this session', () => {
+    // folder.ts promises a handle this browser cannot commit to IndexedDB
+    // is still usable for the session. The choice must therefore be granted
+    // and kept, while saying plainly that it was not remembered and not
+    // persisting the folder name as if a later visit would find the handle.
+    const outcome = folderChoiceOutcome(false);
+    expect(outcome.folder).toBe('granted');
+    expect(outcome.keepHandleForSession).toBe(true);
+    expect(outcome.persistName).toBe(false);
+    expect(outcome.note).toContain('could not remember the folder');
+  });
+
+  it('persists a remembered folder without the session-only note', () => {
+    const outcome = folderChoiceOutcome(true);
+    expect(outcome.folder).toBe('granted');
+    expect(outcome.keepHandleForSession).toBe(true);
+    expect(outcome.persistName).toBe(true);
+    expect(outcome.note).toBeNull();
   });
 });
 

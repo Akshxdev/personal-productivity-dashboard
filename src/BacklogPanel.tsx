@@ -85,6 +85,38 @@ export function nextRowIndex(index: number, count: number, step: 1 | -1): number
   return (index + step + count) % count;
 }
 
+/**
+ * The one flush that cannot wait for React: a tab that is closing. It
+ * writes with `keepalive` so the request outlives the page, and a failure
+ * is reported through `onFailure` instead of being swallowed — the note
+ * row shows it the way any other failed save is shown.
+ */
+export async function flushNoteOnPageHide(args: {
+  id: string;
+  draft: string;
+  saved: string;
+  save: (
+    id: string,
+    note: string,
+    options: { keepalive: true },
+  ) => Promise<BacklogWriteResult>;
+  onFailure: (detail: string) => void;
+}): Promise<boolean> {
+  const next = args.draft.trim();
+  if (next === args.saved) return true;
+  try {
+    const result = await args.save(args.id, next, { keepalive: true });
+    if (!result.ok) {
+      args.onFailure(result.detail);
+      return false;
+    }
+    return true;
+  } catch {
+    args.onFailure('The note was not saved. The record did not answer.');
+    return false;
+  }
+}
+
 export interface BacklogPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   items: readonly BacklogItem[] | null;
@@ -95,7 +127,11 @@ export interface BacklogPanelProps {
   today: string;
   open: boolean;
   onToggle: () => void;
-  onNote: (id: string, note: string) => Promise<BacklogWriteResult>;
+  onNote: (
+    id: string,
+    note: string,
+    options?: { keepalive?: boolean },
+  ) => Promise<BacklogWriteResult>;
   /**
    * Schedule an item onto a day and a start. Without `startMin` the service
    * picks the first free slot on that day.
@@ -330,7 +366,11 @@ function BacklogRow({
   item: BacklogItem;
   now: Date;
   today: string;
-  onNote: (id: string, note: string) => Promise<BacklogWriteResult>;
+  onNote: (
+    id: string,
+    note: string,
+    options?: { keepalive?: boolean },
+  ) => Promise<BacklogWriteResult>;
   onReschedule: (
     id: string,
     day: string,
@@ -392,9 +432,13 @@ function BacklogRow({
     // is started synchronously and the worker owns it, so a note that was
     // typed is a note the record has been asked to keep.
     const flush = () => {
-      const next = draftRef.current.trim();
-      if (next === savedRef.current) return;
-      void onNoteRef.current(item.id, next).catch(() => undefined);
+      void flushNoteOnPageHide({
+        id: item.id,
+        draft: draftRef.current,
+        saved: savedRef.current,
+        save: (id, note, options) => onNoteRef.current(id, note, options),
+        onFailure: (detail) => setNoteError(detail),
+      });
     };
     window.addEventListener('pagehide', flush);
     return () => window.removeEventListener('pagehide', flush);

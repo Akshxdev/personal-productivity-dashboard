@@ -142,6 +142,21 @@ describe('the empty state each filter owes', () => {
     expect(reading.count).toBe('reading the record…');
     expect(reading.empty).toBeNull();
   });
+
+  it('does not print a shown-of-total count while either half is still loading', () => {
+    // One half answered (entries exist) but the other has not: the total is
+    // not the archive's total yet, so "1 of 2" would be a claim about a
+    // record nobody has finished reading.
+    const reading = archiveStatus({
+      ...empty,
+      filter: 'all',
+      reading: true,
+      shown: 1,
+      total: 2,
+    });
+    expect(reading.count).toBe('reading the record…');
+    expect(reading.count).not.toContain('of');
+  });
 });
 
 describe('the ideas half', () => {
