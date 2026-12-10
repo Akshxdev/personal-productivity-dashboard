@@ -222,11 +222,13 @@ describe('the ordered write is what the handlers use', () => {
     const body = handlerBody(workspaceSource, 'handlePatch');
 
     expect(body).toContain('showAfterWrite');
-    // The screen setters, not every `set`: the per-block sequence counter's
-    // `blockWriteSeq.current.set(...)` is bookkeeping, not a screen call.
-    expect(body.indexOf('showAfterWrite')).toBeLessThan(
-      body.indexOf('setPendingBlockPatches'),
-    );
+    // Nothing before the request may touch the screen: the whole slice up to
+    // `showAfterWrite` holds no state setter and no `updateBlocks` call. The
+    // per-block sequence counter's `blockWriteSeq.current.set(...)` is ref
+    // bookkeeping, not a state setter, so the pattern wants a capital next.
+    const before = body.slice(0, body.indexOf('showAfterWrite'));
+    expect(before).not.toMatch(/\bset[A-Z]\w*\(/);
+    expect(before).not.toContain('updateBlocks(');
   });
 
   it('sends a habit tick through it, with no flip before the request', () => {

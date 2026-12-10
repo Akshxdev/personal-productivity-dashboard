@@ -1090,8 +1090,16 @@ export function useWorkspace() {
 
       // A modal owns the keyboard while it is open. The Manual is a real
       // dialog now, and a shortcut reaching the inert shell behind it would
-      // change a view the user cannot see.
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      // change a view the user cannot see. Closed or hidden dialogs do not
+      // count: a keepMounted rail drawer stays in the page, shut, at the
+      // medium and narrow widths, and must not disable every shortcut.
+      if (
+        document.querySelector(
+          '[role="dialog"][aria-modal="true"]:not([hidden]):not([data-closed]), ' +
+            '[role="alertdialog"][aria-modal="true"]:not([hidden]):not([data-closed])',
+        )
+      )
+        return;
 
       const target = event.target;
       if (target instanceof HTMLElement) {
