@@ -305,6 +305,36 @@ describe('a tick is an edit of the text', () => {
     expect(notes.getSnapshot().save).toBe('clean');
   });
 
+  it('queues a second press on the same box while its write is in flight', async () => {
+    const record = new FakeRecord();
+    record.markdown = checklist;
+    record.updatedAt = T0;
+    const notes = session(record);
+    await notes.start();
+
+    record.hold = true;
+    notes.tick(shipKey, true);
+    await settle();
+    expect(record.writes).toHaveLength(1);
+    expect(notes.getSnapshot().pendingChecks[shipKey]).toBe(false);
+
+    // A second press before the first answer must not be dropped: the record
+    // has to see both flips, in press order, or a reload disagrees with the box.
+    notes.tick(shipKey, false);
+    await settle();
+    expect(record.writes).toHaveLength(1);
+
+    record.release();
+    await settle();
+    expect(record.writes.map((write) => write.text)).toEqual([
+      '# Day\n- [x] ship it\n- [ ] write the ticket',
+      '# Day\n- [ ] ship it\n- [ ] write the ticket',
+    ]);
+    expect(record.markdown).toBe('# Day\n- [ ] ship it\n- [ ] write the ticket');
+    expect(notes.getSnapshot().pendingChecks).toEqual({});
+    expect(notes.getSnapshot().save).toBe('clean');
+  });
+
   it('holds the tick at the record value when the write is refused', async () => {
     const record = new FakeRecord();
     record.markdown = checklist;

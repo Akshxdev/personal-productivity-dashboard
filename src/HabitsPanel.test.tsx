@@ -205,7 +205,14 @@ describe('the habits rail content', () => {
     expect(html).toContain('aria-label="Retire Walk before nine"');
     expect(html).toContain('aria-label="Retire No phone at desk"');
     expect(html).toContain('aria-label="Keep Read 20 pages"');
-    expect(html.match(/aria-label="Retire [^"]+"/g)).toHaveLength(6);
+    // The summary that opens the confirmation and the button that performs the
+    // retire are different controls: each needs its own accessible name. Six
+    // identically named controls would be one name too many.
+    expect(html).toContain('aria-label="Open retire confirmation for Read 20 pages"');
+    expect(html).toContain('aria-label="Open retire confirmation for Walk before nine"');
+    expect(html).toContain('aria-label="Open retire confirmation for No phone at desk"');
+    expect(html.match(/aria-label="Open retire confirmation for [^"]+"/g)).toHaveLength(3);
+    expect(html.match(/aria-label="Retire [^"]+"/g)).toHaveLength(3);
   });
 
   it('draws one column per day and one row per standing habit', () => {

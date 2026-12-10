@@ -111,7 +111,12 @@ import {
 } from '../sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
 import { focusForView } from './focus';
-import { showAfterWrite, withPendingPatches } from './writes';
+import {
+  ideaPatchAfterWrite,
+  keyedWriteQueue,
+  showAfterWrite,
+  withPendingPatches,
+} from './writes';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
@@ -324,6 +329,9 @@ export function useWorkspace() {
   // One sequence per block: two fast patches must not let the older answer
   // revert a newer committed edit.
   const blockWriteSeq = useRef(new Map<string, number>());
+  // One queue per block: the second patch is not sent until the first settles,
+  // so the record commits them in the order they were made.
+  const blockWriteQueue = useRef(keyedWriteQueue<DayBlock | null>());
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
   // Every local write bumps this counter. A read that started before a write
@@ -1238,47 +1246,49 @@ export function useWorkspace() {
       const seq = (blockWriteSeq.current.get(id) ?? 0) + 1;
       blockWriteSeq.current.set(id, seq);
 
-      void showAfterWrite<DayBlock>({
-        write: () => patchBlock(id, patch),
-        onStart: () => {
-          // The newest patch for a block is the one drawn: it is what the person
-          // last asked for, and each patch object is its own mark.
-          setPendingBlockPatches((previous) => new Map(previous).set(id, patch));
-        },
-        onAnswer: (updated) => {
-          if (blockWriteSeq.current.get(id) !== seq) return;
-          updateBlocks((blocks) =>
-            blocks.map((block) => (block.id === updated.id ? updated : block)),
-          );
-          setUnsavedIds((previous) => {
-            if (!previous.has(id)) return previous;
-            const next = new Set(previous);
-            next.delete(id);
-            return next;
-          });
-          setStatus('ok');
-          setMonthReload((count) => count + 1);
-        },
-        onRefusal: (error) => {
-          if (blockWriteSeq.current.get(id) !== seq) return;
-          // The service answered, so the change may now be drawn on screen —
-          // marked, never as saved.
-          updateBlocks((blocks) => withPendingPatches(blocks, new Map([[id, patch]])));
-          // The change stays where the person put it, marked on the block.
-          setUnsavedIds((previous) => new Set(previous).add(id));
-          setStatus(isRefused(error) ? 'rejected' : 'offline');
-        },
-        onSettled: () => {
-          // Only the mark this write added comes off: a newer patch for the same
-          // block is still waiting for its own answer.
-          setPendingBlockPatches((previous) => {
-            if (previous.get(id) !== patch) return previous;
-            const next = new Map(previous);
-            next.delete(id);
-            return next;
-          });
-        },
-      });
+      void blockWriteQueue.current(id, () =>
+        showAfterWrite<DayBlock>({
+          write: () => patchBlock(id, patch),
+          onStart: () => {
+            // The newest patch for a block is the one drawn: it is what the person
+            // last asked for, and each patch object is its own mark.
+            setPendingBlockPatches((previous) => new Map(previous).set(id, patch));
+          },
+          onAnswer: (updated) => {
+            if (blockWriteSeq.current.get(id) !== seq) return;
+            updateBlocks((blocks) =>
+              blocks.map((block) => (block.id === updated.id ? updated : block)),
+            );
+            setUnsavedIds((previous) => {
+              if (!previous.has(id)) return previous;
+              const next = new Set(previous);
+              next.delete(id);
+              return next;
+            });
+            setStatus('ok');
+            setMonthReload((count) => count + 1);
+          },
+          onRefusal: (error) => {
+            if (blockWriteSeq.current.get(id) !== seq) return;
+            // The service answered, so the change may now be drawn on screen —
+            // marked, never as saved.
+            updateBlocks((blocks) => withPendingPatches(blocks, new Map([[id, patch]])));
+            // The change stays where the person put it, marked on the block.
+            setUnsavedIds((previous) => new Set(previous).add(id));
+            setStatus(isRefused(error) ? 'rejected' : 'offline');
+          },
+          onSettled: () => {
+            // Only the mark this write added comes off: a newer patch for the same
+            // block is still waiting for its own answer.
+            setPendingBlockPatches((previous) => {
+              if (previous.get(id) !== patch) return previous;
+              const next = new Map(previous);
+              next.delete(id);
+              return next;
+            });
+          },
+        }),
+      );
     },
     [updateBlocks],
   );
@@ -1415,17 +1425,19 @@ export function useWorkspace() {
     async (id: string, patch: IdeaPatch): Promise<IdeaWriteResult> => {
       // Only the newest request for this idea may touch the screen. Two fast
       // clicks would otherwise converge on whichever answer landed last.
-      // The change is not drawn until the service answers: the card keeps the
-      // text the record holds, and a refusal is marked on the card.
       const seq = (ideaWriteSeq.current.get(id) ?? 0) + 1;
       ideaWriteSeq.current.set(id, seq);
+      let refusal: unknown = null;
 
-      setPendingIdeaWrites((count) => count + 1);
-
-      try {
-        const updated = await patchIdeaRequest(id, patch);
-        if (ideaWriteSeq.current.get(id) === seq) {
-          setIdeas((previous) => replaceIdea(previous ?? [], updated));
+      // One order for the write: nothing on the card before the answer; on a
+      // refusal, the one pure patch rule draws the change marked not saved.
+      const updated = await ideaPatchAfterWrite(patch, {
+        write: () => patchIdeaRequest(id, patch),
+        previous: () => (ideas ?? []).find((idea) => idea.id === id),
+        isCurrent: () => ideaWriteSeq.current.get(id) === seq,
+        onStart: () => setPendingIdeaWrites((count) => count + 1),
+        onAnswer: (answer) => {
+          setIdeas((previous) => replaceIdea(previous ?? [], answer));
           setUnsavedIdeaIds((previous) => {
             if (!previous.has(id)) return previous;
             const next = new Set(previous);
@@ -1434,29 +1446,33 @@ export function useWorkspace() {
           });
           setIdeasStatus('ok');
           ensureIdeasRead();
-        }
-        return { ok: true, value: updated };
-      } catch (error) {
-        if (ideaWriteSeq.current.get(id) === seq) {
-          // The change stays on screen, marked, until a later write succeeds.
+        },
+        onRefused: (idea, error) => {
+          refusal = error;
+          setIdeas((previous) => {
+            const current = previous ?? [];
+            return current.some((entry) => entry.id === idea.id)
+              ? replaceIdea(current, idea)
+              : current;
+          });
           setUnsavedIdeaIds((previous) => new Set(previous).add(id));
           setIdeasStatus(ideaFailureStatus(error));
-        }
+        },
+        onSettled: () => setPendingIdeaWrites((count) => Math.max(0, count - 1)),
+      });
 
-        const gone = error instanceof DayRequestError && error.status === 404;
-        return {
-          ok: false,
-          detail: gone
-            ? 'That idea no longer exists.'
-            : isRefused(error)
-              ? failureDetail(error, 'The change was refused.')
-              : 'The service did not answer. Nothing was saved.',
-        };
-      } finally {
-        setPendingIdeaWrites((count) => Math.max(0, count - 1));
-      }
+      if (updated !== null) return { ok: true, value: updated };
+      const gone = refusal instanceof DayRequestError && refusal.status === 404;
+      return {
+        ok: false,
+        detail: gone
+          ? 'That idea no longer exists.'
+          : isRefused(refusal)
+            ? failureDetail(refusal, 'The change was refused.')
+            : 'The service did not answer. Nothing was saved.',
+      };
     },
-    [ensureIdeasRead],
+    [ensureIdeasRead, ideas],
   );
 
   // Picking an idea names the day it lands on. The day view always picks onto

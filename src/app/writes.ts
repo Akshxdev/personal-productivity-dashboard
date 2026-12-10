@@ -20,7 +20,8 @@
  * order, kept in the session that owns the note's text.
  */
 
-import type { BlockPatch, DayBlock } from '../api';
+import type { BlockPatch, DayBlock, Idea, IdeaPatch } from '../api';
+import { applyIdeaPatch } from '../ideas';
 
 export interface OrderedWrite<T> {
   /** The request. Nothing on screen may change value until it answers. */
@@ -58,6 +59,78 @@ export async function showAfterWrite<T>({
   } finally {
     onSettled();
   }
+}
+
+/**
+ * One queue per key. Two writes to the same block must reach the record in the
+ * order the person made them: the worker commits what arrives, so sending both
+ * at once can let an older patch land last and undo the newer one on reload.
+ * Different blocks stay independent, and a refusal never breaks the queue.
+ */
+export function keyedWriteQueue<T>(): (key: string, work: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<unknown>>();
+  return (key, work) => {
+    const previous = tails.get(key);
+    // The first write starts at once; a later one waits for its predecessor.
+    // `then(work, work)` so a refused predecessor still runs the next write.
+    let run: Promise<T>;
+    if (previous === undefined) {
+      try {
+        run = work();
+      } catch (error) {
+        run = Promise.reject(error);
+      }
+    } else {
+      run = previous.then(work, work);
+    }
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return run;
+  };
+}
+
+export interface IdeaPatchOrder {
+  /** The request. Nothing on the card changes value until it answers. */
+  write: () => Promise<Idea>;
+  /** The idea as the card holds it, for the refused change. */
+  previous: () => Idea | undefined;
+  /** Only the newest write for this idea may touch the screen. */
+  isCurrent: () => boolean;
+  onStart: () => void;
+  onAnswer: (idea: Idea) => void;
+  /** The refusal is drawn from `previous` with the pure patch rule. */
+  onRefused: (idea: Idea, error: unknown) => void;
+  onSettled: () => void;
+}
+
+/**
+ * An idea patch in the same order as every other write. The service's answer
+ * is the only value that may replace the card; on a refusal the change is
+ * drawn from the one pure rule and marked, and a stale answer paints nothing.
+ */
+export async function ideaPatchAfterWrite(
+  patch: IdeaPatch,
+  order: IdeaPatchOrder,
+): Promise<Idea | null> {
+  return showAfterWrite<Idea>({
+    write: order.write,
+    onStart: order.onStart,
+    onAnswer: (idea) => {
+      if (order.isCurrent()) order.onAnswer(idea);
+    },
+    onRefusal: (error) => {
+      if (!order.isCurrent()) return;
+      const previous = order.previous();
+      if (previous) order.onRefused(applyIdeaPatch(previous, patch), error);
+    },
+    onSettled: order.onSettled,
+  });
 }
 
 /**

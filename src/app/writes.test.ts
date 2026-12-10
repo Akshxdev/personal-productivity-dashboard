@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { showAfterWrite, withPendingPatches } from './writes';
-import type { BlockPatch, DayBlock } from '../api';
+import {
+  ideaPatchAfterWrite,
+  keyedWriteQueue,
+  showAfterWrite,
+  withPendingPatches,
+} from './writes';
+import type { BlockPatch, DayBlock, DayNote, Idea } from '../api';
+import { checkboxKey } from '../markdown';
+import { NoteSession } from '../noteSession';
 
 /**
  * The order of a write, held by a test.
@@ -137,6 +144,163 @@ describe('showAfterWrite', () => {
   });
 });
 
+describe('keyedWriteQueue', () => {
+  it('holds a second write to the same block until the first one settles', async () => {
+    const queue = keyedWriteQueue<DayBlock>();
+    const first = deferred<DayBlock>();
+    const second = deferred<DayBlock>();
+    const started: string[] = [];
+
+    const one = queue('b1', () => {
+      started.push('first');
+      return first.promise;
+    });
+    const two = queue('b1', () => {
+      started.push('second');
+      return second.promise;
+    });
+
+    // Two patches in flight: the worker has only been asked for the first, so
+    // an older patch cannot commit after the newer one.
+    expect(started).toEqual(['first']);
+
+    first.resolve(block({ id: 'b1', title: 'First' }));
+    await one;
+    await Promise.resolve();
+    expect(started).toEqual(['first', 'second']);
+
+    second.resolve(block({ id: 'b1', title: 'Second' }));
+    await expect(two).resolves.toMatchObject({ title: 'Second' });
+  });
+
+  it('lets two different blocks write at the same time', async () => {
+    const queue = keyedWriteQueue<DayBlock>();
+    const held = deferred<DayBlock>();
+    const started: string[] = [];
+
+    void queue('b1', () => {
+      started.push('b1');
+      return held.promise;
+    });
+    const other = queue('b2', () => {
+      started.push('b2');
+      return Promise.resolve(block({ id: 'b2' }));
+    });
+
+    expect(started).toEqual(['b1', 'b2']);
+    await expect(other).resolves.toMatchObject({ id: 'b2' });
+    held.resolve(block({ id: 'b1' }));
+  });
+
+  it('still runs the next write after a refusal', async () => {
+    const queue = keyedWriteQueue<string>();
+    const one = queue('b1', () => Promise.reject(new Error('refused')));
+    const two = queue('b1', () => Promise.resolve('next'));
+
+    await expect(one).rejects.toThrow('refused');
+    await expect(two).resolves.toBe('next');
+  });
+});
+
+describe('ideaPatchAfterWrite', () => {
+  const before: Idea = {
+    id: 'i1',
+    title: 'Old',
+    body: '',
+    status: 'open',
+    actionTaken: '',
+    qOrder: 0,
+    tags: [],
+    dropReason: null,
+    createdAt: '2026-12-10T09:00:00.000Z',
+    updatedAt: '2026-12-10T09:00:00.000Z',
+    droppedAt: null,
+    picks: [],
+  };
+
+  it('changes nothing on the card until the service answers', async () => {
+    const write = deferred<Idea>();
+    const calls: string[] = [];
+    const answered: Idea[] = [];
+    const after: Idea = { ...before, title: 'New', status: 'done' };
+
+    const done = ideaPatchAfterWrite({ title: 'New', status: 'done' }, {
+      write: () => write.promise,
+      previous: () => before,
+      isCurrent: () => true,
+      onStart: () => calls.push('pending'),
+      onAnswer: (idea) => {
+        calls.push('answer');
+        answered.push(idea);
+      },
+      onRefused: () => calls.push('refusal'),
+      onSettled: () => calls.push('settled'),
+    });
+
+    expect(calls).toEqual(['pending']);
+    expect(answered).toEqual([]);
+
+    write.resolve(after);
+    await expect(done).resolves.toEqual(after);
+    expect(calls).toEqual(['pending', 'answer', 'settled']);
+    expect(answered).toEqual([after]);
+  });
+
+  it('draws the refused change from applyIdeaPatch, never the answer path', async () => {
+    const failure = new Error('refused');
+    const calls: string[] = [];
+    const refused: { idea: Idea; error: unknown }[] = [];
+
+    const done = ideaPatchAfterWrite(
+      { status: 'dropped', reason: '  Not worth a slot.  ' },
+      {
+        write: () => Promise.reject(failure),
+        previous: () => before,
+        isCurrent: () => true,
+        onStart: () => calls.push('pending'),
+        onAnswer: () => calls.push('answer'),
+        onRefused: (idea, error) => {
+          calls.push('refusal');
+          refused.push({ idea, error });
+        },
+        onSettled: () => calls.push('settled'),
+      },
+    );
+
+    await expect(done).resolves.toBeNull();
+    expect(calls).toEqual(['pending', 'refusal', 'settled']);
+    expect(calls).not.toContain('answer');
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.error).toBe(failure);
+    // The card takes the one patch helper the pure rules own, including the
+    // service's job of stamping the drop reason and time.
+    expect(refused[0]?.idea).toMatchObject({
+      status: 'dropped',
+      dropReason: 'Not worth a slot.',
+    });
+    expect(refused[0]?.idea.droppedAt).toBe(refused[0]?.idea.updatedAt);
+  });
+
+  it('never paints a stale answer', async () => {
+    const write = deferred<Idea>();
+    const calls: string[] = [];
+
+    const done = ideaPatchAfterWrite({ title: 'New' }, {
+      write: () => write.promise,
+      previous: () => before,
+      isCurrent: () => false,
+      onStart: () => calls.push('pending'),
+      onAnswer: () => calls.push('answer'),
+      onRefused: () => calls.push('refusal'),
+      onSettled: () => calls.push('settled'),
+    });
+
+    write.resolve({ ...before, title: 'New' });
+    await done;
+    expect(calls).toEqual(['pending', 'settled']);
+  });
+});
+
 describe('withPendingPatches', () => {
   it('draws a pending block where the person put it, and leaves the rest alone', () => {
     const read = block({ id: 'b1', title: 'Read', startMin: 540, endMin: 600 });
@@ -194,20 +358,6 @@ const workspaceSource =
     eager: true,
   }) as Record<string, string>)['./useWorkspace.ts'] ?? '';
 
-const drawerSource =
-  (import.meta.glob('../NoteDrawer.tsx', {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }) as Record<string, string>)['../NoteDrawer.tsx'] ?? '';
-
-const sessionSource =
-  (import.meta.glob('../noteSession.ts', {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }) as Record<string, string>)['../noteSession.ts'] ?? '';
-
 /** The body of `const <name> = useCallback(`, up to its closing brace. */
 function handlerBody(source: string, name: string): string {
   const start = source.indexOf(`const ${name} = useCallback(`);
@@ -229,6 +379,9 @@ describe('the ordered write is what the handlers use', () => {
     const body = handlerBody(workspaceSource, 'handlePatch');
 
     expect(body).toContain('showAfterWrite');
+    // The seq guard alone stops a stale paint but not a stale commit: the
+    // handler sends the next patch only after this one settles, per block.
+    expect(body).toContain('blockWriteQueue.current(');
     // Nothing before the request may touch the screen: the whole slice up to
     // `showAfterWrite` holds no state setter and no `updateBlocks` call. The
     // per-block sequence counter's `blockWriteSeq.current.set(...)` is ref
@@ -248,23 +401,48 @@ describe('the ordered write is what the handlers use', () => {
   it('shows an idea patch only after the request has answered', () => {
     const body = handlerBody(workspaceSource, 'handlePatchIdea');
 
-    expect(body).toContain('await patchIdeaRequest(');
-    // The card takes the service's idea, never a locally patched copy.
-    expect(body).not.toContain('applyIdeaPatch');
-    expect(body.indexOf('setIdeas((')).toBeGreaterThan(body.indexOf('patchIdeaRequest('));
+    // The handler now delegates the order to one helper. The helper's own
+    // test proves it uses the pure patch rule on the refusal path only.
+    expect(body).toContain('ideaPatchAfterWrite(');
+    const before = body.slice(0, body.indexOf('ideaPatchAfterWrite('));
+    expect(before).not.toMatch(/\bset[A-Z]\w*\(/);
   });
 
-  it('sends a note tick through the session, so the box moves after the answer', () => {
-    // The drawer no longer carries its own tick write: `NoteSession.tick` is
-    // main's successor to the old `showAfterWrite` tick, and the drawer only
-    // delegates. No local checks state flips the box before the answer.
-    expect(drawerSource).toContain('(key: string, checked: boolean) => session.tick(key, checked)');
-    expect(drawerSource).not.toContain('setChecks(');
-    // The session holds the box at the record's value while the write is out,
-    // and only a settled write whose text the record echoed may read clean:
-    // the same order `showAfterWrite` enforces, in the session's own terms.
-    expect(sessionSource).toContain('value: confirmedState ?? false');
-    expect(sessionSource).toContain('pendingChecks: this.holdsChecks()');
-    expect(sessionSource).toContain('if (this.view.text === saved.markdown)');
+  it('sends a note tick through the session, so the box moves after the answer', async () => {
+    // Driven the way noteSession.test.ts drives it: a write held open makes
+    // "before the answer" a real moment, and the snapshot is what the drawer
+    // paints. No source text is inspected here.
+    const key = checkboxKey('ship it', 0);
+    const text = '# Day\n- [ ] ship it';
+    const written = deferred<DayNote>();
+    const notes = new NoteSession({
+      day: '2026-12-10',
+      tab: 'write-order-test',
+      read: async () => ({
+        date: '2026-12-10',
+        markdown: text,
+        checks: {},
+        updatedAt: '2026-12-10T09:00:00.000Z',
+        saved: true,
+      }),
+      write: () => written.promise,
+    });
+    await notes.start();
+
+    notes.tick(key, true);
+    // The editor text carries the flip, but the box is held at the record's
+    // value until the write lands.
+    expect(notes.getSnapshot().text).toContain('- [x] ship it');
+    expect(notes.getSnapshot().pendingChecks[key]).toBe(false);
+
+    written.resolve({
+      date: '2026-12-10',
+      markdown: '# Day\n- [x] ship it',
+      checks: {},
+      updatedAt: '2026-12-10T10:00:00.000Z',
+      saved: true,
+    });
+    for (let step = 0; step < 20; step += 1) await Promise.resolve();
+    expect(notes.getSnapshot().pendingChecks).toEqual({});
   });
 });

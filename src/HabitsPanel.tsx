@@ -272,7 +272,7 @@ export function HabitsPanel({
                         one retires. The name says the habit. */}
                     <summary
                       className="habits-retire"
-                      aria-label={`Retire ${habit.title}`}
+                      aria-label={`Open retire confirmation for ${habit.title}`}
                       title="Retire this habit. Its ticks are kept."
                     >
                       retire
