@@ -19,7 +19,13 @@ export const REQUEST_TIMEOUT_MS = 800;
  */
 export interface EngineWorkerPort {
   postMessage(message: unknown): void;
+  /** A reply, a notice, or a fatal notice about the worker itself. */
   addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+  /**
+   * The worker failing on its own: a load error, or a message this page cannot
+   * decode. No request will be answered after either.
+   */
+  addEventListener(type: 'error' | 'messageerror', listener: (event: Event) => void): void;
 }
 
 declare global {
@@ -54,6 +60,21 @@ const listenedPorts = new WeakSet<EngineWorkerPort>();
 let nextRequestId = 1;
 
 /**
+ * Reject every call still waiting. A worker that failed to load, crashed, or
+ * could not answer at all will not answer these: leaving them to the deadline
+ * turns "the worker never started" into "the page timed out", and a write the
+ * user then retries may have committed the first time.
+ */
+function failEveryPendingCall(reason: string): void {
+  const waiting = [...pendingCalls.values()];
+  pendingCalls.clear();
+  for (const call of waiting) {
+    call.cleanup();
+    call.reject(new DayRequestError(reason, null, reason));
+  }
+}
+
+/**
  * One listener per worker, whatever the number of calls. A reply is matched by
  * `requestId`; a notice (`events-appended`, `warning`) is not a reply to
  * anything and is ignored here.
@@ -69,7 +90,17 @@ function listenTo(port: EngineWorkerPort): void {
       body?: unknown;
       error?: unknown;
     };
-    if (!message || typeof message.requestId !== 'string') return;
+    if (!message || typeof message !== 'object') return;
+
+    // A worker that could not boot says so once, and it names no request: it
+    // is about the worker, not about a call. Every waiting call is failed.
+    if (message.type === 'fatal') {
+      failEveryPendingCall(
+        typeof message.error === 'string' ? message.error : 'the data worker could not start',
+      );
+      return;
+    }
+    if (typeof message.requestId !== 'string') return;
     const call = pendingCalls.get(message.requestId);
     if (!call) return;
 
@@ -89,6 +120,16 @@ function listenTo(port: EngineWorkerPort): void {
       const error = typeof message.error === 'string' ? message.error : 'the data worker failed';
       call.reject(new DayRequestError(error, null, error));
     }
+  });
+
+  // A worker's load failure and a message the page cannot read both arrive as
+  // events, not as messages. Without these listeners the failure is silent
+  // until every call has paid its deadline.
+  port.addEventListener('error', () => {
+    failEveryPendingCall('The data worker could not be loaded.');
+  });
+  port.addEventListener('messageerror', () => {
+    failEveryPendingCall('The data worker sent a message this page cannot read.');
   });
 }
 
@@ -1071,9 +1112,23 @@ async function readErrorBody(
   }
 }
 
-function signalFor(options: FetchDayOptions): AbortSignal {
-  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
-  const timeout = AbortSignal.timeout(timeoutMs);
+/**
+ * The deadline for one call.
+ *
+ * A read gives up after `REQUEST_TIMEOUT_MS`: it changes nothing, and asking
+ * again is free. A write does not, unless the caller names `timeoutMs`.
+ * Abandoning the promise does not cancel the request in the worker, so a write
+ * that "timed out" may still commit — and the page, believing it failed,
+ * invites the retry that writes it twice. The caller's own signal still aborts
+ * either way.
+ */
+function signalFor(
+  options: FetchDayOptions,
+  kind: 'read' | 'write' = 'read',
+): AbortSignal | null {
+  const timeoutMs = options.timeoutMs ?? (kind === 'write' ? null : REQUEST_TIMEOUT_MS);
+  const timeout = timeoutMs === null ? null : AbortSignal.timeout(timeoutMs);
+  if (timeout === null) return options.signal ?? null;
   return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 }
 
@@ -1088,7 +1143,7 @@ async function requestBlock(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -1267,7 +1322,7 @@ export async function copyDayPlan(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ to }),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -1319,7 +1374,7 @@ export async function moveBlockToDay(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ day }),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -1353,7 +1408,7 @@ async function requestSession(
       method: 'POST',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -1630,7 +1685,7 @@ async function requestIdea(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -1681,7 +1736,7 @@ export async function reorderIdeas(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -1715,7 +1770,7 @@ export async function pickIdea(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -1755,7 +1810,7 @@ async function requestNote(
           : { Accept: 'application/json', 'Content-Type': 'application/json' },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, init.method === 'GET' ? 'read' : 'write'),
     },
   );
 
@@ -1954,7 +2009,7 @@ export async function sweepBacklog(
       method: 'POST',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -1983,7 +2038,7 @@ async function requestBacklogItem(
         : { Accept: 'application/json', 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -2029,7 +2084,7 @@ export async function rescheduleBacklogItem(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -2209,7 +2264,7 @@ export async function startUrgent(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -2277,7 +2332,7 @@ export async function annotateEvent(
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor(options, 'write'),
     },
   );
 
@@ -2459,7 +2514,7 @@ export async function tickHabit(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -2488,7 +2543,7 @@ async function requestHabit(
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     cache: 'no-store',
-    signal: signalFor(options),
+    signal: signalFor(options, 'write'),
   });
 
   if (!response.ok) {
@@ -2588,14 +2643,14 @@ export async function importState(
     ? await askWorker(port, '/api/import', {
         method: 'POST',
         body: bytes as unknown as BodyInit,
-        signal: signalFor(options),
+        signal: signalFor(options, 'write'),
       })
     : await fetch(`${SERVICE_BASE}/api/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: bytes as unknown as BodyInit,
         cache: 'no-store',
-        signal: signalFor(options),
+        signal: signalFor(options, 'write'),
       });
 
   if (!response.ok) {
@@ -2713,11 +2768,11 @@ export async function importArchive(
 export async function wipeAll(options: FetchDayOptions = {}): Promise<{ lastSeq: number }> {
   const port = workerPort();
   const response = port
-    ? await askWorker(port, '/api/wipe', { method: 'POST', signal: signalFor(options) })
+    ? await askWorker(port, '/api/wipe', { method: 'POST', signal: signalFor(options, 'write') })
     : await fetch(`${SERVICE_BASE}/api/wipe`, {
         method: 'POST',
         cache: 'no-store',
-        signal: signalFor(options),
+        signal: signalFor(options, 'write'),
       });
 
   if (!response.ok) {

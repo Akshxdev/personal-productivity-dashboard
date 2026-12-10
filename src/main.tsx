@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
+import { startDataWorker } from './worker-boot';
 import { Shell } from './app/Shell';
 
 const container = document.getElementById('root');
@@ -16,15 +17,11 @@ if (!container) {
  * It is started before the first render: the worker queues requests that
  * arrive while it boots, and a page that waits for a handshake would flash an
  * empty state it does not have to.
+ *
+ * `?legacy=1` keeps `fetch` instead (#34): the worker is not started at all, so
+ * there is no port for `api.ts` to prefer.
  */
-try {
-  const worker = new Worker(new URL('../engine/worker.ts', import.meta.url), {
-    type: 'module',
-  });
-  window.__ppdWorker = worker;
-} catch {
-  // No worker here: the page keeps the HTTP service as its transport.
-}
+startDataWorker(window.location.search);
 
 /**
  * The shell is the app. It renders the real surfaces in its slots, and the
