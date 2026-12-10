@@ -1514,24 +1514,6 @@ export async function createRouter(options) {
   }
 
   /**
-   * One request at a time, in arrival order. The router projects commands into
-   * the shared in-memory database and commits them with `settle()`, so two
-   * handlers interleaving would let one read the other's uncommitted rows and
-   * commit them a second time. The queue is a promise that never rejects, so a
-   * failed request cannot stop the ones behind it.
-   */
-  let queue = Promise.resolve()
-
-  function handle(request) {
-    const run = queue.then(() => handleOne(request))
-    queue = run.then(
-      () => undefined,
-      () => undefined,
-    )
-    return run
-  }
-
-  /**
    * One request, from the worker. Every command is committed to the journal
    * before the answer is returned; a read answers from the replayed view.
    */
