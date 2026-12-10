@@ -12,7 +12,7 @@ import {
 
 /**
  * The first-run rule and the copy, read out of static markup. Effects do not
- * run here: the manual is the same page whether or not anything is stored, so
+ * run here: the manual reads the same whether or not anything is stored, so
  * the markup is the first paint.
  *
  * A static render cannot fire a click, so both ways forward are tested through
@@ -43,7 +43,7 @@ describe('the first-run rule', () => {
     const html = render(store);
 
     expect(html).toContain('class="manual-start"');
-    expect(html).toContain('>Start using the page<');
+    expect(html).toContain('>Start using the dashboard<');
     expect(html).toContain('class="manual-skip"');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('class="manual-close"');
@@ -66,7 +66,7 @@ describe('the first-run rule', () => {
   it('still offers both ways forward when storage is unavailable', () => {
     const html = render(null);
 
-    expect(html).toContain('>Start using the page<');
+    expect(html).toContain('>Start using the dashboard<');
     expect(html).toContain('>Skip<');
     expect(hasSeenManual(null)).toBe(false);
     expect(markManualSeen(null)).toBe(false);
@@ -86,7 +86,7 @@ describe('the first-run rule', () => {
       <Manual onDone={() => {}} store={store} reopened />,
     );
 
-    expect(html).not.toContain('>Start using the page<');
+    expect(html).not.toContain('>Start using the dashboard<');
     expect(html).toContain('>Close the manual<');
     expect(html).toContain('>Skip<');
   });
@@ -121,12 +121,12 @@ describe('the two ways forward', () => {
   });
 });
 
-describe('the page', () => {
+describe('the dashboard', () => {
   it('carries every section the manual promises', () => {
     const { store } = memoryStore();
     const html = render(store);
 
-    expect(html).toContain('How this page works');
+    expect(html).toContain('How this dashboard works');
     expect(html).toContain('What this is');
     expect(html).toContain('The Day');
     expect(html).toContain('The event log');
@@ -176,7 +176,7 @@ describe('the page', () => {
     expect(html).toContain('Home Screen');
   });
 
-  it('documents only shortcuts the page implements', () => {
+  it('documents only shortcuts the dashboard implements', () => {
     const { store } = memoryStore();
     const html = render(store);
 
@@ -220,7 +220,7 @@ describe('the ? button', () => {
 /**
  * The manual as a dialog.
  *
- * The shell marks the page behind it `inert` (tested in the shell's own suite),
+ * The shell marks the dashboard behind it `inert` (tested in the shell's own suite),
  * so the manual is the only thing reachable while it is open. Static markup can
  * still show the three facts that make that true: it is a `dialog`, it is
  * `aria-modal`, and it can take focus itself — `tabIndex={-1}` is what places

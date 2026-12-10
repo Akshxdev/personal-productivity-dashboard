@@ -3,14 +3,14 @@ import type { Ref } from 'react';
 import './Manual.css';
 
 /**
- * The manual: what this page is, how a day works, and the plain truth about
+ * The manual: what this dashboard is, how a day works, and the plain truth about
  * where the data lives and what deletes it.
  *
  * It fills the screen and scrolls, it has no spinner and no network read, and
  * it is readable with storage unavailable. The shell mounts it on the first
  * visit and again from the `?` button.
  *
- * It is a modal dialog, not a second page: `role="dialog"` with
+ * It is a modal dialog, not a second screen: `role="dialog"` with
  * `aria-modal`, the shell behind it marked `inert` by the shell, focus placed
  * inside it on open (on the dialog itself, which is `tabIndex={-1}`, so the
  * words are read before the controls), and focus given back to the `?` button
@@ -76,7 +76,7 @@ export interface ManualProps {
   onDone: () => void;
   /** True when opened from the `?` button: the manual is already seen. */
   reopened?: boolean | undefined;
-  /** Test seam. In the page this is `window.localStorage`. */
+  /** Test seam. In the dashboard this is `window.localStorage`. */
   store?: ManualStorage | null | undefined;
 }
 
@@ -127,7 +127,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
         <div className="manual-page">
           <header className="manual-hero">
             <h1 id="manual-title" className="manual-title">
-              How this page works
+              How this dashboard works
             </h1>
             <p className="manual-lead">
               A plan, a backlog, notes and a log of what happened here.
@@ -138,7 +138,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 className="manual-start"
                 onClick={firstRun ? finish : onDone}
               >
-                {firstRun ? 'Start using the page' : 'Close the manual'}
+                {firstRun ? 'Start using the dashboard' : 'Close the manual'}
               </button>
             </div>
           </header>
@@ -147,8 +147,8 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
             <section aria-labelledby="manual-what">
               <h2 id="manual-what">What this is</h2>
               <p>
-                A local-first page for one person. Put blocks on a timeline, work on them
-                in sessions, and the page writes down what happened as it happens.
+                A local-first dashboard for one person. Put blocks on a timeline, work on them
+                in sessions, and the dashboard writes down what happened as it happens.
               </p>
               <p>
                 There is no account, no server and no sync. Once loaded, the page works
@@ -185,7 +185,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 streak. A clean day is one whose blocks all reached at least 90% coverage,
                 with no misses.
               </p>
-              <p>A past day is sealed the next time the page opens. A sealed day cannot be changed.</p>
+              <p>A past day is sealed the next time the dashboard opens. A sealed day cannot be changed.</p>
             </section>
 
             <section aria-labelledby="manual-log">
@@ -218,7 +218,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 <div className="manual-fact">
                   <dt>Kept on this device</dt>
                   <dd>
-                    The page does not ask the browser to keep this storage on its own.
+                    The dashboard does not ask the browser to keep this storage on its own.
                     The Storage panel has a button that asks, and the panel says whether
                     the request was granted. Until it is, the browser may delete the data
                     if the disk fills.
@@ -233,7 +233,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 </div>
               </dl>
               <p>
-                The events are what the page keeps. On open, they are replayed into a local
+                The events are what the dashboard keeps. On open, they are replayed into a local
                 SQL view, and a checkpoint makes that next open fast. If the checkpoint
                 fails its own consistency check, it is deleted and rebuilt from the events.
               </p>
@@ -266,12 +266,12 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 <li>
                   <strong>iPhone and iPad Safari, after seven days.</strong> Safari deletes
                   a site&rsquo;s local data after seven days without a tap on that site. The
-                  page can lose its data while the browser is still installed. Opening the
-                  page again restarts the seven days; leaving it unopened is enough to lose
+                  dashboard can lose its data while the browser is still installed. Opening the
+                  dashboard again restarts the seven days; leaving it unopened is enough to lose
                   it.
                 </li>
                 <li>
-                  <strong>The Home Screen container on iOS.</strong> A page added to the
+                  <strong>The Home Screen container on iOS.</strong> A dashboard added to the
                   Home Screen is stored in a separate container from Safari. The two do not
                   share data, so the Home Screen copy starts empty.
                 </li>
