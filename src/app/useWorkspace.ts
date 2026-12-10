@@ -1390,14 +1390,23 @@ export function useWorkspace() {
   );
 
   // A reschedule creates a block, so it is not only a backlog write: if the
-  // chosen day is the day on screen, the new block joins the grid at once.
+  // chosen day is the day on screen, the new block joins the grid at once. A
+  // start comes from the panel's Schedule form; without it the service picks
+  // the first free slot, which is what the week strip's drop still does.
   const handleBacklogReschedule = useCallback(
-    async (id: string, day: string): Promise<BacklogWriteResult> => {
+    async (
+      id: string,
+      day: string,
+      startMin?: number,
+    ): Promise<BacklogWriteResult> => {
       backlogWrites.current += 1;
       mutated.current = true;
       writeSeq.current += 1;
       try {
-        const result = await rescheduleBacklogItem(id, { day });
+        const result = await rescheduleBacklogItem(
+          id,
+          startMin === undefined ? { day } : { day, startMin },
+        );
         applyBacklogItem(result.item);
         if (result.block.day === displayedDay) {
           updateBlocks((blocks) =>
