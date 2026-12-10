@@ -320,7 +320,7 @@ describe('the copy confirm', () => {
 
     expect(html).toContain('Copy Mon 30 Nov onto Tue 1 Dec?');
     // A copy is one event per block, never one bulk write.
-    expect(html).toContain('2 block_created events');
+    expect(html).toContain('2 block.created events');
     expect(html).toContain('data-copy-collisions="1"');
     expect(html).toContain(
       'Deep work 09:00–10:00 would overlap Review 09:30–10:30 (30m).',
@@ -339,8 +339,8 @@ describe('the copy confirm', () => {
     });
 
     expect(html).toContain('data-copy-collisions="0"');
-    expect(html).toContain('Nothing on Tue 1 Dec overlaps. No block is replaced.');
-    expect(html).toContain('one block_created event');
+    expect(html).toContain('Nothing on Tue 1 Dec overlaps what is being copied. No block is replaced.');
+    expect(html).toContain('one block.created event');
     expect(html).toContain('Copy 1 block');
   });
 
@@ -356,7 +356,7 @@ describe('the copy confirm', () => {
     );
 
     expect(html).toContain('Copying…');
-    expect(html).toContain('aria-disabled="true"');
+    expect(html).toMatch(/class="sheet-submit"[^>]*disabled/);
     expect(html).toMatch(/class="sheet-cancel"[^>]*disabled/);
   });
 });

@@ -10,6 +10,8 @@
   --panel: var(--ui-panel);
   --raised: var(--ui-raised);
   --hairline: var(--ui-hairline);
+  --quiet-ink: var(--ui-quiet-ink);
+  --planned-bar: var(--ui-planned);
   --ink: var(--ui-ink);
   --muted: var(--ui-muted);
   --accent: var(--ui-accent);
@@ -2903,13 +2905,16 @@ body {
 
 /* The plan is an outline: a 1px hairline ring around a faint fill, so a planned
    day reads as reserved space rather than as work done. */
+/* The planned-bar colour (one measured pair in tokens.css) outlines at
+   0.75 opacity over the same grounds is 3.54:1 / 3.28:1 — both clear the
+   3:1 non-text bar where the old hairline (1.83:1 / 1.35:1) did not. */
 .week-bar-planned {
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  box-shadow: inset 0 0 0 1px var(--planned-bar);
 }
 
 .week-bar-planned > span {
-  background: var(--hairline);
-  opacity: 0.55;
+  background: var(--planned-bar);
+  opacity: 0.75;
 }
 
 /* The work is a solid fill. No ring: a day with nothing worked draws nothing,
@@ -3501,9 +3506,13 @@ body {
 }
 
 /* A neighbouring month's day is readable but quiet: the month on screen is
-   the subject, and its padding is not. */
-.month-cell[data-in-month='false'] {
-  opacity: 0.45;
+   the subject, and its padding is not. Quiet, never faded below legibility:
+   the cell is still a button, so its text must clear 4.5:1 on panel and on
+   the raised ground of a current-week row. The quiet-ink token on panel is 5.05:1
+   (4.56:1 on raised); the sealed word takes the same colour. */
+.month-cell[data-in-month='false'] .month-cell-day,
+.month-cell[data-in-month='false'] .month-cell-sealed {
+  color: var(--quiet-ink);
 }
 
 /* Today is outlined, and only today. */
@@ -3621,13 +3630,14 @@ body {
 
 /* The same twin bar the week draws, one scale down: the plan is a faint outline,
    the work is a solid fill. */
+/* Same contrast pair as the week board: outline ≥3:1, fill ≥3:1. */
 .month-bar-planned {
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  box-shadow: inset 0 0 0 1px var(--planned-bar);
 }
 
 .month-bar-planned > span {
-  background: var(--hairline);
-  opacity: 0.55;
+  background: var(--planned-bar);
+  opacity: 0.75;
 }
 
 .month-bar-worked > span {
@@ -3661,7 +3671,8 @@ body {
 }
 
 .month-key[data-kind='planned'] {
-  background: var(--hairline);
+  background: var(--planned-bar);
+  opacity: 0.75;
 }
 
 .month-key[data-kind='worked'] {

@@ -387,7 +387,7 @@ describe('the copy form refuses before the round trip', () => {
 });
 
 /**
- * The confirm a copy must pass. A copy is one `block_created` event per Block,
+ * The confirm a copy must pass. A copy is one `block.created` event per Block,
  * so the preview is also the event count; and because a copy adds rather than
  * replaces, every window it would land on top of is reported, never resolved.
  */
@@ -402,7 +402,7 @@ describe('what a copy would do', () => {
     ]);
   }
 
-  it('names one block per block_created event the copy will write', () => {
+  it('names one block per block.created event the copy will write', () => {
     const payload = plan(
       [],
       [

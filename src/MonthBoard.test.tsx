@@ -179,10 +179,11 @@ describe('the month grid', () => {
       });
       expect(html.match(/month-cell-button/g)).toHaveLength(cells.length);
       expect(html.match(/data-in-month="true"/g)).toHaveLength(length);
-      // The first column is always Monday.
-      expect(cells.every((entry, index) => index % 7 === 0 ? entry === cells[index] : true)).toBe(
-        true,
-      );
+      // The first column is always Monday: every seventh cell is a Monday.
+      for (let index = 0; index < cells.length; index += 7) {
+        expect(new Date(`${cells[index]}T12:00:00`).getDay()).toBe(1);
+      }
+      expect(new Date(`${cells[0]}T12:00:00`).getDay()).toBe(1);
     }
   });
 

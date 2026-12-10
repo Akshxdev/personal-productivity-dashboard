@@ -20,6 +20,11 @@
   --ui-panel: #1a1c1a;
   --ui-raised: #222524;
   --ui-hairline: #424842;
+  /* Measured pairs for interactive text and non-text bars that must clear
+     WCAG AA on panel and raised (see styles.css): neighbouring-month text
+     and the planned twin bars. */
+  --ui-quiet-ink: #878d87;
+  --ui-planned: #8a9087;
   --ui-ink: #e3e3de;
   --ui-muted: #9aa09a;
   --ui-accent: #d8a657;

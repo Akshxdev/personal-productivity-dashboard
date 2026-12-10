@@ -8,6 +8,7 @@ import type {
 import { formatDuration } from './coverage';
 import { formatDayMinutes } from './time';
 import { addDays, weekStart } from '../service/day.mjs';
+import { conflictIds, rangesOverlap } from './blocks';
 
 /**
  * The week board's arithmetic. It never decides what a day is: `weekStart`,
@@ -207,14 +208,14 @@ export function applyBlockMove(
     if (day.day === fromDay) {
       return {
         ...day,
-        blocks: day.blocks.filter((block) => block.id !== blockId),
+        blocks: withConflicts(day.blocks.filter((block) => block.id !== blockId)),
         stats: statsWithBlockDelta(day.stats, original as DayBlock, -1),
       };
     }
     if (day.day === toDay) {
       return {
         ...day,
-        blocks: [...day.blocks, moved],
+        blocks: withConflicts([...day.blocks, moved]),
         stats: statsWithBlockDelta(day.stats, moved, 1),
       };
     }
@@ -222,6 +223,12 @@ export function applyBlockMove(
   });
 
   return withRecalculatedTotal({ ...week, days });
+}
+
+/** Mark every block that overlaps another on its day, with the one rule in `blocks.ts`. */
+function withConflicts(blocks: readonly DayBlock[]): DayBlock[] {
+  const conflicting = conflictIds(blocks);
+  return blocks.map((block) => ({ ...block, conflict: conflicting.has(block.id) }));
 }
 
 /** Apply the confirmed copies to the target column before the next read. */
@@ -234,7 +241,7 @@ export function applyCopiedBlocks(
     if (day.day !== toDay) return day;
     return {
       ...day,
-      blocks: [...day.blocks, ...blocks],
+      blocks: withConflicts([...day.blocks, ...blocks]),
       stats: blocks.reduce(
         (stats, block) => statsWithBlockDelta(stats, block, 1),
         day.stats,
@@ -295,7 +302,7 @@ export interface CopyCollision {
 
 /**
  * What a copy would do, before it does it: the source's blocks, one per
- * `block_created` event the service will write, and every minute range on the
+ * `block.created` event the service will write, and every minute range on the
  * target day that they would land on. Nothing is filtered out: a collision is
  * reported, never resolved by the page.
  */
@@ -312,7 +319,8 @@ export function windowOverlap(
   a: { startMin: number; endMin: number },
   b: { startMin: number; endMin: number },
 ): number {
-  return Math.max(0, Math.min(a.endMin, b.endMin) - Math.max(a.startMin, b.startMin));
+  if (!rangesOverlap(a.startMin, a.endMin, b.startMin, b.endMin)) return 0;
+  return Math.min(a.endMin, b.endMin) - Math.max(a.startMin, b.startMin);
 }
 
 /**

@@ -138,6 +138,13 @@ export function WeekBoard({
   const dragCleanup = useRef<(() => void) | null>(null);
   const [sentence, setSentence] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Synchronous guard: two Enters in one tick must not both dispatch before
+  // `busy` renders. The ref flips before any await, the state only catches up.
+  const busyRef = useRef(false);
+  const setBusyGuarded = useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
   const [copyFrom, setCopyFrom] = useState(week.start);
   const [copyTo, setCopyTo] = useState(week.days[1]?.day ?? week.start);
   // A copy is a bulk write of one event per block, so it is confirmed before it
@@ -215,31 +222,43 @@ export function WeekBoard({
 
           if (next.kind === 'block') {
             if (targetDay === next.fromDay) return;
-            setBusy(true);
-            void onMoveBlock(next.id, targetDay).then((result) => {
-              setBusy(false);
-              setSentence(
-                result.ok
-                  ? `Moved the block to ${columnLabel(targetDay)}.`
-                  : result.detail,
-              );
-            });
+            setBusyGuarded(true);
+            void (async () => {
+              try {
+                const result = await onMoveBlock(next.id, targetDay);
+                setSentence(
+                  result.ok
+                    ? `Moved the block to ${columnLabel(targetDay)}.`
+                    : result.detail,
+                );
+              } catch {
+                setSentence('The move did not complete. Nothing was changed.');
+              } finally {
+                setBusyGuarded(false);
+              }
+            })();
             return;
           }
 
-          setBusy(true);
-          void onRescheduleBacklog(next.id, targetDay).then((result) => {
-            setBusy(false);
-            setSentence(
-              result.ok
-                ? `Rescheduled ${result.value.title} to ${columnLabel(targetDay)}.`
-                : result.detail,
-            );
-          });
+          setBusyGuarded(true);
+          void (async () => {
+            try {
+              const result = await onRescheduleBacklog(next.id, targetDay);
+              setSentence(
+                result.ok
+                  ? `Rescheduled ${result.value.title} to ${columnLabel(targetDay)}.`
+                  : result.detail,
+              );
+            } catch {
+              setSentence('The reschedule did not complete. Nothing was changed.');
+            } finally {
+              setBusyGuarded(false);
+            }
+          })();
         },
       });
     },
-    [onMoveBlock, onRescheduleBacklog],
+    [onMoveBlock, onRescheduleBacklog, setBusyGuarded],
   );
 
   const onBlockKeyDown = useCallback(
@@ -258,17 +277,23 @@ export function WeekBoard({
         );
         return;
       }
-      setBusy(true);
-      void onMoveBlock(block.id, target.day).then((result) => {
-        setBusy(false);
-        setSentence(
-          result.ok
-            ? `Moved ${result.value?.title ?? block.title} to ${columnLabel(target.day)}.`
-            : result.detail,
-        );
-      });
+      setBusyGuarded(true);
+      void (async () => {
+        try {
+          const result = await onMoveBlock(block.id, target.day);
+          setSentence(
+            result.ok
+              ? `Moved ${result.value?.title ?? block.title} to ${columnLabel(target.day)}.`
+              : result.detail,
+          );
+        } catch {
+          setSentence('The move did not complete. Nothing was changed.');
+        } finally {
+          setBusyGuarded(false);
+        }
+      })();
     },
-    [onMoveBlock, week.days],
+    [onMoveBlock, setBusyGuarded, week.days],
   );
 
   // The two refusals the service would give are answered here first, so the
@@ -280,7 +305,11 @@ export function WeekBoard({
   // every minute range it would land on top of.
   const submitCopy = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (busyRef.current) return;
+    if (!hasRead) {
+      setSentence('The week has not been read yet, so there is nothing to copy. Nothing was written.');
+      return;
+    }
     if (copyRefusal) {
       setSentence(copyRefusal);
       return;
@@ -295,43 +324,56 @@ export function WeekBoard({
   };
 
   const runCopy = async (preview: CopyPlanPreview) => {
-    if (busy) return;
+    if (busyRef.current) return;
     const { from, to } = preview;
-    const collisionCount = preview.collisions.length;
+    // Unique incoming blocks that would overlap — a pair count overstates
+    // when one copy lands on two existing blocks.
+    const collisionCount = new Set(preview.collisions.map((c) => c.incoming.id)).size;
     // The confirm stays open while the write is in flight, so its two answers
     // are visibly disabled and the same copy cannot be sent twice.
-    setBusy(true);
+    setBusyGuarded(true);
     setSentence(null);
-    const result = await onCopyPlan(from, to);
-    setBusy(false);
-    setConfirmCopy(null);
-    setSentence(
-      result.ok
-        ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(from)} to ${columnLabel(to)}.${
-            collisionCount > 0
-              ? ` ${plural(collisionCount, 'block')} overlapped what was already there; nothing was replaced.`
-              : ''
-          } The copies are editable; no session or outcome came with them.`
-        : result.detail,
-    );
+    try {
+      const result = await onCopyPlan(from, to);
+      setConfirmCopy(null);
+      setSentence(
+        result.ok
+          ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(from)} to ${columnLabel(to)}.${
+              collisionCount > 0
+                ? ` ${plural(collisionCount, 'block')} overlapped what was already there; nothing was replaced.`
+                : ''
+            } The copies are editable; no session or outcome came with them.`
+          : result.detail,
+      );
+    } catch {
+      setSentence('The copy did not complete. Nothing was changed.');
+    } finally {
+      setBusyGuarded(false);
+    }
   };
 
   const cancelCopy = () => {
+    if (busyRef.current) return;
     setConfirmCopy(null);
     setSentence('Nothing was copied.');
   };
 
   const pick = async (idea: Idea) => {
-    if (busy) return;
-    setBusy(true);
+    if (busyRef.current) return;
+    setBusyGuarded(true);
     setSentence(null);
-    const result = await onPickIdea(idea.id, pickDay);
-    setBusy(false);
-    if (result.ok) {
-      setPickerOpen(false);
-      setSentence(`Placed ${idea.title} on ${columnLabel(pickDay)}.`);
-    } else {
-      setSentence(result.detail);
+    try {
+      const result = await onPickIdea(idea.id, pickDay);
+      if (result.ok) {
+        setPickerOpen(false);
+        setSentence(`Placed ${idea.title} on ${columnLabel(pickDay)}.`);
+      } else {
+        setSentence(result.detail);
+      }
+    } catch {
+      setSentence('The idea was not placed. Nothing was changed.');
+    } finally {
+      setBusyGuarded(false);
     }
   };
 
@@ -419,8 +461,11 @@ export function WeekBoard({
           <button
             type="submit"
             className="panel-button"
-            disabled={busy || copyRefusal !== null}
-            title={copyRefusal ?? undefined}
+            disabled={busy || !hasRead || copyRefusal !== null}
+            title={
+              copyRefusal ??
+              (!hasRead ? 'The week has not been read yet.' : undefined)
+            }
           >
             Copy plan
           </button>
@@ -613,7 +658,7 @@ export function WeekBoard({
 
 /**
  * The confirm a copy must pass before it writes anything. It says how many
- * blocks the copy would create — one `block_created` event each — and lists
+ * blocks the copy would create — one `block.created` event each — and lists
  * every minute range on the target day that would land on a block already
  * planned there. Nothing is overwritten, and nothing is filtered out: the
  * collisions are shown, then the person decides.
@@ -650,7 +695,7 @@ export function CopyPlanConfirm({
       <AlertDialogBackdrop className="sheet-scrim" />
       <AlertDialogContent
         className="sheet-panel week-copy-confirm"
-        initialFocus="[data-copy-confirm-submit]"
+        initialFocus={collisions.length > 0 ? '[data-copy-confirm-cancel]' : '[data-copy-confirm-submit]'}
       >
         <AlertDialogTitle className="sheet-title">
           Copy {columnLabel(from)} onto {columnLabel(to)}?
@@ -658,13 +703,13 @@ export function CopyPlanConfirm({
         <AlertDialogDescription className="sheet-lead">
           {plural(count, 'block')} become {plural(count, 'new block')} on{' '}
           {columnLabel(to)}, recorded as{' '}
-          {count === 1 ? 'one block_created event' : `${count} block_created events`}. Sessions,
+          {count === 1 ? 'one block.created event' : `${count} block.created events`}. Sessions,
           coverage and outcomes stay behind.
         </AlertDialogDescription>
 
         {collisions.length === 0 ? (
           <p className="week-copy-clear" data-copy-collisions="0">
-            Nothing on {columnLabel(to)} overlaps. No block is replaced.
+            Nothing on {columnLabel(to)} overlaps what is being copied. No block is replaced.
           </p>
         ) : (
           <div className="week-copy-collisions" data-copy-collisions={collisions.length}>
@@ -692,7 +737,7 @@ export function CopyPlanConfirm({
             type="button"
             className="sheet-submit"
             data-copy-confirm-submit="true"
-            aria-disabled={busy ? true : undefined}
+            disabled={busy}
             aria-busy={busy ? true : undefined}
             onClick={onConfirm}
           >
@@ -701,6 +746,7 @@ export function CopyPlanConfirm({
           <button
             type="button"
             className="sheet-cancel"
+            data-copy-confirm-cancel="true"
             disabled={busy}
             onClick={onCancel}
           >
@@ -789,7 +835,7 @@ function WeekColumn({
               <article
                 className="week-block"
                 tabIndex={0}
-                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed' : ''}. Alt left or right moves it to another day.`}
+                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed. A sealed day cannot be changed' : '. Alt left or right moves it to another day'}.`}
                 aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 data-dragging={drag?.kind === 'block' && drag.id === block.id ? 'true' : undefined}
                 data-unsaved={block.conflict ? 'true' : undefined}
@@ -866,14 +912,20 @@ function WeekBacklogRow({
     if (busy) return;
     setError(null);
     onBusy(true);
-    const result = await onReschedule(item.id, day);
-    onBusy(false);
-    if (!result.ok) {
-      setError(result.detail);
-      onSentence(result.detail);
-      return;
+    try {
+      const result = await onReschedule(item.id, day);
+      if (!result.ok) {
+        setError(result.detail);
+        onSentence(result.detail);
+        return;
+      }
+      onSentence(`Rescheduled ${result.value.title} to ${columnLabel(day)}.`);
+    } catch {
+      setError('The reschedule did not complete. Nothing was changed.');
+      onSentence('The reschedule did not complete. Nothing was changed.');
+    } finally {
+      onBusy(false);
     }
-    onSentence(`Rescheduled ${result.value.title} to ${columnLabel(day)}.`);
   };
 
   return (
@@ -883,9 +935,39 @@ function WeekBacklogRow({
         role="button"
         tabIndex={0}
         aria-label={`${item.title}, ${item.cause}, waiting ${formatAge(ageDays(item.enteredAt, now))}. Drag it onto a day, or choose a day below.`}
+        aria-keyshortcuts="Enter"
         onPointerDown={(event) =>
           onPointerDown(event, { kind: 'backlog', id: item.id, fromDay: null })
         }
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          setDay((current) => {
+            const target = days.find((entry) => entry.day === current && !entry.sealed);
+            if (!target) {
+              onSentence('There is no unsealed day to reschedule onto.');
+              return current;
+            }
+            if (busy) return current;
+            // Enter/Space on the grip reschedules onto the chosen day below.
+            void (async () => {
+              onBusy(true);
+              try {
+                const result = await onReschedule(item.id, target.day);
+                onSentence(
+                  result.ok
+                    ? `Rescheduled ${result.value.title} to ${columnLabel(target.day)}.`
+                    : result.detail,
+                );
+              } catch {
+                onSentence('The reschedule did not complete. Nothing was changed.');
+              } finally {
+                onBusy(false);
+              }
+            })();
+            return current;
+          });
+        }}
       >
         <span className="week-backlog-title">{item.title}</span>
         <span className="week-backlog-meta mono">

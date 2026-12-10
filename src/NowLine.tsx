@@ -2,8 +2,9 @@ import { MINUTES_PER_DAY } from '../service/day.mjs';
 import { HOUR_HEIGHT, formatDayMinutes } from './DayGrid';
 
 export interface NowLineProps {
-  /** Minutes since midnight of the displayed day; fractional values are allowed. */
-  minutes: number;
+  /** Minutes since midnight of the displayed day; fractional values are allowed.
+   * Null on a day that is not today, when there is no present to draw. */
+  minutes: number | null;
 }
 
 /**
@@ -11,7 +12,7 @@ export interface NowLineProps {
  * 24:00 — so any minute in [0, 1440) has a place to sit.
  */
 export function NowLine({ minutes }: NowLineProps) {
-  if (!Number.isFinite(minutes) || minutes < 0 || minutes >= MINUTES_PER_DAY) {
+  if (minutes === null || !Number.isFinite(minutes) || minutes < 0 || minutes >= MINUTES_PER_DAY) {
     return null;
   }
 
