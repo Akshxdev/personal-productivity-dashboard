@@ -269,7 +269,9 @@ export function useWorkspace() {
   // seven day projections and draws them side by side. It reads only when the
   // tab is open, so the page's first paint never waits on seven days. The
   // month is a third view over the same day projections, read the same way.
-  const [view, setView] = useState<'day' | 'week' | 'month'>('day');
+  // Cadence is a fourth view, over the log and the ideas list; it reads the log
+  // only while it is open.
+  const [view, setView] = useState<'day' | 'week' | 'month' | 'cadence'>('day');
   const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
   const [weekSnapshot] = useState(() => readWeekSnapshot());
   const [week, setWeek] = useState<WeekPayload | null>(null);
@@ -381,7 +383,9 @@ export function useWorkspace() {
 
   // Switching views is a change the person made, so focus follows it: the
   // board's range heading when the week or the month opens, and the Day tab
-  // when the day comes back. `w`, `m` and the header tabs share this path.
+  // when the day comes back. `w`, `m`, `c` and the header tabs share this path.
+  // Cadence takes its own focus, on its search box, because that is where its
+  // one job starts.
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
@@ -390,7 +394,7 @@ export function useWorkspace() {
     }
     if (view === 'week') weekRef.current?.focus();
     else if (view === 'month') monthRef.current?.focus();
-    else viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
+    else if (view === 'day') viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
   }, [view]);
 
   const openNote = useCallback((day: string) => {
@@ -1023,6 +1027,13 @@ export function useWorkspace() {
       if (event.key === 'm' || event.key === 'M') {
         event.preventDefault();
         setView((current) => (current === 'month' ? 'day' : 'month'));
+        return;
+      }
+
+      // C is the Cadence archive: every note and every idea in one place.
+      if (event.key === 'c' || event.key === 'C') {
+        event.preventDefault();
+        setView((current) => (current === 'cadence' ? 'day' : 'cadence'));
         return;
       }
 
