@@ -79,7 +79,6 @@ import { applyTick, replaceHabit, type HabitWriteResult } from '../habits';
 import { newInterruptId } from '../interrupt';
 import type { MinuteRange } from '../blocks';
 import {
-  applyIdeaPatch,
   replaceIdea,
   sortIdeas,
   type IdeaListWriteResult,
@@ -111,6 +110,8 @@ import {
   resolveCurrentState,
 } from '../sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
+import { focusForView } from './focus';
+import { showAfterWrite, withPendingPatches } from './writes';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
 const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' });
@@ -183,6 +184,12 @@ export function useWorkspace() {
   // Blocks whose last write was refused. Each keeps the change on screen and
   // carries a mark until a later write for that block succeeds.
   const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Blocks whose patch the service has not answered yet. The block is drawn
+  // where the person put it, marked "saving"; the committed plan is untouched
+  // until the answer arrives, so an uncommitted move is never cached as saved.
+  const [pendingBlockPatches, setPendingBlockPatches] = useState<
+    ReadonlyMap<string, BlockPatch>
+  >(() => new Map());
   const [ideas, setIdeas] = useState<Idea[] | null>(() =>
     ideasSnapshot ? sortIdeas(ideasSnapshot.payload.ideas) : null,
   );
@@ -407,10 +414,12 @@ export function useWorkspace() {
   }, [today]);
 
   // Switching views is a change the person made, so focus follows it: the
-  // board's range heading when the week or the month opens, and the Day tab
-  // when the day comes back. `w`, `m`, `c` and the header tabs share this path.
-  // Cadence takes its own focus, on its search box, because that is where its
-  // one job starts.
+  // board's own element when the week or the month opens, and a tab when the
+  // day comes back. `w`, `m`, `c` and the header tabs share this path. The refs
+  // are attached in `Shell.tsx`; `focusForView` owns the decision, including
+  // the fallback for a board that is not mounted. Cadence is the exception:
+  // it takes its own focus, on its search box, because that is where its one
+  // job starts, so this effect leaves it alone.
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
@@ -421,9 +430,13 @@ export function useWorkspace() {
       firstRender.current = false;
       return;
     }
-    if (view === 'week') weekRef.current?.focus();
-    else if (view === 'month') monthRef.current?.focus();
-    else if (view === 'day') viewTabsRef.current?.querySelector<HTMLElement>('button')?.focus();
+    // Cadence focuses its search box itself; never steal that for a tab.
+    if (view === 'cadence') return;
+    focusForView(view, {
+      day: viewTabsRef.current?.querySelector<HTMLElement>('button') ?? null,
+      week: weekRef.current,
+      month: monthRef.current,
+    });
   }, [view]);
 
   const openNote = useCallback((day: string) => {
@@ -1191,24 +1204,25 @@ export function useWorkspace() {
     [displayedDay, updateBlocks],
   );
 
+  /**
+   * A move, a resize or a rename. The block is marked pending and drawn where
+   * the person put it, but the plan on screen is not changed: only the
+   * service's answer replaces the row. A refusal is an answer too, so the change
+   * then stays where it was put, marked "not saved".
+   */
   const handlePatch = useCallback(
     (id: string, patch: BlockPatch) => {
       mutated.current = true;
       writeSeq.current += 1;
-      updateBlocks((blocks) =>
-        blocks.map((block) => {
-          if (block.id !== id) return block;
-          return {
-            ...block,
-            ...(patch.startMin !== undefined ? { startMin: patch.startMin } : {}),
-            ...(patch.endMin !== undefined ? { endMin: patch.endMin } : {}),
-            ...(patch.title !== undefined ? { title: patch.title } : {}),
-          };
-        }),
-      );
 
-      patchBlock(id, patch)
-        .then((updated) => {
+      void showAfterWrite<DayBlock>({
+        write: () => patchBlock(id, patch),
+        onStart: () => {
+          // The newest patch for a block is the one drawn: it is what the person
+          // last asked for, and each patch object is its own mark.
+          setPendingBlockPatches((previous) => new Map(previous).set(id, patch));
+        },
+        onAnswer: (updated) => {
           updateBlocks((blocks) =>
             blocks.map((block) => (block.id === updated.id ? updated : block)),
           );
@@ -1220,27 +1234,46 @@ export function useWorkspace() {
           });
           setStatus('ok');
           setMonthReload((count) => count + 1);
-        })
-        .catch((error) => {
+        },
+        onRefusal: (error) => {
+          // The service answered, so the change may now be drawn on screen —
+          // marked, never as saved.
+          updateBlocks((blocks) => withPendingPatches(blocks, new Map([[id, patch]])));
           // The change stays where the person put it, marked on the block.
           setUnsavedIds((previous) => new Set(previous).add(id));
           setStatus(isRefused(error) ? 'rejected' : 'offline');
-        });
+        },
+        onSettled: () => {
+          // Only the mark this write added comes off: a newer patch for the same
+          // block is still waiting for its own answer.
+          setPendingBlockPatches((previous) => {
+            if (previous.get(id) !== patch) return previous;
+            const next = new Map(previous);
+            next.delete(id);
+            return next;
+          });
+        },
+      });
     },
     [updateBlocks],
   );
 
-  // One tick at a time in appearance, but each cell is independent: the flip is
-  // local at once, and the service's own surface replaces it. A refused tick
-  // stays on screen, marked, exactly like a refused block move.
+  /**
+   * One tick at a time in appearance, but each cell is independent. The cell
+   * does not flip until the service answers: a tick is a fact about the day, and
+   * a fact the record refused is not shown as ticked. A refusal is drawn, marked,
+   * exactly like a refused block move; while the write is out, the day is marked
+   * as unconfirmed and the cells wait.
+   */
   const handleHabitTick = useCallback((habitId: string, day: string, ticked: boolean) => {
-    habitsWrites.current += 1;
-    setHabitsWriting(true);
-    setUnsavedHabitDays((previous) => new Set(previous).add(day));
-    setHabits((previous) => (previous ? applyTick(previous, habitId, day, ticked) : previous));
-
-    tickHabit({ habitId, day, ticked })
-      .then((payload) => {
+    void showAfterWrite<HabitsPayload>({
+      write: () => tickHabit({ habitId, day, ticked }),
+      onStart: () => {
+        habitsWrites.current += 1;
+        setHabitsWriting(true);
+        setUnsavedHabitDays((previous) => new Set(previous).add(day));
+      },
+      onAnswer: (payload) => {
         setHabits(payload);
         setHabitsStatus('ok');
         setUnsavedHabitDays((previous) => {
@@ -1249,16 +1282,20 @@ export function useWorkspace() {
           next.delete(day);
           return next;
         });
-      })
-      .catch((error) => {
+      },
+      onRefusal: (error) => {
+        setHabits((previous) =>
+          previous ? applyTick(previous, habitId, day, ticked) : previous,
+        );
         setHabitsStatus(ideaFailureStatus(error));
         // The flip stays on screen, marked: the service refused or did not
         // answer, and pretending it saved would be a lie about the record.
-      })
-      .finally(() => {
+      },
+      onSettled: () => {
         habitsWrites.current = Math.max(0, habitsWrites.current - 1);
         setHabitsWriting(false);
-      });
+      },
+    });
   }, []);
 
   const handleCreateHabit = useCallback(
@@ -1353,17 +1390,12 @@ export function useWorkspace() {
     async (id: string, patch: IdeaPatch): Promise<IdeaWriteResult> => {
       // Only the newest request for this idea may touch the screen. Two fast
       // clicks would otherwise converge on whichever answer landed last.
+      // The change is not drawn until the service answers: the card keeps the
+      // text the record holds, and a refusal is marked on the card.
       const seq = (ideaWriteSeq.current.get(id) ?? 0) + 1;
       ideaWriteSeq.current.set(id, seq);
 
-      // Show the change at once, then let the service's idea replace it.
       setPendingIdeaWrites((count) => count + 1);
-      setIdeas((previous) => {
-        if (!previous) return previous;
-        const current = previous.find((idea) => idea.id === id);
-        if (!current) return previous;
-        return replaceIdea(previous, applyIdeaPatch(current, patch));
-      });
 
       try {
         const updated = await patchIdeaRequest(id, patch);
@@ -1741,6 +1773,8 @@ export function useWorkspace() {
     setStatus,
     unsavedIds,
     setUnsavedIds,
+    pendingBlockPatches,
+    setPendingBlockPatches,
     ideas,
     setIdeas,
     ideasStatus,
