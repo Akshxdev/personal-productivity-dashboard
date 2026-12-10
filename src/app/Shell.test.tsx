@@ -646,10 +646,14 @@ describe('the token file is the only place a colour is written', () => {
         contrast(surface('--ui-planned'), surface(background)),
         'planned mark on ' + background,
       ).toBeGreaterThanOrEqual(3);
-      // The sealed key is a border, not a fill: the strong line, not hairline.
-      expect(contrast(surface('--ui-line-strong'), surface(background))).toBeGreaterThanOrEqual(3);
+      // The planned legend key is a hollow border in the planned colour,
+      // checked at 3:1 above; sealed has no legend key at all, because
+      // sealed draws no glyph — it only mutes.
     }
-    expect(ruleBody(styles, ".month-key[data-kind='sealed']")).toContain('var(--line-strong)');
+    expect(styles).not.toContain(".month-key[data-kind='sealed']");
+    expect(ruleBody(styles, ".month-key[data-kind='planned']")).toContain(
+      'border: 1px solid var(--planned-bar)',
+    );
     expect(ruleBody(styles, '.month-key {')).toContain('var(--line-strong)');
 
     // Habits legend keys on the raised panel they sit on.
