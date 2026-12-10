@@ -300,11 +300,40 @@ describe("the day view's present panel, rail and drawers", () => {
 
   it('groups the strip and the quick-start in one present panel, outside the timeline', () => {
     const html = renderShell(1280, SEEN);
-    expect(html).toContain('shell-present');
+    // Structure, not presence: one present panel holding the strip first and
+    // the quick-start second, with the timeline after and outside it. Every
+    // class string could survive in the page while the grouping is lost;
+    // the slices below fail then, which a page-wide search would not.
+    expect(occurrences(html, 'class="shell-present"')).toBe(1);
+    const presentStart = html.indexOf('<div class="shell-present">');
+    const scrollStart = html.indexOf('class="shell-day-scroll"');
+    expect(presentStart).toBeGreaterThan(-1);
+    expect(scrollStart).toBeGreaterThan(presentStart);
+    // The panel's own contents, by tag balance: a sibling after the panel
+    // is in the same document-order slice but outside the grouping.
+    let depth = 0;
+    let presentEnd = -1;
+    for (const match of html.slice(presentStart).matchAll(/<div\b[^>]*>|<\/div>/g)) {
+      depth += match[0].startsWith('</') ? -1 : 1;
+      if (depth === 0) {
+        presentEnd = presentStart + (match.index ?? 0);
+        break;
+      }
+    }
+    expect(presentEnd, 'the present panel closes').toBeGreaterThan(presentStart);
+    const present = html.slice(presentStart, presentEnd);
+    const stripAt = present.indexOf('current-strip');
+    const quickAt = present.indexOf('quick-start');
+    expect(stripAt).toBeGreaterThan(-1);
+    expect(quickAt).toBeGreaterThan(stripAt);
+    expect(present).not.toContain('now-line');
+    expect(present).not.toContain('day-grid');
+    // The timeline keeps the only mark of the present minute, after the panel.
+    // (`now-line-tab` rides inside it, so the exact class is what is counted.)
+    expect(occurrences(html, 'class="now-line"')).toBe(1);
+    expect(html.indexOf('class="now-line"')).toBeGreaterThan(scrollStart);
     expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
     expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
-    // The timeline keeps the only mark of the present minute.
-    expect(html).toContain('now-line');
   });
 
   it('reads the note and log previews in the rail before either is opened', () => {
@@ -362,6 +391,22 @@ describe("the day view's present panel, rail and drawers", () => {
       expect(rule).toContain('overscroll-behavior: contain');
       expect(rule).toContain('overflow-y: auto');
     }
+  });
+
+  it('keeps the quick-start basis and the drawer widths in tokens.css', () => {
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    expect(tokens).toContain('--ui-quick-start-input-basis: 160px');
+    expect(tokens).toContain('--ui-note-drawer-width: 380px');
+    expect(tokens).toContain('--ui-log-drawer-width: 400px');
+    // The literals live only in the token file (DESIGN.md: tokens only).
+    expect(css).not.toMatch(/\b160px\b/);
+    expect(css).not.toMatch(/\b380px\b/);
+    expect(css).not.toMatch(/\b400px\b/);
+    expect(ownRule('.shell-present .quick-start-input')).toContain(
+      'var(--ui-quick-start-input-basis)',
+    );
+    expect(ownRule('.shell .note-drawer')).toContain('min(var(--ui-note-drawer-width), 92vw)');
+    expect(ownRule('.shell .log-drawer')).toContain('min(var(--ui-log-drawer-width), 92vw)');
   });
 });
 
@@ -507,6 +552,18 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).toContain('ref={ws.viewTabsRef}');
     expect(shell).toContain('boardRef={ws.weekRef}');
     expect(shell).toContain('boardRef={ws.monthRef}');
+  });
+
+  it('numbers the closed ideas note from the queue, never a hard-coded Q1', () => {
+    const shell = Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1];
+    expect(shell).toBeTruthy();
+    // The panel numbers by index in the full sorted queue; the closed note
+    // reads that same number through firstOpenInQueue (ideas.ts).
+    expect(shell).toContain('firstOpenInQueue');
+    expect(shell).not.toContain('`Q1');
+    expect(shell).not.toContain('Q1 ·');
   });
 });
 

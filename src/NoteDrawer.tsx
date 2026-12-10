@@ -25,7 +25,7 @@ import {
   type SaveState,
 } from './noteSession';
 import { formatDayKey } from './time';
-import { useViewport } from './app/useViewport';
+import { trapTab } from './app/focusTrap';
 
 /**
  * The note drawer: opened beside the schedule, never in place of it (ticket 10).
@@ -91,39 +91,8 @@ export function unreadCopy(view: NoteSessionView): string | null {
   return 'The note cannot be reached. What you type is kept as a draft on this device, so a reload finds it.';
 }
 
-const FOCUSABLE = [
-  'a[href]',
-  'button:not([disabled])',
-  'textarea:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
-/** Keep Tab inside an overlay, so the page behind it is never reached. */
-function trapTab(event: ReactKeyboardEvent<HTMLElement>, container: HTMLElement): void {
-  const items = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE));
-  if (items.length === 0) {
-    event.preventDefault();
-    return;
-  }
-  const first = items[0];
-  const last = items[items.length - 1];
-  if (first === undefined || last === undefined) return;
-
-  const active = document.activeElement;
-  if (event.shiftKey) {
-    if (active === first || !container.contains(active)) {
-      event.preventDefault();
-      last.focus({ preventScroll: true });
-    }
-    return;
-  }
-  if (active === last || !container.contains(active)) {
-    event.preventDefault();
-    first.focus({ preventScroll: true });
-  }
-}
+// The Tab trap is shared with the log drawer (app/focusTrap): both drawers
+// are fixed overlays, so both trap at every width.
 
 export interface NoteDrawerProps {
   /** The date whose note is open. A month-grid cell passes its own date here. */
@@ -137,11 +106,9 @@ export interface NoteDrawerProps {
 }
 
 export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
-  const viewport = useViewport();
-  // Below 768 px the drawer covers the page, so it is a modal dialog and Tab
-  // must not reach the schedule behind it. Above that it sits beside the day
-  // and leaves the page usable, so it stays a plain complementary region.
-  const overlay = viewport === 'narrow';
+  // The shell fixes this drawer over the page at every width (Shell.css), so
+  // it is a modal dialog at every width: Tab is trapped inside it and the
+  // page behind it is unreachable while it is open.
 
   const session = useMemo(
     () =>
@@ -278,7 +245,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
         close();
         return;
       }
-      if (event.key === 'Tab' && overlay) {
+      if (event.key === 'Tab') {
         const container = asideRef.current;
         if (container) trapTab(event, container);
         return;
@@ -288,7 +255,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
         flush();
       }
     },
-    [close, flush, overlay],
+    [close, flush],
   );
 
   const statusLabel = saveLabel(view.save, {
@@ -303,10 +270,10 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
       ref={asideRef}
       className="note-drawer"
       aria-label={`Note for ${formatNoteDay(day)}`}
-      role={overlay ? 'dialog' : 'complementary'}
-      aria-modal={overlay ? true : undefined}
+      role="dialog"
+      aria-modal={true}
       data-load={view.load}
-      data-overlay={overlay ? 'true' : undefined}
+      data-overlay="true"
       onKeyDown={onKeyDown}
     >
       <header className="note-head">

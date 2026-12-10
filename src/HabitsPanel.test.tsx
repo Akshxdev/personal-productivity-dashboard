@@ -112,6 +112,17 @@ describe('the habits rail states', () => {
     expect(strip(withHabit)).toContain('off · no Blocks');
   });
 
+  it('never hides an unsaved tick behind the empty state', () => {
+    // Retiring the last habit must not swallow a refused tick's mark: while
+    // unsavedDays holds the day, the save line stays and says Not saved.
+    const html = render(payload({ habits: [] }), 'ok', new Set(['2026-12-10']));
+    expect(html).toContain('habits-save');
+    expect(html).toContain('data-saved="false"');
+    expect(strip(html)).toContain('Not saved · waiting for the service');
+    // Only the save line returns: the streak facts stay hidden.
+    expect(html).not.toContain('habits-legend');
+  });
+
   it('marks a bad answer without hiding the last good read', () => {
     const html = render(payload(), 'bad-answer');
     expect(strip(html)).toContain('bad answer · showing the last read');

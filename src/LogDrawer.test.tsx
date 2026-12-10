@@ -149,6 +149,13 @@ afterEach(() => {
 });
 
 describe('LogDrawer', () => {
+  it('is a modal dialog, because the shell fixes it over the page at every width', () => {
+    mountLog(base);
+    const html = render();
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('aria-modal="true"');
+  });
+
   it('groups the day by the hour it happened in, newest hour first', () => {
     mountLog(base);
     const html = render();

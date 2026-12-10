@@ -41,18 +41,40 @@ describe('NoteDrawer', () => {
     expect(html).not.toContain('Saved</span>');
   });
 
-  it('is a complementary region that names the note it holds at a wide width', () => {
-    // No window in this render, so the viewport reads wide: above 768px the
-    // drawer sits beside the day and leaves the page usable, so it is not a
-    // dialog and carries no aria-modal. The workspace shortcut guard keys off
-    // [role="dialog"], so this role is what stops the guard swallowing
-    // b/h/l/d/w/m/s while the note is open beside a usable page.
-    const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+  it('is a modal dialog at wide and medium widths, where the shell still fixes it over the page', () => {
+    // Shell.css fixes the drawer to the shell end (position: fixed) at every
+    // width, so it covers the day behind it at 768px and up too: the role,
+    // aria-modal and the Tab trap must agree with that overlay everywhere,
+    // not only below 768px. The workspace shortcut guard keys off
+    // [role="dialog"], so this role is also what stops the guard swallowing
+    // b/h/l/d/w/m/s while the note is open.
+    const stubWidth = (medium: boolean, wide: boolean) => {
+      vi.stubGlobal('window', {
+        matchMedia: (query: string): { matches: boolean } => ({
+          matches: query.includes('1200') ? wide : query.includes('768') ? medium : false,
+        }),
+      });
+    };
+    try {
+      // No window at all: the viewport reads wide.
+      const atWide = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+      expect(atWide).toContain('role="dialog"');
+      expect(atWide).toContain('aria-modal="true"');
+      expect(atWide).not.toContain('role="complementary"');
+      expect(atWide).toContain('aria-label="Note for Friday 4 December"');
 
-    expect(html).toContain('role="complementary"');
-    expect(html).not.toContain('role="dialog"');
-    expect(html).not.toContain('aria-modal');
-    expect(html).toContain('aria-label="Note for Friday 4 December"');
+      stubWidth(true, false);
+      const atMedium = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+      expect(atMedium).toContain('role="dialog"');
+      expect(atMedium).toContain('aria-modal="true"');
+
+      stubWidth(true, true);
+      const atWidest = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+      expect(atWidest).toContain('role="dialog"');
+      expect(atWidest).toContain('aria-modal="true"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('is a modal dialog below 768px, where it covers the page', () => {

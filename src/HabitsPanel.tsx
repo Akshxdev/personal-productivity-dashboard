@@ -384,12 +384,17 @@ export function HabitsPanel({
         </button>
       </form>
 
+      {/* The save line is never gated on the streak facts: retiring the last
+          habit must not hide a tick that is still unsaved. */}
+      {hasUnsavedTicks || (showStreakFacts && payload) ? (
+        <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
+          <span className="status-dot" aria-hidden="true" />
+          {hasUnsavedTicks ? 'Not saved · waiting for the service' : 'Saved'}
+        </p>
+      ) : null}
+
       {showStreakFacts && payload ? (
         <>
-          <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
-            <span className="status-dot" aria-hidden="true" />
-            {hasUnsavedTicks ? 'Not saved · waiting for the service' : 'Saved'}
-          </p>
           <p className="habits-legend mono">
             <span className="habits-key" data-verdict="clean" aria-hidden="true" />
             clean

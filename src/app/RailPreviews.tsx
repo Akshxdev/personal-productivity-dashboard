@@ -7,6 +7,7 @@ import {
   type DayNote,
   type LogEntry,
 } from '../api';
+import { parseNote, plainText } from '../markdown';
 
 /**
  * The right rail's previews: what a rail entry is for, read without opening
@@ -24,24 +25,18 @@ function failureStatus(error: unknown): Exclude<PreviewStatus, 'loading' | 'ok'>
 }
 
 /**
- * The first line of a note that says something, with its markdown marks
- * taken off: a heading marker, a list bullet or a checkbox is how the line
- * is stored, not what it says.
+ * The first line of a note that says something, read through the one note
+ * grammar (`parseNote`/`plainText`): the preview says what the drawer
+ * renders — links as their words, markers the grammar does not read left
+ * literal — never a second stripping of its own.
  */
 export function notePreviewLine(markdown: string): string | null {
-  for (const raw of markdown.split('\n')) {
-    const line = raw
-      .trim()
-      .replace(/^#{1,6}(?:\s+|$)/, '')
-      .replace(/^>\s?/, '')
-      .replace(/^[-*+]\s+/, '')
-      .replace(/^\[[ xX]\]\s+/, '')
-      .replace(/\*\*/g, '')
-      .replace(/__/g, '')
-      .replace(/`/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (line.length > 0) return line;
+  for (const node of parseNote(markdown)) {
+    const candidates = node.type === 'list' ? node.items : [node.spans];
+    for (const spans of candidates) {
+      const line = plainText(spans).replace(/\s+/g, ' ').trim();
+      if (line.length > 0) return line;
+    }
   }
   return null;
 }
@@ -147,13 +142,13 @@ export function LogRailPreview({ day, revision }: { day: string; revision: numbe
   return (
     <div className="shell-rail-preview" data-state={status}>
       {status === 'loading' ? (
-        <p role="status">Reading today's events…</p>
+        <p role="status">Reading the day's events…</p>
       ) : status === 'offline' || status === 'bad-answer' ? (
         <>
           <p>
             {status === 'offline'
-              ? "Today's events could not be reached."
-              : "Today's events answer was unreadable."}
+              ? "That day's events could not be reached."
+              : "That day's events answer was unreadable."}
           </p>
           <button
             type="button"

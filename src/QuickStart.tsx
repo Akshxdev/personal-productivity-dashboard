@@ -110,7 +110,7 @@ export function QuickStart({
         type="text"
         value={title}
         placeholder="Urgent? Type it and press Enter"
-        aria-label="Task to start now"
+        aria-label="Quick start: task to start now"
         autoComplete="off"
         spellCheck={false}
         aria-describedby={shownError ? 'quick-start-error' : undefined}

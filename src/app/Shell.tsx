@@ -41,7 +41,7 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
-import { countOpen } from '../ideas';
+import { countOpen, firstOpenInQueue } from '../ideas';
 import { streakUnit, streakZeroReason } from '../habits';
 import { shiftMonth } from '../month';
 import { shiftWeek } from '../week';
@@ -296,7 +296,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
 /** The note and log drawers' triggers, and the ideas list, in the right rail. */
 function RightRail({ ws }: { ws: Workspace }) {
   const openIdeas = countOpen(ws.ideas ?? []);
-  const firstOpenIdea = (ws.ideas ?? []).find((idea) => idea.status === 'open');
+  const firstOpen = firstOpenInQueue(ws.ideas ?? []);
 
   return (
     <>
@@ -326,8 +326,8 @@ function RightRail({ ws }: { ws: Workspace }) {
         toggleRef={ws.ideasToggleRef}
         controls="ideas-panel"
         closedNote={
-          firstOpenIdea
-            ? `Q1 · ${firstOpenIdea.title}. Show ideas to read them.`
+          firstOpen
+            ? `Q${firstOpen.number} · ${firstOpen.idea.title}. Show ideas to read them.`
             : `${openIdeas} open. Show ideas to read them.`
         }
       >

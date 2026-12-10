@@ -81,6 +81,9 @@
   --ui-rail-left-md: 228px;
   --ui-rail-right: 312px;
   --ui-handle: 34px;
+  --ui-quick-start-input-basis: 160px;
+  --ui-note-drawer-width: 380px;
+  --ui-log-drawer-width: 400px;
 
   /* Type stacks: system fonts only. No remote font, ever. */
   --ui-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,

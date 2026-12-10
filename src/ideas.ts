@@ -51,6 +51,27 @@ export function queueNumber(index: number): number {
   return index + 1;
 }
 
+/**
+ * Every idea's Q number by id, from the one sorted queue. The panel and the
+ * shell's closed note both read their numbers here, so a card and the note
+ * that names it can never disagree about which Q it is.
+ */
+export function queueNumbers(ideas: readonly Idea[]): Map<string, number> {
+  return new Map(sortIdeas(ideas).map((idea, index) => [idea.id, queueNumber(index)]));
+}
+
+/** The first open idea in queue order, with its full-queue Q number. */
+export function firstOpenInQueue(
+  ideas: readonly Idea[],
+): { idea: Idea; number: number } | null {
+  const sorted = sortIdeas(ideas);
+  const index = sorted.findIndex((idea) => idea.status === 'open');
+  if (index < 0) return null;
+  const idea = sorted[index];
+  if (idea === undefined) return null;
+  return { idea, number: queueNumber(index) };
+}
+
 /** Replace one idea and keep the list in order; append it if it is new. */
 export function replaceIdea(ideas: readonly Idea[], updated: Idea): Idea[] {
   const found = ideas.some((idea) => idea.id === updated.id);

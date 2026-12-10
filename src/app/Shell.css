@@ -676,7 +676,7 @@
 }
 
 .shell-present .quick-start-input {
-  flex-basis: 160px;
+  flex-basis: var(--ui-quick-start-input-basis);
   min-block-size: var(--ui-space-6);
   border-color: var(--ui-line-strong);
   background: var(--ui-ground);
@@ -1377,7 +1377,7 @@
   inset-block: 0;
   inset-inline-end: 0;
   z-index: 30;
-  inline-size: min(380px, 92vw);
+  inline-size: min(var(--ui-note-drawer-width), 92vw);
   max-inline-size: none;
   block-size: 100dvh;
   overflow-y: auto;
@@ -1391,7 +1391,7 @@
   inset-block: 0;
   inset-inline-end: 0;
   z-index: 31;
-  inline-size: min(400px, 92vw);
+  inline-size: min(var(--ui-log-drawer-width), 92vw);
   max-inline-size: none;
   block-size: 100dvh;
   overflow-y: auto;
