@@ -1,11 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { HabitsPayload } from './api';
+import './HabitsPanel.css';
 import {
   activeHabits,
   VERDICT_LABEL,
+  VERDICT_MARK,
   verdictOf,
   streakNote,
+  streakUnit,
+  streakZeroReason,
   type HabitWriteResult,
 } from './habits';
 
@@ -98,6 +102,12 @@ export function HabitsPanel({
           : 'bad answer · nothing cached'
         : STATUS_MARK[status];
 
+  const hasUnsavedTicks = unsavedDays.size > 0;
+  const zeroReason =
+    payload !== null && payload.streak.current === 0
+      ? streakZeroReason(payload.lastJudgedDay)
+      : null;
+
   const submitNew = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const title = newTitle.trim();
@@ -170,7 +180,7 @@ export function HabitsPanel({
             {payload ? payload.streak.current : '—'}
           </span>
           <span className="habits-streak-unit">
-            {payload ? (payload.streak.current === 1 ? 'day' : 'days') : ''}
+            {payload ? streakUnit(payload.streak.current) : 'not read yet'}
           </span>
         </p>
       </header>
@@ -178,6 +188,8 @@ export function HabitsPanel({
       {payload ? (
         <p className="habits-best mono">{streakNote(payload.streak.best)}</p>
       ) : null}
+
+      {zeroReason ? <p className="habits-streak-why mono">{zeroReason}</p> : null}
 
       {mark ? (
         <p className="panel-mark" role="status">
@@ -241,6 +253,9 @@ export function HabitsPanel({
                   >
                     <span className="habits-weekday">{weekdayLetter(entry.day)}</span>
                     <span className="habits-daynum mono">{dayNumber(entry.day)}</span>
+                    <span className="habits-day-mark" aria-hidden="true">
+                      {VERDICT_MARK[verdict]}
+                    </span>
                   </th>
                 );
               })}
@@ -251,25 +266,50 @@ export function HabitsPanel({
               <tr key={habit.id} className="habits-row" data-habit={habit.id}>
                 <th scope="row" className="habits-name">
                   <span className="habits-name-text">{habit.title}</span>
-                  <button
-                    type="button"
-                    className="habits-retire"
-                    onClick={() => retire(habit.id)}
-                    disabled={retiringId === habit.id || busy}
-                    title="Retire this habit. Its ticks are kept."
-                  >
-                    {retiringId === habit.id ? '…' : 'retire'}
-                  </button>
+                  <details className="habits-retire-details">
+                    <summary
+                      className="habits-retire"
+                      title="Retire this habit. Its ticks are kept."
+                    >
+                      retire
+                    </summary>
+                    <div className="habits-retire-confirm">
+                      <p>
+                        Retire “{habit.title}”? Its ticks are kept and it can no longer be
+                        ticked.
+                      </p>
+                      <div className="habits-retire-actions">
+                        <button
+                          type="button"
+                          className="panel-button"
+                          onClick={() => retire(habit.id)}
+                          disabled={retiringId === habit.id || busy}
+                        >
+                          {retiringId === habit.id ? 'Retiring…' : 'Retire habit'}
+                        </button>
+                        <button
+                          type="button"
+                          className="habits-retire-cancel"
+                          onClick={(event) => {
+                            event.currentTarget.closest('details')?.removeAttribute('open');
+                          }}
+                        >
+                          Keep habit
+                        </button>
+                      </div>
+                    </div>
+                  </details>
                 </th>
                 {days.map((entry, dayIndex) => {
                   const ticked = entry.ticks[habit.id] === true;
                   const locked = entry.sealed;
                   const unsaved = unsavedDays.has(entry.day);
+                  const verdict = verdictOf(entry);
                   const label = `${habit.title} on ${entry.day}: ${
                     ticked ? 'ticked' : 'not ticked'
                   }${locked ? ', sealed day' : ''}`;
                   return (
-                    <td key={entry.day} className="habits-cell">
+                    <td key={entry.day} className="habits-cell" data-verdict={verdict}>
                       <button
                         type="button"
                         className="habits-tick"
@@ -278,6 +318,7 @@ export function HabitsPanel({
                         data-ticked={ticked}
                         data-unsaved={unsaved}
                         data-today={entry.day === today}
+                        data-verdict={verdict}
                         aria-pressed={ticked}
                         aria-label={label}
                         // A sealed day is history: it is readable and it can
@@ -321,11 +362,23 @@ export function HabitsPanel({
       </form>
 
       {payload ? (
-        <p className="habits-legend mono">
-          <span className="habits-key" data-verdict="clean" aria-hidden="true" /> clean
-          <span className="habits-key" data-verdict="failed" aria-hidden="true" /> failed
-          <span className="habits-key" data-verdict="off" aria-hidden="true" /> off · neutral
-        </p>
+        <>
+          <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
+            <span className="status-dot" aria-hidden="true" />
+            {hasUnsavedTicks ? 'Not saved · waiting for the service' : 'Saved'}
+          </p>
+          <p className="habits-legend mono">
+            <span className="habits-key" data-verdict="clean" aria-hidden="true" />
+            clean
+            <span className="habits-key" data-verdict="failed" aria-hidden="true" />
+            failed
+            <span className="habits-key" data-verdict="off" aria-hidden="true" />
+            off · no Blocks
+          </p>
+          <p className="habits-off-note">
+            An off day neither extends nor breaks the streak.
+          </p>
+        </>
       ) : null}
     </aside>
   );

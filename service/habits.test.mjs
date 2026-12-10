@@ -238,6 +238,37 @@ describe('the streak rule', () => {
     expect(surface.streak.current).toBe(2);
     expect(surface.days.filter((entry) => entry.scheduled)).toHaveLength(2);
   });
+
+  it('names the last judged day so a zero streak can say why', async () => {
+    const database = await open();
+    const days = history(database, '2026-12-01', [
+      { met: true },
+      { off: true },
+      { met: false },
+    ]);
+    const surface = surfaceAfter(database, days[days.length - 1]);
+    expect(surface.streak.current).toBe(0);
+    expect(surface.lastJudgedDay).toBe(days[days.length - 1]);
+  });
+
+  it('has no judged day before the first scheduled day', async () => {
+    const database = await open();
+    // A sealed off day is not judged by the streak: there was nothing to judge.
+    seal(database, '2026-12-01');
+    const surface = readHabitsSurface(database, '2026-12-02', at(2026, 12, 20));
+    expect(surface.streak).toEqual({ current: 0, best: 0 });
+    expect(surface.lastJudgedDay).toBeNull();
+  });
+
+  it('reports the last judged day from the one streak walk', () => {
+    const result = streakFrom([
+      { day: '2026-12-01', scheduled: true, judged: true, met: true },
+      { day: '2026-12-02', scheduled: false, judged: true, met: false },
+      { day: '2026-12-03', scheduled: true, judged: true, met: false },
+      { day: '2026-12-04', scheduled: true, judged: false, met: true },
+    ]);
+    expect(result.lastJudgedDay).toBe('2026-12-03');
+  });
 });
 
 describe('the completion criteria are one constant', () => {
@@ -410,14 +441,23 @@ describe('habits are their own ticks', () => {
     expect(ticked.ok === false && ticked.status).toBe(409);
   });
 
-  it('is not a block: ticking a habit changes no plan and no coverage', async () => {
+  it('is not a block: ticking a habit leaves the plan and its coverage alone', async () => {
     const database = await open();
     const created = createHabit(database, { title: 'Read 20 pages' });
     const habitId = /** @type {{ habit: { id: string } }} */ (created).habit.id;
+
+    // Half the planned work is done: a tick must not add a block, a minute or
+    // a fraction of coverage to the day it names.
+    schedule(database, '2026-12-02', { planned: 60, worked: 30 });
+    const before = readDaySchedule(database, '2026-12-02');
+    expect(before.busy[0]?.coverage).toBeCloseTo(0.5);
+
     writeHabitTick(database, { habitId, day: '2026-12-02', ticked: true }, at(2026, 12, 2));
 
+    const after = readDaySchedule(database, '2026-12-02');
+    expect(after).toEqual(before);
     const blocks = database.prepare('SELECT COUNT(*) AS count FROM blocks').get();
-    expect(Number(blocks?.count)).toBe(0);
+    expect(Number(blocks?.count)).toBe(1);
   });
 
   it('retires a habit without losing its ticks', async () => {
@@ -570,6 +610,7 @@ describe('the habits HTTP surface', () => {
       today: '2026-12-10',
       habits: [],
       streak: { current: 0, best: 0 },
+      lastJudgedDay: null,
     });
   });
 

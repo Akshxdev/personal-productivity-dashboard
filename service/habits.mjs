@@ -437,13 +437,19 @@ export function cleanDayOf(schedule, clock) {
  * newest judged day. `best` is the longest run anywhere in the history, off
  * days skipped exactly the same way.
  *
+ * `lastJudgedDay` is the newest scheduled, judged day, or `null` when no day
+ * has been judged yet. It is the only date the page needs to explain a zero
+ * streak, and it comes from the same walk as the number.
+ *
  * @param {Array<{ day: string, scheduled: boolean, judged: boolean, met: boolean }>} days oldest first
- * @returns {{ current: number, best: number, judgedDays: number }}
+ * @returns {{ current: number, best: number, judgedDays: number, lastJudgedDay: string | null }}
  */
 export function streakFrom(days) {
   let current = 0;
   let best = 0;
   let judgedDays = 0;
+  /** @type {string | null} */
+  let lastJudgedDay = null;
 
   for (const entry of days) {
     // An off day is neutral whether or not it is judged: it carries the streak
@@ -454,6 +460,7 @@ export function streakFrom(days) {
     if (!entry.judged) continue;
 
     judgedDays += 1;
+    lastJudgedDay = entry.day;
     if (entry.met) {
       current += 1;
       if (current > best) best = current;
@@ -462,7 +469,7 @@ export function streakFrom(days) {
     }
   }
 
-  return { current, best, judgedDays };
+  return { current, best, judgedDays, lastJudgedDay };
 }
 
 /**
@@ -614,6 +621,7 @@ export function readHabitsSurface(db, today, now = new Date()) {
     })),
     days,
     streak: { current: streak.current, best: streak.best },
+    lastJudgedDay: streak.lastJudgedDay,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -841,6 +849,7 @@ export function rebuildHabits(db) {
  *   habits: HabitsHabit[],
  *   days: HabitsDay[],
  *   streak: { current: number, best: number },
+ *   lastJudgedDay: string | null,
  *   generatedAt: string,
  * }} HabitsSurface
  */

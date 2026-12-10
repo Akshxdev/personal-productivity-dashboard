@@ -960,14 +960,22 @@ describe('parseHabitsPayload', () => {
       },
     ],
     streak: { current: 1, best: 3 },
+    lastJudgedDay: '2026-12-09',
     generatedAt: '2026-12-10T12:00:00.000Z',
   };
 
-  it('reads a well-formed surface', () => {
+  it('reads a well-formed surface, including the last judged day', () => {
     expect(parseHabitsPayload(surface)).toMatchObject({
       today: '2026-12-10',
       streak: { current: 1, best: 3 },
+      lastJudgedDay: '2026-12-09',
     });
+  });
+
+  it('treats an older cached surface with no judged date as unknown', () => {
+    const { lastJudgedDay: _unused, ...older } = surface;
+    expect(parseHabitsPayload(older)?.lastJudgedDay).toBeNull();
+    expect(parseHabitsPayload({ ...surface, lastJudgedDay: 7 })).toBeNull();
   });
 
   it('refuses a payload that cannot name its window or its streak', () => {

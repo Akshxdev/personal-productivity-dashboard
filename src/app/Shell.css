@@ -1159,7 +1159,9 @@
 
 .shell-rail .habits-rail .habits-name,
 .shell-sheet-body .habits-rail .habits-name {
-  overflow: hidden;
+  /* The retire confirmation opens inside the name cell; the title itself is
+     still clipped by `.habits-name-text`. */
+  overflow: visible;
   text-align: start;
 }
 
