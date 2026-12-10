@@ -293,10 +293,10 @@ export function useWorkspace() {
   // Cadence is a fourth view, over the log and the ideas list; it reads the log
   // only while it is open.
   const [view, setView] = useState<'day' | 'week' | 'month' | 'cadence'>('day');
-  // The day the Day surface shows. It defaults to today, and a Month cell sets
-  // it: opening a cell must open that day's schedule, not just its note beside
-  // today's. `today` below stays the real day, for the clock, the now line and
-  // every "this week" mark.
+  // The day the Day surface shows. It defaults to today, and a Month cell or
+  // a week column heading sets it: opening either must open that day's
+  // schedule, not just its note beside today's. `today` below stays the
+  // real day, for the clock, the now line and every "this week" mark.
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
   const [weekSnapshot] = useState(() => readWeekSnapshot());
@@ -471,9 +471,9 @@ export function useWorkspace() {
     setNoteDay(day);
   }, []);
 
-  // A Month cell opens that day on the Day surface, with its note beside it.
-  // Selecting the day is the whole point: the note alone would open yesterday's
-  // words next to today's schedule.
+  // A Month cell or a week column heading opens that day on the Day surface,
+  // with its note beside it. Selecting the day is the whole point: the note
+  // alone would open yesterday's words next to today's schedule.
   const openDay = useCallback((day: string) => {
     setSelectedDay(day);
     setNoteDay(day);

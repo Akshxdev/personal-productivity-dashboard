@@ -3291,6 +3291,52 @@ body {
   line-height: 1.25;
 }
 
+/* The heading is the way into the day (ticket 51): a native button, styled
+   as the heading it wraps, with its destination written under the date so
+   the affordance is visible before anyone hovers or tabs to it. */
+.week-column-open {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-items: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.week-column-open-hint {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .week-column-open:hover .week-column-date {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .week-column-open:hover .week-column-open-hint {
+    color: var(--ink);
+  }
+}
+
+.week-column-open:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.week-column-open:focus-visible .week-column-open-hint {
+  color: var(--ink);
+}
+
 .week-column-weekday {
   font-family: var(--mono);
   font-size: 9px;
