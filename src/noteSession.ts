@@ -151,21 +151,24 @@ export class NoteSession {
     return held;
   }
 
-  private savedDrafts(): { status: DraftRead['status']; text: string | null } {
-    if (!this.tabKept || this.tab === null) return { status: 'refused', text: null };
+  private savedDrafts(): { status: DraftRead['status']; text: string | null; base: string | null } {
+    if (!this.tabKept || this.tab === null) return { status: 'refused', text: null, base: null };
     const own = readDraft(this.deps.day, this.tab);
-    if (own.status === 'found') return { status: 'found', text: own.draft.text };
-    if (own.status === 'refused') return { status: 'refused', text: null };
+    if (own.status === 'found') return { status: 'found', text: own.draft.text, base: own.draft.base };
+    if (own.status === 'refused') return { status: 'refused', text: null, base: null };
     // This tab kept nothing. A draft from a tab that has since closed is the
     // only copy of those words left, so adopt the newest one for this record
-    // state rather than letting a closed window take them with it.
+    // state rather than letting a closed window take them with it. The base
+    // travels with the text: a closed tab's draft typed against an older
+    // record is stale and must not be restored over the committed note.
     const all = readDrafts(this.deps.day);
-    if (all.status === 'refused') return { status: 'refused', text: null };
-    if (all.status !== 'found') return { status: 'none', text: null };
+    if (all.status === 'refused') return { status: 'refused', text: null, base: null };
+    if (all.status !== 'found') return { status: 'none', text: null, base: null };
     const restorableDrafts = all.drafts.filter((draft) => draft.tab !== this.tab);
-    return restorableDrafts.length > 0
-      ? { status: 'found', text: restorableDrafts[restorableDrafts.length - 1]?.text ?? null }
-      : { status: 'none', text: null };
+    const newest = restorableDrafts[restorableDrafts.length - 1];
+    return newest !== undefined
+      ? { status: 'found', text: newest.text, base: newest.base }
+      : { status: 'none', text: null, base: null };
   }
 
   private rememberDraft(text: string, base: string | null): void {
@@ -205,7 +208,7 @@ export class NoteSession {
       // usable from the first paint). Their words win over the record's, and
       // the debounce is armed so they are written.
       const typed = this.view.text;
-      const restored = restorable(stored, folded);
+      const restored = restorable(stored, payload.updatedAt, folded);
       const text = typed.length > 0 ? typed : (restored ?? folded);
 
       this.set({
@@ -374,9 +377,10 @@ export class NoteSession {
   private holdTick(key: string): void {
     const hold = this.tickHold.get(key);
     if (hold) {
-      hold.count += 1;
-      // A retry clears the mark a refusal left: the box is held again until
-      // this write lands.
+      // A retry of a failed tick is the one outstanding write for this box:
+      // the failed attempt is history, so the count restarts at one and the
+      // release when it lands removes the hold.
+      hold.count = hold.failed ? 1 : hold.count + 1;
       hold.failed = false;
     }
     if (this.tickHold.size > 0) this.set({ pendingChecks: this.holdsChecks() });
@@ -464,8 +468,17 @@ export class NoteSession {
   }
 }
 
-/** A saved draft's text, when it says something the record does not. */
-function restorable(stored: { status: DraftRead['status']; text: string | null }, folded: string): string | null {
+/**
+ * A saved draft's text, when it says something the record does not. A draft
+ * typed against another version of the record is stale: the record that
+ * answered is newer and wins. The draft is left in place, never deleted.
+ */
+function restorable(
+  stored: { status: DraftRead['status']; text: string | null; base: string | null },
+  updatedAt: string | null,
+  folded: string,
+): string | null {
   if (stored.status !== 'found' || stored.text === null) return null;
+  if (stored.base !== updatedAt) return null;
   return stored.text === folded ? null : stored.text;
 }

@@ -56,8 +56,11 @@ describe('the draft store', () => {
 
   it('keeps one tab identity across reloads, in sessionStorage', () => {
     const first = draftTabId();
-    expect(draftTabId()).toBe(first);
-    expect(store.get('session:ppd.note.tab')).toBe(first);
+    expect(first.status).toBe('kept');
+    expect(draftTabId()).toEqual(first);
+    if (first.status === 'kept') {
+      expect(store.get('session:ppd.note.tab')).toBe(first.tab);
+    }
   });
 
   it('gives back the text and the record state it was typed against', () => {
@@ -106,9 +109,9 @@ describe('the draft store', () => {
       },
     });
 
-    expect(writeDraft(DAY, 'text', null)).toBe('refused');
-    expect(readDraft(DAY)).toEqual({ status: 'refused' });
-    expect(clearDraft(DAY)).toBe('refused');
+    expect(writeDraft(DAY, 'text', null, 'tab-a')).toBe('refused');
+    expect(readDraft(DAY, 'tab-a')).toEqual({ status: 'refused' });
+    expect(clearDraft(DAY, 'tab-a')).toBe('refused');
   });
 
   it('leaves a value it cannot read alone instead of adopting or deleting it', () => {

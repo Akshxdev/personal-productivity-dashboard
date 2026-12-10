@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DayNote } from './api';
 import { checkboxKey } from './markdown';
 import { SAVE_DEBOUNCE_MS, NoteSession, type NoteSessionView } from './noteSession';
-import { readDraft } from './noteDraft';
+import { draftTabId, readDraft } from './noteDraft';
 
 /**
  * The drawer's write state, driven the way a person drives it: typing, a pause,
@@ -79,6 +79,16 @@ class FakeRecord {
 }
 
 const store = new Map<string, string>();
+
+/**
+ * The draft key this page's tab writes under. The session mints its tab from
+ * `sessionStorage`, which this stub does not provide, so the tests name the
+ * tab the session will use: the one `draftTabId()` reports for this page.
+ */
+function ownTab(): string {
+  const identity = draftTabId();
+  return identity.status === 'kept' ? identity.tab : 'tab-session';
+}
 
 function stubStorage(): void {
   vi.stubGlobal('window', {
@@ -240,7 +250,10 @@ describe('Saved is only said about what the record holds', () => {
     expect(view.save).toBe('offline');
     expect(view.text).toBe('unsaved words');
     // The words are still in the draft, so a reload hands them back.
-    expect(readDraft(DAY)).toMatchObject({ status: 'found', draft: { text: 'unsaved words' } });
+    expect(readDraft(DAY, ownTab())).toMatchObject({
+      status: 'found',
+      draft: { text: 'unsaved words' },
+    });
   });
 });
 
@@ -292,7 +305,7 @@ describe('a tick is an edit of the text', () => {
     expect(notes.getSnapshot().save).toBe('clean');
   });
 
-  it('drops the held tick when the write is refused', async () => {
+  it('holds the tick at the record value when the write is refused', async () => {
     const record = new FakeRecord();
     record.markdown = checklist;
     record.updatedAt = T0;
@@ -304,7 +317,19 @@ describe('a tick is an edit of the text', () => {
     await settle();
 
     expect(notes.getSnapshot().save).toBe('offline');
-    expect(notes.getSnapshot().pendingChecks[shipKey]).toBeUndefined();
+    // The failed tick is not drawn as ticked: it stays held at the value the
+    // record has, and a second click retries instead of flipping again.
+    expect(notes.getSnapshot().pendingChecks[shipKey]).toBe(false);
+    expect(notes.getSnapshot().text).toContain('- [x] ship it');
+
+    notes.tick(shipKey, true);
+    await settle();
+    expect(record.writes.map((write) => write.text)).toEqual([
+      '# Day\n- [x] ship it\n- [ ] write the ticket',
+      '# Day\n- [x] ship it\n- [ ] write the ticket',
+    ]);
+    expect(notes.getSnapshot().pendingChecks).toEqual({});
+    expect(notes.getSnapshot().save).toBe('clean');
   });
 });
 
@@ -346,7 +371,7 @@ describe('the draft keeps a reload, and two tabs keep their own words', () => {
     await reloaded.start();
     // The committed note wins; the stale draft was not deleted.
     expect(reloaded.getSnapshot().text).toBe('two, from tab B');
-    expect(readDraft(DAY)).toMatchObject({ status: 'found' });
+    expect(readDraft(DAY, ownTab())).toMatchObject({ status: 'found' });
   });
 
   it('clears only the draft its own tab wrote', async () => {
