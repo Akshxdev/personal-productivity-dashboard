@@ -213,6 +213,7 @@ async function checkpointProblem(
 export class Engine {
   private reportValue: BootReport
   private lastLocalSeq: number
+  private logGenerationValue = 0
   private readOnlyFlag = false
   private readOnlyReasonValue: string | null = null
   private writesSinceCheckpoint = 0
@@ -322,6 +323,19 @@ export class Engine {
 
   get lastSeq(): number {
     return this.lastLocalSeq
+  }
+
+  /**
+   * Which generation of the log this tab's view holds. It changes exactly when
+   * the view is rebuilt from seq 0 or swapped wholesale (
+   * {@link Engine.replaceAll}, {@link Engine.wipe}, a recovered replaced log),
+   * never when the same history grows. A seq alone cannot say whether two tabs
+   * hold the same history — a wipe-plus-write or an import can land on the very
+   * same length, or a longer one — so a consumer that mirrors the view (the
+   * router) keys its mirror to this instead of to seq arithmetic.
+   */
+  get logGeneration(): number {
+    return this.logGenerationValue
   }
 
   get supportedSchema(): number {
@@ -450,15 +464,20 @@ export class Engine {
               `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
             )
           }
-          this.view.validate(row)
+          staged.validate(row)
         }
         staged.applyMany(chunk)
       }
 
+      this.clearIdleCheckpoint()
       await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
         if (this.closed) throw new EngineError('engine is closed')
+        if (this.readOnlyFlag) {
+          throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+        }
         await this.journal.replaceAll(rows, 'relaxed')
         this.lastLocalSeq = rows[rows.length - 1]!.seq
+        this.logGenerationValue += 1
         this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
         this.writesSinceCheckpoint = 0
         const previous = this.view
@@ -563,6 +582,7 @@ export class Engine {
       this.view = fresh
       previous.close()
       this.lastLocalSeq = 0
+      this.logGenerationValue += 1
       this.writesSinceCheckpoint = 0
       this.readOnlyFlag = false
       this.readOnlyReasonValue = null
@@ -782,6 +802,7 @@ export class Engine {
     this.view = fresh
     previous.close()
     this.lastLocalSeq = 0
+    this.logGenerationValue += 1
     this.writesSinceCheckpoint = 0
     this.readOnlyFlag = false
     this.readOnlyReasonValue = null

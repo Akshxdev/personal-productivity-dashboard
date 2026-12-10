@@ -460,6 +460,7 @@ async function main() {
             blockId: session.blockId,
             minutes: session.minutes,
           })),
+          openSession: day.body.openSession ?? null,
           sealed: day.body.sealed,
           habits: habits.body.habits.map((habit) => ({ title: habit.title, ticks: habit.ticks })),
           note: { markdown: note.body.markdown, saved: note.body.saved },
@@ -511,6 +512,19 @@ async function main() {
     }
     if (String(steps.day.sessions[0]?.blockId ?? '') === '') {
       problems.push('the session after the reload names no block');
+    }
+    // Surviving is not enough: the session must survive *stopped*. A
+    // `session.stopped` lost in replay would leave it open after the reload —
+    // minutes still null, the worker still calling it the open session, the
+    // strip still claiming "current" — and a count of sessions would pass.
+    if (steps.day.openSession !== null) {
+      problems.push('the session is still open after the reload (openSession is not null)');
+    }
+    if (steps.day.sessions[0]?.minutes == null) {
+      problems.push('the session after the reload has no minutes: it was never stopped');
+    }
+    if (steps.afterReload.strip === 'current') {
+      problems.push('the strip still says "current" after the reload: the session reopened');
     }
     if (steps.day.note.saved !== true) {
       problems.push('the note is not saved according to the worker after the reload');

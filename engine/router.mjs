@@ -365,8 +365,21 @@ export async function createRouter(options) {
   const clock = typeof options.now === 'function' ? options.now : () => new Date()
   const SQL = await loadSqlJs()
 
-  /** @type {{ db: any, seq: number } | null} */
+  /** @type {{ db: any, seq: number, generation: number } | null} */
   let state = null
+
+  /**
+   * The log generation this mirror was built from. The engine bumps it
+   * whenever its view is rebuilt from seq 0 or swapped wholesale, so a
+   * cross-tab wipe-plus-write or import — even one landing on the same seq, or
+   * a higher one — reads here as a different history instead of passing a
+   * seq comparison and being spliced onto this mirror's prefix. `undefined`
+   * only for an engine-like double that predates the counter; then the seq
+   * comparison is all there is.
+   */
+  function engineGeneration() {
+    return typeof engine.logGeneration === 'number' ? engine.logGeneration : undefined
+  }
 
   function db() {
     if (!state) throw new Error('the router is not open')
@@ -386,21 +399,31 @@ export async function createRouter(options) {
     const handle = new SqlJsStatements(new SQL.Database())
     handle.exec('PRAGMA foreign_keys = ON;')
     handle.exec(DOMAIN_SCHEMA_SQL)
-    state = { db: handle, seq: 0 }
+    state = { db: handle, seq: 0, generation: engineGeneration() }
     return state
   }
 
   /**
    * Put every view event this database has not seen into its log.
    *
-   * A log that is *behind* this mirror (`engine.lastSeq < state.seq`) was
-   * wiped or replaced: replaying nothing would leave the mirror serving a
-   * history that no longer exists. `ensureOpen` is what rebuilds in that case,
-   * and it runs before every request, so this can only be a no-op here.
+   * A log whose generation differs from this mirror's was wiped or replaced:
+   * replaying nothing (or only the tail) would leave the mirror serving a
+   * history that no longer exists, or splicing a new tail onto a deleted
+   * prefix. `ensureOpen` is what rebuilds in that case, and it runs before
+   * every request and across every `settle()`, so this functions as a
+   * backstop: if a generation does slip past, replaying into such a mirror
+   * would invent facts, so it refuses rather than splices.
    */
   function replayView() {
     const last = engine.lastSeq
     if (!state || last <= state.seq) return
+    if (
+      state.generation !== undefined &&
+      engineGeneration() !== undefined &&
+      state.generation !== engineGeneration()
+    ) {
+      throw new Error('the log was replaced under this mirror; refusing to splice it')
+    }
 
     const missing = engine.viewEvents(state.seq)
     if (missing.length === 0) {
@@ -447,11 +470,18 @@ export async function createRouter(options) {
   async function ensureOpen() {
     if (!state) {
       await openDomain()
-    } else if (engine.lastSeq < state.seq) {
-      // The record was wiped (here or in another tab) or replaced by a shorter
-      // one. This mirror is a projection of a history that no longer exists, so
-      // serving it would answer with facts the record has thrown away. The note
-      // checks go with the log they were ticked against.
+    } else if (
+      engine.lastSeq < state.seq ||
+      (state.generation !== undefined &&
+        engineGeneration() !== undefined &&
+        state.generation !== engineGeneration())
+    ) {
+      // The record was wiped (here or in another tab), replaced by a shorter
+      // one, or replaced by one of the same or greater length under a new
+      // generation. This mirror is a projection of a history that no longer
+      // exists — or only of its prefix — so serving it would answer with
+      // facts the record has thrown away or never held. The note checks go
+      // with the log they were ticked against.
       await resetDomain({ keepChecks: false })
     }
     replayView()
@@ -481,6 +511,7 @@ export async function createRouter(options) {
     if (pending.length === 0) return false
 
     const inputs = pending.map((row) => toEngineInput(row))
+    const generationBefore = engineGeneration()
     let result
     try {
       result = await engine.appendMany(inputs)
@@ -491,9 +522,17 @@ export async function createRouter(options) {
       throw error
     }
 
-    if (result.lastSeq !== state.seq + inputs.length) {
-      // Another tab wrote between this tab's replay and its commit. The log
-      // now holds three interleaved histories; rebuild rather than splice.
+    if (
+      result.lastSeq !== state.seq + inputs.length ||
+      (generationBefore !== undefined &&
+        engineGeneration() !== undefined &&
+        generationBefore !== engineGeneration())
+    ) {
+      // Another tab wrote between this tab's replay and its commit — possibly
+      // wiping or replacing the whole log and landing back on the very seq
+      // this commit would have produced. The log now holds interleaved or
+      // spliced histories; rebuild rather than stamp this seq onto a mirror
+      // of a different generation.
       await resetDomain()
       return true
     }
@@ -505,6 +544,19 @@ export async function createRouter(options) {
     state.seq = result.lastSeq
     rebuildAll(db(), daysOf(pending))
     return false
+  }
+
+  /**
+   * Whether the mirror holds rows no commit has claimed yet. `route()` writes
+   * new rows with `seq = NULL` and `settle()` stamps them; a row still NULL
+   * after `route()` returns is one whose command failed before its commit.
+   */
+  function hasPendingRows() {
+    if (!state) return false
+    const row = db()
+      .prepare('SELECT 1 AS one FROM events WHERE seq IS NULL LIMIT 1')
+      .get()
+    return row !== null && row !== undefined
   }
 
   /**
@@ -955,7 +1007,13 @@ export async function createRouter(options) {
   async function handleWipe() {
     await engine.wipe()
     await resetDomain({ keepChecks: false })
-    await engine.checkpoint()
+    // The wipe has committed; a checkpoint that fails now must not turn an
+    // emptied record into a reported failure (the import case, same rule).
+    try {
+      await engine.checkpoint()
+    } catch {
+      // Committed is committed: the mirror above already describes it.
+    }
     return answer(200, { wiped: true, lastSeq: engine.lastSeq })
   }
 
@@ -1069,7 +1127,14 @@ export async function createRouter(options) {
       // a new mirror rather than splicing. The note checks went with the old
       // record.
       await resetDomain({ keepChecks: false })
-      await engine.checkpoint()
+      // The import has committed; a checkpoint that fails now (quota, a closed
+      // journal) must not turn a replaced record into a reported failure. The
+      // next boot rebuilds it from the journal.
+      try {
+        await engine.checkpoint()
+      } catch {
+        // Committed is committed: the mirror above already describes it.
+      }
       return answer(200, { imported: inputs.length, lastSeq: written.lastSeq })
     } catch (error) {
       return answer(500, {
@@ -1460,11 +1525,33 @@ export async function createRouter(options) {
         // replay and this commit: the body computed before it describes a
         // history that is no longer the whole one. Answer from the new one.
         if (rebuilt && typeof result.render === 'function') body = result.render()
+      } else if (state && hasPendingRows()) {
+        // A command that wrote rows into the mirror and then refused (or
+        // answered 500 after the write) must not leave those `seq IS NULL`
+        // rows behind: the next 2xx request's settle() would commit them as
+        // if they were its own. The projections they fed are thrown away
+        // with them — the mirror is rebuilt from committed history, the same
+        // recovery a failed commit already uses. A refusal that wrote
+        // nothing (the common case) leaves the mirror untouched.
+        await resetDomain()
       }
 
       const transfer = result.transfer ?? undefined
       return { status: result.status, body, ...(transfer ? { transfer } : {}) }
     } catch (error) {
+      // A throw after a domain write (inside route, or in a settle that threw
+      // before resetting) can leave uncommitted `seq IS NULL` rows projected.
+      // Discard them now — by rebuilding from committed history — so no later
+      // request can commit a failed one's rows. settle()'s own failure path
+      // already reset once; resetting again is harmless. A reset that itself
+      // fails must not mask the original error.
+      if (state && hasPendingRows()) {
+        try {
+          await resetDomain()
+        } catch {
+          // The thrown error below is the fact the caller needs.
+        }
+      }
       if (error && error.name === 'ReadOnlyError') {
         return {
           status: 409,

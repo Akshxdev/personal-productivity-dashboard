@@ -50,6 +50,7 @@ function workerPort(): EngineWorkerPort | null {
 }
 
 interface PendingCall {
+  readonly port: EngineWorkerPort;
   resolve(answer: ServiceAnswer): void;
   reject(error: unknown): void;
   cleanup(): void;
@@ -57,18 +58,28 @@ interface PendingCall {
 
 const pendingCalls = new Map<string, PendingCall>();
 const listenedPorts = new WeakSet<EngineWorkerPort>();
+/**
+ * Why each port is dead, keyed by the port itself. A worker that failed to
+ * load (or whose boot said `fatal`) will never answer again, and it will not
+ * emit a second error to say so: without this record, every later call would
+ * post into the void — reads paying their deadline, writes (which have none)
+ * hanging forever. Keyed per port, so a replacement worker starts clean.
+ */
+const deadPorts = new WeakMap<EngineWorkerPort, string>();
 let nextRequestId = 1;
 
 /**
- * Reject every call still waiting. A worker that failed to load, crashed, or
- * could not answer at all will not answer these: leaving them to the deadline
- * turns "the worker never started" into "the page timed out", and a write the
- * user then retries may have committed the first time.
+ * Mark one port dead and reject every call still waiting on it. A worker that
+ * failed to load, crashed, or could not answer at all will not answer these:
+ * leaving them to the deadline turns "the worker never started" into "the
+ * page timed out", and a write the user then retries may have committed the
+ * first time. Calls on any other port are another worker's business.
  */
-function failEveryPendingCall(reason: string): void {
-  const waiting = [...pendingCalls.values()];
-  pendingCalls.clear();
-  for (const call of waiting) {
+function failPort(port: EngineWorkerPort, reason: string): void {
+  if (!deadPorts.has(port)) deadPorts.set(port, reason);
+  for (const [requestId, call] of [...pendingCalls]) {
+    if (call.port !== port) continue;
+    pendingCalls.delete(requestId);
     call.cleanup();
     call.reject(new DayRequestError(reason, null, reason));
   }
@@ -81,6 +92,7 @@ function failEveryPendingCall(reason: string): void {
  */
 function listenTo(port: EngineWorkerPort): void {
   if (listenedPorts.has(port)) return;
+  if (typeof port.addEventListener !== 'function') return;
   listenedPorts.add(port);
   port.addEventListener('message', (event: MessageEvent) => {
     const message = event.data as {
@@ -95,7 +107,8 @@ function listenTo(port: EngineWorkerPort): void {
     // A worker that could not boot says so once, and it names no request: it
     // is about the worker, not about a call. Every waiting call is failed.
     if (message.type === 'fatal') {
-      failEveryPendingCall(
+      failPort(
+        port,
         typeof message.error === 'string' ? message.error : 'the data worker could not start',
       );
       return;
@@ -126,11 +139,23 @@ function listenTo(port: EngineWorkerPort): void {
   // events, not as messages. Without these listeners the failure is silent
   // until every call has paid its deadline.
   port.addEventListener('error', () => {
-    failEveryPendingCall('The data worker could not be loaded.');
+    failPort(port, 'The data worker could not be loaded.');
   });
   port.addEventListener('messageerror', () => {
-    failEveryPendingCall('The data worker sent a message this page cannot read.');
+    failPort(port, 'The data worker sent a message this page cannot read.');
   });
+}
+
+/**
+ * Attach the failure listeners to a worker the moment it is created
+ * (`worker-boot.ts`), before the first request exists. A worker that fails to
+ * load usually does so before any call is made; listeners attached lazily on
+ * the first `askWorker` would miss that event entirely and leave the page
+ * believing a dead worker is merely slow. Attaching here records the death
+ * per port, so every later call — read or write — rejects at once.
+ */
+export function attachWorkerFailureListeners(port: EngineWorkerPort): void {
+  listenTo(port);
 }
 
 const WORKER_TIMEOUT_MESSAGE = 'The data worker did not answer in time.';
@@ -147,6 +172,13 @@ function askWorker(
   init: RequestInit,
 ): Promise<ServiceAnswer> {
   listenTo(port);
+  // A port already known dead answers nothing, ever. Reject now, with the
+  // reason it died, instead of posting into a worker that will not reply:
+  // for a write that means the promise would never settle at all.
+  const deadReason = deadPorts.get(port);
+  if (deadReason !== undefined) {
+    return Promise.reject(new DayRequestError(deadReason, null, deadReason));
+  }
   const requestId = `r${nextRequestId++}`;
   const method = String(init.method ?? 'GET');
   const signal = init.signal ?? undefined;
@@ -164,7 +196,7 @@ function askWorker(
       reject(signal?.reason ?? new DOMException(WORKER_TIMEOUT_MESSAGE, 'AbortError'));
     };
 
-    pendingCalls.set(requestId, { resolve, reject, cleanup });
+    pendingCalls.set(requestId, { port, resolve, reject, cleanup });
     if (signal) {
       if (signal.aborted) {
         onAbort();

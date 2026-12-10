@@ -1,4 +1,4 @@
-import type { EngineWorkerPort } from './api';
+import { attachWorkerFailureListeners, type EngineWorkerPort } from './api';
 
 /**
  * Whether this page should read and write through the data worker.
@@ -29,6 +29,11 @@ export function startDataWorker(search: string): EngineWorkerPort | null {
     const worker = new Worker(new URL('../engine/worker.ts', import.meta.url), {
       type: 'module',
     });
+    // Failure listeners go on now, at creation — before React mounts and long
+    // before the first request. A worker that cannot load fails in exactly
+    // this window, and an `error` nobody is listening for is a failure the
+    // page reads as a slow worker: every later write would hang on it.
+    attachWorkerFailureListeners(worker);
     window.__ppdWorker = worker;
     return worker;
   } catch {
