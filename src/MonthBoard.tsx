@@ -379,10 +379,20 @@ function MonthCell({
             capped at full. A day that was not read draws nothing at all. */}
         <span className="month-bars" aria-hidden="true">
           <span className="month-bar month-bar-planned" data-known={entry.known ? 'true' : 'false'}>
-            <span style={{ width: `${bars.plannedPct}%` }} />
+            <span
+              style={{
+                width: '100%',
+                clipPath: `inset(0 ${100 - bars.plannedPct}% 0 0)`,
+              }}
+            />
           </span>
           <span className="month-bar month-bar-worked" data-known={entry.known ? 'true' : 'false'}>
-            <span style={{ width: `${bars.workedPct}%` }} />
+            <span
+              style={{
+                width: '100%',
+                clipPath: `inset(0 ${100 - bars.workedPct}% 0 0)`,
+              }}
+            />
           </span>
         </span>
       </button>

@@ -102,14 +102,17 @@
   cursor: pointer;
   transition:
     border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    background-color 140ms ease-out,
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.manual-skip:hover,
-.manual-close:hover,
-.manual-open:hover {
-  border-color: var(--manual-muted);
-  background: var(--manual-panel);
+@media (hover: hover) and (pointer: fine) {
+  .manual-skip:hover,
+  .manual-close:hover,
+  .manual-open:hover {
+    border-color: var(--manual-muted);
+    background: var(--manual-panel);
+  }
 }
 
 .manual-skip:focus-visible,

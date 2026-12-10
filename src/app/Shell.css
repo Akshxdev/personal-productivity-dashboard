@@ -127,11 +127,14 @@
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-tab:hover {
-  color: var(--ui-ink);
+@media (hover: hover) and (pointer: fine) {
+  .shell-tab:hover {
+    color: var(--ui-ink);
+  }
 }
 
 .shell-tab[data-selected] {
@@ -163,12 +166,15 @@
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-manual:hover {
-  background: var(--ui-panel);
-  color: var(--ui-ink);
+@media (hover: hover) and (pointer: fine) {
+  .shell-manual:hover {
+    background: var(--ui-panel);
+    color: var(--ui-ink);
+  }
 }
 
 /* ---------- body ---------- */
@@ -321,12 +327,15 @@
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-handle:hover {
-  background: var(--ui-raised);
-  color: var(--ui-ink);
+@media (hover: hover) and (pointer: fine) {
+  .shell-handle:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
 }
 
 /* ---------- the narrow bar ---------- */
@@ -361,11 +370,14 @@
   font-size: var(--ui-text-sm);
   text-align: center;
   cursor: pointer;
-  transition: background-color var(--ui-motion-fast) var(--ui-ease-out);
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-sheet-trigger:hover {
-  background: var(--ui-panel);
+@media (hover: hover) and (pointer: fine) {
+  .shell-sheet-trigger:hover {
+    background: var(--ui-panel);
+  }
 }
 
 /* ---------- sheets (drawers) ---------- */
@@ -384,6 +396,25 @@
   background: var(--ui-panel);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.shell-sheet[data-starting-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.shell-sheet[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-duration: var(--ui-motion-fast);
 }
 
 .shell-sheet[data-side='right'] {
@@ -445,12 +476,15 @@
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-sheet-close:hover {
-  background: var(--ui-panel);
-  color: var(--ui-ink);
+@media (hover: hover) and (pointer: fine) {
+  .shell-sheet-close:hover {
+    background: var(--ui-panel);
+    color: var(--ui-ink);
+  }
 }
 
 .shell-sheet-body {
@@ -568,9 +602,8 @@
 }
 
 /*
- * The whole motion budget: colour and focus on a control the person touched.
- * Nothing runs on first paint, and the token durations are 0 ms when the
- * person asks for reduced motion.
+ * Motion budget: press feedback, colour, focus, and person-opened entries.
+ * Nothing runs on first paint, and reduced motion removes or simplifies it.
  */
 @media (prefers-reduced-motion: reduce) {
   .shell-tab,
@@ -677,11 +710,14 @@
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
     background-color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out);
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-tool:hover {
-  background: var(--ui-panel);
+@media (hover: hover) and (pointer: fine) {
+  .shell-tool:hover {
+    background: var(--ui-panel);
+  }
 }
 
 .shell-tool:disabled {
@@ -706,6 +742,25 @@
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
   color: var(--ui-ink);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.alerts-banner[data-starting-style] {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.alerts-banner[data-ending-style] {
+  opacity: 0;
+  transform: translateY(4px);
+  transition-duration: var(--ui-motion-fast);
 }
 
 .alerts-banner[data-type='catch-up'] {
@@ -756,11 +811,14 @@
   cursor: pointer;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
-    color var(--ui-motion-fast) var(--ui-ease-out);
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.alerts-banner-dismiss:hover {
-  background: var(--ui-panel);
+@media (hover: hover) and (pointer: fine) {
+  .alerts-banner-dismiss:hover {
+    background: var(--ui-panel);
+  }
 }
 
 .alerts-control {
@@ -774,6 +832,26 @@
   background: var(--ui-panel);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.alerts-control[data-starting-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.alerts-control[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-duration: var(--ui-motion-fast);
 }
 
 .alerts-control-title {
@@ -809,7 +887,8 @@
   cursor: pointer;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out);
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 .alerts-control-field [data-slot='switch'][data-checked] {
@@ -858,11 +937,14 @@
   font: inherit;
   font-size: var(--ui-text-xs);
   cursor: pointer;
-  transition: background-color var(--ui-motion-fast) var(--ui-ease-out);
+  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.alerts-control-button:hover {
-  background: var(--ui-ground);
+@media (hover: hover) and (pointer: fine) {
+  .alerts-control-button:hover {
+    background: var(--ui-ground);
+  }
 }
 
 /* ---------- marks and panel chrome ---------- */
@@ -978,12 +1060,15 @@
   overflow-wrap: anywhere;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
-    color var(--ui-motion-fast) var(--ui-ease-out);
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-link:hover {
-  background: var(--ui-raised);
-  color: var(--ui-accent);
+@media (hover: hover) and (pointer: fine) {
+  .shell-link:hover {
+    background: var(--ui-raised);
+    color: var(--ui-accent);
+  }
 }
 
 .shell-link-panel {
@@ -1216,3 +1301,38 @@
 /* Reduced motion: the shell's own transitions are already token-driven, and
    the token durations are 0 ms under this query. The mounted surfaces keep
    their own reduced-motion rules. */
+
+/* New entries keep no transform under reduced motion; opacity only, or nothing. */
+@media (prefers-reduced-motion: reduce) {
+  .alerts-control {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .alerts-control[data-starting-style],
+  .alerts-control[data-ending-style] {
+    transform: none;
+  }
+
+  .shell-sheet {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .shell-sheet[data-starting-style],
+  .shell-sheet[data-ending-style] {
+    transform: none;
+  }
+
+  .alerts-banner {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .alerts-banner[data-ending-style] {
+    transform: none;
+  }
+}

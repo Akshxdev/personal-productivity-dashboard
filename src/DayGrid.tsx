@@ -641,7 +641,12 @@ export function DayGrid({
               {coveragePercent !== null ? (
                 <>
                   <span className="block-coverage" aria-hidden="true">
-                    <span style={{ width: `${coveragePercent}%` }} />
+                    <span
+                      style={{
+                        width: '100%',
+                        clipPath: `inset(0 ${100 - coveragePercent}% 0 0)`,
+                      }}
+                    />
                   </span>
                   <span className="block-coverage-label" aria-hidden="true">
                     {coverage}
