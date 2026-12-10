@@ -230,7 +230,7 @@ async function createHabit(page: Page, title: string): Promise<void> {
 }
 
 async function openStorage(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /^Open storage\./ }).click();
+  await page.getByRole('button', { name: /^Storage, last export/ }).click();
   await page.getByTestId('storage-panel').waitFor({ state: 'visible' });
 }
 
