@@ -170,7 +170,7 @@ function DaySurface({ ws }: { ws: Workspace }) {
           onCreate={ws.handleCreate}
           onPatch={ws.handlePatch}
         >
-          <NowLine minutes={ws.nowMinutes} />
+          {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
         </DayGrid>
       </div>
     </div>
@@ -185,17 +185,14 @@ function RailMonth({ ws }: { ws: Workspace }) {
         month={ws.boardMonth}
         hasRead={ws.readMonth !== null}
         status={ws.monthStatus}
-        today={ws.displayedDay}
-        currentWeekStart={ws.weekStartKey}
+        today={ws.today}
+        currentWeekStart={ws.currentWeekStart}
         onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
         onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
-        onThisMonth={() => ws.setMonthAnchor(ws.displayedDay)}
+        onThisMonth={() => ws.setMonthAnchor(ws.today)}
         onBackToDay={() => ws.setView('day')}
         onRetry={() => ws.setMonthReload((count) => count + 1)}
-        onOpenDay={(day) => {
-          ws.setView('day');
-          ws.openNote(day);
-        }}
+        onOpenDay={ws.openDay}
       />
     </section>
   );
@@ -488,7 +485,7 @@ export function Shell() {
           </div>
 
           <div className="shell-head-actions">
-            <TabsList className="shell-tabs" aria-label="View">
+            <TabsList ref={ws.viewTabsRef} className="shell-tabs" aria-label="View">
               {VIEWS.map((definition) => (
                 <ViewTab key={definition.value} {...definition} />
               ))}
@@ -590,10 +587,11 @@ export function Shell() {
             </TabsPanel>
             <TabsPanel className="shell-view" value="week">
               <WeekBoard
+                boardRef={ws.weekRef}
                 week={ws.boardWeek}
                 hasRead={ws.readWeek !== null}
                 status={ws.weekStatus}
-                today={ws.displayedDay}
+                today={ws.today}
                 now={ws.now}
                 ideas={ws.ideas}
                 ideasStatus={ws.ideasStatus}
@@ -602,7 +600,7 @@ export function Shell() {
                 onBackToDay={() => ws.setView('day')}
                 onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
                 onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
-                onThisWeek={() => ws.setWeekAnchor(ws.displayedDay)}
+                onThisWeek={() => ws.setWeekAnchor(ws.today)}
                 onRetry={ws.retryWeek}
                 onMoveBlock={ws.handleWeekMove}
                 onCopyPlan={ws.handleWeekCopy}
@@ -616,17 +614,15 @@ export function Shell() {
                 month={ws.boardMonth}
                 hasRead={ws.readMonth !== null}
                 status={ws.monthStatus}
-                today={ws.displayedDay}
-                currentWeekStart={ws.weekStartKey}
+                boardRef={ws.monthRef}
+                today={ws.today}
+                currentWeekStart={ws.currentWeekStart}
                 onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
                 onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
-                onThisMonth={() => ws.setMonthAnchor(ws.displayedDay)}
+                onThisMonth={() => ws.setMonthAnchor(ws.today)}
                 onBackToDay={() => ws.setView('day')}
                 onRetry={() => ws.setMonthReload((count) => count + 1)}
-                onOpenDay={(day) => {
-                  ws.setView('day');
-                  ws.openNote(day);
-                }}
+                onOpenDay={ws.openDay}
               />
             </TabsPanel>
           </main>

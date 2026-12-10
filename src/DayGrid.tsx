@@ -62,8 +62,9 @@ export interface DayGridProps {
   day: string;
   /** Blocks for the displayed day, from the cache or the service. */
   blocks: readonly DayBlock[];
-  /** Minutes since midnight, used to place a keyboard-created block. */
-  nowMinutes: number;
+  /** Minutes since midnight, used to place a keyboard-created block. Null
+   * on a day that is not today: there is no present minute to start from. */
+  nowMinutes: number | null;
   /** Ids whose last write was refused; each carries a 'not saved' mark. */
   unsavedIds: ReadonlySet<string>;
   /** The block with an open session, if any. */
@@ -386,7 +387,7 @@ export function DayGrid({
 
       if (event.key === 'Enter') {
         event.preventDefault();
-        if (sealed) return;
+        if (sealed || nowMinutes === null) return;
         const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
         const now = Math.min(Math.max(nowMinutes, 0), latest);
         const nextQuarter = Math.min(

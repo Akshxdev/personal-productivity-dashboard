@@ -5,7 +5,10 @@ import type {
   WeekDay,
   WeekPayload,
 } from './api';
+import { formatDuration } from './coverage';
+import { formatDayMinutes } from './time';
 import { addDays, weekStart } from '../service/day.mjs';
+import { conflictIds, rangesOverlap } from './blocks';
 
 /**
  * The week board's arithmetic. It never decides what a day is: `weekStart`,
@@ -205,14 +208,14 @@ export function applyBlockMove(
     if (day.day === fromDay) {
       return {
         ...day,
-        blocks: day.blocks.filter((block) => block.id !== blockId),
+        blocks: withConflicts(day.blocks.filter((block) => block.id !== blockId)),
         stats: statsWithBlockDelta(day.stats, original as DayBlock, -1),
       };
     }
     if (day.day === toDay) {
       return {
         ...day,
-        blocks: [...day.blocks, moved],
+        blocks: withConflicts([...day.blocks, moved]),
         stats: statsWithBlockDelta(day.stats, moved, 1),
       };
     }
@@ -220,6 +223,12 @@ export function applyBlockMove(
   });
 
   return withRecalculatedTotal({ ...week, days });
+}
+
+/** Mark every block that overlaps another on its day, with the one rule in `blocks.ts`. */
+function withConflicts(blocks: readonly DayBlock[]): DayBlock[] {
+  const conflicting = conflictIds(blocks);
+  return blocks.map((block) => ({ ...block, conflict: conflicting.has(block.id) }));
 }
 
 /** Apply the confirmed copies to the target column before the next read. */
@@ -232,7 +241,7 @@ export function applyCopiedBlocks(
     if (day.day !== toDay) return day;
     return {
       ...day,
-      blocks: [...day.blocks, ...blocks],
+      blocks: withConflicts([...day.blocks, ...blocks]),
       stats: blocks.reduce(
         (stats, block) => statsWithBlockDelta(stats, block, 1),
         day.stats,
@@ -275,4 +284,84 @@ export function copyPlanRefusal(
     return `${columnLabel(to)} is sealed. A sealed day cannot be changed.`;
   }
   return null;
+}
+
+/**
+ * One minute range that would land on top of one already planned. A copy never
+ * overwrites: it adds a block beside what is there, so the overlap is a fact the
+ * person is shown before they confirm, not a block the page quietly replaces.
+ */
+export interface CopyCollision {
+  /** The block already planned on the target day. */
+  existing: DayBlock;
+  /** The source block whose window would overlap it. */
+  incoming: DayBlock;
+  /** Whole minutes the two windows share; always greater than zero. */
+  overlapMinutes: number;
+}
+
+/**
+ * What a copy would do, before it does it: the source's blocks, one per
+ * `block.created` event the service will write, and every minute range on the
+ * target day that they would land on. Nothing is filtered out: a collision is
+ * reported, never resolved by the page.
+ */
+export interface CopyPlanPreview {
+  from: string;
+  to: string;
+  /** The source plan, in the order the column draws it. */
+  blocks: DayBlock[];
+  collisions: CopyCollision[];
+}
+
+/** Shared minutes in two half-open windows `[startMin, endMin)`, or zero. */
+export function windowOverlap(
+  a: { startMin: number; endMin: number },
+  b: { startMin: number; endMin: number },
+): number {
+  if (!rangesOverlap(a.startMin, a.endMin, b.startMin, b.endMin)) return 0;
+  return Math.min(a.endMin, b.endMin) - Math.max(a.startMin, b.startMin);
+}
+
+/**
+ * The plan a copy would write, with every collision it would create. An empty
+ * source is an empty copy, not an error: there is simply nothing to emit. A
+ * source or target that is not one of the week's days answers an empty preview,
+ * because the board cannot promise a day it cannot see.
+ */
+export function copyPlanPreview(
+  days: readonly WeekDay[],
+  from: string,
+  to: string,
+): CopyPlanPreview {
+  const source = days.find((day) => day.day === from) ?? null;
+  const target = days.find((day) => day.day === to) ?? null;
+  if (!source || !target) return { from, to, blocks: [], collisions: [] };
+
+  const blocks = source.blocks.slice();
+  const collisions: CopyCollision[] = [];
+  for (const incoming of blocks) {
+    for (const existing of target.blocks) {
+      const overlapMinutes = windowOverlap(incoming, existing);
+      if (overlapMinutes > 0) collisions.push({ existing, incoming, overlapMinutes });
+    }
+  }
+
+  // Stable order: by the copy's own start, then the block already there, so the
+  // confirm lists the same collisions in the same order on every render.
+  collisions.sort(
+    (a, b) =>
+      a.incoming.startMin - b.incoming.startMin ||
+      a.existing.startMin - b.existing.startMin ||
+      a.incoming.title.localeCompare(b.incoming.title) ||
+      a.existing.title.localeCompare(b.existing.title),
+  );
+
+  return { from, to, blocks, collisions };
+}
+
+/** One collision as the sentence the confirm shows. */
+export function collisionLabel(collision: CopyCollision): string {
+  const { incoming, existing, overlapMinutes } = collision;
+  return `${incoming.title} ${formatDayMinutes(incoming.startMin)}–${formatDayMinutes(incoming.endMin)} would overlap ${existing.title} ${formatDayMinutes(existing.startMin)}–${formatDayMinutes(existing.endMin)} (${formatDuration(overlapMinutes)}).`;
 }

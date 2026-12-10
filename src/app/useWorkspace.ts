@@ -272,10 +272,21 @@ export function useWorkspace() {
   // tab is open, so the page's first paint never waits on seven days. The
   // month is a third view over the same day projections, read the same way.
   const [view, setView] = useState<'day' | 'week' | 'month'>('day');
+  // The day the Day surface shows. It defaults to today, and a Month cell sets
+  // it: opening a cell must open that day's schedule, not just its note beside
+  // today's. `today` below stays the real day, for the clock, the now line and
+  // every "this week" mark.
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [weekAnchor, setWeekAnchor] = useState<string>(() => dayOf(new Date()));
   const [weekSnapshot] = useState(() => readWeekSnapshot());
   const [week, setWeek] = useState<WeekPayload | null>(null);
   const [weekStatus, setWeekStatus] = useState<WeekStatus>('loading');
+  // Seq of the write the week is showing but the worker has not confirmed
+  // by re-read yet. `-1` means the columns on screen are confirmed. While a
+  // write is unconfirmed the status is 'unconfirmed' and the optimistic
+  // payload is neither shown as ok nor cached: only the `fetchWeek` answer
+  // in the read effect — or a newer write's own re-read — clears it.
+  const weekUnconfirmedSeq = useRef(-1);
   const [weekReload, setWeekReload] = useState(0);
   // Every week write bumps this. A week read that started before a write
   // answers with older state than the board holds, so its answer is dropped.
@@ -287,7 +298,6 @@ export function useWorkspace() {
   const [month, setMonth] = useState<MonthPayload | null>(null);
   const [monthStatus, setMonthStatus] = useState<MonthStatus>('loading');
   const [monthReload, setMonthReload] = useState(0);
-  const monthSeq = useRef(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const weekRef = useRef<HTMLElement | null>(null);
   const monthRef = useRef<HTMLElement | null>(null);
@@ -322,7 +332,16 @@ export function useWorkspace() {
   // `ownLastSeq` is already on screen, and one above it is a fact from another
   // tab that this tab's view has not replayed yet.
   const ownLastSeq = useRef(0);
+  // The highest seq another tab has announced. The 50 ms debounce must never
+  // throw a newer notice away just because a timer is already pending: the
+  // timer reads this maximum when it fires, so no burst can drop the fact
+  // that decides whether a refresh is owed at all.
+  const maxRemoteSeq = useRef(0);
   const remoteReadTimer = useRef<number | null>(null);
+  // The view as of the last render, mirrored for the broadcast listener: it
+  // must refresh the board that is open without re-subscribing (and losing a
+  // pending timer) on every view change.
+  const viewRef = useRef<'day' | 'week' | 'month'>('day');
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -346,7 +365,14 @@ export function useWorkspace() {
     if (target > 0) container.scrollTop = target;
   }, []);
 
-  const displayedDay = dayOf(now);
+  const today = dayOf(now);
+  // What the Day surface draws and writes to. Today unless a Month cell (or a
+  // future control) chose another day; the selection is a day key, never a
+  // second cache of the plan itself.
+  const displayedDay = selectedDay ?? today;
+  // The real current week: the Monday of today, whoever the Week tab is
+  // showing. Month marks "this week" from this, never from the navigated week.
+  const currentWeekStart = mondayOf(today);
 
   // The selected week is always Monday to Sunday, and every column is a day key
   // from the same midnight rule as the day view. At midnight the day rolls,
@@ -376,14 +402,20 @@ export function useWorkspace() {
     ? withUnknownCells(readMonth)
     : emptyMonth(monthKey);
 
+  // The week and month anchors follow the real day: at midnight the boards
+  // return to the current week and month, whatever was being looked at.
   useEffect(() => {
-    setWeekAnchor(displayedDay);
-    setMonthAnchor(displayedDay);
-  }, [displayedDay]);
+    setWeekAnchor(today);
+    setMonthAnchor(today);
+  }, [today]);
 
   // Switching views is a change the person made, so focus follows it: the
   // board's range heading when the week or the month opens, and the Day tab
   // when the day comes back. `w`, `m` and the header tabs share this path.
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
   const firstRender = useRef(true);
   useEffect(() => {
     if (firstRender.current) {
@@ -397,6 +429,15 @@ export function useWorkspace() {
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
+  }, []);
+
+  // A Month cell opens that day on the Day surface, with its note beside it.
+  // Selecting the day is the whole point: the note alone would open yesterday's
+  // words next to today's schedule.
+  const openDay = useCallback((day: string) => {
+    setSelectedDay(day);
+    setNoteDay(day);
+    setView('day');
   }, []);
 
   // Closing the habits rail by the key, the button or the header puts focus
@@ -414,7 +455,10 @@ export function useWorkspace() {
   }, []);
 
   // Quantized to 30 seconds: the line moves every half minute, not every tick.
-  const nowMinutes = Math.floor(minutesSinceDayStart(now) * 2) / 2;
+  // The strip and the now line belong to today; on any other day there is no
+  // "current minute", so both rest instead of naming a block by today's clock.
+  const isToday = displayedDay === today;
+  const nowMinutes = isToday ? Math.floor(minutesSinceDayStart(now) * 2) / 2 : null;
 
   // A snapshot from a previous day must never render under today's header.
   const cachedPlan =
@@ -543,6 +587,10 @@ export function useWorkspace() {
   // again when someone asks), so an idle page does not poll. Running it
   // twice enters nothing new.
   useEffect(() => {
+    // The sweep enters blocks whose window already ended unstarted. Only
+    // today has a window that can have ended; sweeping a chosen past or
+    // future day would re-derive the backlog from a day nobody is living.
+    if (!isToday) return;
     let active = true;
     const controller = new AbortController();
 
@@ -567,7 +615,7 @@ export function useWorkspace() {
       active = false;
       controller.abort();
     };
-  }, [backlogReload, displayedDay]);
+  }, [backlogReload, displayedDay, isToday]);
 
   // Persist the queue for the next cold start, service down or not. Only a
   // confirmed read or write is stored; a refusal never is.
@@ -597,6 +645,10 @@ export function useWorkspace() {
         if (!active) return;
         // A write landed while the read was in flight; its result is newer.
         if (seq !== weekSeq.current) return;
+        // The re-read is the confirmation the write was waiting for. Clearing
+        // the pending seq here — and only here — is what lets the week be
+        // shown as ok and cached.
+        weekUnconfirmedSeq.current = -1;
         setWeek(payload);
         setWeekStatus('ok');
       })
@@ -613,19 +665,22 @@ export function useWorkspace() {
   }, [view, weekStartKey, weekReload]);
 
   // The week is cached as a whole, so the next open draws it with the service
-  // down. A week for another range is never written under this one's key.
+  // down. A week for another range is never written under this one's key, and
+  // an unconfirmed week is never written at all: its columns are a local
+  // guess until the re-read answers.
   useEffect(() => {
     if (!week || week.start !== weekStartKey) return;
-    if (weekStatus !== 'ok') return;
+    if (weekStatus !== 'ok' || weekUnconfirmedSeq.current !== -1) return;
     if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
   }, [week, weekStartKey, weekStatus]);
 
-  // The month reads once per month, for the rail and for its own tab. Like the
-  // week, a read that started before a write is dropped.
+  // The month reads once per month, for the rail and for its own tab, and again
+  // whenever the view changes: the grid is read-only, so a write can only have
+  // happened in the day or the week that was open before it. Without this a
+  // plan made minutes ago would be missing from the month that is opened next.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    const seq = monthSeq.current;
     setMonthStatus('loading');
 
     fetchMonth(monthKey, {
@@ -634,7 +689,6 @@ export function useWorkspace() {
     })
       .then((payload) => {
         if (!active) return;
-        if (seq !== monthSeq.current) return;
         setMonth(payload);
         setMonthStatus('ok');
       })
@@ -647,7 +701,7 @@ export function useWorkspace() {
       active = false;
       controller.abort();
     };
-  }, [monthKey, monthReload]);
+  }, [monthKey, monthReload, view]);
 
   // A month is cached whole, keyed by its own month, so a cold start draws it.
   useEffect(() => {
@@ -741,14 +795,28 @@ export function useWorkspace() {
     const onMessage = (event: MessageEvent): void => {
       const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
       if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      const lastSeq = message.lastSeq;
+      // Track the newest seq seen, even while a refresh is already pending:
+      // dropping a higher notice here is how a tab misses another tab's write.
+      if (message.lastSeq > maxRemoteSeq.current) maxRemoteSeq.current = message.lastSeq;
       if (remoteReadTimer.current !== null) return;
       remoteReadTimer.current = window.setTimeout(() => {
         remoteReadTimer.current = null;
         // The direct worker notice may have arrived first; then this was this
         // tab's own write and the screen already has it.
-        if (lastSeq <= ownLastSeq.current) return;
+        if (maxRemoteSeq.current <= ownLastSeq.current) return;
         reload();
+        // The Day read is not the whole page: the Week board's copy preview
+        // and the Month rail would run against stale facts for as long as
+        // they stayed open. Refresh the week whenever the week view is open
+        // (and mark it unconfirmed until that re-read answers), and refresh
+        // the month rail on *any* remote write — the rail is mounted beside
+        // the day view too, so gating the month on the open view left it on
+        // the pre-write month until the next view switch.
+        weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
+        setWeekReload((count) => count + 1);
+        setMonthReload((count) => count + 1);
       }, 50);
     };
 
@@ -790,6 +858,7 @@ export function useWorkspace() {
           setSessionError(
             queuedStart && !queuedStart.started ? queuedNotStarted(queuedStart) : null,
           );
+          setMonthReload((count) => count + 1);
         })
         .catch((error) => {
           setStatus(isRefused(error) ? 'rejected' : 'offline');
@@ -945,7 +1014,7 @@ export function useWorkspace() {
     // No plan and no cache, or an open session the service sent that failed
     // validation: the page cannot answer, and says so instead of guessing.
     const known = visiblePlan !== null && visiblePlan.openSessionInvalid !== true;
-    const resolved = resolveCurrentState(blocks, openSession, nowMinutes, known);
+    const resolved = resolveCurrentState(blocks, openSession, nowMinutes ?? -1, known);
     const named = blocks.find((block) => block.id === resolved.blockId) ?? null;
 
     return {
@@ -977,6 +1046,9 @@ export function useWorkspace() {
   // covers this moment. It says nothing about a block it cannot name.
   const toggleCurrent = useCallback(() => {
     if (sessionBusy !== null) return;
+    // S acts on the present moment. On a chosen day there is no moment to act
+    // on, so the key does nothing rather than starting a block by today's clock.
+    if (!isToday) return;
     if (present.openSession) {
       runSessionWrite('stop', present.openSession.blockId);
       return;
@@ -995,6 +1067,9 @@ export function useWorkspace() {
 
       const target = event.target;
       if (target instanceof HTMLElement) {
+        // A modal AlertDialog owns the keyboard: while one is open, d/w/m/b/h/l
+        // and / must not switch views or act underneath it and strand focus.
+        if (target.closest('[role="alertdialog"]')) return;
         const tag = target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         if (target.isContentEditable) return;
@@ -1088,6 +1163,7 @@ export function useWorkspace() {
         });
         updateBlocks((blocks) => [...blocks, created]);
         setStatus('ok');
+        setMonthReload((count) => count + 1);
         return created;
       } catch (error) {
         // The grid keeps its local draft; the block stays on screen.
@@ -1126,6 +1202,7 @@ export function useWorkspace() {
             return next;
           });
           setStatus('ok');
+          setMonthReload((count) => count + 1);
         })
         .catch((error) => {
           // The change stays where the person put it, marked on the block.
@@ -1327,6 +1404,7 @@ export function useWorkspace() {
               : [...blocks, picked.block],
           );
         }
+        setMonthReload((count) => count + 1);
         setIdeasStatus('ok');
         ensureIdeasRead();
         return { ok: true, value: picked.idea };
@@ -1444,6 +1522,7 @@ export function useWorkspace() {
               : [...blocks, result.block],
           );
         }
+        setMonthReload((count) => count + 1);
         setBacklogStatus('ok');
         return { ok: true, value: result.item };
       } catch (error) {
@@ -1497,11 +1576,21 @@ export function useWorkspace() {
       writeSeq.current += 1;
       try {
         const moved = await moveBlockToDayRequest(id, toDay);
+        // The optimistic move stands until the re-read lands; it already marks
+        // overlaps through `conflictIds` in the pure layer. The re-read then
+        // answers with the service's own conflict flags, so neither board can
+        // keep a stale overlap picture. Until that re-read answers the week
+        // is unconfirmed, not ok, and the optimistic move is not cached.
         setWeek((previous) =>
           previous && previous.start === weekStartKey
             ? applyBlockMove(previous, id, toDay, moved)
             : previous,
         );
+        weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
+        setWeekReload((count) => count + 1);
+        setMonthReload((count) => count + 1);
 
         const onThisDay = visiblePlan?.blocks.some((block) => block.id === id) ?? false;
         if (toDay === displayedDay || onThisDay) {
@@ -1511,7 +1600,6 @@ export function useWorkspace() {
           });
         }
 
-        setWeekStatus('ok');
         return { ok: true, value: moved };
       } catch (error) {
         return weekFailure(error, 'The block was not moved.');
@@ -1537,10 +1625,18 @@ export function useWorkspace() {
             ? applyCopiedBlocks(previous, to, result.blocks)
             : previous,
         );
+        // Re-read: the service owns the overlap flags, and blocks already on
+        // the target day must be marked the moment a copy lands on them.
+        // Until that re-read answers the week is unconfirmed, not ok, and
+        // the optimistic copy is not cached.
+        weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
+        setWeekReload((count) => count + 1);
+        setMonthReload((count) => count + 1);
         if (to === displayedDay && result.blocks.length > 0) {
           updateBlocks((blocks) => [...blocks, ...result.blocks]);
         }
-        setWeekStatus('ok');
         return { ok: true, copied: result.copied };
       } catch (error) {
         return weekFailure(error, 'The plan was not copied.');
@@ -1559,6 +1655,8 @@ export function useWorkspace() {
       const result = await handleBacklogReschedule(id, day);
       if (result.ok) {
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
       }
       return result;
@@ -1572,6 +1670,8 @@ export function useWorkspace() {
       const result = await pickIdeaOn(id, day);
       if (result.ok) {
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
       }
       return result;
@@ -1707,7 +1807,6 @@ export function useWorkspace() {
     setMonthStatus,
     monthReload,
     setMonthReload,
-    monthSeq,
     scrollRef,
     weekRef,
     monthRef,
@@ -1724,7 +1823,12 @@ export function useWorkspace() {
     mutated,
     writeSeq,
     reloadRef,
+    today,
+    isToday,
+    selectedDay,
+    setSelectedDay,
     displayedDay,
+    currentWeekStart,
     weekStartKey,
     cachedWeek,
     readWeek,
@@ -1735,6 +1839,7 @@ export function useWorkspace() {
     boardMonth,
     firstRender,
     openNote,
+    openDay,
     closeHabits,
     closeLog,
     nowMinutes,

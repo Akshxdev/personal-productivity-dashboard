@@ -6,6 +6,13 @@ import type {
   Ref,
 } from 'react';
 import { bindDrag, dragThreshold } from '@ui-sdk/core';
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from '@ui-sdk/react/alert-dialog';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
 import type { BacklogWriteResult } from './backlog';
 import type { BacklogFeedStatus } from './BacklogPanel';
@@ -16,7 +23,9 @@ import type { IdeasStatus } from './IdeasPanel';
 import type { IdeaWriteResult } from './ideas';
 import {
   barRatio,
+  collisionLabel,
   columnLabel,
+  copyPlanPreview,
   copyPlanRefusal,
   dayMonthLabel,
   isWeekEmpty,
@@ -24,6 +33,7 @@ import {
   weekBarScale,
   weekRangeLabel,
   weekdayLabel,
+  type CopyPlanPreview,
   type WeekWriteResult,
 } from './week';
 
@@ -34,13 +44,14 @@ import {
  *
  * Every state is written: reading, a week with nothing planned, a full week,
  * the service down with and without a cached week, an unreadable answer, a
- * refused move or copy, storage full, and a sealed column. Nothing here writes
- * a total; planned and worked minutes arrive from the service and the board
- * only draws them.
+ * refused move or copy, a copy waiting for its confirm, storage full, and a
+ * sealed column. Nothing here writes a total; planned and worked minutes arrive
+ * from the service and the board only draws them.
  */
 
 export type WeekStatus =
   | 'loading'
+  | 'unconfirmed'
   | 'ok'
   | 'offline'
   | 'bad-answer'
@@ -49,6 +60,7 @@ export type WeekStatus =
 
 const STATUS_MARK: Record<Exclude<WeekStatus, 'ok'>, string> = {
   loading: 'reading the week…',
+  unconfirmed: 'unconfirmed · refreshing the week…',
   offline: 'offline · showing the last read',
   'bad-answer': 'bad answer · showing the last read',
   rejected: 'change refused',
@@ -102,6 +114,36 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+/**
+ * Whether two previews describe the same copy. Blocks and collisions are
+ * compared by the facts the confirm shows — identity, title and window — so
+ * a re-derived preview can tell “unchanged” from “changed underneath”.
+ */
+export function sameCopyPreview(
+  a: CopyPlanPreview,
+  b: CopyPlanPreview,
+): boolean {
+  if (a.from !== b.from || a.to !== b.to) return false;
+  if (a.blocks.length !== b.blocks.length) return false;
+  if (a.collisions.length !== b.collisions.length) return false;
+  const sameBlock = (x: DayBlock, y: DayBlock): boolean =>
+    x.id === y.id &&
+    x.title === y.title &&
+    x.startMin === y.startMin &&
+    x.endMin === y.endMin;
+  return (
+    a.blocks.every((block, index) => sameBlock(block, b.blocks[index]!)) &&
+    a.collisions.every((collision, index) => {
+      const other = b.collisions[index]!;
+      return (
+        sameBlock(collision.incoming, other.incoming) &&
+        sameBlock(collision.existing, other.existing) &&
+        collision.overlapMinutes === other.overlapMinutes
+      );
+    })
+  );
+}
+
 export function WeekBoard({
   boardRef,
   week,
@@ -128,21 +170,81 @@ export function WeekBoard({
   const dragCleanup = useRef<(() => void) | null>(null);
   const [sentence, setSentence] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Synchronous guard: two Enters in one tick must not both dispatch before
+  // `busy` renders. The ref flips before any await, the state only catches up.
+  const busyRef = useRef(false);
+  const setBusyGuarded = useCallback((next: boolean) => {
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
   const [copyFrom, setCopyFrom] = useState(week.start);
   const [copyTo, setCopyTo] = useState(week.days[1]?.day ?? week.start);
+  // A copy is a bulk write of one event per block, so it is confirmed before it
+  // is sent. The preview carries the collisions, never a silent overwrite.
+  const [confirmCopy, setConfirmCopy] = useState<CopyPlanPreview | null>(null);
+  // The confirm as of the last render, mirrored for the effects below: a
+  // fresh week payload must be able to refresh the preview without the
+  // effect depending on the preview itself (which would loop).
+  const confirmCopyRef = useRef<CopyPlanPreview | null>(null);
+  useEffect(() => {
+    confirmCopyRef.current = confirmCopy;
+  }, [confirmCopy]);
+
+  // A newer week payload invalidates a preview built on the old columns.
+  // Re-derive it from the days now on screen — or refuse the copy outright
+  // when the new read sealed the target or emptied the source — rather than
+  // letting a confirm written against yesterday's facts send the copy. While
+  // a copy this tab sent is in flight the snapshot is left alone: `runCopy`
+  // holds the from/to it dispatched and closes the dialog itself.
+  useEffect(() => {
+    const shown = confirmCopyRef.current;
+    if (!shown || busyRef.current) return;
+    const refusal = copyPlanRefusal(shown.from, shown.to, week.days);
+    if (refusal) {
+      setConfirmCopy(null);
+      setSentence(`${refusal} Nothing was copied.`);
+      return;
+    }
+    const fresh = copyPlanPreview(week.days, shown.from, shown.to);
+    if (fresh.blocks.length === 0) {
+      setConfirmCopy(null);
+      setSentence(
+        `${columnLabel(shown.from)} has nothing to copy anymore. Nothing was copied.`,
+      );
+      return;
+    }
+    if (!sameCopyPreview(fresh, shown)) setConfirmCopy(fresh);
+  }, [week]);
+
+  // The week going unconfirmed — a write landed elsewhere, in this tab or
+  // another — retires a pending confirm at once, before the re-read even
+  // lands. The dialog the person was answering described columns that no
+  // longer hold; nothing is sent from it. A copy already in flight is not
+  // interrupted (`busyRef`), because its write is past the point of asking.
+  useEffect(() => {
+    if (status !== 'unconfirmed' || busyRef.current) return;
+    if (!confirmCopyRef.current) return;
+    setConfirmCopy(null);
+    setSentence(
+      'The week changed elsewhere. Nothing was copied — check the plan and try again.',
+    );
+  }, [status]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickDay, setPickDay] = useState(
     week.days.some((day) => day.day === today) ? today : week.start,
   );
 
-  // A new week is a new set of columns: the chosen copy days, the picker target
-  // and the last sentence all belong to the week that was on screen.
+  // A new week is a new set of columns: the chosen copy days, the picker target,
+  // the confirm and the last sentence all belong to the week that was on screen.
+  // This watches the range, not `week.days`: the read after a write replaces the
+  // days, and a copy's own sentence has to survive its answer.
   useEffect(() => {
     setCopyFrom(week.start);
     setCopyTo(week.days[1]?.day ?? week.start);
     setPickDay(week.days.some((day) => day.day === today) ? today : week.start);
+    setConfirmCopy(null);
     setSentence(null);
-  }, [today, week.start, week.days]);
+  }, [today, week.start]);
 
   useEffect(() => {
     return () => {
@@ -151,7 +253,7 @@ export function WeekBoard({
   }, []);
 
   const scale = weekBarScale(week.days);
-  const emptyWeek = hasRead && isWeekEmpty(week);
+  const emptyWeek = hasRead && status !== 'unconfirmed' && isWeekEmpty(week);
   const mark =
     status === 'ok' || (status === 'loading' && hasRead)
       ? null
@@ -199,31 +301,43 @@ export function WeekBoard({
 
           if (next.kind === 'block') {
             if (targetDay === next.fromDay) return;
-            setBusy(true);
-            void onMoveBlock(next.id, targetDay).then((result) => {
-              setBusy(false);
-              setSentence(
-                result.ok
-                  ? `Moved the block to ${columnLabel(targetDay)}.`
-                  : result.detail,
-              );
-            });
+            setBusyGuarded(true);
+            void (async () => {
+              try {
+                const result = await onMoveBlock(next.id, targetDay);
+                setSentence(
+                  result.ok
+                    ? `Moved the block to ${columnLabel(targetDay)}.`
+                    : result.detail,
+                );
+              } catch {
+                setSentence('The move did not complete. Nothing was changed.');
+              } finally {
+                setBusyGuarded(false);
+              }
+            })();
             return;
           }
 
-          setBusy(true);
-          void onRescheduleBacklog(next.id, targetDay).then((result) => {
-            setBusy(false);
-            setSentence(
-              result.ok
-                ? `Rescheduled ${result.value.title} to ${columnLabel(targetDay)}.`
-                : result.detail,
-            );
-          });
+          setBusyGuarded(true);
+          void (async () => {
+            try {
+              const result = await onRescheduleBacklog(next.id, targetDay);
+              setSentence(
+                result.ok
+                  ? `Rescheduled ${result.value.title} to ${columnLabel(targetDay)}.`
+                  : result.detail,
+              );
+            } catch {
+              setSentence('The reschedule did not complete. Nothing was changed.');
+            } finally {
+              setBusyGuarded(false);
+            }
+          })();
         },
       });
     },
-    [onMoveBlock, onRescheduleBacklog],
+    [onMoveBlock, onRescheduleBacklog, setBusyGuarded],
   );
 
   const onBlockKeyDown = useCallback(
@@ -242,52 +356,131 @@ export function WeekBoard({
         );
         return;
       }
-      setBusy(true);
-      void onMoveBlock(block.id, target.day).then((result) => {
-        setBusy(false);
-        setSentence(
-          result.ok
-            ? `Moved ${result.value?.title ?? block.title} to ${columnLabel(target.day)}.`
-            : result.detail,
-        );
-      });
+      setBusyGuarded(true);
+      void (async () => {
+        try {
+          const result = await onMoveBlock(block.id, target.day);
+          setSentence(
+            result.ok
+              ? `Moved ${result.value?.title ?? block.title} to ${columnLabel(target.day)}.`
+              : result.detail,
+          );
+        } catch {
+          setSentence('The move did not complete. Nothing was changed.');
+        } finally {
+          setBusyGuarded(false);
+        }
+      })();
     },
-    [onMoveBlock, week.days],
+    [onMoveBlock, setBusyGuarded, week.days],
   );
 
   // The two refusals the service would give are answered here first, so the
   // sentence is instant and the button says why it is off.
   const copyRefusal = copyPlanRefusal(copyFrom, copyTo, week.days);
 
-  const submitCopy = async (event: FormEvent<HTMLFormElement>) => {
+  // Choosing copy and target opens the confirm; nothing is written until the
+  // person answers it. The preview names every block that would be created and
+  // every minute range it would land on top of.
+  const submitCopy = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (busy) return;
+    if (busyRef.current) return;
+    if (!hasRead) {
+      setSentence('The week has not been read yet, so there is nothing to copy. Nothing was written.');
+      return;
+    }
+    if (status === 'unconfirmed') {
+      setSentence('The week has not been read again yet, so there is nothing to copy. Nothing was written.');
+      return;
+    }
     if (copyRefusal) {
       setSentence(copyRefusal);
       return;
     }
-    setBusy(true);
+    const preview = copyPlanPreview(week.days, copyFrom, copyTo);
+    if (preview.blocks.length === 0) {
+      setSentence(`${columnLabel(copyFrom)} has nothing to copy. Nothing was written.`);
+      return;
+    }
     setSentence(null);
-    const result = await onCopyPlan(copyFrom, copyTo);
-    setBusy(false);
-    setSentence(
-      result.ok
-        ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(copyFrom)} to ${columnLabel(copyTo)}. The copies are editable; no session or outcome came with them.`
-        : result.detail,
-    );
+    setConfirmCopy(preview);
+  };
+
+  const runCopy = async (preview: CopyPlanPreview) => {
+    if (busyRef.current) return;
+    // Re-derive at confirm time: the week on screen now is the authority,
+    // not the snapshot shown when the dialog opened. If a re-read changed
+    // the plan underneath — another tab's write, a sealed target, an
+    // emptied source — the fresh preview replaces the shown one and the
+    // person answers again; a copy nobody agreed to is never sent.
+    const refusal = copyPlanRefusal(preview.from, preview.to, week.days);
+    if (refusal) {
+      setConfirmCopy(null);
+      setSentence(`${refusal} Nothing was copied.`);
+      return;
+    }
+    const fresh = copyPlanPreview(week.days, preview.from, preview.to);
+    if (fresh.blocks.length === 0) {
+      setConfirmCopy(null);
+      setSentence(
+        `${columnLabel(preview.from)} has nothing to copy anymore. Nothing was copied.`,
+      );
+      return;
+    }
+    if (!sameCopyPreview(fresh, preview)) {
+      setConfirmCopy(fresh);
+      setSentence('The plan changed. Review the copy again — nothing was copied.');
+      return;
+    }
+    const { from, to } = fresh;
+    // Unique incoming blocks that would overlap — a pair count overstates
+    // when one copy lands on two existing blocks.
+    const collisionCount = new Set(fresh.collisions.map((c) => c.incoming.id)).size;
+    // The confirm stays open while the write is in flight, so its two answers
+    // are visibly disabled and the same copy cannot be sent twice.
+    setBusyGuarded(true);
+    setSentence(null);
+    try {
+      const result = await onCopyPlan(from, to);
+      setConfirmCopy(null);
+      setSentence(
+        result.ok
+          ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(from)} to ${columnLabel(to)}.${
+              collisionCount > 0
+                ? ` ${plural(collisionCount, 'block')} overlapped what was already there; nothing was replaced.`
+                : ''
+            } The copies are editable; no session or outcome came with them.`
+          : result.detail,
+      );
+    } catch {
+      setSentence('The copy did not complete. Nothing was changed.');
+    } finally {
+      setBusyGuarded(false);
+    }
+  };
+
+  const cancelCopy = () => {
+    if (busyRef.current) return;
+    setConfirmCopy(null);
+    setSentence('Nothing was copied.');
   };
 
   const pick = async (idea: Idea) => {
-    if (busy) return;
-    setBusy(true);
+    if (busyRef.current) return;
+    setBusyGuarded(true);
     setSentence(null);
-    const result = await onPickIdea(idea.id, pickDay);
-    setBusy(false);
-    if (result.ok) {
-      setPickerOpen(false);
-      setSentence(`Placed ${idea.title} on ${columnLabel(pickDay)}.`);
-    } else {
-      setSentence(result.detail);
+    try {
+      const result = await onPickIdea(idea.id, pickDay);
+      if (result.ok) {
+        setPickerOpen(false);
+        setSentence(`Placed ${idea.title} on ${columnLabel(pickDay)}.`);
+      } else {
+        setSentence(result.detail);
+      }
+    } catch {
+      setSentence('The idea was not placed. Nothing was changed.');
+    } finally {
+      setBusyGuarded(false);
     }
   };
 
@@ -375,8 +568,15 @@ export function WeekBoard({
           <button
             type="submit"
             className="panel-button"
-            disabled={busy || copyRefusal !== null}
-            title={copyRefusal ?? undefined}
+            disabled={busy || !hasRead || status === 'unconfirmed' || copyRefusal !== null}
+            title={
+              copyRefusal ??
+              (!hasRead
+                ? 'The week has not been read yet.'
+                : status === 'unconfirmed'
+                  ? 'The week is being read again.'
+                  : undefined)
+            }
           >
             Copy plan
           </button>
@@ -415,6 +615,15 @@ export function WeekBoard({
             ? 'Nothing planned this week yet. Drag a block from another day, copy a plan, or pull an idea.'
             : '')}
       </p>
+
+      {confirmCopy ? (
+        <CopyPlanConfirm
+          preview={confirmCopy}
+          busy={busy}
+          onConfirm={() => void runCopy(confirmCopy)}
+          onCancel={cancelCopy}
+        />
+      ) : null}
 
       {pickerOpen ? (
         <div className="week-picker" id="week-idea-picker">
@@ -558,6 +767,108 @@ export function WeekBoard({
   );
 }
 
+/**
+ * The confirm a copy must pass before it writes anything. It says how many
+ * blocks the copy would create — one `block.created` event each — and lists
+ * every minute range on the target day that would land on a block already
+ * planned there. Nothing is overwritten, and nothing is filtered out: the
+ * collisions are shown, then the person decides.
+ *
+ * The dialog's focus, Escape and ARIA come from the UI SDK; this component
+ * supplies the facts and the two answers.
+ */
+export interface CopyPlanConfirmProps {
+  preview: CopyPlanPreview;
+  /** A copy is in flight; a second answer must not send another. */
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function CopyPlanConfirm({
+  preview,
+  busy,
+  onConfirm,
+  onCancel,
+}: CopyPlanConfirmProps) {
+  const { from, to, blocks, collisions } = preview;
+  const count = blocks.length;
+
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        // Every close is the person saying no: nothing was sent.
+        if (!open) onCancel();
+      }}
+      dismissible={!busy}
+    >
+      <AlertDialogBackdrop className="sheet-scrim" />
+      <AlertDialogContent
+        className="sheet-panel week-copy-confirm"
+        initialFocus={collisions.length > 0 ? '[data-copy-confirm-cancel]' : '[data-copy-confirm-submit]'}
+      >
+        <AlertDialogTitle className="sheet-title">
+          Copy {columnLabel(from)} onto {columnLabel(to)}?
+        </AlertDialogTitle>
+        <AlertDialogDescription className="sheet-lead">
+          {plural(count, 'block')} become {plural(count, 'new block')} on{' '}
+          {columnLabel(to)}, recorded as{' '}
+          {count === 1 ? 'one block.created event' : `${count} block.created events`}. Sessions,
+          coverage and outcomes stay behind.
+        </AlertDialogDescription>
+
+        {collisions.length === 0 ? (
+          <p className="week-copy-clear" data-copy-collisions="0">
+            Nothing on {columnLabel(to)} overlaps what is being copied. No block is replaced.
+          </p>
+        ) : (
+          <div className="week-copy-collisions" data-copy-collisions={collisions.length}>
+            <p className="week-copy-collisions-lead">
+              {collisions.length === 1
+                ? `One minute range on ${columnLabel(to)} would land on a block already there:`
+                : `${collisions.length} minute ranges on ${columnLabel(to)} would land on blocks already there:`}
+            </p>
+            <ul className="week-copy-collisions-list">
+              {collisions.map((collision) => (
+                <li key={`${collision.incoming.id}-${collision.existing.id}`}>
+                  {collisionLabel(collision)}
+                </li>
+              ))}
+            </ul>
+            <p className="week-copy-collisions-note">
+              Nothing is replaced. The blocks already on {columnLabel(to)} stay where they
+              are, and both are marked as overlapping.
+            </p>
+          </div>
+        )}
+
+        <div className="sheet-actions">
+          <button
+            type="button"
+            className="sheet-submit"
+            data-copy-confirm-submit="true"
+            disabled={busy}
+            aria-busy={busy ? true : undefined}
+            onClick={onConfirm}
+          >
+            {busy ? 'Copying…' : `Copy ${plural(count, 'block')}`}
+          </button>
+          <button
+            type="button"
+            className="sheet-cancel"
+            data-copy-confirm-cancel="true"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
 function WeekColumn({
   day,
   today,
@@ -635,7 +946,7 @@ function WeekColumn({
               <article
                 className="week-block"
                 tabIndex={0}
-                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed' : ''}. Alt left or right moves it to another day.`}
+                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed. A sealed day cannot be changed' : '. Alt left or right moves it to another day'}.`}
                 aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 data-dragging={drag?.kind === 'block' && drag.id === block.id ? 'true' : undefined}
                 data-unsaved={block.conflict ? 'true' : undefined}
@@ -712,14 +1023,20 @@ function WeekBacklogRow({
     if (busy) return;
     setError(null);
     onBusy(true);
-    const result = await onReschedule(item.id, day);
-    onBusy(false);
-    if (!result.ok) {
-      setError(result.detail);
-      onSentence(result.detail);
-      return;
+    try {
+      const result = await onReschedule(item.id, day);
+      if (!result.ok) {
+        setError(result.detail);
+        onSentence(result.detail);
+        return;
+      }
+      onSentence(`Rescheduled ${result.value.title} to ${columnLabel(day)}.`);
+    } catch {
+      setError('The reschedule did not complete. Nothing was changed.');
+      onSentence('The reschedule did not complete. Nothing was changed.');
+    } finally {
+      onBusy(false);
     }
-    onSentence(`Rescheduled ${result.value.title} to ${columnLabel(day)}.`);
   };
 
   return (
@@ -729,9 +1046,39 @@ function WeekBacklogRow({
         role="button"
         tabIndex={0}
         aria-label={`${item.title}, ${item.cause}, waiting ${formatAge(ageDays(item.enteredAt, now))}. Drag it onto a day, or choose a day below.`}
+        aria-keyshortcuts="Enter"
         onPointerDown={(event) =>
           onPointerDown(event, { kind: 'backlog', id: item.id, fromDay: null })
         }
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          setDay((current) => {
+            const target = days.find((entry) => entry.day === current && !entry.sealed);
+            if (!target) {
+              onSentence('There is no unsealed day to reschedule onto.');
+              return current;
+            }
+            if (busy) return current;
+            // Enter/Space on the grip reschedules onto the chosen day below.
+            void (async () => {
+              onBusy(true);
+              try {
+                const result = await onReschedule(item.id, target.day);
+                onSentence(
+                  result.ok
+                    ? `Rescheduled ${result.value.title} to ${columnLabel(target.day)}.`
+                    : result.detail,
+                );
+              } catch {
+                onSentence('The reschedule did not complete. Nothing was changed.');
+              } finally {
+                onBusy(false);
+              }
+            })();
+            return current;
+          });
+        }}
       >
         <span className="week-backlog-title">{item.title}</span>
         <span className="week-backlog-meta mono">

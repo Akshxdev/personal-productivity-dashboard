@@ -93,7 +93,7 @@ export function InterruptSheet({
     >
       <AlertDialogBackdrop className="sheet-scrim" />
       <AlertDialogContent
-        className="interrupt-sheet"
+        className="sheet-panel"
         initialFocus="[data-interrupt-first]"
       >
         <AlertDialogTitle className="sheet-title">

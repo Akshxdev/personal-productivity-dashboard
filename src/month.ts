@@ -253,17 +253,29 @@ export function monthOfPayload(payload: MonthPayload): string {
 /**
  * Which cell the arrow keys land on from the focused one, or null when the move
  * would leave the grid. Rows are whole weeks, so a move is a fixed step.
+ *
+ * `Home` and `End` go to the month's own edges — the 1st and the last day — not
+ * to the padding cells of a neighbouring month, because the month on screen is
+ * the subject. Without a month key they fall back to the grid's own edges, which
+ * is what a caller that only knows the cells can promise.
  */
 export function moveCell(
   cells: readonly string[],
   from: string,
   key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown' | 'Home' | 'End',
+  monthKey?: string,
 ): string | null {
   const index = cells.indexOf(from);
   if (index === -1) return null;
 
-  if (key === 'Home') return cells[0] ?? null;
-  if (key === 'End') return cells[cells.length - 1] ?? null;
+  if (key === 'Home' || key === 'End') {
+    const inMonth = monthKey
+      ? cells.filter((cell) => monthKeyOf(cell) === monthKey)
+      : cells;
+    const range = inMonth.length > 0 ? inMonth : cells;
+    if (key === 'Home') return range[0] ?? null;
+    return range[range.length - 1] ?? null;
+  }
 
   const step =
     key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : key === 'ArrowDown' ? 7 : -7;

@@ -1,7 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MonthDay, MonthPayload } from './api';
-import { MonthBoard, cellDateLabel, cellLabel, type MonthBoardProps } from './MonthBoard';
+import {
+  MONTH_CELL_CLASS,
+  MonthBoard,
+  cellDateLabel,
+  cellLabel,
+  type MonthBoardProps,
+} from './MonthBoard';
 import { monthCells, unknownMonthDay } from './month';
 
 /**
@@ -123,6 +129,62 @@ describe('the month grid', () => {
     expect(html.match(/data-note="true"/g)).toHaveLength(1);
     expect(html).toContain('sealed, this week, open the day and its note');
     expect(html).toContain('has a note');
+    // The note mark is a dot, not a word: one drawn mark, no text beside it.
+    expect(html).toContain('class="month-cell-note"');
+    expect(html).toContain('data-note-dot="true"');
+    expect(html).not.toContain('>·</span>');
+  });
+
+  it('mutes the days a neighbouring month lends to the grid', () => {
+    const html = render();
+    const cells = monthCells(DECEMBER);
+    const neighbours = cells.filter((cell) => !cell.startsWith(DECEMBER));
+    // December 2026 reaches back to 30 November and forward to 3 January.
+    expect(neighbours).toEqual([
+      '2026-11-30',
+      '2027-01-01',
+      '2027-01-02',
+      '2027-01-03',
+    ]);
+    expect(html.match(/data-in-month="false"/g)).toHaveLength(neighbours.length);
+    for (const cell of neighbours) {
+      // The muted cell is still a day: it keeps its button and its own label.
+      expect(html).toContain(`data-day="${cell}"`);
+      expect(html).toContain(cellDateLabel(cell));
+    }
+  });
+
+  it('keeps the cells in grid order, so arrow keys have one path to follow', () => {
+    const html = render();
+    const days = [...html.matchAll(/class="month-cell-button" data-day="([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(days).toEqual(monthCells(DECEMBER));
+  });
+
+  it('draws 28, 30 and 31-day months as whole Monday-first weeks', () => {
+    for (const [key, length] of [
+      ['2026-02', 28],
+      ['2026-11', 30],
+      ['2026-12', 31],
+    ] as const) {
+      const cells = monthCells(key);
+      const html = render({
+        month: month({
+          month: key,
+          days: cells.map((day) => cell({ day })),
+        }),
+        today: `${key}-10`,
+        currentWeekStart: cells[0] ?? `${key}-01`,
+      });
+      expect(html.match(/month-cell-button/g)).toHaveLength(cells.length);
+      expect(html.match(/data-in-month="true"/g)).toHaveLength(length);
+      // The first column is always Monday: every seventh cell is a Monday.
+      for (let index = 0; index < cells.length; index += 7) {
+        expect(new Date(`${cells[index]}T12:00:00`).getDay()).toBe(1);
+      }
+      expect(new Date(`${cells[0]}T12:00:00`).getDay()).toBe(1);
+    }
   });
 
   it('marks a day with a slip, once, however many blocks slipped', () => {
@@ -204,9 +266,11 @@ describe('the month grid before anything is read', () => {
 describe('a cell is reachable and openable', () => {
   it('makes every cell a button, so the grid is walkable by keyboard', () => {
     const html = render();
-    expect(html.match(/<button type="button" class="month-cell-button"/g)).toHaveLength(
-      monthCells(DECEMBER).length,
-    );
+    // The class is one constant: the arrow-key handler finds the focused cell by
+    // exactly this name, so the markup and the selector cannot drift apart.
+    expect(
+      html.match(new RegExp(`<button type="button" class="${MONTH_CELL_CLASS}"`, 'g')),
+    ).toHaveLength(monthCells(DECEMBER).length);
     // Each button carries the day it opens.
     expect(html).toContain('data-day="2026-12-04"');
   });

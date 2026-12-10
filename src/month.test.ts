@@ -180,11 +180,46 @@ describe('the month grid is whole Monday-to-Sunday weeks', () => {
     expect(moveCell(cells, '2026-12-01', 'ArrowLeft')).toBe('2026-11-30');
     expect(moveCell(cells, '2026-12-01', 'ArrowDown')).toBe('2026-12-08');
     expect(moveCell(cells, '2026-12-01', 'ArrowUp')).toBe(null);
+    // Without a month key, Home and End are the grid's own edges: the first and
+    // last cells drawn, which are whole-week padding around the month.
     expect(moveCell(cells, first, 'Home')).toBe(first);
     expect(moveCell(cells, '2026-12-02', 'Home')).toBe(first);
     expect(moveCell(cells, '2026-12-02', 'End')).toBe(last);
     expect(moveCell(cells, last, 'ArrowRight')).toBe(null);
     expect(moveCell(cells, 'not-a-cell', 'ArrowRight')).toBe(null);
+  });
+
+  it('sends Home and End to the month\'s own first and last day', () => {
+    const cells = monthCells(DECEMBER);
+    // The grid starts on 30 November and ends on 3 January, but the month on
+    // screen is December: Home is its 1st, End its 31st, never a neighbour.
+    expect(moveCell(cells, '2026-12-04', 'Home', DECEMBER)).toBe('2026-12-01');
+    expect(moveCell(cells, '2026-12-04', 'End', DECEMBER)).toBe('2026-12-31');
+    expect(moveCell(cells, '2026-11-30', 'End', DECEMBER)).toBe('2026-12-31');
+    expect(moveCell(cells, '2027-01-02', 'Home', DECEMBER)).toBe('2026-12-01');
+    // A key with no cell in the month falls back to the grid's edges rather than
+    // answering nothing.
+    expect(moveCell(cells, '2026-12-04', 'Home', '2027-02')).toBe(cells[0]);
+    expect(moveCell(cells, '2026-12-04', 'End', '2027-02')).toBe(cells[cells.length - 1]);
+  });
+
+  it('draws a 28, a 30 and a 31-day month without dropping or padding a day', () => {
+    for (const [key, length] of [
+      ['2026-02', 28],
+      ['2026-11', 30],
+      ['2026-12', 31],
+    ] as const) {
+      const cells = monthCells(key);
+      const inside = cells.filter((cell) => isInMonth(cell, key));
+      expect(inside).toHaveLength(length);
+      // Monday-first: the first cell is a Monday and the last a Sunday, and each
+      // row is one whole week of seven cells.
+      for (const week of monthWeeks(key)) {
+        expect(week).toHaveLength(7);
+        expect(new Date(`${week[0]}T12:00:00`).getDay()).toBe(1);
+        expect(new Date(`${week[6]}T12:00:00`).getDay()).toBe(0);
+      }
+    }
   });
 });
 
