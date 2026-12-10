@@ -5,7 +5,9 @@ import {
   applyBlockMove,
   applyCopiedBlocks,
   barRatio,
+  collisionLabel,
   columnLabel,
+  copyPlanPreview,
   copyPlanRefusal,
   dayMonthLabel,
   emptyWeek,
@@ -17,6 +19,7 @@ import {
   weekRangeLabel,
   weekTotal,
   weekdayLabel,
+  windowOverlap,
   withRecalculatedTotal,
 } from './week';
 
@@ -380,5 +383,97 @@ describe('the copy form refuses before the round trip', () => {
 
   it('lets a valid copy through to the service', () => {
     expect(copyPlanRefusal(MONDAY, '2026-12-02', days)).toBeNull();
+  });
+});
+
+/**
+ * The confirm a copy must pass. A copy is one `block_created` event per Block,
+ * so the preview is also the event count; and because a copy adds rather than
+ * replaces, every window it would land on top of is reported, never resolved.
+ */
+describe('what a copy would do', () => {
+  const TUESDAY = '2026-12-01';
+
+  function plan(targetBlocks: DayBlock[], sourceBlocks: DayBlock[]) {
+    return week([
+      day({ day: MONDAY, blocks: sourceBlocks }),
+      day({ day: TUESDAY, blocks: targetBlocks }),
+      ...emptyWeek(MONDAY).days.slice(2),
+    ]);
+  }
+
+  it('names one block per block_created event the copy will write', () => {
+    const payload = plan(
+      [],
+      [
+        block({ id: 'a', day: MONDAY, startMin: 540, endMin: 600 }),
+        block({ id: 'b', day: MONDAY, startMin: 660, endMin: 720 }),
+      ],
+    );
+
+    const preview = copyPlanPreview(payload.days, MONDAY, TUESDAY);
+    expect(preview.from).toBe(MONDAY);
+    expect(preview.to).toBe(TUESDAY);
+    expect(preview.blocks.map((entry) => entry.id)).toEqual(['a', 'b']);
+    expect(preview.collisions).toEqual([]);
+  });
+
+  it('reports an overlap on the target day instead of overwriting it', () => {
+    const payload = plan(
+      [block({ id: 'there', day: TUESDAY, startMin: 570, endMin: 630, title: 'Review' })],
+      [block({ id: 'copy', day: MONDAY, startMin: 540, endMin: 600, title: 'Deep work' })],
+    );
+
+    const preview = copyPlanPreview(payload.days, MONDAY, TUESDAY);
+    expect(preview.collisions).toHaveLength(1);
+    expect(preview.collisions[0]).toMatchObject({
+      overlapMinutes: 30,
+      incoming: { id: 'copy' },
+      existing: { id: 'there' },
+    });
+    expect(collisionLabel(preview.collisions[0]!)).toBe(
+      'Deep work 09:00–10:00 would overlap Review 09:30–10:30 (30m).',
+    );
+  });
+
+  it('treats a shared edge as touching, not as an overlap', () => {
+    expect(windowOverlap({ startMin: 540, endMin: 600 }, { startMin: 600, endMin: 660 })).toBe(0);
+    expect(windowOverlap({ startMin: 600, endMin: 660 }, { startMin: 540, endMin: 600 })).toBe(0);
+    expect(windowOverlap({ startMin: 540, endMin: 600 }, { startMin: 540, endMin: 600 })).toBe(60);
+    expect(windowOverlap({ startMin: 540, endMin: 600 }, { startMin: 700, endMin: 760 })).toBe(0);
+  });
+
+  it('reports every collision, one per colliding pair, in time order', () => {
+    const payload = plan(
+      [
+        block({ id: 'late', day: TUESDAY, startMin: 660, endMin: 720, title: 'Review' }),
+        block({ id: 'early', day: TUESDAY, startMin: 540, endMin: 600, title: 'Standup' }),
+      ],
+      [
+        block({ id: 'copy-late', day: MONDAY, startMin: 660, endMin: 720, title: 'Calls' }),
+        block({ id: 'copy-early', day: MONDAY, startMin: 540, endMin: 600, title: 'Deep work' }),
+      ],
+    );
+
+    const preview = copyPlanPreview(payload.days, MONDAY, TUESDAY);
+    expect(preview.collisions.map((entry) => entry.incoming.id)).toEqual([
+      'copy-early',
+      'copy-late',
+    ]);
+    expect(preview.collisions.map((entry) => entry.existing.id)).toEqual(['early', 'late']);
+    expect(preview.collisions.every((entry) => entry.overlapMinutes === 60)).toBe(true);
+  });
+
+  it('answers an empty copy for an empty source, not an error', () => {
+    const payload = plan([], []);
+    const preview = copyPlanPreview(payload.days, MONDAY, TUESDAY);
+    expect(preview.blocks).toEqual([]);
+    expect(preview.collisions).toEqual([]);
+  });
+
+  it('answers an empty preview for a day it cannot see', () => {
+    const payload = plan([], [block({ day: MONDAY })]);
+    expect(copyPlanPreview(payload.days, '2026-01-01', TUESDAY).blocks).toEqual([]);
+    expect(copyPlanPreview(payload.days, MONDAY, '2026-01-01').blocks).toEqual([]);
   });
 });

@@ -1,7 +1,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
-import { WeekBoard, type WeekBoardProps } from './WeekBoard';
+import {
+  CopyPlanConfirm,
+  WeekBoard,
+  type CopyPlanConfirmProps,
+  type WeekBoardProps,
+} from './WeekBoard';
 
 /**
  * Static markup is the first paint and the state surface: the board must say
@@ -269,5 +274,89 @@ describe('the copy form refuses before the round trip', () => {
     const html = render({ week: planned });
     expect(html).toContain('aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"');
     expect(html).toContain('tabindex="0"');
+  });
+});
+
+/**
+ * The confirm stands between the copy form and the service. A copy creates one
+ * block per event and replaces nothing, so the dialog says both facts and lists
+ * every minute range the copy would land on top of. These tests read the dialog
+ * as markup: it is the state a person sees before confirming.
+ */
+describe('the copy confirm', () => {
+  function confirm(preview: CopyPlanConfirmProps['preview'], busy = false) {
+    return renderToStaticMarkup(
+      <CopyPlanConfirm
+        preview={preview}
+        busy={busy}
+        onConfirm={() => undefined}
+        onCancel={() => undefined}
+      />,
+    );
+  }
+
+  it('is not on screen until a copy is asked for', () => {
+    const html = render();
+    expect(html).not.toContain('Copy Mon 30 Nov onto');
+    expect(html).not.toContain('data-copy-collisions');
+  });
+
+  it('names the copy, its event count and the collision it would create', () => {
+    const html = confirm({
+      from: MONDAY,
+      to: TUESDAY,
+      blocks: [
+        block({ id: 'copy-a', day: MONDAY, startMin: 540, endMin: 600, title: 'Deep work' }),
+        block({ id: 'copy-b', day: MONDAY, startMin: 660, endMin: 720, title: 'Calls' }),
+      ],
+      collisions: [
+        {
+          incoming: block({ id: 'copy-a', day: MONDAY, startMin: 540, endMin: 600, title: 'Deep work' }),
+          existing: block({ id: 'there', day: TUESDAY, startMin: 570, endMin: 630, title: 'Review' }),
+          overlapMinutes: 30,
+        },
+      ],
+    });
+
+    expect(html).toContain('Copy Mon 30 Nov onto Tue 1 Dec?');
+    // A copy is one event per block, never one bulk write.
+    expect(html).toContain('2 block_created events');
+    expect(html).toContain('data-copy-collisions="1"');
+    expect(html).toContain(
+      'Deep work 09:00–10:00 would overlap Review 09:30–10:30 (30m).',
+    );
+    // The promise the confirm makes: nothing already planned is replaced.
+    expect(html).toContain('Nothing is replaced');
+    expect(html).toContain('Copy 2 blocks');
+  });
+
+  it('says a copy with no collision replaces nothing', () => {
+    const html = confirm({
+      from: MONDAY,
+      to: TUESDAY,
+      blocks: [block({ id: 'copy-a', day: MONDAY, title: 'Deep work' })],
+      collisions: [],
+    });
+
+    expect(html).toContain('data-copy-collisions="0"');
+    expect(html).toContain('Nothing on Tue 1 Dec overlaps. No block is replaced.');
+    expect(html).toContain('one block_created event');
+    expect(html).toContain('Copy 1 block');
+  });
+
+  it('cannot be answered twice while the copy is in flight', () => {
+    const html = confirm(
+      {
+        from: MONDAY,
+        to: TUESDAY,
+        blocks: [block({ id: 'copy-a', day: MONDAY, title: 'Deep work' })],
+        collisions: [],
+      },
+      true,
+    );
+
+    expect(html).toContain('Copying…');
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toMatch(/class="sheet-cancel"[^>]*disabled/);
   });
 });

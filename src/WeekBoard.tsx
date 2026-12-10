@@ -6,6 +6,13 @@ import type {
   Ref,
 } from 'react';
 import { bindDrag, dragThreshold } from '@ui-sdk/core';
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from '@ui-sdk/react/alert-dialog';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
 import type { BacklogWriteResult } from './backlog';
 import type { BacklogFeedStatus } from './BacklogPanel';
@@ -16,7 +23,9 @@ import type { IdeasStatus } from './IdeasPanel';
 import type { IdeaWriteResult } from './ideas';
 import {
   barRatio,
+  collisionLabel,
   columnLabel,
+  copyPlanPreview,
   copyPlanRefusal,
   dayMonthLabel,
   isWeekEmpty,
@@ -24,6 +33,7 @@ import {
   weekBarScale,
   weekRangeLabel,
   weekdayLabel,
+  type CopyPlanPreview,
   type WeekWriteResult,
 } from './week';
 
@@ -34,9 +44,9 @@ import {
  *
  * Every state is written: reading, a week with nothing planned, a full week,
  * the service down with and without a cached week, an unreadable answer, a
- * refused move or copy, storage full, and a sealed column. Nothing here writes
- * a total; planned and worked minutes arrive from the service and the board
- * only draws them.
+ * refused move or copy, a copy waiting for its confirm, storage full, and a
+ * sealed column. Nothing here writes a total; planned and worked minutes arrive
+ * from the service and the board only draws them.
  */
 
 export type WeekStatus =
@@ -130,19 +140,25 @@ export function WeekBoard({
   const [busy, setBusy] = useState(false);
   const [copyFrom, setCopyFrom] = useState(week.start);
   const [copyTo, setCopyTo] = useState(week.days[1]?.day ?? week.start);
+  // A copy is a bulk write of one event per block, so it is confirmed before it
+  // is sent. The preview carries the collisions, never a silent overwrite.
+  const [confirmCopy, setConfirmCopy] = useState<CopyPlanPreview | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickDay, setPickDay] = useState(
     week.days.some((day) => day.day === today) ? today : week.start,
   );
 
-  // A new week is a new set of columns: the chosen copy days, the picker target
-  // and the last sentence all belong to the week that was on screen.
+  // A new week is a new set of columns: the chosen copy days, the picker target,
+  // the confirm and the last sentence all belong to the week that was on screen.
+  // This watches the range, not `week.days`: the read after a write replaces the
+  // days, and a copy's own sentence has to survive its answer.
   useEffect(() => {
     setCopyFrom(week.start);
     setCopyTo(week.days[1]?.day ?? week.start);
     setPickDay(week.days.some((day) => day.day === today) ? today : week.start);
+    setConfirmCopy(null);
     setSentence(null);
-  }, [today, week.start, week.days]);
+  }, [today, week.start]);
 
   useEffect(() => {
     return () => {
@@ -259,22 +275,50 @@ export function WeekBoard({
   // sentence is instant and the button says why it is off.
   const copyRefusal = copyPlanRefusal(copyFrom, copyTo, week.days);
 
-  const submitCopy = async (event: FormEvent<HTMLFormElement>) => {
+  // Choosing copy and target opens the confirm; nothing is written until the
+  // person answers it. The preview names every block that would be created and
+  // every minute range it would land on top of.
+  const submitCopy = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
     if (copyRefusal) {
       setSentence(copyRefusal);
       return;
     }
+    const preview = copyPlanPreview(week.days, copyFrom, copyTo);
+    if (preview.blocks.length === 0) {
+      setSentence(`${columnLabel(copyFrom)} has nothing to copy. Nothing was written.`);
+      return;
+    }
+    setSentence(null);
+    setConfirmCopy(preview);
+  };
+
+  const runCopy = async (preview: CopyPlanPreview) => {
+    if (busy) return;
+    const { from, to } = preview;
+    const collisionCount = preview.collisions.length;
+    // The confirm stays open while the write is in flight, so its two answers
+    // are visibly disabled and the same copy cannot be sent twice.
     setBusy(true);
     setSentence(null);
-    const result = await onCopyPlan(copyFrom, copyTo);
+    const result = await onCopyPlan(from, to);
     setBusy(false);
+    setConfirmCopy(null);
     setSentence(
       result.ok
-        ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(copyFrom)} to ${columnLabel(copyTo)}. The copies are editable; no session or outcome came with them.`
+        ? `Copied ${plural(result.copied ?? 0, 'block')} from ${columnLabel(from)} to ${columnLabel(to)}.${
+            collisionCount > 0
+              ? ` ${plural(collisionCount, 'block')} overlapped what was already there; nothing was replaced.`
+              : ''
+          } The copies are editable; no session or outcome came with them.`
         : result.detail,
     );
+  };
+
+  const cancelCopy = () => {
+    setConfirmCopy(null);
+    setSentence('Nothing was copied.');
   };
 
   const pick = async (idea: Idea) => {
@@ -416,6 +460,15 @@ export function WeekBoard({
             : '')}
       </p>
 
+      {confirmCopy ? (
+        <CopyPlanConfirm
+          preview={confirmCopy}
+          busy={busy}
+          onConfirm={() => void runCopy(confirmCopy)}
+          onCancel={cancelCopy}
+        />
+      ) : null}
+
       {pickerOpen ? (
         <div className="week-picker" id="week-idea-picker">
           <div className="week-picker-head">
@@ -555,6 +608,107 @@ export function WeekBoard({
         </aside>
       </div>
     </section>
+  );
+}
+
+/**
+ * The confirm a copy must pass before it writes anything. It says how many
+ * blocks the copy would create — one `block_created` event each — and lists
+ * every minute range on the target day that would land on a block already
+ * planned there. Nothing is overwritten, and nothing is filtered out: the
+ * collisions are shown, then the person decides.
+ *
+ * The dialog's focus, Escape and ARIA come from the UI SDK; this component
+ * supplies the facts and the two answers.
+ */
+export interface CopyPlanConfirmProps {
+  preview: CopyPlanPreview;
+  /** A copy is in flight; a second answer must not send another. */
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function CopyPlanConfirm({
+  preview,
+  busy,
+  onConfirm,
+  onCancel,
+}: CopyPlanConfirmProps) {
+  const { from, to, blocks, collisions } = preview;
+  const count = blocks.length;
+
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        // Every close is the person saying no: nothing was sent.
+        if (!open) onCancel();
+      }}
+      dismissible={!busy}
+    >
+      <AlertDialogBackdrop className="sheet-scrim" />
+      <AlertDialogContent
+        className="sheet-panel week-copy-confirm"
+        initialFocus="[data-copy-confirm-submit]"
+      >
+        <AlertDialogTitle className="sheet-title">
+          Copy {columnLabel(from)} onto {columnLabel(to)}?
+        </AlertDialogTitle>
+        <AlertDialogDescription className="sheet-lead">
+          {plural(count, 'block')} become {plural(count, 'new block')} on{' '}
+          {columnLabel(to)}, recorded as{' '}
+          {count === 1 ? 'one block_created event' : `${count} block_created events`}. Sessions,
+          coverage and outcomes stay behind.
+        </AlertDialogDescription>
+
+        {collisions.length === 0 ? (
+          <p className="week-copy-clear" data-copy-collisions="0">
+            Nothing on {columnLabel(to)} overlaps. No block is replaced.
+          </p>
+        ) : (
+          <div className="week-copy-collisions" data-copy-collisions={collisions.length}>
+            <p className="week-copy-collisions-lead">
+              {collisions.length === 1
+                ? `One minute range on ${columnLabel(to)} would land on a block already there:`
+                : `${collisions.length} minute ranges on ${columnLabel(to)} would land on blocks already there:`}
+            </p>
+            <ul className="week-copy-collisions-list">
+              {collisions.map((collision) => (
+                <li key={`${collision.incoming.id}-${collision.existing.id}`}>
+                  {collisionLabel(collision)}
+                </li>
+              ))}
+            </ul>
+            <p className="week-copy-collisions-note">
+              Nothing is replaced. The blocks already on {columnLabel(to)} stay where they
+              are, and both are marked as overlapping.
+            </p>
+          </div>
+        )}
+
+        <div className="sheet-actions">
+          <button
+            type="button"
+            className="sheet-submit"
+            data-copy-confirm-submit="true"
+            aria-disabled={busy ? true : undefined}
+            aria-busy={busy ? true : undefined}
+            onClick={onConfirm}
+          >
+            {busy ? 'Copying…' : `Copy ${plural(count, 'block')}`}
+          </button>
+          <button
+            type="button"
+            className="sheet-cancel"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
