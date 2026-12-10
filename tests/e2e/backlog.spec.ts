@@ -390,9 +390,34 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
 
   const afterSchedule = await events(page);
   const written = afterSchedule.slice(eventsBeforeSchedule.length);
-  expect(written.map((row) => row.kind)).toEqual(['block.created', 'block.rescheduled']);
-  expect(written[1]!.seq, 'one commit, consecutive seqs').toBe(written[0]!.seq + 1);
-  const newBlockId = String(payloadOf(written[0]!).blockId);
+  // Judge the verb, not the missed-work sweep. When the picked start has
+  // already ended today, the next backlog read sweeps the new block into
+  // the queue as `block.missed` — a second fact about the same block, but not
+  // part of this commit. The resolution names this item by its old block id
+  // (`scheduleId`) and the block it created, so keep only the create of that
+  // new block and the resolution of that item; the sweep's `block.missed` is
+  // neither, and drops out by kind.
+  const resolutions = written.filter(
+    (eventRow) =>
+      eventRow.kind === 'block.rescheduled' &&
+      payloadOf(eventRow).blockId === scheduleId,
+  );
+  expect(resolutions, 'exactly one resolution for the scheduled item').toHaveLength(1);
+  const createdBlockId = payloadOf(resolutions[0]!).newBlockId;
+  expect(typeof createdBlockId, 'the resolution names the block it created').toBe('string');
+  const newBlockId = String(createdBlockId);
+  const verbWrites = written.filter((eventRow) => {
+    if (eventRow.kind === 'block.created')
+      return payloadOf(eventRow).blockId === newBlockId;
+    if (eventRow.kind === 'block.rescheduled')
+      return payloadOf(eventRow).blockId === scheduleId;
+    return false;
+  });
+  expect(verbWrites.map((eventRow) => eventRow.kind)).toEqual([
+    'block.created',
+    'block.rescheduled',
+  ]);
+  expect(verbWrites[1]!.seq, 'one commit, consecutive seqs').toBe(verbWrites[0]!.seq + 1);
   const scheduled = await call(page, 'GET', `/api/day/${today}`);
   const scheduledBlock = (scheduled.body.blocks as Array<Record<string, unknown>>).find(
     (block) => block.id === newBlockId,
