@@ -17,7 +17,9 @@ import {
   monthRangeLabel,
   monthWeeks,
   moveCell,
+  readMonthFor,
   shiftMonth,
+  shiftMonthAnchor,
   unknownMonthDay,
   withUnknownCells,
 } from './month';
@@ -86,11 +88,44 @@ describe('the month key', () => {
     expect(shiftMonth('bogus', 1)).toBe('bogus');
   });
 
+  it('moves a day-key anchor by whole months', () => {
+    // The workspace anchor is a day key (today, or the 1st after a press):
+    // feeding it straight to `shiftMonth` matched no month pattern and left
+    // the anchor unchanged, so Previous and Next looked dead.
+    expect(shiftMonthAnchor('2026-12-11', 1)).toBe('2027-01-01');
+    expect(shiftMonthAnchor('2026-12-11', -1)).toBe('2026-11-01');
+    expect(shiftMonthAnchor('2026-12-31', 1)).toBe('2027-01-01');
+    expect(shiftMonthAnchor('2027-01-01', -1)).toBe('2026-12-01');
+    // Repeated presses keep moving: the new anchor is itself a day key.
+    expect(shiftMonthAnchor(shiftMonthAnchor('2026-12-11', 1), 1)).toBe('2027-02-01');
+    expect(shiftMonthAnchor(shiftMonthAnchor('2026-12-11', -1), -1)).toBe('2026-10-01');
+    expect(shiftMonthAnchor('bogus', 1)).toBe('bogus');
+  });
+
   it('knows how long a month is, leap years included', () => {
     expect(daysInMonth(DECEMBER)).toBe(31);
     expect(daysInMonth('2026-02')).toBe(28);
     expect(daysInMonth('2028-02')).toBe(29);
     expect(daysInMonth('2026-04')).toBe(30);
+  });
+});
+
+describe('the read a month board may draw', () => {
+  const december = month({ month: DECEMBER });
+  const january = month({ month: '2027-01' });
+
+  it('never returns a payload for another month, live or cached', () => {
+    // The failed/in-flight read for the anchor month must not fall back to
+    // the last month's facts, from either source.
+    expect(readMonthFor('2027-01', december, december)).toBeNull();
+    expect(readMonthFor(DECEMBER, january, january)).toBeNull();
+    expect(readMonthFor(DECEMBER, null, null)).toBeNull();
+  });
+
+  it('prefers the live read for this month, then the cache for this month', () => {
+    expect(readMonthFor(DECEMBER, december, january)).toBe(december);
+    expect(readMonthFor(DECEMBER, null, december)).toBe(december);
+    expect(readMonthFor(DECEMBER, january, december)).toBe(december);
   });
 });
 
