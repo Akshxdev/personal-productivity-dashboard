@@ -26,6 +26,7 @@ import {
 } from './noteSession';
 import { formatDayKey } from './time';
 import { trapTab } from './app/focusTrap';
+import { Icon } from './ui/Icon';
 
 /**
  * The note drawer: opened beside the schedule, never in place of it (ticket 10).
@@ -268,7 +269,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     <aside
       id="note-drawer"
       ref={asideRef}
-      className="note-drawer"
+      className="note-drawer motion-panel-slide"
       aria-label={`Note for ${formatNoteDay(day)}`}
       role="dialog"
       aria-modal={true}
@@ -278,7 +279,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     >
       <header className="note-head">
         <div className="note-head-text">
-          <h2 className="note-title">Note</h2>
+          <h2 className="note-title"><Icon name="notes" size={16} /><span>Note</span></h2>
           <p className="note-day">{formatNoteDay(day)}</p>
         </div>
         <button

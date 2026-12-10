@@ -36,6 +36,20 @@
   min-width: 0;
 }
 
+.radio-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink);
+}
+
+.radio-name-text {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
 /* The station's own name sits beside it, so the picker is never a bare
    dropdown of unknown purpose. The volume takes its own line: a 72 px slider
    and the station name cannot share 240 px without one of them clipping. */

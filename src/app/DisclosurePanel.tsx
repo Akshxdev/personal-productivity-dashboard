@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react';
+import { Icon, type IconName } from '../ui/Icon';
 
 /**
  * A rail surface that can be put away: a heading, one persistent toggle, and
@@ -34,6 +35,8 @@ export interface DisclosurePanelProps {
   closedNote: string;
   /** The wrapper's class. Defaults to the shell's own panel. */
   className?: string | undefined;
+  /** Optional icon, decorative beside the title. */
+  icon?: IconName | undefined;
   children: ReactNode;
 }
 
@@ -47,6 +50,7 @@ export function DisclosurePanel({
   controls,
   closedNote,
   className = 'shell-panel',
+  icon,
   children,
 }: DisclosurePanelProps) {
   const name = title.toLowerCase();
@@ -54,7 +58,10 @@ export function DisclosurePanel({
   return (
     <section className={className} aria-label={title} data-open={open ? 'true' : 'false'}>
       <div className="shell-panel-head">
-        <h2 className="shell-panel-title">{title}</h2>
+        <h2 className="shell-panel-title">
+          {icon ? <Icon name={icon} size={16} /> : null}
+          <span>{title}</span>
+        </h2>
         {meta ? <span className="shell-panel-meta">{meta}</span> : null}
         <button
           type="button"

@@ -1,0 +1,96 @@
+/*
+ * Named motion set. Each motion is a small, named state change on the motion
+ * tokens; nothing here owns a duration or easing of its own.
+ *
+ * Names: motion-block-create, motion-drag-lift, motion-panel-slide,
+ *        motion-habit-tick, motion-session-start.
+ *
+ * Rules: 120-180ms (the tokens), ease from the tokens, nothing on first paint,
+ * off (or opacity only) under prefers-reduced-motion, never on a keyboard-
+ * repeat action. Press feedback is gated on pointer modality in styles.css;
+ * this file does not animate key-repeat actions.
+ */
+
+@keyframes motion-block-create {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes motion-habit-tick {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes motion-session-start {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+}
+
+/* block create: plays only when a block is marked as just created (a state
+   change), never on first paint. */
+.block[data-just-created='true'] {
+  animation: motion-block-create var(--ui-motion-slow) var(--ui-ease-out) both;
+}
+
+/* drag lift: a block being dragged lifts; the running/selected state stays
+   readable. This is a pointer action, not a keyboard action. */
+.block[data-dragging='true'] {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.28);
+}
+
+/* panel slide: the named motion for surfaces that arrive from an edge. The
+   sheet and drawers already use the tokens; this class names the motion and
+   keeps the same token curve/duration for any panel that opts in. */
+.motion-panel-slide {
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+}
+
+/* habit tick: a small confirmation when a tick becomes true. The control is a
+   button (a discrete press), not a held key-repeat. Triggered by a transient
+   attribute so it never plays on first paint. */
+.habits-tick[data-just-ticked='true'] .habits-tick-mark {
+  animation: motion-habit-tick var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+/* session start: the running block gets a quiet ring on the state change.
+   Triggered by a transient data attribute so it never plays on first paint. */
+.block[data-session-start='true'] {
+  animation: motion-session-start var(--ui-motion-slow) var(--ui-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block[data-just-created='true'],
+  .habits-tick[data-just-ticked='true'] .habits-tick-mark,
+  .block[data-session-start='true'] {
+    animation: none;
+  }
+
+  .block[data-dragging='true'] {
+    transform: none;
+    box-shadow: none;
+  }
+
+  .motion-panel-slide {
+    transition: opacity var(--ui-motion-slow) var(--ui-ease-drawer);
+  }
+}

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { Icon, type IconName } from '../ui/Icon';
 
 /**
  * One slot in the shell: a labelled box that says what it holds, or says that
@@ -29,6 +30,8 @@ export interface PanelSlotProps {
   loading?: string;
   state?: PanelSlotState;
   className?: string;
+  /** Optional icon, decorative beside the title. */
+  icon?: IconName | undefined;
   children?: ReactNode;
 }
 
@@ -40,6 +43,7 @@ export function PanelSlot({
   loading = 'Reading…',
   state = 'empty',
   className,
+  icon,
   children,
 }: PanelSlotProps) {
   const headingId = `${id}-title`;
@@ -53,7 +57,8 @@ export function PanelSlot({
     >
       <header className="shell-slot-head">
         <h2 className="shell-slot-title" id={headingId}>
-          {title}
+          {icon ? <Icon name={icon} size={16} /> : null}
+          <span>{title}</span>
         </h2>
         {meta === undefined ? null : (
           <span className="shell-slot-meta">{meta}</span>

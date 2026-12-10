@@ -99,6 +99,7 @@ export function HabitsPanel({
   const [newError, setNewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [retiringId, setRetiringId] = useState<string | null>(null);
+  const [justTicked, setJustTicked] = useState<string | null>(null);
   const gridRef = useRef<HTMLTableElement | null>(null);
 
   const habits = payload ? activeHabits(payload.habits) : [];
@@ -339,6 +340,7 @@ export function HabitsPanel({
                         data-habit-index={habitIndex}
                         data-day-index={dayIndex}
                         data-ticked={ticked}
+                        data-just-ticked={justTicked === `${habit.id}:${entry.day}` ? 'true' : undefined}
                         data-unsaved={unsaved}
                         data-today={entry.day === today}
                         data-verdict={verdict}
@@ -352,6 +354,11 @@ export function HabitsPanel({
                         aria-disabled={locked || busy ? true : undefined}
                         onClick={() => {
                           if (locked || busy) return;
+                          const key = `${habit.id}:${entry.day}`;
+                          setJustTicked(key);
+                          window.setTimeout(() => {
+                            setJustTicked((current) => (current === key ? null : current));
+                          }, 180);
                           onTick(habit.id, entry.day, !ticked);
                         }}
                       >

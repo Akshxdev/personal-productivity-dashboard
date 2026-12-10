@@ -14,6 +14,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '@ui-sdk/react/menu';
+import { Icon } from './ui/Icon';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
 import type { BlockPatch, DayBlock } from './api';
 import {
@@ -175,6 +176,9 @@ export function DayGrid({
   const [undoError, setUndoError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftBlock | null>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
+  const [sessionStartId, setSessionStartId] = useState<string | null>(null);
+  const prevRunningId = useRef<string | null>(null);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLElement>());
@@ -196,7 +200,25 @@ export function DayGrid({
     setNotice(null);
     setUndoError(null);
     setActionBusy(null);
+    setJustCreatedId(null);
+    setSessionStartId(null);
   }, [day]);
+
+  // Session start is a state change; mark it so the motion plays once, never on
+  // first paint and never on a keyboard-repeat action.
+  useEffect(() => {
+    const prev = prevRunningId.current;
+    prevRunningId.current = runningId;
+    if (runningId && runningId !== prev) {
+      setSessionStartId(runningId);
+      const timer = window.setTimeout(() => {
+        setSessionStartId((current) => (current === runningId ? null : current));
+      }, 220);
+      return () => window.clearTimeout(timer);
+    }
+    if (!runningId) setSessionStartId(null);
+    return;
+  }, [runningId]);
 
   useEffect(() => {
     return () => {
@@ -420,6 +442,10 @@ export function DayGrid({
       setActionBusy(null);
       if (result.ok) {
         setSelectedId(result.block.id);
+        setJustCreatedId(result.block.id);
+        window.setTimeout(() => {
+          setJustCreatedId((current) => (current === result.block.id ? null : current));
+        }, 220);
         setNotice({ kind: 'status', text: `Duplicated “${block.title}”.` });
         requestAnimationFrame(() => focusBlock(result.block.id));
       } else {
@@ -638,6 +664,10 @@ export function DayGrid({
       draftRef.current = null;
       setDraft(null);
       setSelectedId(created.id);
+      setJustCreatedId(created.id);
+      window.setTimeout(() => {
+        setJustCreatedId((current) => (current === created.id ? null : current));
+      }, 220);
       // The block arrives from the caller's state; focus it on the next paint.
       requestAnimationFrame(() => focusBlock(created.id));
       return;
@@ -849,7 +879,8 @@ export function DayGrid({
               aria-keyshortcuts="Control+Z"
               onClick={() => void runUndo()}
             >
-              {undoBusy ? 'Restoring…' : 'Undo removal'}
+              <Icon name="undo" size={16} />
+              <span>{undoBusy ? 'Restoring…' : 'Undo removal'}</span>
             </Button>
             <Button
               type="button"
@@ -982,6 +1013,8 @@ export function DayGrid({
               data-unsaved={unsaved ? 'true' : undefined}
               data-saving={saving ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
+              data-session-start={sessionStartId === block.id ? 'true' : undefined}
+              data-just-created={justCreatedId === block.id ? 'true' : undefined}
               data-candidate={fromIdea ? 'true' : undefined}
               data-outcome={block.outcome ?? undefined}
               data-coverage={coveragePercent ?? undefined}
@@ -1149,21 +1182,25 @@ export function DayGrid({
                         className="block-actions-trigger"
                         aria-label={`Actions for ${block.title}`}
                       >
-                        Actions
+                        <span className="block-actions-trigger-label">Actions</span>
+                        <Icon name="chevron" size={16} className="block-actions-chevron" />
                       </MenuTrigger>
                       <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
                         <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
-                          {running ? 'Stop session' : 'Start session'}
+                          <Icon name={running ? 'pause' : 'play'} size={16} />
+                          <span>{running ? 'Stop session' : 'Start session'}</span>
                         </MenuItem>
                         <MenuItem value="edit" shortcut="E" disabled={sealed}>
-                          Edit title and time
+                          <Icon name="edit" size={16} />
+                          <span>Edit title and time</span>
                         </MenuItem>
                         <MenuItem
                           value="duplicate"
                           shortcut="D"
                           disabled={sealed || !onDuplicate || busyAction !== null}
                         >
-                          Duplicate block
+                          <Icon name="duplicate" size={16} />
+                          <span>Duplicate block</span>
                         </MenuItem>
                         <MenuSeparator />
                         <MenuItem
@@ -1172,7 +1209,8 @@ export function DayGrid({
                           className="block-menu-remove"
                           disabled={sealed || !onRemove || busyAction !== null}
                         >
-                          Remove block
+                          <Icon name="remove" size={16} />
+                          <span>Remove block</span>
                         </MenuItem>
                       </MenuContent>
                     </Menu>

@@ -1,0 +1,70 @@
+/* Icon layout. The mark inherits colour from its control (currentColor). */
+.ui-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: -0.2em;
+}
+
+.block-action-btn,
+.shell-tool,
+.shell-tab,
+.shell-link-panel,
+.shell-manual {
+  gap: var(--ui-space-1);
+}
+
+.block-action-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.block-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.block-actions-chevron {
+  opacity: 0.8;
+}
+
+.block-menu [role='menuitem'],
+.block-menu [data-slot='menu-item'] {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.radio-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.shell-panel-title,
+.shell-slot-title,
+.note-title,
+.log-title,
+.backlog-heading,
+.radio-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.shell-link-panel {
+  display: inline-flex;
+  align-items: center;
+}
+
+.backlog-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.backlog-toggle-chevron {
+  margin-left: auto;
+  opacity: 0.75;
+}

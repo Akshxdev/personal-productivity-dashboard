@@ -44,7 +44,10 @@ import { InterruptSheet } from '../InterruptSheet';
 import { countOpen, firstOpenInQueue } from '../ideas';
 import { streakUnit, streakZeroReason } from '../habits';
 import { shiftWeek } from '../week';
+import { Icon, type IconName } from '../ui/Icon';
 import '../ui/tokens.css';
+import '../ui/icon.css';
+import '../ui/motion.css';
 import './Shell.css';
 
 /**
@@ -82,13 +85,14 @@ interface ViewDefinition {
   label: string;
   /** The keys that reach this view, in the UI SDK's shortcut syntax. */
   keys: string;
+  icon: IconName;
 }
 
 const VIEWS: readonly ViewDefinition[] = [
-  { value: 'day', label: 'Day', keys: 'd' },
-  { value: 'week', label: 'Week', keys: 'w' },
-  { value: 'month', label: 'Month', keys: 'm' },
-  { value: 'cadence', label: 'Cadence', keys: 'c' },
+  { value: 'day', label: 'Day', keys: 'd', icon: 'day' },
+  { value: 'week', label: 'Week', keys: 'w', icon: 'week' },
+  { value: 'month', label: 'Month', keys: 'm', icon: 'month' },
+  { value: 'cadence', label: 'Cadence', keys: 'c', icon: 'cadence' },
 ];
 
 /** The day key (`YYYY-MM-DD`) for a date, in the person's own timezone. */
@@ -107,7 +111,7 @@ function dayLabel(date: Date): string {
   }).format(date);
 }
 
-function ViewTab({ value, label, keys }: ViewDefinition) {
+function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   const hint = useShortcutHint(keys);
 
   return (
@@ -116,7 +120,8 @@ function ViewTab({ value, label, keys }: ViewDefinition) {
       value={value}
       aria-keyshortcuts={hint.ariaKeyshortcuts}
     >
-      {label}
+      <Icon name={icon} size={16} />
+      <span className="shell-tab-label">{label}</span>
       <kbd className="shell-tab-key" aria-hidden="true">
         {hint.text}
       </kbd>
@@ -234,7 +239,10 @@ function RailStreak({ ws }: { ws: Workspace }) {
   return (
     <section className="shell-panel shell-streak" aria-label="Streak">
       <div className="shell-panel-head">
-        <h2 className="shell-panel-title">Streak</h2>
+        <h2 className="shell-panel-title">
+          <Icon name="habits" size={16} />
+          <span>Streak</span>
+        </h2>
         <span className="shell-panel-meta">{streak ? `${streak.best} best` : '—'}</span>
       </div>
       <p className="shell-streak-line">
@@ -260,6 +268,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
           shell forgets to keep. */}
       <DisclosurePanel
         title="Habits"
+        icon="habits"
         open={ws.habitsOpen}
         onToggle={() => (ws.habitsOpen ? ws.closeHabits() : ws.setHabitsOpen(true))}
         toggleRef={ws.habitsToggleRef}
@@ -307,6 +316,7 @@ function RightRail({ ws }: { ws: Workspace }) {
       <PanelSlot
         id="rail-notes"
         title="Notes"
+        icon="notes"
         meta={ws.noteDay ?? ws.displayedDay}
         empty="No note is open."
         state="ready"
@@ -318,12 +328,14 @@ function RightRail({ ws }: { ws: Workspace }) {
           aria-keyshortcuts="/"
           onClick={() => ws.openNote(ws.displayedDay)}
         >
-          Open the note for {ws.displayedDay}
+          <Icon name="notes" size={16} />
+          <span>Open the note for {ws.displayedDay}</span>
         </button>
       </PanelSlot>
 
       <DisclosurePanel
         title="Ideas"
+        icon="ideas"
         meta={`${openIdeas} open`}
         open={ws.ideasOpen}
         onToggle={() => (ws.ideasOpen ? ws.closeIdeas() : ws.setIdeasOpen(true))}
@@ -353,6 +365,7 @@ function RightRail({ ws }: { ws: Workspace }) {
       <PanelSlot
         id="rail-log"
         title="Log"
+        icon="log"
         empty="Nothing has happened yet today."
         state="ready"
       >
@@ -366,7 +379,8 @@ function RightRail({ ws }: { ws: Workspace }) {
           aria-controls={ws.logOpen ? 'log-drawer' : undefined}
           onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
         >
-          {ws.logOpen ? 'Close the log' : 'Open the log'}
+          <Icon name="log" size={16} />
+          <span>{ws.logOpen ? 'Close the log' : 'Open the log'}</span>
         </button>
       </PanelSlot>
 
@@ -613,7 +627,8 @@ export function Shell() {
                   triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
                   triggerText={
                     <>
-                      Storage
+                      <Icon name="storage" size={16} />
+                      <span>Storage</span>
                       <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
                     </>
                   }

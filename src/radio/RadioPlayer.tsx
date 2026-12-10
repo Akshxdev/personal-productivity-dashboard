@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@ui-sdk/react/select';
+import { Icon } from '../ui/Icon';
 import {
   SITE_URL,
   STATIONS,
@@ -98,6 +99,16 @@ export function RadioView({
   return (
     <section className="radio" data-state={dataState} aria-label="Radio">
       <span className="radio-line">
+        <span className="radio-name">
+          <Icon name="radio" size={16} />
+          <span className="radio-name-text">Radio</span>
+        </span>
+        <span className="radio-status mono" role="status" aria-live="polite">
+          {status}
+        </span>
+      </span>
+
+      <span className="radio-controls">
         <button
           type="button"
           className="radio-play"
@@ -105,14 +116,9 @@ export function RadioView({
           disabled={isPlayButtonDisabled(state)}
           onClick={active ? onPause : onPlay}
         >
-          {active ? 'Pause' : 'Play'}
+          <Icon name={active ? 'pause' : 'play'} size={16} />
+          <span>{active ? 'Pause' : 'Play'}</span>
         </button>
-        <span className="radio-status mono" role="status" aria-live="polite">
-          {status}
-        </span>
-      </span>
-
-      <span className="radio-controls">
         <Select
           value={state.station}
           items={STATION_ITEMS}
