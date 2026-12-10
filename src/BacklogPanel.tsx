@@ -21,6 +21,7 @@ import {
   type NoteWriter,
 } from './backlogNote';
 import { formatDayMinutes, minutesFromClock } from './time';
+import { Icon } from './ui/Icon';
 
 /**
  * The backlog is one queue, pinned bottom-left. Collapsed it is one compact
@@ -275,7 +276,8 @@ export function BacklogPanel({
         <div className="backlog-panel" id="backlog-panel">
           <header className="backlog-head">
             <h2 id="backlog-heading" className="backlog-heading">
-              Backlog
+              <Icon name="backlog" size={16} />
+              <span>Backlog</span>
             </h2>
             <span className="backlog-count mono">{figure}</span>
             <button
@@ -349,8 +351,10 @@ export function BacklogPanel({
           title="Backlog (b)"
           onClick={onToggle}
         >
+          <Icon name="backlog" size={16} />
           <span className="backlog-toggle-word">Backlog</span>{' '}
           <span className="backlog-count mono">{figure}</span>
+          <Icon name="chevron" size={16} className="backlog-toggle-chevron" />
         </button>
       )}
     </section>

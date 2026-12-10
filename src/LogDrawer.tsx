@@ -11,6 +11,7 @@ import {
 import { readLogSnapshot, writeLogSnapshot } from './cache';
 import { formatNoteDay } from './NoteDrawer';
 import { trapTab } from './app/focusTrap';
+import { Icon } from './ui/Icon';
 import {
   LOG_FILTERS,
   MAX_ANNOTATION_LENGTH,
@@ -374,7 +375,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     <aside
       id="log-drawer"
       ref={asideRef}
-      className="log-drawer"
+      className="log-drawer motion-panel-slide"
       role="dialog"
       aria-modal={true}
       aria-labelledby="log-heading"
@@ -385,9 +386,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     >
       <header className="log-head">
         <div className="log-head-text">
-          <h2 className="log-title" id="log-heading">
-            Log
-          </h2>
+          <h2 className="log-title" id="log-heading"><Icon name="log" size={16} /><span>Log</span></h2>
           <p className="log-day">{formatNoteDay(openDay)}</p>
         </div>
         <button
