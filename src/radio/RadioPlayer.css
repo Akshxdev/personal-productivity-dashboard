@@ -219,6 +219,16 @@
   color: var(--accent);
 }
 
+/*
+ * Selected and highlighted at once, the accent ink on the hairline ground
+ * measured 4.25:1 (contrast sweep). The highlight keeps its ground, the
+ * ink goes to the text ink, and the selection still reads from the item
+ * indicator the SDK renders beside the name.
+ */
+.radio-stations [data-slot='select-item'][data-selected][data-highlighted] {
+  color: var(--ink);
+}
+
 /* ---------- volume ---------- */
 
 .radio-volume {
@@ -232,6 +242,7 @@
   flex: 1 1 auto;
   width: auto;
   height: 18px;
+  min-block-size: var(--ui-space-5);
   margin: 0;
   padding: 0;
   accent-color: var(--accent);
@@ -278,6 +289,9 @@
 }
 
 .radio-credit {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
   margin-left: auto;
   border-bottom: 1px solid transparent;
   color: var(--muted);

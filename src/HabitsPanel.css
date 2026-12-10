@@ -173,7 +173,7 @@
   inline-size: 100%;
   min-block-size: var(--ui-space-5);
   padding: 0;
-  border: 1px solid var(--ui-hairline);
+  border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
   color: var(--ui-ink);
@@ -245,7 +245,9 @@
 }
 
 .habits-retire {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
   color: var(--ui-ink);
   font-family: var(--ui-mono);
   font-size: var(--ui-text-xs);
@@ -321,12 +323,17 @@
   min-inline-size: 0;
 }
 
+.habits-input::placeholder {
+  color: var(--ui-muted);
+  opacity: 1;
+}
+
 .habits-input {
   flex: 1 1 auto;
   min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
   min-inline-size: 0;
   padding: var(--ui-space-1) var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
+  border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
   color: var(--ui-ink);

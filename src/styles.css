@@ -538,6 +538,7 @@ body {
 
 .block-title-input::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 /* The visible grip is 6px on the edge, with a 10px hit area so it is usable
@@ -812,6 +813,7 @@ body {
 
 .quick-start-input::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 .quick-start-input:focus-visible {
@@ -1026,7 +1028,7 @@ body {
 
 .sheet-slot-input {
   padding: 3px 6px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--ground);
   color: var(--ink);
@@ -1179,6 +1181,11 @@ body {
 }
 
 .note-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-space-5);
+  min-block-size: var(--ui-space-5);
   margin-left: auto;
   padding: 0 4px;
   border: 0;
@@ -1270,7 +1277,7 @@ body {
   max-height: 40vh;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 4px;
   background: var(--ground);
   color: var(--ink);
@@ -1288,6 +1295,7 @@ body {
 
 .note-editor::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 .note-foot {
@@ -2007,9 +2015,15 @@ body {
   color: var(--muted);
 }
 
+.log-annotate-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
 .log-annotate-input {
   flex: 1 1 100%;
   min-width: 0;
+  min-block-size: var(--ui-space-5);
   padding: 5px 8px;
   border: 1px solid var(--line-strong);
   border-radius: 3px;
@@ -2137,6 +2151,10 @@ body {
 }
 
 .panel-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--ui-space-5);
   align-self: flex-start;
   padding: 3px 9px;
   border: 1px solid var(--hairline);
@@ -2176,6 +2194,9 @@ body {
 }
 
 .panel-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
   padding: 0;
   border: 0;
   background: transparent;
@@ -2207,8 +2228,9 @@ body {
 
 .idea-input {
   width: 100%;
+  min-block-size: var(--ui-space-5);
   padding: 5px 7px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--ground);
   color: var(--ink);
@@ -2220,6 +2242,7 @@ body {
 
 .idea-input::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 .idea-input:focus {
@@ -2276,6 +2299,7 @@ body {
 }
 
 .idea-filter-chip {
+  min-block-size: var(--ui-space-5);
   padding: 3px 8px;
   border: 0;
   border-radius: 4px;
@@ -2480,6 +2504,11 @@ body {
 }
 
 .idea-tag-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-space-5);
+  min-block-size: var(--ui-space-5);
   padding: 0 3px;
   border: 0;
   background: transparent;
@@ -2535,6 +2564,7 @@ body {
 }
 
 .idea-status-chip {
+  min-block-size: var(--ui-space-5);
   padding: 3px 8px;
   border: 1px solid transparent;
   border-radius: 4px;
@@ -2872,6 +2902,9 @@ body {
 }
 
 .backlog-hide {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
   padding: 0;
   border: 0;
   background: transparent;
@@ -3076,8 +3109,9 @@ body {
 .backlog-start-input {
   min-inline-size: 0;
   max-inline-size: 100%;
+  min-block-size: var(--ui-space-5);
   padding: 3px 6px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--ground);
   color: var(--ink);
@@ -3192,8 +3226,9 @@ body {
 }
 
 .week-select {
+  min-block-size: var(--ui-space-5);
   padding: 2px 4px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--ground);
   color: var(--ink);
@@ -3204,7 +3239,7 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .week-select:hover {
-    border-color: var(--hairline);
+    border-color: var(--line-strong);
   }
 }
 
@@ -3281,8 +3316,19 @@ body {
   border-color: var(--hairline);
 }
 
-.week-column[data-sealed='true'] {
-  opacity: 0.7;
+/*
+ * A sealed week column is muted, never dimmed (contrast sweep): dimming the
+ * whole column with opacity pushed its muted weekday and flags under 4.5:1.
+ * The date and the block titles take the muted ink at full strength, the
+ * same pattern the month grid's sealed day uses, and the word "sealed" in
+ * the head still carries the fact.
+ */
+.week-column[data-sealed='true'] .week-column-open {
+  color: var(--muted);
+}
+
+.week-column[data-sealed='true'] .week-block-title {
+  color: var(--muted);
 }
 
 /* The column a drag would land on, marked before the drop. */
@@ -3598,6 +3644,9 @@ body {
 .week-backlog-grip {
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  min-inline-size: var(--ui-space-5);
+  min-block-size: var(--ui-space-5);
   gap: 2px;
   cursor: grab;
   touch-action: none;
@@ -4471,6 +4520,7 @@ body {
 
 .cadence-search-input::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 .cadence-clear {
@@ -4539,7 +4589,6 @@ body {
   font-family: var(--mono);
   font-size: 9px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.75;
 }
 
 /* One column's range: the same rail as the view filter, one checked cell.
@@ -4722,6 +4771,7 @@ body {
 .cadence-capture-input::placeholder,
 .cadence-capture-tag::placeholder {
   color: var(--muted);
+  opacity: 1;
 }
 
 .cadence-capture-input:hover,
@@ -5375,6 +5425,9 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 }
 
 .block-actions-trigger {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
   padding: 2px 8px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;

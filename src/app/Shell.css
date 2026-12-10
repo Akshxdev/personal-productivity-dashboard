@@ -1012,9 +1012,9 @@
   position: relative;
   flex: none;
   inline-size: var(--ui-space-6);
-  block-size: var(--ui-space-4);
+  block-size: var(--ui-space-5);
   padding: 0;
-  border: 1px solid var(--ui-hairline);
+  border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-space-4);
   background: var(--ui-raised);
   cursor: pointer;
@@ -1036,7 +1036,7 @@
 
 .alerts-control-field [data-slot='switch-thumb'] {
   position: absolute;
-  inset-block-start: 1px;
+  inset-block-start: calc(50% - (var(--ui-space-3) / 2));
   inset-inline-start: 1px;
   inline-size: var(--ui-space-3);
   block-size: var(--ui-space-3);
