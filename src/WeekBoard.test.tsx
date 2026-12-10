@@ -166,6 +166,9 @@ describe('the week board, with a read', () => {
     expect(html).toContain('week-bar-worked');
     expect(html).toContain('1h planned · 30m worked');
     expect(html).toContain('Deep work');
+    // A week with something in it and nothing to report holds no sentence
+    // line at all: the empty live region used to reserve its height.
+    expect(html).not.toContain('week-sentence');
     // The drop target is a column, and the block names its day.
     expect(html).toContain('Alt left or right moves it to another day');
   });
@@ -223,7 +226,10 @@ describe('the week board, with a read', () => {
     ] as BacklogItem[];
     const html = render({ backlog, backlogStatus: 'ok' });
 
-    expect(html).toContain('2 open');
+    // No «2 open» beside the Backlog heading: the strip below lists exactly
+    // those two open items, oldest first, cause and age on each.
+    expect(html).not.toContain('2 open');
+    expect(html).not.toContain('week-backlog-count');
     expect(html.indexOf('Older slip')).toBeLessThan(html.indexOf('Newer slip'));
     expect(html).toContain('interrupted');
     expect(html).toContain('missed');
@@ -301,8 +307,11 @@ describe('ticket 51: a column heading opens its day in the Day view', () => {
     );
     // The mouse hint is the visible words, not only a tooltip.
     expect(html).toContain('title="Open Wed 2 Dec in the Day view"');
-    expect(html).toContain('class="week-column-open-hint"');
-    expect(html).toContain('Open in Day view');
+    // No «Open in Day view» line repeats that under every date: the
+    // button's own label and title name the destination, and the date
+    // underlines on hover (ticket 53, second slice).
+    expect(html).not.toContain('Open in Day view');
+    expect(html).not.toContain('week-column-open-hint');
   });
 
   it('still opens a sealed day to look at: sealed bars writes, not viewing', () => {
@@ -317,13 +326,13 @@ describe('ticket 51: a column heading opens its day in the Day view', () => {
     expect(weekBoardSource).toContain('onOpenDay={onOpenDay}');
   });
 
-  it('gives the heading button a visible focus and a visible hint', () => {
+  it('gives the heading button a visible focus and no hint line to keep in sync', () => {
     const focusAt = stylesSource.indexOf('.week-column-open:focus-visible');
     expect(focusAt).toBeGreaterThanOrEqual(0);
     const focusRule = stylesSource.slice(focusAt, stylesSource.indexOf('}', focusAt));
     expect(focusRule).toContain('outline:');
     expect(focusRule).toContain('var(--accent)');
-    expect(stylesSource).toContain('.week-column-open-hint {');
+    expect(stylesSource).not.toContain('.week-column-open-hint');
   });
 });
 

@@ -69,18 +69,6 @@ export function monthLabel(monthKey: string): string {
   return month === undefined ? monthKey : `${month} ${match[1]}`;
 }
 
-/**
- * `December 2026 · 1–31` for the month on screen. The grid reaches into its
- * neighbours to keep whole weeks, but the header names the month, not the
- * padding: the cells outside the month are drawn as neighbours, not as days of
- * this one.
- */
-export function monthRangeLabel(monthKey: string): string {
-  const days = daysInMonth(monthKey);
-  if (days === 0) return monthKey;
-  return `${monthLabel(monthKey)} · 1–${days}`;
-}
-
 /** The 1st of a month key, as a day key. */
 export function firstOfMonth(monthKey: string): string {
   return `${monthKey}-01`;
