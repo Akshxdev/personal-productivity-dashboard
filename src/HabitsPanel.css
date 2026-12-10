@@ -53,14 +53,14 @@
 }
 
 .habits-streak-unit {
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
 }
 
 .habits-best,
 .habits-streak-why {
   margin: 0;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
@@ -73,7 +73,7 @@
 .habits-empty,
 .habits-error {
   margin: 0;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
@@ -96,7 +96,10 @@
 
 .habits-day-head {
   padding: var(--ui-space-1) 2px;
-  color: var(--ui-muted);
+  /* The weekday initials and day numbers: ink by default, so an ordinary
+     day head clears 12:1 on the raised rail panel at 12px (10px in the
+     rail's compact table). Verdict colours below replace it per day. */
+  color: var(--ui-ink);
   font-family: var(--ui-mono);
   font-size: var(--ui-text-xs);
   font-weight: 500;
@@ -118,12 +121,10 @@
 }
 
 .habits-day-head[data-verdict='off'] {
-  color: var(--ui-muted);
-}
-
-.habits-day-head[data-verdict='off'] .habits-weekday,
-.habits-day-head[data-verdict='off'] .habits-daynum {
-  opacity: 0.65;
+  /* Off is neutral, not dimmed: the old 0.65 opacity over muted measured
+     3.3:1 on the raised panel, under the 4.5:1 text needs. Ink at full
+     strength keeps the weekday readable; the dashed ticks carry "off". */
+  color: var(--ui-ink);
 }
 
 .habits-weekday,
@@ -242,7 +243,7 @@
 
 .habits-retire {
   display: inline-block;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-family: var(--ui-mono);
   font-size: var(--ui-text-xs);
   cursor: pointer;
@@ -289,7 +290,7 @@
   border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-text-xs);
   cursor: pointer;
@@ -346,7 +347,9 @@
   align-items: center;
   gap: var(--ui-space-1);
   margin: 0;
-  color: var(--ui-muted);
+  /* The saved/status line in ink: it is the only word that says a tick
+     landed, at 12px on the raised panel. Unsaved stays warn below. */
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
 }
 
@@ -364,7 +367,7 @@
   align-items: center;
   gap: var(--ui-space-1) var(--ui-space-2);
   margin: 0;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
 }
 
@@ -393,7 +396,7 @@
 
 .habits-off-note {
   margin: 0;
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;

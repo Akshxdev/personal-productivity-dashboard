@@ -456,7 +456,9 @@ body {
   font-family: var(--mono);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
-  color: var(--muted);
+  /* Ink, not muted: at 10px the hour labels are read against the ground
+     all day, and ink clears 14:1 there where muted sat near 7:1. */
+  color: var(--ink);
 }
 
 .block-layer {
@@ -2108,7 +2110,9 @@ body {
   font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.04em;
-  color: var(--muted);
+  /* Status text at 10px: ink on panel/raised/ground clears 12:1; the
+     muted it replaces was measured near 6:1 and read as dim at this size. */
+  color: var(--ink);
 }
 
 .panel-button {
@@ -3683,21 +3687,31 @@ body {
 }
 
 .month-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 14px;
+  display: grid;
+  grid-template-areas: 'main' 'actions';
+  flex: 1 1 240px;
+  inline-size: 100%;
+  gap: 6px;
   min-width: 0;
 }
 
-/* Previous, the month's own name and Next are one main row; This month and
-   Back to the day are the secondary actions under it when space is short.
-   In the narrow rail the main row becomes a grid with the title on its own
-   line, so a control can never sit on top of the month it names. */
+/* One header grid at every width, rail or full month: the month's name owns
+   the first line, Previous and Next share the second in their own tracks,
+   and This month / Back to the day are grouped on the third line below
+   them. No track is shared and nothing is absolutely positioned, so no
+   control can sit on the title or squeeze onto it: at any width each
+   element's rect is disjoint from the others, and the controls keep their
+   words on one line instead of wrapping or clipping. */
 .month-nav-main {
-  display: flex;
+  grid-area: main;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  grid-template-areas:
+    'title title title'
+    'prev . next';
   align-items: center;
-  gap: 9px;
+  gap: 6px 9px;
+  inline-size: 100%;
   min-width: 0;
 }
 
@@ -3706,21 +3720,41 @@ body {
   white-space: nowrap;
 }
 
+.month-nav-main .panel-button:first-child {
+  grid-area: prev;
+  justify-self: start;
+}
+
+.month-nav-main .panel-button:last-child {
+  grid-area: next;
+  justify-self: end;
+}
+
 .month-nav-actions {
+  grid-area: actions;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px 12px;
   min-width: 0;
 }
 
+.month-nav-actions .panel-link {
+  flex: none;
+  white-space: nowrap;
+}
+
 .month-range {
+  grid-area: title;
   margin: 0;
   min-width: 0;
   font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.005em;
-  white-space: nowrap;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .month-back {
@@ -3789,7 +3823,9 @@ body {
   letter-spacing: 0.09em;
   text-transform: uppercase;
   text-align: left;
-  color: var(--muted);
+  /* Ink: the weekday initials are the smallest text on the month surface
+     (9px) and sit on raised in the rail; ink clears 12:1 there. */
+  color: var(--ink);
 }
 
 .month-cell {
@@ -3950,7 +3986,6 @@ body {
 
 .month-bar-planned > span {
   background: var(--planned-bar);
-  opacity: 0.75;
 }
 
 .month-bar-worked > span {
@@ -3973,19 +4008,20 @@ body {
   margin: 10px 0 0;
   font-size: 9px;
   letter-spacing: 0.05em;
-  color: var(--muted);
+  color: var(--ink);
 }
 
 .month-key {
   width: 14px;
   height: 3px;
   border-radius: 2px;
-  background: var(--hairline);
+  /* A legend key is a non-text mark: the strong line clears 3:1 on ground,
+     panel and raised, where the hairline sat under 2:1. */
+  background: var(--line-strong);
 }
 
 .month-key[data-kind='planned'] {
   background: var(--planned-bar);
-  opacity: 0.75;
 }
 
 .month-key[data-kind='worked'] {
@@ -4011,7 +4047,7 @@ body {
   height: 8px;
   border-radius: 1px;
   background: transparent;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
 }
 
 @media (max-width: 720px) {
