@@ -321,9 +321,32 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
       );
       const to = str(facts.to);
       if (to === 'done') return `Marked the idea ${title} done`;
-      if (to === 'dropped') return `Dropped the idea ${title}`;
+      if (to === 'dropped') {
+        const reason = str(facts.reason);
+        return reason === null || reason.length === 0
+          ? `Dropped the idea ${title}`
+          : `Dropped the idea ${title}: ${clip(reason, 100)}`;
+      }
       if (to === 'open') return `Reopened the idea ${title}`;
       return `Changed the idea ${title} to ${to ?? 'an unknown status'}`;
+    }
+
+    case 'idea_tags_changed': {
+      const title = named(
+        lookups.ideas.get(String(facts.ideaId)) ?? null,
+        'an idea',
+      );
+      const to = Array.isArray(facts.to)
+        ? facts.to.filter((tag) => typeof tag === 'string')
+        : [];
+      return to.length === 0
+        ? `Removed the tags from the idea ${title}`
+        : `Tagged the idea ${title}: ${clip(to.join(', '), 100)}`;
+    }
+
+    case 'idea_reordered': {
+      const order = Array.isArray(facts.order) ? facts.order : [];
+      return `Reordered the idea queue (${order.length} ${order.length === 1 ? 'idea' : 'ideas'})`;
     }
 
     case 'idea_action_taken': {

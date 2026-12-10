@@ -174,6 +174,9 @@ function enforceIdeasStatusCheck(db) {
          body TEXT NOT NULL DEFAULT '',
          status TEXT NOT NULL CHECK (status IN ('open', 'done', 'dropped')),
          action_taken TEXT NOT NULL DEFAULT '',
+         q_order INTEGER NOT NULL DEFAULT 0,
+         tags TEXT NOT NULL DEFAULT '[]',
+         drop_reason TEXT,
          created_at TEXT NOT NULL,
          updated_at TEXT NOT NULL,
          dropped_at TEXT
@@ -199,6 +202,50 @@ function enforceIdeasStatusCheck(db) {
     }
     throw error;
   }
+}
+
+/**
+ * The queue position, tags and drop reason arrived after the first ideas
+ * projection. SQLite cannot add a column with IF NOT EXISTS, so the column
+ * list is the guard. The defaults are real values: an old row is Q1-or-later,
+ * untagged and has no drop reason until the next event says otherwise.
+ *
+ * @param {ServiceDb} db
+ */
+function addIdeasQueueColumns(db) {
+  if (!hasColumn(db, 'ideas', 'q_order')) {
+    db.exec('ALTER TABLE ideas ADD COLUMN q_order INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!hasColumn(db, 'ideas', 'tags')) {
+    db.exec("ALTER TABLE ideas ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+  }
+  if (!hasColumn(db, 'ideas', 'drop_reason')) {
+    db.exec('ALTER TABLE ideas ADD COLUMN drop_reason TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS ideas_queue ON ideas (q_order, id)');
+}
+
+/**
+ * Rows written before `q_order` existed all carry 0. Their creation order is
+ * the order they were shown in, so give them distinct queue positions once.
+ * A queue that already has distinct positions is left alone.
+ *
+ * @param {ServiceDb} db
+ */
+function backfillQueueOrder(db) {
+  const row = db
+    .prepare(
+      'SELECT count(*) AS n, count(DISTINCT q_order) AS positions FROM ideas',
+    )
+    .get();
+  if (!row || Number(row.n) <= 1 || Number(row.positions) > 1) return;
+
+  const ids = db
+    .prepare('SELECT id FROM ideas ORDER BY created_at, id')
+    .all()
+    .map((entry) => String(entry.id));
+  const update = db.prepare('UPDATE ideas SET q_order = ? WHERE id = ?');
+  ids.forEach((id, index) => update.run(index, id));
 }
 
 /**
@@ -229,6 +276,8 @@ function movePickedIdeaIds(db) {
 function migrate(db) {
   addBlocksIdeaId(db);
   enforceIdeasStatusCheck(db);
+  addIdeasQueueColumns(db);
+  backfillQueueOrder(db);
   movePickedIdeaIds(db);
 }
 

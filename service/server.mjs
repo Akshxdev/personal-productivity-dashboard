@@ -20,6 +20,7 @@ import {
   pickIdea,
   readIdeas,
   rebuildIdeas,
+  reorderIdeas,
   updateIdea,
 } from './ideas.mjs';
 import { readNote, writeCheck, writeNote } from './notes.mjs';
@@ -72,6 +73,7 @@ const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/;
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/;
 const IDEAS_REBUILD_PATH = '/api/ideas/rebuild';
+const IDEAS_REORDER_PATH = '/api/ideas/reorder';
 const NOTE_PATH = /^\/api\/notes\/([^/]+)$/;
 const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/;
 const BACKLOG_PATH = '/api/backlog';
@@ -828,7 +830,35 @@ async function handleCreateIdea(req, res, db, now = new Date()) {
 }
 
 /**
- * Answer PATCH /api/ideas/:id. Text, status and the action line each write
+ * Answer POST /api/ideas/reorder: one `idea_reordered` event carries the whole
+ * queue, so moving an idea is one write. The answer is the same shape as a
+ * read, with the new order already applied.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+async function handleReorderIdeas(req, res, db, now = new Date()) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+
+  const reordered = reorderIdeas(db, body.value, now);
+  if (!reordered.ok) {
+    sendFailure(res, req, reordered);
+    return;
+  }
+
+  sendJson(res, 200, {
+    ideas: reordered.ideas,
+    generatedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Answer PATCH /api/ideas/:id. Text, status, tags and the action line each write
  * their own event, in one transaction.
  *
  * @param {import('node:http').IncomingMessage} req
@@ -1715,6 +1745,18 @@ async function handleRequest(req, res, db, context) {
     }
     const rebuilt = rebuildIdeas(db);
     sendJson(res, 200, { rebuilt: rebuilt.value });
+    return;
+  }
+
+  // The reorder path is exact too, checked before the :id route so it is never
+  // read as an idea id.
+  if (pathname === IDEAS_REORDER_PATH) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    await handleReorderIdeas(req, res, db, context.now());
     return;
   }
 

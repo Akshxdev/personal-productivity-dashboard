@@ -24,6 +24,7 @@ import {
   pickIdea,
   readIdeas,
   rebuildIdeas,
+  reorderIdeas,
   updateIdea,
 } from '../service/ideas.mjs'
 import { readNote, writeCheck, writeNote } from '../service/notes.mjs'
@@ -101,6 +102,7 @@ const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/
 const IDEAS_REBUILD_PATH = '/api/ideas/rebuild'
+const IDEAS_REORDER_PATH = '/api/ideas/reorder'
 const NOTE_PATH = /^\/api\/notes\/([^/]+)$/
 const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/
 const BACKLOG_PATH = '/api/backlog'
@@ -133,6 +135,9 @@ const WIPE_PATH = '/api/wipe'
 const DOMAIN_SCHEMA_SQL = `${schemaSql}
 ALTER TABLE events ADD COLUMN seq INTEGER;
 CREATE UNIQUE INDEX IF NOT EXISTS events_seq ON events (seq);
+-- service/db.mjs adds this after migrating an older file; the domain database
+-- is created fresh, so the schema file's table already has the columns.
+CREATE INDEX IF NOT EXISTS ideas_queue ON ideas (q_order, id);
 `
 
 /* ------------------------------------------------------------------ */
@@ -791,6 +796,15 @@ export async function createRouter(options) {
     return answer(201, { idea: picked.idea, block })
   }
 
+  function handleReorderIdeas(body, now) {
+    const reordered = reorderIdeas(db(), body, now)
+    if (!reordered.ok) return failure(reordered)
+    return answer(200, {
+      ideas: reordered.ideas,
+      generatedAt: clock().toISOString(),
+    })
+  }
+
   function handleBacklogSweep(dayKey, now) {
     if (!isDayKey(dayKey)) {
       return answer(400, {
@@ -1316,6 +1330,13 @@ export async function createRouter(options) {
     if (pathname === IDEAS_REBUILD_PATH) {
       if (method !== 'POST') return methodNotAllowed()
       return answer(200, { rebuilt: rebuildIdeas(db()).value })
+    }
+
+    // The reorder path is exact too, and is checked before the :id route so it
+    // is never read as an idea id.
+    if (pathname === IDEAS_REORDER_PATH) {
+      if (method !== 'POST') return methodNotAllowed()
+      return handleReorderIdeas(body, now)
     }
 
     if (pathname === '/api/ideas') {

@@ -15,7 +15,7 @@
  * place. A checkpoint whose `PRAGMA quick_check` fails is deleted and the view
  * is replayed from seq 0.
  */
-export const VIEW_SCHEMA_VERSION = 2
+export const VIEW_SCHEMA_VERSION = 3
 
 export const VIEW_SCHEMA_SQL = `
 -- The event log, mirrored into the view. This is the one table the engine
@@ -61,20 +61,25 @@ CREATE INDEX IF NOT EXISTS sessions_block_open ON sessions (block_id, stopped_at
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_session
   ON sessions ((CASE WHEN stopped_at IS NULL THEN 1 END));
 
--- ideas is a PROJECTION of the event log. Dropping an idea keeps its row and
--- records dropped_at; nothing here is deleted.
+-- ideas is a PROJECTION of the event log. Dropping an idea keeps its row,
+-- records why and when; nothing here is deleted. q_order is the queue position
+-- (0 first), tags is a JSON array of short labels.
 CREATE TABLE IF NOT EXISTS ideas (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL CHECK (status IN ('open', 'done', 'dropped')),
   action_taken TEXT NOT NULL DEFAULT '',
+  q_order INTEGER NOT NULL DEFAULT 0,
+  tags TEXT NOT NULL DEFAULT '[]',
+  drop_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   dropped_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS ideas_status_created ON ideas (status, created_at);
+CREATE INDEX IF NOT EXISTS ideas_queue ON ideas (q_order, id);
 
 -- One note per date, stored as markdown (ADR 0003).
 CREATE TABLE IF NOT EXISTS notes (
@@ -195,6 +200,9 @@ export const REQUIRED_VIEW_SHAPE: Readonly<Record<string, readonly string[]>> = 
     'body',
     'status',
     'action_taken',
+    'q_order',
+    'tags',
+    'drop_reason',
     'created_at',
     'updated_at',
     'dropped_at',
