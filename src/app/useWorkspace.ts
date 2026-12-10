@@ -22,6 +22,7 @@ import {
   REQUEST_TIMEOUT_MS,
   copyDayPlan as copyDayPlanRequest,
   createBlock,
+  duplicateBlock as duplicateBlockRequest,
   createHabit,
   createIdea,
   dropBacklogItem,
@@ -35,6 +36,8 @@ import {
   patchHabit as patchHabitRequest,
   patchIdea as patchIdeaRequest,
   pickIdea as pickIdeaRequest,
+  removeBlock as removeBlockRequest,
+  restoreBlock as restoreBlockRequest,
   reorderIdeas as reorderIdeasRequest,
   rescheduleBacklogItem,
   saveBacklogNote,
@@ -117,6 +120,7 @@ import {
   keyedWriteQueue,
   showAfterWrite,
   withPendingPatches,
+  type BlockActionResult,
 } from './writes';
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long' });
@@ -127,6 +131,16 @@ const DAY_MONTH = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'lon
 function failureDetail(error: unknown, fallback: string): string {
   if (error instanceof DayRequestError && error.detail) return error.detail;
   return fallback;
+}
+
+/**
+ * What a refused block action says. A 4xx is the record refusing, in the
+ * service's own words when it gave them; anything else is the service not
+ * answering, and the two facts are told apart like everywhere else.
+ */
+function blockActionFailure(error: unknown, refused: string, offline: string): string {
+  if (isRefused(error)) return failureDetail(error, refused);
+  return offline;
 }
 
 /**
@@ -196,6 +210,10 @@ export function useWorkspace() {
   const [pendingBlockPatches, setPendingBlockPatches] = useState<
     ReadonlyMap<string, BlockPatch>
   >(() => new Map());
+  // The last block the service confirmed removed, kept so its removal can be
+  // undone. One level only: a second removal replaces it, and changing the
+  // day clears it, because the notice belongs to the day it happened on.
+  const [lastRemoved, setLastRemoved] = useState<DayBlock | null>(null);
   const [ideas, setIdeas] = useState<Idea[] | null>(() =>
     ideasSnapshot ? sortIdeas(ideasSnapshot.payload.ideas) : null,
   );
@@ -873,7 +891,7 @@ export function useWorkspace() {
       writeSeq.current += 1;
 
       const write = action === 'start' ? startSession(blockId) : stopSession(blockId);
-      write
+      return write
         .then((payload) => {
           // A stop answers for the day the session began, which may not be the
           // day on screen. Adopting that payload would replace today's grid with
@@ -893,6 +911,7 @@ export function useWorkspace() {
             queuedStart && !queuedStart.started ? queuedNotStarted(queuedStart) : null,
           );
           setMonthReload((count) => count + 1);
+          return true;
         })
         .catch((error) => {
           setStatus(isRefused(error) ? 'rejected' : 'offline');
@@ -901,6 +920,7 @@ export function useWorkspace() {
             error instanceof DayRequestError && error.detail ? ` · ${error.detail}` : '';
           setSessionError(`${action === 'start' ? 'not started' : 'not stopped'}${detail}`);
           if (isRefused(error)) reload();
+          return false;
         })
         .finally(() => setSessionBusy(null));
     },
@@ -1066,12 +1086,12 @@ export function useWorkspace() {
 
   const toggleSession = useCallback(
     (block: DayBlock) => {
-      if (sessionBusy !== null) return;
+      if (sessionBusy !== null) return Promise.resolve(false);
       // One current item: a second start is answered by the service with a
       // refusal, which the strip shows. The quick-start line is the way to take
       // over deliberately; this page never resolves it silently.
       const isRunning = present.openSession?.blockId === block.id;
-      runSessionWrite(isRunning ? 'stop' : 'start', block.id);
+      return runSessionWrite(isRunning ? 'stop' : 'start', block.id);
     },
     [runSessionWrite, present.openSession, sessionBusy],
   );
@@ -1253,7 +1273,7 @@ export function useWorkspace() {
       const seq = (blockWriteSeq.current.get(id) ?? 0) + 1;
       blockWriteSeq.current.set(id, seq);
 
-      void blockWriteQueue.current(id, () =>
+      return blockWriteQueue.current(id, () =>
         showAfterWrite<DayBlock>({
           write: () => patchBlock(id, patch),
           onStart: () => {
@@ -1295,10 +1315,137 @@ export function useWorkspace() {
             });
           },
         }),
-      );
+      ).then((answer) => answer !== null);
     },
     [updateBlocks],
   );
+
+  /**
+   * Remove a block through the ordered write: the block stays on screen until
+   * the service answers, and only the answer drops it from the plan and
+   * offers the undo. A refusal changes nothing on screen and says why. The
+   * removal itself is the service's `block_removed` event, never a delete
+   * here: the log keeps the fact, and the undo is one restore away.
+   */
+  const handleRemoveBlock = useCallback(
+    async (block: DayBlock): Promise<BlockActionResult> => {
+      mutated.current = true;
+      writeSeq.current += 1;
+      let failure = 'The block was not removed. Nothing was recorded.';
+      const answer = await blockWriteQueue.current(block.id, () =>
+        showAfterWrite<DayBlock>({
+          write: () => removeBlockRequest(block.id),
+          onStart: () => undefined,
+          onAnswer: (removed) => {
+            updateBlocks((blocks) => blocks.filter((candidate) => candidate.id !== removed.id));
+            setLastRemoved(removed);
+            setUnsavedIds((previous) => {
+              if (!previous.has(removed.id)) return previous;
+              const next = new Set(previous);
+              next.delete(removed.id);
+              return next;
+            });
+            setStatus('ok');
+            setMonthReload((count) => count + 1);
+          },
+          onRefusal: (error) => {
+            failure = blockActionFailure(
+              error,
+              'The service refused to remove this block. Nothing was recorded.',
+              'The service did not answer. The block was not removed.',
+            );
+            setStatus(isRefused(error) ? 'rejected' : 'offline');
+          },
+          onSettled: () => undefined,
+        }),
+      );
+      return answer ? { ok: true, block: answer } : { ok: false, detail: failure };
+    },
+    [updateBlocks],
+  );
+
+  /**
+   * Undo the last removal, through the same ordered write. The restored block
+   * joins the plan only when the service answers with it; a refusal keeps the
+   * undo on offer, so the person can try again rather than lose the fact that
+   * it can be brought back.
+   */
+  const handleUndoRemove = useCallback(async (): Promise<BlockActionResult> => {
+    const removed = lastRemoved;
+    if (!removed) return { ok: false, detail: 'There is no removal to undo.' };
+    mutated.current = true;
+    writeSeq.current += 1;
+    let failure = 'The removal was not undone. The block stays removed.';
+    const answer = await blockWriteQueue.current(removed.id, () =>
+      showAfterWrite<DayBlock>({
+        write: () => restoreBlockRequest(removed.id),
+        onStart: () => undefined,
+        onAnswer: (restored) => {
+          updateBlocks((blocks) => [
+            ...blocks.filter((candidate) => candidate.id !== restored.id),
+            restored,
+          ]);
+          setLastRemoved(null);
+          setStatus('ok');
+          setMonthReload((count) => count + 1);
+        },
+        onRefusal: (error) => {
+          failure = blockActionFailure(
+            error,
+            'The service refused to restore this block. It stays removed.',
+            'The service did not answer. The block stays removed.',
+          );
+          setStatus(isRefused(error) ? 'rejected' : 'offline');
+        },
+        onSettled: () => undefined,
+      }),
+    );
+    return answer ? { ok: true, block: answer } : { ok: false, detail: failure };
+  }, [lastRemoved, updateBlocks]);
+
+  /** Let the removal stand: the undo offer goes away, the log keeps the fact. */
+  const dismissRemoved = useCallback(() => {
+    setLastRemoved(null);
+  }, []);
+
+  /**
+   * Duplicate a block through the ordered write. The copy is on screen only
+   * when the service answers with it; a refusal adds nothing and says why.
+   */
+  const handleDuplicateBlock = useCallback(
+    async (block: DayBlock): Promise<BlockActionResult> => {
+      mutated.current = true;
+      writeSeq.current += 1;
+      let failure = 'The block was not duplicated. Nothing was recorded.';
+      const answer = await blockWriteQueue.current(block.id, () =>
+        showAfterWrite<DayBlock>({
+          write: () => duplicateBlockRequest(block.id),
+          onStart: () => undefined,
+          onAnswer: (created) => {
+            updateBlocks((blocks) => [...blocks, created]);
+            setStatus('ok');
+            setMonthReload((count) => count + 1);
+          },
+          onRefusal: (error) => {
+            failure = blockActionFailure(
+              error,
+              'The service refused to duplicate this block. Nothing was recorded.',
+              'The service did not answer. The block was not duplicated.',
+            );
+            setStatus(isRefused(error) ? 'rejected' : 'offline');
+          },
+          onSettled: () => undefined,
+        }),
+      );
+      return answer ? { ok: true, block: answer } : { ok: false, detail: failure };
+    },
+    [updateBlocks],
+  );
+
+  // The undo offer belongs to the day the removal happened on.
+  useEffect(() => {
+    setLastRemoved(null);
+  }, [displayedDay]);
 
   /**
    * One tick at a time in appearance, but each cell is independent. The cell
@@ -1815,6 +1962,8 @@ export function useWorkspace() {
     setUnsavedIds,
     pendingBlockPatches,
     setPendingBlockPatches,
+    lastRemoved,
+    setLastRemoved,
     ideas,
     setIdeas,
     ideasStatus,
@@ -1952,6 +2101,10 @@ export function useWorkspace() {
     toggleCurrent,
     handleCreate,
     handlePatch,
+    handleRemoveBlock,
+    handleUndoRemove,
+    handleDuplicateBlock,
+    dismissRemoved,
     handleHabitTick,
     handleCreateHabit,
     handleRetireHabit,

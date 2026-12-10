@@ -23,6 +23,16 @@
 import type { BlockPatch, DayBlock, Idea, IdeaPatch } from '../api';
 import { applyIdeaPatch } from '../ideas';
 
+/**
+ * What a block action answers with. Success carries the block the service
+ * itself returned — the removed snapshot, the restored block or the new copy
+ * — and failure carries the sentence the surface shows. Nothing here is
+ * claimed before the answer: these are the answers' shapes, not promises.
+ */
+export type BlockActionResult =
+  | { ok: true; block: DayBlock }
+  | { ok: false; detail: string };
+
 export interface OrderedWrite<T> {
   /** The request. Nothing on screen may change value until it answers. */
   write: () => Promise<T>;

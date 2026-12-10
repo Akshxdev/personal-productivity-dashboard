@@ -5,10 +5,13 @@ import { DEFAULT_DB_PATH, closeDb, openDb, readSchemaVersion } from './db.mjs';
 import { dayBounds, dayOf, isDayKey } from './day.mjs';
 import {
   createBlock,
+  duplicateBlock,
   findBlock,
   readDayBlock,
   readDayProjection,
   rebuildDay,
+  removeBlock,
+  restoreBlock,
   updateBlock,
 } from './blocks.mjs';
 import { readDaySessions, rebuildSessions, startSession, stopSession } from './sessions.mjs';
@@ -69,6 +72,8 @@ const URGENT_QUEUE_REBUILD_PATH = '/api/urgent/queue/rebuild';
 const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/;
 const BLOCK_MOVE_PATH = /^\/api\/blocks\/([^/]+)\/move$/;
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/;
+const BLOCK_RESTORE_PATH = /^\/api\/blocks\/([^/]+)\/restore$/;
+const BLOCK_DUPLICATE_PATH = /^\/api\/blocks\/([^/]+)\/duplicate$/;
 const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/;
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/;
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/;
@@ -106,7 +111,7 @@ function corsHeaders(res, origin) {
   res.setHeader('Vary', 'Origin');
   if (isAllowedOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', /** @type {string} */ (origin));
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Max-Age', '600');
   }
@@ -522,6 +527,85 @@ async function handleUpdateBlock(req, res, db, id, now = new Date()) {
   sendJson(res, 200, written);
 }
 
+
+/**
+ * Answer DELETE /api/blocks/:id. Removal appends `block_removed` and drops
+ * the projection row; the answer is the removed block's snapshot, so the
+ * page can name what went from the record's own facts. A running block is
+ * refused with 409: stopping its session is a separate act.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+function handleRemoveBlock(res, db, id, now = new Date()) {
+  const removed = removeBlock(db, id, now);
+  if (removed === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!removed.ok) {
+    sendFailure(res, null, removed);
+    return;
+  }
+  sendJson(res, 200, removed.block);
+}
+
+/**
+ * Answer POST /api/blocks/:id/restore. Undoing a removal appends
+ * `block_restored` and puts the projection row back; the answer is the
+ * restored block with its derived facts, read like every other write.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+function handleRestoreBlock(res, db, id, now = new Date()) {
+  const restored = restoreBlock(db, id, now);
+  if (restored === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!restored.ok) {
+    sendFailure(res, null, restored);
+    return;
+  }
+  const written = readDayBlock(db, restored.block.day, restored.block.id, now);
+  if (!written) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
+  sendJson(res, 200, written);
+}
+
+/**
+ * Answer POST /api/blocks/:id/duplicate. The copy is a fresh `block_created`
+ * with a new id; the answer is the new block with its derived facts.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+function handleDuplicateBlock(res, db, id, now = new Date()) {
+  const duplicated = duplicateBlock(db, id, now);
+  if (duplicated === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No block with that id.' });
+    return;
+  }
+  if (!duplicated.ok) {
+    sendFailure(res, null, duplicated);
+    return;
+  }
+  const written = readDayBlock(db, duplicated.block.day, duplicated.block.id, now);
+  if (!written) {
+    sendJson(res, 500, { error: 'internal_error' });
+    return;
+  }
+  sendJson(res, 201, written);
+}
 
 /**
  * Answer GET /api/day/:date/log. The log is a read of the events table: it
@@ -1556,6 +1640,42 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
+  const blockRestoreMatch = BLOCK_RESTORE_PATH.exec(pathname);
+  if (blockRestoreMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let restoreId;
+    try {
+      restoreId = decodeURIComponent(blockRestoreMatch[1]);
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The block id is not valid URL encoding.' });
+      return;
+    }
+    handleRestoreBlock(res, db, restoreId, context.now());
+    return;
+  }
+
+  const blockDuplicateMatch = BLOCK_DUPLICATE_PATH.exec(pathname);
+  if (blockDuplicateMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let duplicateId;
+    try {
+      duplicateId = decodeURIComponent(blockDuplicateMatch[1]);
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The block id is not valid URL encoding.' });
+      return;
+    }
+    handleDuplicateBlock(res, db, duplicateId, context.now());
+    return;
+  }
+
   const blockMoveMatch = BLOCK_MOVE_PATH.exec(pathname);
   if (blockMoveMatch) {
     if (req.method !== 'POST') {
@@ -1580,14 +1700,8 @@ async function handleRequest(req, res, db, context) {
 
   const blockMatch = BLOCK_PATH.exec(pathname);
   if (blockMatch) {
-    // Deleting a block means writing a dropped event, which arrives later.
-    // Until then a DELETE is a miss, not a method the path knows.
-    if (req.method === 'DELETE') {
-      sendJson(res, 404, { error: 'not_found' });
-      return;
-    }
-    if (req.method !== 'PATCH') {
-      res.setHeader('Allow', 'PATCH, OPTIONS');
+    if (req.method !== 'DELETE' && req.method !== 'PATCH') {
+      res.setHeader('Allow', 'DELETE, PATCH, OPTIONS');
       sendJson(res, 405, { error: 'method_not_allowed' });
       return;
     }
@@ -1601,6 +1715,10 @@ async function handleRequest(req, res, db, context) {
         error: 'bad_id',
         detail: 'The block id is not valid URL encoding.',
       });
+      return;
+    }
+    if (req.method === 'DELETE') {
+      handleRemoveBlock(res, db, id, context.now());
       return;
     }
     await handleUpdateBlock(req, res, db, id, context.now());

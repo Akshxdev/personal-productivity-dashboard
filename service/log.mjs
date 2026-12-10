@@ -261,6 +261,8 @@ function subjectOf(type, facts, lookups) {
     case 'block_moved':
     case 'block_resized':
     case 'block_renamed':
+    case 'block_removed':
+    case 'block_restored':
     case 'block_missed':
     case 'block_interrupted':
     case 'block_rescheduled':
@@ -373,6 +375,18 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
       const from = named(str(facts.from), 'an untitled block');
       const to = named(str(facts.to), 'an untitled block');
       return `Renamed ${from} to ${to}`;
+    }
+
+    case 'block_removed': {
+      const title = named(str(facts.title), 'a block');
+      const window = windowLabel(facts.startMin, facts.endMin);
+      return window === null ? `Removed ${title}` : `Removed ${title}, ${window}`;
+    }
+
+    case 'block_restored': {
+      const title = named(str(facts.title), 'a block');
+      const window = windowLabel(facts.startMin, facts.endMin);
+      return window === null ? `Restored ${title}` : `Restored ${title}, ${window}`;
     }
 
     case 'session_started': {

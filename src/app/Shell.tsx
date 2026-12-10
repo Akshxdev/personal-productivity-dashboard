@@ -190,6 +190,11 @@ function DaySurface({ ws }: { ws: Workspace }) {
           onToggleSession={ws.toggleSession}
           onCreate={ws.handleCreate}
           onPatch={ws.handlePatch}
+          onRemove={ws.handleRemoveBlock}
+          onDuplicate={ws.handleDuplicateBlock}
+          lastRemoved={ws.lastRemoved}
+          onUndoRemove={ws.handleUndoRemove}
+          onDismissRemoved={ws.dismissRemoved}
         >
           {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
         </DayGrid>

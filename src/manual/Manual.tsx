@@ -377,6 +377,34 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 </div>
                 <div className="manual-key">
                   <dt>
+                    <kbd>E</kbd>
+                  </dt>
+                  <dd>On a focused block: edit its title and time, in place.</dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
+                    <kbd>D</kbd>
+                  </dt>
+                  <dd>On a focused block: duplicate it. Elsewhere D opens the Day.</dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
+                    <kbd>Delete</kbd>
+                  </dt>
+                  <dd>
+                    On a focused block: remove it. The removal is recorded in the log,
+                    and can be undone. A running block is refused until its session
+                    stops.
+                  </dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
+                    <kbd>Ctrl</kbd> + <kbd>Z</kbd>
+                  </dt>
+                  <dd>Undo the last block removal.</dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
                     <kbd>/</kbd>
                   </dt>
                   <dd>The note for the day on screen.</dd>
@@ -386,8 +414,8 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                     <kbd>Enter</kbd>
                   </dt>
                   <dd>
-                    On the grid: a new block at the next quarter hour. On a block: rename
-                    it.
+                    On the grid: a new block at the next quarter hour. On a block: edit
+                    its title and time.
                   </dd>
                 </div>
                 <div className="manual-key">
@@ -418,7 +446,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                   <dt>
                     <kbd>Escape</kbd>
                   </dt>
-                  <dd>Close the open panel, drawer or manual, or cancel a rename.</dd>
+                  <dd>Close the open panel, drawer or manual, or cancel an edit.</dd>
                 </div>
                 <div className="manual-key">
                   <dt>

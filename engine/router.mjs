@@ -10,10 +10,13 @@ import { VIEW_SCHEMA_VERSION } from '../core/schema.ts'
 import { dayBounds, dayOf, isDayKey } from '../service/day.mjs'
 import {
   createBlock,
+  duplicateBlock,
   findBlock,
   readDayBlock,
   readDayProjection,
   rebuildDay,
+  removeBlock,
+  restoreBlock,
   updateBlock,
 } from '../service/blocks.mjs'
 import {
@@ -107,6 +110,8 @@ const BLOCK_PATH = /^\/api\/blocks\/([^/]+)$/
 const BLOCK_MOVE_PATH = /^\/api\/blocks\/([^/]+)\/move$/
 const SESSION_PATH = /^\/api\/blocks\/([^/]+)\/(start|stop)$/
 const BLOCK_INTERRUPT_PATH = /^\/api\/blocks\/([^/]+)\/interrupt$/
+const BLOCK_RESTORE_PATH = /^\/api\/blocks\/([^/]+)\/restore$/
+const BLOCK_DUPLICATE_PATH = /^\/api\/blocks\/([^/]+)\/duplicate$/
 const IDEA_PATH = /^\/api\/ideas\/([^/]+)$/
 const IDEA_PICK_PATH = /^\/api\/ideas\/([^/]+)\/pick$/
 const IDEAS_REBUILD_PATH = '/api/ideas/rebuild'
@@ -739,6 +744,36 @@ export async function createRouter(options) {
     const written = readDayBlock(db(), day, blockId, now)
     if (!written) return answer(500, { error: 'internal_error' })
     return projected(200, written, () => readDayBlock(db(), day, blockId, now) ?? written)
+  }
+
+  function handleRemoveBlock(id, now) {
+    const removed = removeBlock(db(), id, now)
+    if (removed === null) return notFound('No block with that id.')
+    if (!removed.ok) return failure(removed)
+    const snapshot = removed.block
+    return projected(200, snapshot, () => snapshot)
+  }
+
+  function handleRestoreBlock(id, now) {
+    const restored = restoreBlock(db(), id, now)
+    if (restored === null) return notFound('No block with that id.')
+    if (!restored.ok) return failure(restored)
+    const day = restored.block.day
+    const blockId = restored.block.id
+    const written = readDayBlock(db(), day, blockId, now)
+    if (!written) return answer(500, { error: 'internal_error' })
+    return projected(200, written, () => readDayBlock(db(), day, blockId, now) ?? written)
+  }
+
+  function handleDuplicateBlock(id, now) {
+    const duplicated = duplicateBlock(db(), id, now)
+    if (duplicated === null) return notFound('No block with that id.')
+    if (!duplicated.ok) return failure(duplicated)
+    const day = duplicated.block.day
+    const blockId = duplicated.block.id
+    const written = readDayBlock(db(), day, blockId, now)
+    if (!written) return answer(500, { error: 'internal_error' })
+    return projected(201, written, () => readDayBlock(db(), day, blockId, now) ?? written)
   }
 
   function handleMoveBlock(id, body, now) {
@@ -1499,6 +1534,32 @@ export async function createRouter(options) {
       return handleSessionWrite(id, match[2], now)
     }
 
+    match = BLOCK_RESTORE_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleRestoreBlock(id, now)
+    }
+
+    match = BLOCK_DUPLICATE_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The block id is not valid URL encoding.',
+        })
+      }
+      return handleDuplicateBlock(id, now)
+    }
+
     match = BLOCK_MOVE_PATH.exec(pathname)
     if (match) {
       if (method !== 'POST') return methodNotAllowed()
@@ -1514,8 +1575,7 @@ export async function createRouter(options) {
 
     match = BLOCK_PATH.exec(pathname)
     if (match) {
-      if (method === 'DELETE') return answer(404, { error: 'not_found' })
-      if (method !== 'PATCH') return methodNotAllowed()
+      if (method !== 'DELETE' && method !== 'PATCH') return methodNotAllowed()
       const id = decode(match[1])
       if (id === null) {
         return answer(400, {
@@ -1523,6 +1583,7 @@ export async function createRouter(options) {
           detail: 'The block id is not valid URL encoding.',
         })
       }
+      if (method === 'DELETE') return handleRemoveBlock(id, now)
       return handleUpdateBlock(id, body, now)
     }
 
