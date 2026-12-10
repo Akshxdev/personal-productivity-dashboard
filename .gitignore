@@ -30,7 +30,10 @@ test-results/
 # agent scratch space and local tool state
 .scratch/
 .hermes/
-.agents/
+# The design skills are tracked so every worktree has them; nothing else in
+# .agents is (it is local tool state).
+.agents/*
+!.agents/skills/
 
 # editor and OS
 .DS_Store
