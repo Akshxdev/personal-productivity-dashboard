@@ -306,12 +306,14 @@
 
 .habits-new {
   display: flex;
+  align-items: stretch;
   gap: var(--ui-space-1);
   min-inline-size: 0;
 }
 
 .habits-input {
   flex: 1 1 auto;
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
   min-inline-size: 0;
   padding: var(--ui-space-1) var(--ui-space-2);
   border: 1px solid var(--ui-hairline);
@@ -319,7 +321,7 @@
   background: var(--ui-panel);
   color: var(--ui-ink);
   font: inherit;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-text-sm);
 }
 
 .habits-input:focus-visible {
@@ -328,7 +330,14 @@
 }
 
 .habits-new .panel-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  padding-inline: var(--ui-space-3);
+  font-size: var(--ui-text-sm);
+  white-space: nowrap;
 }
 
 /* The save state is a fact about the record, not decoration. */

@@ -16,7 +16,7 @@ import {
   STATUS_LABEL,
   filterIdeas,
   moveInQueue,
-  queueNumber,
+  queueNumbers,
   sortIdeas,
   tagsOf,
   type IdeaFilter,
@@ -180,7 +180,7 @@ export function IdeasPanel({
     ? filterIdeas(ideas, filter)
     : { visible: [], hidden: 0 };
   const visibleIds = visible.map((idea) => idea.id);
-  const queueIndex = new Map(sorted.map((idea, index) => [idea.id, index]));
+  const numbers = queueNumbers(ideas ?? []);
   const tagChoices = tagsOf(ideas ?? []);
   const filtering = filter.status !== 'all' || filter.tag !== null;
 
@@ -548,7 +548,7 @@ export function IdeasPanel({
             const unsaved = unsavedIds.has(idea.id);
             const cardError = cardErrors[idea.id];
             const titleId = `idea-title-${idea.id}`;
-            const position = queueNumber(queueIndex.get(idea.id) ?? 0);
+            const position = numbers.get(idea.id) ?? 1;
             const firstVisible = visibleIds[0] === idea.id;
             const lastVisible = visibleIds[visibleIds.length - 1] === idea.id;
             const notice = pickNotice?.id === idea.id ? pickNotice : null;

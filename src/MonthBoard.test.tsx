@@ -288,6 +288,22 @@ describe('a cell is reachable and openable', () => {
     expect(html).toContain('‹ Previous');
     expect(html).toContain('Next ›');
   });
+
+  it('keeps Previous, the month name and Next in their own main row, apart from the ways out', () => {
+    const html = render();
+    const main = html.indexOf('month-nav-main');
+    const prev = html.indexOf('‹ Previous');
+    const title = html.indexOf('month-range');
+    const next = html.indexOf('Next ›');
+    const actions = html.indexOf('month-nav-actions');
+    const thisMonth = html.indexOf('This month');
+    expect(main).toBeGreaterThanOrEqual(0);
+    expect(prev).toBeGreaterThan(main);
+    expect(title).toBeGreaterThan(prev);
+    expect(next).toBeGreaterThan(title);
+    expect(actions).toBeGreaterThan(next);
+    expect(thisMonth).toBeGreaterThan(actions);
+  });
 });
 
 describe('the cell helpers', () => {

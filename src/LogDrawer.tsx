@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   DayRequestError,
   annotateEvent,
@@ -10,6 +10,7 @@ import {
 } from './api';
 import { readLogSnapshot, writeLogSnapshot } from './cache';
 import { formatNoteDay } from './NoteDrawer';
+import { trapTab } from './app/focusTrap';
 import {
   LOG_FILTERS,
   MAX_ANNOTATION_LENGTH,
@@ -120,6 +121,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
   const annotateRefs = useRef(new Map<string, HTMLButtonElement>());
   const noteRefs = useRef(new Map<string, HTMLParagraphElement>());
   // Every accepted annotation bumps this. A read that started before it is
@@ -136,7 +138,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   // The drawer was opened by a person, so taking focus is expected. The close
   // button is the way out; the rows are next in the tab order.
   useEffect(() => {
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
   }, []);
 
   /**
@@ -335,6 +337,14 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
     [draft, saving],
   );
 
+  // The shell fixes this drawer over the page at every width, so Tab wraps
+  // inside it (the shared trap); Escape stays on the window, below.
+  const onLogKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key !== 'Tab') return;
+    const container = asideRef.current;
+    if (container) trapTab(event, container);
+  }, []);
+
   const entries = payload?.entries ?? [];
   // The day as recorded is kept whole for the counts; the filter decides what
   // is drawn. A hidden row is never dropped from the record, only from view.
@@ -354,10 +364,14 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   return (
     <aside
       id="log-drawer"
+      ref={asideRef}
       className="log-drawer"
+      role="dialog"
+      aria-modal={true}
       aria-labelledby="log-heading"
       data-status={status}
       data-day={openDay}
+      onKeyDown={onLogKeyDown}
     >
       <header className="log-head">
         <div className="log-head-text">

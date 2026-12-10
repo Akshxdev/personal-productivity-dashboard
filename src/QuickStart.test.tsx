@@ -61,15 +61,20 @@ describe('reading the quick-start line', () => {
 describe('the quick-start line in markup', () => {
   it('names the input with a label and an explicit name, not its placeholder', () => {
     const html = render();
-    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
+    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
+    expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
     expect(html).toMatch(/<input[^>]*id="quick-start-input"/);
-    expect(html).toContain('aria-label="Task to start now"');
+    // Label-in-name (WCAG 2.5.3): the visible label's words are part of the
+    // accessible name, so voice control can say what the person sees.
+    const accessibleName = /<input[^>]*aria-label="([^"]*)"/.exec(html)?.[1] ?? '';
+    expect(accessibleName.toLowerCase()).toContain('quick start');
+    expect(html).toContain('aria-label="Quick start: task to start now"');
 
     // Removing the placeholder leaves the name intact: the placeholder is a
     // hint, never the only thing the field is called.
     const withoutPlaceholder = html.replace(/placeholder="[^"]*"/g, '');
     expect(withoutPlaceholder).toContain('for="quick-start-input"');
-    expect(withoutPlaceholder).toContain('aria-label="Task to start now"');
+    expect(withoutPlaceholder).toContain('aria-label="Quick start: task to start now"');
   });
 
   it('describes an error with a sentence and ties it to the input', () => {

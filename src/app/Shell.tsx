@@ -12,6 +12,7 @@ import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
 import { PanelSlot } from './PanelSlot';
+import { LogRailPreview, NoteRailPreview } from './RailPreviews';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
 import { STATUS_MARK } from './dayStatus';
@@ -40,7 +41,7 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
-import { countOpen } from '../ideas';
+import { countOpen, firstOpenInQueue } from '../ideas';
 import { streakUnit, streakZeroReason } from '../habits';
 import { shiftMonth } from '../month';
 import { shiftWeek } from '../week';
@@ -128,47 +129,53 @@ function ViewTab({ value, label, keys }: ViewDefinition) {
 function DaySurface({ ws }: { ws: Workspace }) {
   return (
     <div className="shell-day">
-      <CurrentStrip
-        state={ws.present.state}
-        loading={ws.visiblePlan === null && ws.status === 'ok'}
-        title={ws.stripTitle}
-        windowLabel={ws.stripWindow}
-        note={ws.stripNote}
-        queued={ws.present.state === 'current' ? ws.present.queued : null}
-        elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
-        busy={ws.sessionBusy}
-        error={ws.sessionError}
-        canStart={ws.canStart}
-        onStart={() => {
-          if (ws.present.named) ws.toggleSession(ws.present.named);
-        }}
-        onStop={() => {
-          const running = ws.present.openSession?.blockId;
-          if (running) ws.runSessionWrite('stop', running);
-        }}
-      />
+      {/* One present-moment panel, outside the timeline: the strip says what
+          is current and the quick-start line starts it. The timeline's own
+          now line is the only mark of the present minute inside the grid, so
+          the input no longer pretends to sit at that minute. */}
+      <div className="shell-present">
+        <CurrentStrip
+          state={ws.present.state}
+          loading={ws.visiblePlan === null && ws.status === 'ok'}
+          title={ws.stripTitle}
+          windowLabel={ws.stripWindow}
+          note={ws.stripNote}
+          queued={ws.present.state === 'current' ? ws.present.queued : null}
+          elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
+          busy={ws.sessionBusy}
+          error={ws.sessionError}
+          canStart={ws.canStart}
+          onStart={() => {
+            if (ws.present.named) ws.toggleSession(ws.present.named);
+          }}
+          onStop={() => {
+            const running = ws.present.openSession?.blockId;
+            if (running) ws.runSessionWrite('stop', running);
+          }}
+        />
 
-      <QuickStart
-        title={ws.quickTitle}
-        busy={ws.quickBusy || ws.interrupt !== null}
-        error={ws.quickError}
-        running={
-          ws.present.state === 'current'
-            ? {
-                title:
-                  ws.present.named?.title ??
-                  ws.present.openSession?.title ??
-                  'This block',
-              }
-            : null
-        }
-        inputRef={ws.quickInputRef}
-        onTitleChange={(value) => {
-          ws.setQuickTitle(value);
-          if (ws.quickError) ws.setQuickError(null);
-        }}
-        onStart={ws.handleQuickStart}
-      />
+        <QuickStart
+          title={ws.quickTitle}
+          busy={ws.quickBusy || ws.interrupt !== null}
+          error={ws.quickError}
+          running={
+            ws.present.state === 'current'
+              ? {
+                  title:
+                    ws.present.named?.title ??
+                    ws.present.openSession?.title ??
+                    'This block',
+                }
+              : null
+          }
+          inputRef={ws.quickInputRef}
+          onTitleChange={(value) => {
+            ws.setQuickTitle(value);
+            if (ws.quickError) ws.setQuickError(null);
+          }}
+          onStart={ws.handleQuickStart}
+        />
+      </div>
 
       <div className="shell-day-scroll" ref={ws.scrollRef}>
         <DayGrid
@@ -289,6 +296,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
 /** The note and log drawers' triggers, and the ideas list, in the right rail. */
 function RightRail({ ws }: { ws: Workspace }) {
   const openIdeas = countOpen(ws.ideas ?? []);
+  const firstOpen = firstOpenInQueue(ws.ideas ?? []);
 
   return (
     <>
@@ -299,12 +307,10 @@ function RightRail({ ws }: { ws: Workspace }) {
         empty="No note is open."
         state="ready"
       >
-        <p className="shell-panel-note">
-          Dated markdown, with tickable boxes. The note follows the date you open.
-        </p>
+        <NoteRailPreview day={ws.displayedDay} revision={ws.logRevision} />
         <button
           type="button"
-          className="shell-link"
+          className="shell-link shell-link-panel"
           aria-keyshortcuts="/"
           onClick={() => ws.openNote(ws.displayedDay)}
         >
@@ -319,7 +325,11 @@ function RightRail({ ws }: { ws: Workspace }) {
         onToggle={() => (ws.ideasOpen ? ws.closeIdeas() : ws.setIdeasOpen(true))}
         toggleRef={ws.ideasToggleRef}
         controls="ideas-panel"
-        closedNote={`${openIdeas} open. Show ideas to read them.`}
+        closedNote={
+          firstOpen
+            ? `Q${firstOpen.number} · ${firstOpen.idea.title}. Show ideas to read them.`
+            : `${openIdeas} open. Show ideas to read them.`
+        }
       >
         <IdeasPanel
           day={ws.displayedDay}
@@ -342,13 +352,11 @@ function RightRail({ ws }: { ws: Workspace }) {
         empty="Nothing has happened yet today."
         state="ready"
       >
-        <p className="shell-panel-note">
-          The day&rsquo;s events in time order. Facts, not plans.
-        </p>
+        <LogRailPreview day={ws.displayedDay} revision={ws.logRevision} />
         <button
           type="button"
           ref={ws.logToggleRef}
-          className="shell-link"
+          className="shell-link shell-link-panel"
           aria-keyshortcuts="l"
           aria-expanded={ws.logOpen}
           aria-controls={ws.logOpen ? 'log-drawer' : undefined}

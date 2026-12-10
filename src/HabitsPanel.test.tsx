@@ -93,6 +93,36 @@ describe('the habits rail states', () => {
     expect(html).not.toContain('habits-grid');
   });
 
+  it('shows one line and the add action, with no legend or streak prose, when no habit stands', () => {
+    const html = render(payload({ habits: [] }), 'ok');
+    const text = strip(html);
+    expect(text).toContain('No habits yet');
+    expect(text).toContain('Add habit');
+    expect(html).not.toContain('habits-legend');
+    expect(html).not.toContain('habits-best');
+    expect(html).not.toContain('habits-streak-why');
+    expect(html).not.toContain('habits-save');
+    expect(text).not.toContain('An off day neither extends nor breaks the streak.');
+    expect(text).not.toContain('clean days in a row');
+    expect(text).not.toContain('best 9');
+
+    // The legend and the streak facts return with the first standing habit.
+    const withHabit = render(payload(), 'ok');
+    expect(withHabit).toContain('habits-legend');
+    expect(strip(withHabit)).toContain('off · no Blocks');
+  });
+
+  it('never hides an unsaved tick behind the empty state', () => {
+    // Retiring the last habit must not swallow a refused tick's mark: while
+    // unsavedDays holds the day, the save line stays and says Not saved.
+    const html = render(payload({ habits: [] }), 'ok', new Set(['2026-12-10']));
+    expect(html).toContain('habits-save');
+    expect(html).toContain('data-saved="false"');
+    expect(strip(html)).toContain('Not saved · waiting for the service');
+    // Only the save line returns: the streak facts stay hidden.
+    expect(html).not.toContain('habits-legend');
+  });
+
   it('marks a bad answer without hiding the last good read', () => {
     const html = render(payload(), 'bad-answer');
     expect(strip(html)).toContain('bad answer · showing the last read');

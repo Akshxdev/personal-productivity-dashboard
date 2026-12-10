@@ -6,8 +6,10 @@ import {
   compareIdeas,
   countOpen,
   filterIdeas,
+  firstOpenInQueue,
   moveInQueue,
   queueNumber,
+  queueNumbers,
   replaceIdea,
   sortIdeas,
   tagsOf,
@@ -82,6 +84,38 @@ describe('queueNumber', () => {
   it('shows the first queue slot as Q1', () => {
     expect(queueNumber(0)).toBe(1);
     expect(queueNumber(4)).toBe(5);
+  });
+});
+
+describe('queueNumbers', () => {
+  it('numbers every idea by its place in the full sorted queue, whatever its status', () => {
+    const numbers = queueNumbers([
+      idea({ id: 'third', qOrder: 2, status: 'dropped' }),
+      idea({ id: 'first', qOrder: 0, status: 'open' }),
+      idea({ id: 'second', qOrder: 1, status: 'done' }),
+    ]);
+    expect(numbers.get('first')).toBe(1);
+    expect(numbers.get('second')).toBe(2);
+    expect(numbers.get('third')).toBe(3);
+  });
+});
+
+describe('firstOpenInQueue', () => {
+  it('finds the first open idea with its full-queue number, not Q1 by assumption', () => {
+    const found = firstOpenInQueue([
+      idea({ id: 'done-first', qOrder: 0, status: 'done', title: 'Finished' }),
+      idea({ id: 'open-second', qOrder: 1, status: 'open', title: 'Next thing' }),
+      idea({ id: 'open-third', qOrder: 2, status: 'open', title: 'Later' }),
+    ]);
+    expect(found?.number).toBe(2);
+    expect(found?.idea.title).toBe('Next thing');
+  });
+
+  it('answers null when nothing is open', () => {
+    expect(firstOpenInQueue([])).toBeNull();
+    expect(
+      firstOpenInQueue([idea({ id: 'a', status: 'done' }), idea({ id: 'b', status: 'dropped' })]),
+    ).toBeNull();
   });
 });
 
