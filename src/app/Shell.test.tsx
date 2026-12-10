@@ -727,6 +727,20 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).toContain('boardRef={ws.monthRef}');
   });
 
+  it('wires both month boards to the workspace month navigation', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    // The rail board and the month tab share the workspace press handlers:
+    // the anchor arithmetic lives in one place, so neither board can drift
+    // into feeding a day-key anchor to a month-key shifter again.
+    expect(shell.match(/onPrevMonth=\{ws\.prevMonth\}/g)).toHaveLength(2);
+    expect(shell.match(/onNextMonth=\{ws\.nextMonth\}/g)).toHaveLength(2);
+    expect(shell.match(/onThisMonth=\{ws\.thisMonth\}/g)).toHaveLength(2);
+    expect(shell).not.toContain('shiftMonth(');
+  });
+
   it('numbers the closed ideas note from the queue, never a hard-coded Q1', () => {
     const shell = Object.entries(shellSources).find(
       ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',

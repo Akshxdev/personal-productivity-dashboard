@@ -28,6 +28,16 @@ describe('a write in another tab', () => {
     expect(body).toContain('setBacklogReload');
   });
 
+  it('moves the month anchor by day key and draws only the anchor month', () => {
+    // Previous/Next normalize the day-key anchor through its month key;
+    // This month returns it to today. The board read is selected by
+    // `readMonthFor`, which drops any payload for another month.
+    expect(workspaceSource).toContain('shiftMonthAnchor(anchor, -1)');
+    expect(workspaceSource).toContain('shiftMonthAnchor(anchor, 1)');
+    expect(workspaceSource).toContain('setMonthAnchor(today)');
+    expect(workspaceSource).toContain('readMonthFor(monthKey, month, cachedMonth)');
+  });
+
   it('swallows shortcuts only behind a real dialog, not a complementary drawer', () => {
     // The note drawer is role=complementary above 768px (see
     // NoteDrawer.test.tsx), so keying the guard off [role="dialog"] is

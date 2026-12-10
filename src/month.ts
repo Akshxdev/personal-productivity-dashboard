@@ -86,6 +86,37 @@ export function firstOfMonth(monthKey: string): string {
   return `${monthKey}-01`;
 }
 
+/**
+ * The anchor a Previous/Next press moves to. The anchor is a day key (today,
+ * or the 1st after a press), while `shiftMonth` takes a `YYYY-MM` key:
+ * feeding the day key straight to it never matches its pattern and silently
+ * returns the anchor unchanged — the arrows looked dead. Normalizing through
+ * the month key and back to the 1st keeps the anchor a day key in the new
+ * month, so the label and the grid follow the press at once.
+ */
+export function shiftMonthAnchor(anchor: string, delta: number): string {
+  const key = monthKeyOf(anchor);
+  if (!isMonthKey(key)) return anchor;
+  return firstOfMonth(shiftMonth(key, delta));
+}
+
+/**
+ * The read the board may draw for `monthKey`: the live read, else the cache,
+ * and only ever a payload that says it is this month. A payload for another
+ * month is never drawn under this header — when the read for the anchor
+ * month has not answered or has failed, the caller draws
+ * `emptyMonth(monthKey)` (every cell unknown) instead of the last month.
+ */
+export function readMonthFor(
+  monthKey: string,
+  live: MonthPayload | null,
+  cached: MonthPayload | null,
+): MonthPayload | null {
+  if (live && live.month === monthKey) return live;
+  if (cached && cached.month === monthKey) return cached;
+  return null;
+}
+
 /** How many days a month has, by the calendar rather than a table. */
 export function daysInMonth(monthKey: string): number {
   const match = MONTH_PATTERN.exec(monthKey);

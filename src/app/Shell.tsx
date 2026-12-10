@@ -43,7 +43,6 @@ import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
 import { countOpen, firstOpenInQueue } from '../ideas';
 import { streakUnit, streakZeroReason } from '../habits';
-import { shiftMonth } from '../month';
 import { shiftWeek } from '../week';
 import '../ui/tokens.css';
 import './Shell.css';
@@ -213,9 +212,9 @@ function RailMonth({ ws }: { ws: Workspace }) {
         status={ws.monthStatus}
         today={ws.today}
         selectedDay={ws.displayedDay}
-        onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
-        onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
-        onThisMonth={() => ws.setMonthAnchor(ws.today)}
+        onPrevMonth={ws.prevMonth}
+        onNextMonth={ws.nextMonth}
+        onThisMonth={ws.thisMonth}
         onBackToDay={() => ws.setView('day')}
         onRetry={() => ws.setMonthReload((count) => count + 1)}
         onOpenDay={ws.openDay}
@@ -685,9 +684,9 @@ export function Shell() {
                   status={ws.monthStatus}
                   today={ws.today}
                   selectedDay={ws.displayedDay}
-                  onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
-                  onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
-                  onThisMonth={() => ws.setMonthAnchor(ws.today)}
+                  onPrevMonth={ws.prevMonth}
+                  onNextMonth={ws.nextMonth}
+                  onThisMonth={ws.thisMonth}
                   onBackToDay={() => ws.setView('day')}
                   onRetry={() => ws.setMonthReload((count) => count + 1)}
                   onOpenDay={ws.openDay}

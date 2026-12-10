@@ -105,6 +105,8 @@ import {
 import {
   emptyMonth,
   monthKeyOf,
+  readMonthFor,
+  shiftMonthAnchor,
   withUnknownCells,
 } from '../month';
 import {
@@ -423,7 +425,10 @@ export function useWorkspace() {
     monthSnapshot && monthSnapshot.payload.month === monthKey
       ? monthSnapshot.payload
       : null;
-  const readMonth = month && month.month === monthKey ? month : cachedMonth;
+  // Only a payload for the anchor month may be drawn: `readMonthFor` drops a
+  // live or cached read for another month, so a failed or in-flight read
+  // shows this month unknown (`emptyMonth`) rather than the last month.
+  const readMonth = readMonthFor(monthKey, month, cachedMonth);
   // A cached or live read fills the cells it knows; the rest stay unknown, so
   // a month the service answered for only in part never claims the rest was
   // quiet. With nothing read at all, every cell is unknown.
@@ -751,6 +756,21 @@ export function useWorkspace() {
     if (monthStatus !== 'ok') return;
     if (!writeMonthSnapshot(month)) setMonthStatus('not-cached');
   }, [month, monthKey, monthStatus]);
+
+  // Previous, Next and This month move the anchor — a day key, so the press
+  // goes through `shiftMonthAnchor`, which normalizes it to its month key
+  // first. The board then draws the anchor month at once: the new month's
+  // cells are unknown until its read answers, and a failed read is marked
+  // offline by the board, never replaced with another month's facts.
+  const prevMonth = useCallback(() => {
+    setMonthAnchor((anchor) => shiftMonthAnchor(anchor, -1));
+  }, []);
+  const nextMonth = useCallback(() => {
+    setMonthAnchor((anchor) => shiftMonthAnchor(anchor, 1));
+  }, []);
+  const thisMonth = useCallback(() => {
+    setMonthAnchor(today);
+  }, [today]);
 
   const updateBlocks = useCallback(
     (update: (blocks: DayBlock[]) => DayBlock[]) => {
@@ -2137,6 +2157,9 @@ export function useWorkspace() {
     handleWeekReschedule,
     handleWeekPickIdea,
     retryWeek,
+    prevMonth,
+    nextMonth,
+    thisMonth,
     closeIdeas,
     label,
     sealed,

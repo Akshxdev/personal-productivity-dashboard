@@ -9,7 +9,15 @@ import {
   cellLabel,
   type MonthBoardProps,
 } from './MonthBoard';
-import { monthCells, unknownMonthDay } from './month';
+import {
+  emptyMonth,
+  monthCells,
+  monthKeyOf,
+  readMonthFor,
+  shiftMonthAnchor,
+  unknownMonthDay,
+  withUnknownCells,
+} from './month';
 
 /**
  * Static markup is the first paint and the state surface: the grid must say what
@@ -306,6 +314,113 @@ describe('the month grid before anything is read', () => {
     expect(render({ hasRead: true, status: 'not-cached' })).toContain(
       'not cached · storage full',
     );
+  });
+});
+
+describe('pressing the month arrows', () => {
+  /**
+   * There is no DOM here (see the RadioPlayer suite), so a press is the
+   * exact transform the workspace applies: Next/Previous go through
+   * `shiftMonthAnchor`, This month sets the anchor to today, and the board
+   * month is derived the way `useWorkspace` derives it — a read only for
+   * the anchor month, else every cell unknown.
+   */
+  function boardAfterPress(
+    anchor: string,
+    live: MonthPayload | null,
+    cached: MonthPayload | null,
+  ): { key: string; read: MonthPayload | null; board: MonthPayload } {
+    const key = monthKeyOf(anchor);
+    const read = readMonthFor(key, live, cached);
+    return { key, read, board: read ? withUnknownCells(read) : emptyMonth(key) };
+  }
+
+  /** A known month with one planned day: what stale facts would look like. */
+  function knownMonth(key: string, plannedDay: string): MonthPayload {
+    return month({
+      month: key,
+      days: monthCells(key).map((day) =>
+        day === plannedDay
+          ? cell({ day, stats: { plannedMinutes: 60, workedMinutes: 30 } })
+          : cell({ day }),
+      ),
+      stats: { plannedMinutes: 60, workedMinutes: 30, slips: 0, plannedDays: 1 },
+    });
+  }
+
+  it('shows the next month at once, unknown and marked, when its read fails', () => {
+    const december = knownMonth(DECEMBER, TODAY);
+    // Sanity: December on screen carries its planned day's dot.
+    expect(render({ month: december })).toContain(ENTRY_DOT);
+
+    const { key, read, board } = boardAfterPress(
+      shiftMonthAnchor(TODAY, 1),
+      december,
+      december,
+    );
+    expect(key).toBe('2027-01');
+    expect(read).toBeNull();
+    expect(board.month).toBe('2027-01');
+    expect(board.days).toHaveLength(monthCells('2027-01').length);
+    expect(board.days.every((day) => !day.known)).toBe(true);
+
+    // In flight: the label has already moved and no cell claims a fact.
+    const loading = render({ month: board, hasRead: false, status: 'loading' });
+    expect(loading).toContain('January 2027');
+    expect(loading).not.toContain('December 2026');
+    expect(loading).toContain('reading the month…');
+    expect(loading).toContain('not read');
+    expect(loading).not.toContain(ENTRY_DOT);
+
+    // Failed: the offline line is drawn (the day mark's shape), not hidden,
+    // and December's planned day is nowhere in January's grid.
+    const failed = render({ month: board, hasRead: false, status: 'offline' });
+    expect(failed).toContain('January 2027');
+    expect(failed).not.toContain('December 2026');
+    expect(failed).toContain('panel-mark');
+    expect(failed).toContain('offline · nothing cached for this month');
+    expect(failed).toContain('data-known="false"');
+    expect(failed).toContain('not read');
+    expect(failed).not.toContain(ENTRY_DOT);
+  });
+
+  it('shows the previous month at once when its read has not answered', () => {
+    const december = knownMonth(DECEMBER, TODAY);
+    const { key, read, board } = boardAfterPress(
+      shiftMonthAnchor(TODAY, -1),
+      december,
+      december,
+    );
+    expect(key).toBe('2026-11');
+    expect(read).toBeNull();
+    const html = render({ month: board, hasRead: false, status: 'loading' });
+    expect(html).toContain('November 2026');
+    expect(html).not.toContain('December 2026');
+    expect(html).toContain('not read');
+    expect(html).not.toContain(ENTRY_DOT);
+  });
+
+  it('shows this month at once, unknown and marked, when its read fails', () => {
+    const february = knownMonth('2027-02', '2027-02-04');
+    // The board is two presses on, showing February — sanity first.
+    expect(shiftMonthAnchor(shiftMonthAnchor(TODAY, 1), 1)).toBe('2027-02-01');
+    expect(render({ month: february })).toContain('February 2027');
+
+    // This month sets the anchor to today; February's live and cached reads
+    // are still held, and December's read fails.
+    const { key, read, board } = boardAfterPress(TODAY, february, february);
+    expect(key).toBe(DECEMBER);
+    expect(read).toBeNull();
+    expect(board.month).toBe(DECEMBER);
+    expect(board.days.every((day) => !day.known)).toBe(true);
+
+    const failed = render({ month: board, hasRead: false, status: 'offline' });
+    expect(failed).toContain('December 2026');
+    expect(failed).not.toContain('February 2027');
+    expect(failed).toContain('panel-mark');
+    expect(failed).toContain('offline · nothing cached for this month');
+    expect(failed).toContain('not read');
+    expect(failed).not.toContain(ENTRY_DOT);
   });
 });
 
