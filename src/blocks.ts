@@ -26,9 +26,15 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** The nearest fifteen-minute mark. */
-export function snapMinutes(minutes: number): number {
-  return Math.round(minutes / SNAP_MINUTES) * SNAP_MINUTES;
+/**
+ * The nearest mark on a step. The grid is fifteen minutes; a drag that holds
+ * Shift asks for one-minute precision, and the commit rounds back to the grid
+ * the record accepts.
+ */
+export function snapMinutes(minutes: number, step: number = SNAP_MINUTES): number {
+  if (!Number.isFinite(minutes)) return 0;
+  const size = Number.isFinite(step) && step > 0 ? step : SNAP_MINUTES;
+  return Math.round(minutes / size) * size;
 }
 
 /** Clamp a minute offset to the displayed day, 00:00 to 24:00. */
@@ -68,11 +74,15 @@ export function createRange(
  * Move a block by a minute offset, keeping its duration. Used by pointer drag
  * and by ArrowUp/ArrowDown.
  */
-export function moveRange(range: MinuteRange, deltaMinutes: number): MinuteRange {
+export function moveRange(
+  range: MinuteRange,
+  deltaMinutes: number,
+  step: number = SNAP_MINUTES,
+): MinuteRange {
   const base = clampRange(range);
   const duration = base.endMin - base.startMin;
   const startMin = clamp(
-    snapMinutes(base.startMin + deltaMinutes),
+    snapMinutes(base.startMin + deltaMinutes, step),
     0,
     DAY_MINUTES - duration,
   );
@@ -81,24 +91,67 @@ export function moveRange(range: MinuteRange, deltaMinutes: number): MinuteRange
 
 /**
  * Drag the bottom edge by a minute offset. Used by the pointer resize handle
- * and by Shift+ArrowUp/Shift+ArrowDown.
+ * and by Alt+ArrowUp/Alt+ArrowDown.
  */
-export function resizeRange(range: MinuteRange, deltaMinutes: number): MinuteRange {
+export function resizeRange(
+  range: MinuteRange,
+  deltaMinutes: number,
+  step: number = SNAP_MINUTES,
+): MinuteRange {
   const base = clampRange(range);
   const endMin = clamp(
-    snapMinutes(base.endMin + deltaMinutes),
+    snapMinutes(base.endMin + deltaMinutes, step),
     base.startMin + MIN_DURATION_MINUTES,
     DAY_MINUTES,
   );
   return { startMin: base.startMin, endMin };
 }
 
-/** Minutes at a vertical offset from the top of the grid, snapped to 15. */
-export function snappedMinutesAtOffset(offsetPx: number, hourHeight: number): number {
+/**
+ * Drag the top edge by a minute offset, keeping the end fixed. The block keeps
+ * its fifteen-minute minimum, so the top can never pass the bottom.
+ */
+export function resizeRangeTop(
+  range: MinuteRange,
+  deltaMinutes: number,
+  step: number = SNAP_MINUTES,
+): MinuteRange {
+  const base = clampRange(range);
+  const startMin = clamp(
+    snapMinutes(base.startMin + deltaMinutes, step),
+    0,
+    base.endMin - MIN_DURATION_MINUTES,
+  );
+  return { startMin, endMin: base.endMin };
+}
+
+/**
+ * Round a preview to the quarter-hour grid the record accepts. A Shift drag
+ * previews exact minutes; this is what is actually written.
+ */
+export function roundRangeToGrid(range: MinuteRange): MinuteRange {
+  const base = clampRange(range);
+  return clampRange({
+    startMin: snapMinutes(base.startMin),
+    endMin: snapMinutes(base.endMin),
+  });
+}
+
+/** Minutes at a vertical offset from the top of the grid, unsnapped. */
+export function minutesAtOffset(offsetPx: number, hourHeight: number): number {
   if (!Number.isFinite(offsetPx) || !Number.isFinite(hourHeight) || hourHeight <= 0) {
     return 0;
   }
-  return snapMinutes((offsetPx / hourHeight) * 60);
+  return clamp((offsetPx / hourHeight) * 60, 0, DAY_MINUTES);
+}
+
+/** Minutes at a vertical offset from the top of the grid, snapped to a step. */
+export function snappedMinutesAtOffset(
+  offsetPx: number,
+  hourHeight: number,
+  step: number = SNAP_MINUTES,
+): number {
+  return snapMinutes(minutesAtOffset(offsetPx, hourHeight), step);
 }
 
 /** The top edge of a block, in pixels from the top of the grid. */
@@ -223,4 +276,163 @@ export function layoutDay(blocks: readonly RangeLike[]): Map<string, BlockColumn
   flush();
 
   return layout;
+}
+
+/** Every block a range would overlap, ignoring the block being edited. */
+export function overlapsOf<T extends RangeLike>(
+  range: MinuteRange,
+  blocks: readonly T[],
+  ignoreId?: string,
+): T[] {
+  const span = clampRange(range);
+  return blocks.filter(
+    (block) =>
+      block.id !== ignoreId &&
+      rangesOverlap(span.startMin, span.endMin, block.startMin, block.endMin),
+  );
+}
+
+/** One block's before and after, for a push plan and its undo. */
+export interface RangeShift {
+  id: string;
+  from: MinuteRange;
+  to: MinuteRange;
+}
+
+/**
+ * What a move onto other blocks would do: nothing, push them out of the way,
+ * or refuse because the day has no room. The preview reads this before the
+ * pointer is released, so the result is known before it is committed.
+ */
+export type PushPlan =
+  | { kind: 'clear'; range: MinuteRange; shifts: RangeShift[] }
+  | { kind: 'push'; range: MinuteRange; shifts: RangeShift[] }
+  | { kind: 'refused'; range: MinuteRange; reason: string; withIds: string[] };
+
+/**
+ * Resolve a moved range against the day by pushing overlapping blocks away,
+ * down when they start at or after the moved block and up when they start
+ * before it. A push cascades: the block it lands on is pushed too. When any
+ * block would leave the day, the whole move is refused with the reason and the
+ * blocks that caused it.
+ *
+ * Only the moved block's landing is guaranteed clear. Existing overlaps
+ * elsewhere are left alone: they are already marked, and a move is not the
+ * place to silently rearrange unrelated blocks.
+ */
+export function planPush<T extends RangeLike & { title?: string }>(
+  range: MinuteRange,
+  blocks: readonly T[],
+  ignoreId?: string,
+): PushPlan {
+  const moved = clampRange(range);
+  const titleOf = new Map(blocks.map((block) => [block.id, block.title ?? block.id]));
+
+  interface Work { id: string; startMin: number; endMin: number }
+  const working: Work[] = blocks
+    .filter((block) => block.id !== ignoreId)
+    .map((block) => ({ id: block.id, startMin: block.startMin, endMin: block.endMin }));
+  const origin = new Map(working.map((block) => [block.id, { startMin: block.startMin, endMin: block.endMin }]));
+
+  const hits = (block: Work) =>
+    rangesOverlap(moved.startMin, moved.endMin, block.startMin, block.endMin);
+
+  const first = working.filter(hits);
+  if (first.length === 0) return { kind: 'clear', range: moved, shifts: [] };
+
+  const queue: { id: string; direction: 1 | -1; awayFrom: MinuteRange }[] = first.map(
+    (block) => ({
+      id: block.id,
+      direction: block.startMin >= moved.startMin ? 1 : -1,
+      awayFrom: moved,
+    }),
+  );
+  const seen = new Set<string>();
+
+  for (let step = 0; step < working.length * 6 && queue.length > 0; step += 1) {
+    const job = queue.shift();
+    if (!job) break;
+    const block = working.find((candidate) => candidate.id === job.id);
+    if (!block) continue;
+    const key = `${job.id}:${job.direction}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const duration = block.endMin - block.startMin;
+    const startMin = job.direction === 1 ? job.awayFrom.endMin : job.awayFrom.startMin - duration;
+    if (startMin < 0 || startMin + duration > DAY_MINUTES) {
+      return {
+        kind: 'refused',
+        range: moved,
+        reason:
+          job.direction === 1
+            ? `“${titleOf.get(block.id) ?? block.id}” has no room left after it; the day ends at 24:00.`
+            : `“${titleOf.get(block.id) ?? block.id}” has no room before it; the day starts at 00:00.`,
+        withIds: [block.id],
+      };
+    }
+    block.startMin = startMin;
+    block.endMin = startMin + duration;
+
+    for (const other of working) {
+      if (other.id === block.id) continue;
+      if (!rangesOverlap(block.startMin, block.endMin, other.startMin, other.endMin)) continue;
+      queue.push({
+        id: other.id,
+        direction: job.direction,
+        awayFrom: { startMin: block.startMin, endMin: block.endMin },
+      });
+    }
+  }
+
+  const still = working.filter(hits);
+  const stuck = still[0];
+  if (stuck) {
+    return {
+      kind: 'refused',
+      range: moved,
+      reason: `The day is too full to move this without overlapping “${titleOf.get(stuck.id) ?? stuck.id}”.`,
+      withIds: still.map((block) => block.id),
+    };
+  }
+
+  const shifts: RangeShift[] = [];
+  for (const block of working) {
+    const before = origin.get(block.id);
+    if (!before) continue;
+    if (before.startMin === block.startMin && before.endMin === block.endMin) continue;
+    shifts.push({
+      id: block.id,
+      from: { startMin: before.startMin, endMin: before.endMin },
+      to: { startMin: block.startMin, endMin: block.endMin },
+    });
+  }
+  return { kind: 'push', range: moved, shifts };
+}
+
+/**
+ * The first free slot of `duration` minutes at or after `fromMin`, wrapping
+ * once to the start of the day. Null when the day has no room at all. This is
+ * the keyboard's reschedule: the same move a drag makes, without a pointer.
+ */
+export function nextFreeRange<T extends RangeLike>(
+  blocks: readonly T[],
+  durationMinutes: number,
+  fromMin: number,
+  ignoreId?: string,
+): MinuteRange | null {
+  const duration = clamp(durationMinutes, MIN_DURATION_MINUTES, DAY_MINUTES);
+  const latest = DAY_MINUTES - duration;
+  const start = clamp(snapMinutes(fromMin), 0, latest);
+  const others = blocks.filter((block) => block.id !== ignoreId);
+
+  for (let minute = start; minute <= latest; minute += SNAP_MINUTES) {
+    const candidate = { startMin: minute, endMin: minute + duration };
+    if (overlapsOf(candidate, others).length === 0) return candidate;
+  }
+  for (let minute = 0; minute < start; minute += SNAP_MINUTES) {
+    const candidate = { startMin: minute, endMin: minute + duration };
+    if (overlapsOf(candidate, others).length === 0) return candidate;
+  }
+  return null;
 }

@@ -9,9 +9,15 @@ import {
   conflictIds,
   createRange,
   layoutDay,
+  minutesAtOffset,
   moveRange,
+  nextFreeRange,
+  overlapsOf,
+  planPush,
   rangesOverlap,
   resizeRange,
+  resizeRangeTop,
+  roundRangeToGrid,
   snapMinutes,
   snappedMinutesAtOffset,
 } from './blocks';
@@ -260,5 +266,173 @@ describe('layoutDay', () => {
 
   it('leaves an empty day empty', () => {
     expect(layoutDay([]).size).toBe(0);
+  });
+});
+
+describe('snapping, exact and back', () => {
+  it('takes a finer step when asked, for a Shift drag', () => {
+    expect(snapMinutes(607, 1)).toBe(607);
+    expect(snapMinutes(607, 5)).toBe(605);
+    expect(snapMinutes(607)).toBe(600);
+  });
+
+  it('measures an unsnapped offset and a snapped one', () => {
+    expect(minutesAtOffset(54, 54)).toBe(60);
+    expect(minutesAtOffset(13, 54)).toBeCloseTo(14.444, 3);
+    expect(snappedMinutesAtOffset(13, 54)).toBe(15);
+    expect(snappedMinutesAtOffset(13, 54, 1)).toBe(14);
+  });
+
+  it('clamps an offset outside the day', () => {
+    expect(minutesAtOffset(-100, 54)).toBe(0);
+    expect(minutesAtOffset(10_000, 54)).toBe(DAY_MINUTES);
+  });
+
+  it('rounds a preview back to the quarter-hour record', () => {
+    expect(roundRangeToGrid({ startMin: 607, endMin: 668 })).toEqual({
+      startMin: 600,
+      endMin: 675,
+    });
+    // A rounding that collapses the range keeps the minimum duration.
+    expect(roundRangeToGrid({ startMin: 599, endMin: 601 })).toEqual({
+      startMin: 600,
+      endMin: 615,
+    });
+  });
+});
+
+describe('resizeRangeTop', () => {
+  it('moves the top edge and keeps the bottom', () => {
+    expect(resizeRangeTop({ startMin: 540, endMin: 600 }, -15)).toEqual({
+      startMin: 525,
+      endMin: 600,
+    });
+    expect(resizeRangeTop({ startMin: 540, endMin: 600 }, 15)).toEqual({
+      startMin: 555,
+      endMin: 600,
+    });
+  });
+
+  it('never passes the bottom edge', () => {
+    expect(resizeRangeTop({ startMin: 540, endMin: 600 }, 120)).toEqual({
+      startMin: 585,
+      endMin: 600,
+    });
+  });
+
+  it('never leaves the day', () => {
+    expect(resizeRangeTop({ startMin: 15, endMin: 60 }, -120)).toEqual({
+      startMin: 0,
+      endMin: 60,
+    });
+  });
+});
+
+describe('overlapsOf', () => {
+  const blocks = [
+    { id: 'a', startMin: 540, endMin: 600 },
+    { id: 'b', startMin: 600, endMin: 660 },
+    { id: 'c', startMin: 570, endMin: 630 },
+  ];
+
+  it('finds every overlapping block and skips the one being edited', () => {
+    expect(overlapsOf({ startMin: 555, endMin: 585 }, blocks).map((b) => b.id)).toEqual([
+      'a',
+      'c',
+    ]);
+    expect(
+      overlapsOf({ startMin: 555, endMin: 585 }, blocks, 'a').map((b) => b.id),
+    ).toEqual(['c']);
+  });
+
+  it('treats touching edges as adjacent, not overlapping', () => {
+    expect(
+      overlapsOf({ startMin: 600, endMin: 660 }, [
+        { id: 'a', startMin: 540, endMin: 600 },
+        { id: 'b', startMin: 600, endMin: 660 },
+      ], 'b'),
+    ).toEqual([]);
+  });
+});
+
+/** A plan that is not a refusal, so its shifts are readable. */
+function pushed(plan: ReturnType<typeof planPush>) {
+  if (plan.kind === 'refused') throw new Error(plan.reason);
+  return plan;
+}
+
+describe('planPush', () => {
+  it('is clear when nothing is under the range', () => {
+    const plan = pushed(planPush({ startMin: 540, endMin: 600 }, [
+      { id: 'a', startMin: 600, endMin: 660, title: 'Read' },
+    ]));
+    expect(plan.kind).toBe('clear');
+    expect(plan.shifts).toEqual([]);
+  });
+
+  it('pushes the block it lands on down, out of the way', () => {
+    const plan = pushed(planPush({ startMin: 540, endMin: 600 }, [
+      { id: 'a', startMin: 570, endMin: 630, title: 'Read' },
+    ]));
+    expect(plan.kind).toBe('push');
+    expect(plan.shifts).toEqual([
+      { id: 'a', from: { startMin: 570, endMin: 630 }, to: { startMin: 600, endMin: 660 } },
+    ]);
+  });
+
+  it('pushes a block that starts before the range up instead', () => {
+    const plan = pushed(planPush({ startMin: 600, endMin: 660 }, [
+      { id: 'a', startMin: 540, endMin: 630, title: 'Read' },
+    ]));
+    expect(plan.kind).toBe('push');
+    // Its ninety minutes keep their length and end where the moved block starts.
+    expect(plan.shifts[0]).toEqual({
+      id: 'a',
+      from: { startMin: 540, endMin: 630 },
+      to: { startMin: 510, endMin: 600 },
+    });
+  });
+
+  it('cascades into the next block', () => {
+    const plan = pushed(planPush({ startMin: 540, endMin: 600 }, [
+      { id: 'a', startMin: 570, endMin: 630, title: 'A' },
+      { id: 'b', startMin: 620, endMin: 680, title: 'B' },
+    ]));
+    expect(plan.kind).toBe('push');
+    const shifts = new Map(plan.shifts.map((shift) => [shift.id, shift.to]));
+    expect(shifts.get('a')).toEqual({ startMin: 600, endMin: 660 });
+    expect(shifts.get('b')).toEqual({ startMin: 660, endMin: 720 });
+  });
+
+  it('refuses when the push would leave the day', () => {
+    const plan = planPush({ startMin: 1380, endMin: 1440 }, [
+      { id: 'a', startMin: 1395, endMin: 1440, title: 'Read' },
+    ]);
+    expect(plan.kind).toBe('refused');
+    if (plan.kind !== 'refused') throw new Error('expected a refusal');
+    expect(plan.reason).toContain('Read');
+    expect(plan.withIds).toContain('a');
+  });
+});
+
+describe('nextFreeRange', () => {
+  const blocks = [
+    { id: 'a', startMin: 540, endMin: 600 },
+    { id: 'b', startMin: 600, endMin: 660 },
+  ];
+
+  it('finds the first free slot at or after a minute', () => {
+    expect(nextFreeRange(blocks, 30, 615)).toEqual({ startMin: 660, endMin: 690 });
+  });
+
+  it('wraps to the start of the day when nothing is free after', () => {
+    const late = [...blocks, { id: 'late', startMin: 1380, endMin: 1440 }];
+    expect(nextFreeRange(late, 30, 1395)).toEqual({ startMin: 0, endMin: 30 });
+  });
+
+  it('returns null when the day has no room', () => {
+    expect(
+      nextFreeRange([{ id: 'all', startMin: 0, endMin: DAY_MINUTES }], 30, 0),
+    ).toBeNull();
   });
 });

@@ -355,7 +355,10 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                   <dt>
                     <kbd>B</kbd>
                   </dt>
-                  <dd>Backlog.</dd>
+                  <dd>
+                    Backlog. On a focused block, send that block to the backlog
+                    instead.
+                  </dd>
                 </div>
                 <div className="manual-key">
                   <dt>
@@ -386,6 +389,12 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                     <kbd>D</kbd>
                   </dt>
                   <dd>On a focused block: duplicate it. Elsewhere D opens the Day.</dd>
+                </div>
+                <div className="manual-key">
+                  <dt>
+                    <kbd>R</kbd>
+                  </dt>
+                  <dd>On a focused block: move it to the next free slot on the day.</dd>
                 </div>
                 <div className="manual-key">
                   <dt>
@@ -432,9 +441,13 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 </div>
                 <div className="manual-key">
                   <dt>
-                    <kbd>Shift</kbd> + <kbd>&uarr;</kbd> <kbd>&darr;</kbd>
+                    <kbd>Alt</kbd> + <kbd>&uarr;</kbd> <kbd>&darr;</kbd>
                   </dt>
-                  <dd>Resize the focused block by 15 minutes.</dd>
+                  <dd>
+                    Resize the focused block by 15 minutes; hold Shift to move its
+                    top edge. While dragging, hold Shift for exact minutes &mdash; the
+                    record keeps quarter hours, so the release returns to the grid.
+                  </dd>
                 </div>
                 <div className="manual-key">
                   <dt>

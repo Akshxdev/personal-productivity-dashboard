@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
   Ref,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { bindDrag, dragThreshold } from '@ui-sdk/core';
 import {
   MAX_BACKLOG_NOTE_LENGTH,
   MAX_DROP_REASON_LENGTH,
@@ -13,7 +16,12 @@ import {
 import { GRID_MINUTES, validateRange } from '../service/blocks.mjs';
 import { addDays } from '../service/day.mjs';
 import type { BacklogItem } from './api';
-import { backlogSummaryLabel, formatAge, type BacklogWriteResult } from './backlog';
+import {
+  backlogDropSlot,
+  backlogSummaryLabel,
+  formatAge,
+  type BacklogWriteResult,
+} from './backlog';
 import {
   adoptNote,
   createNoteWriter,
@@ -134,6 +142,8 @@ export interface BacklogPanelProps {
   /** The day the schedule form starts on. */
   today: string;
   open: boolean;
+  /** A block is being dragged over the backlog; the panel is the drop target. */
+  dropActive?: boolean;
   onToggle: () => void;
   onNote: (
     id: string,
@@ -163,6 +173,7 @@ export function BacklogPanel({
   now,
   today,
   open,
+  dropActive = false,
   onToggle,
   onNote,
   onReschedule,
@@ -269,8 +280,15 @@ export function BacklogPanel({
       aria-label={open ? undefined : 'Backlog'}
       aria-labelledby={open ? 'backlog-heading' : undefined}
       data-open={open ? 'true' : 'false'}
+      data-block-drop="backlog"
+      data-drop-active={dropActive ? 'true' : undefined}
       onKeyDown={onSectionKeyDown}
     >
+      {dropActive ? (
+        <p className="backlog-drop-hint" role="status">
+          Release to send the block to the backlog.
+        </p>
+      ) : null}
       {open ? (
         <div className="backlog-panel" id="backlog-panel">
           <header className="backlog-head">
@@ -487,6 +505,15 @@ function BacklogRow({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<VerbError | null>(null);
   const [verb, setVerb] = useState<Verb | null>(null);
+  // A dragged row: where the pointer is, and the timeline slot under it. The
+  // ghost is fixed to the pointer; the slot is read from the grid itself, so
+  // this panel does not keep a second copy of the day's geometry.
+  const [rowDrag, setRowDrag] = useState<{
+    x: number;
+    y: number;
+    target: { day: string; startMin: number; endMin: number } | null;
+  } | null>(null);
+  const rowTarget = useRef<{ day: string; startMin: number; endMin: number } | null>(null);
   const canceledNote = useRef(false);
   /** The record note this draft was last typed against. */
   const noteBase = useRef(item.note);
@@ -654,29 +681,21 @@ function BacklogRow({
     }
   };
 
-  const schedule = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /**
+   * The one write behind the form and a dragged row: place the item at a day
+   * and a start. A dirty note is saved first, and the verb waits for the
+   * record's answer before the row settles.
+   */
+  const place = async (targetDay: string, startMin: number) => {
     if (verbBusy.current) return;
     verbBusy.current = true;
 
     try {
-      // The rule lives in the service; the panel asks it early so the person
-      // reads one sentence instead of a refused round trip.
-      const startError = scheduleStartError(start, item.endMin - item.startMin);
-      if (startError) {
-        setError({ field: 'start', detail: startError });
-        return;
-      }
-      const startMin = minutesFromClock(start);
-      if (startMin === null) {
-        setError({ field: 'start', detail: 'Pick a start time.' });
-        return;
-      }
       if (!(await flushNote())) return;
 
       setError(null);
       setVerb('schedule');
-      const result = await onReschedule(item.id, day, startMin);
+      const result = await onReschedule(item.id, targetDay, startMin);
       if (!result.ok) {
         setError({ field: 'start', detail: result.detail });
         return;
@@ -691,6 +710,70 @@ function BacklogRow({
       setVerb(null);
       verbBusy.current = false;
     }
+  };
+
+  const schedule = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (verbBusy.current) return;
+
+    // The rule lives in the service; the panel asks it early so the person
+    // reads one sentence instead of a refused round trip.
+    const startError = scheduleStartError(start, item.endMin - item.startMin);
+    if (startError) {
+      setError({ field: 'start', detail: startError });
+      return;
+    }
+    const startMin = minutesFromClock(start);
+    if (startMin === null) {
+      setError({ field: 'start', detail: 'Pick a start time.' });
+      return;
+    }
+    await place(day, startMin);
+  };
+
+  /**
+   * Drag the row onto the timeline. The pointer's slot is previewed in a
+   * ghost, and the drop schedules the item there; Escape or a drop anywhere
+   * else changes nothing. The form beside it is the keyboard path.
+   */
+  const beginRowDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || verbBusy.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    bindDrag(event.currentTarget, event.nativeEvent, {
+      threshold: dragThreshold,
+      cancelOnEscape: true,
+      onStart: () => {
+        setRowDrag({ x: event.clientX, y: event.clientY, target: null });
+        return true;
+      },
+      onMove: (sample) => {
+        const element = document.elementFromPoint(sample.x, sample.y);
+        const grid =
+          element instanceof Element ? element.closest<HTMLElement>('.day-grid') : null;
+
+        let target: { day: string; startMin: number; endMin: number } | null = null;
+        if (grid) {
+          const rect = grid.getBoundingClientRect();
+          target = backlogDropSlot({
+            day: grid.dataset.day ?? today,
+            offsetPx: sample.y - rect.top,
+            hourHeight: Number(grid.dataset.hourHeight) || 54,
+            durationMinutes: item.endMin - item.startMin,
+          });
+        }
+        rowTarget.current = target;
+        setRowDrag({ x: sample.x, y: sample.y, target });
+      },
+      onEnd: (_up, canceled) => {
+        const target = rowTarget.current;
+        rowTarget.current = null;
+        setRowDrag(null);
+        if (canceled || !target) return;
+        void place(target.day, target.startMin);
+      },
+    });
   };
 
   const defer = async () => {
@@ -774,6 +857,16 @@ function BacklogRow({
       data-backlog-row={item.id}
     >
       <div className="backlog-item-head">
+        {/* Pointer-only affordance: the Schedule form beside it is the
+            keyboard path, so this adds no tab stop and no role. */}
+        <span
+          className="backlog-drag"
+          aria-hidden="true"
+          title="Drag to the timeline"
+          onPointerDown={beginRowDrag}
+        >
+          ⠿
+        </span>
         <h3 className="backlog-title" id={headingId}>
           {item.title}
         </h3>
@@ -922,6 +1015,25 @@ function BacklogRow({
           {error.detail}
         </p>
       ) : null}
+
+      {rowDrag
+        ? createPortal(
+            <div
+              className="backlog-drag-ghost"
+              style={{ left: rowDrag.x + 14, top: rowDrag.y + 14 }}
+              data-over={rowDrag.target ? 'true' : undefined}
+              aria-hidden="true"
+            >
+              <span className="backlog-drag-ghost-title">{item.title}</span>
+              <span className="backlog-drag-ghost-time mono">
+                {rowDrag.target
+                  ? `${formatDayMinutes(rowDrag.target.startMin)} – ${formatDayMinutes(rowDrag.target.endMin)} · ${rowDrag.target.day}`
+                  : 'Drop on the timeline to schedule'}
+              </span>
+            </div>,
+            document.body,
+          )
+        : null}
     </article>
   );
 }

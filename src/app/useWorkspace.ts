@@ -31,6 +31,7 @@ import {
   fetchIdeas,
   fetchMonth,
   fetchWeek,
+  interruptBlock,
   moveBlockToDay as moveBlockToDayRequest,
   patchBlock,
   patchHabit as patchHabitRequest,
@@ -92,6 +93,7 @@ import {
   backlogPayload,
   replaceBacklogItem,
   sortBacklog,
+  type BacklogDropResult,
   type BacklogWriteResult,
 } from '../backlog';
 import { formatDuration } from '../coverage';
@@ -251,6 +253,9 @@ export function useWorkspace() {
   const [backlogStatus, setBacklogStatus] = useState<BacklogFeedStatus>('loading');
   const [backlogOpen, setBacklogOpen] = useState(false);
   const [backlogReload, setBacklogReload] = useState(0);
+  // A block is over the backlog: the panel lights up so the target is a
+  // visible fact before the pointer is released.
+  const [backlogDropActive, setBacklogDropActive] = useState(false);
   // Writes on screen but not yet confirmed. The snapshot must not remember
   // them: a refused change would come back after a reload as if it were true.
   const [pendingIdeaWrites, setPendingIdeaWrites] = useState(0);
@@ -1791,6 +1796,60 @@ export function useWorkspace() {
   }, []);
 
   /**
+   * Drop a block on the backlog: it becomes an item (or reopens the item it was
+   * scheduled from, keeping that item's note) and then leaves the day. The two
+   * writes are reported apart: the item can land while clearing the block
+   * fails, and the surface says which happened.
+   */
+  const handleSendToBacklog = useCallback(
+    async (block: DayBlock): Promise<BacklogDropResult> => {
+      if (present.openSession?.blockId === block.id) {
+        return {
+          ok: false,
+          detail: 'Stop the session before sending this block to the backlog.',
+        };
+      }
+      mutated.current = true;
+      writeSeq.current += 1;
+      backlogSeq.current += 1;
+      try {
+        const item = await interruptBlock(block.id);
+        applyBacklogItem(item);
+        setBacklogStatus('ok');
+        setBacklogOpen(true);
+        setBacklogFocusId(item.id);
+        try {
+          await removeBlockRequest(block.id);
+          updateBlocks((blocks) => blocks.filter((candidate) => candidate.id !== block.id));
+          setMonthReload((count) => count + 1);
+          return {
+            ok: true,
+            item,
+            cleared: true,
+            detail: `“${block.title}” is in the backlog.`,
+          };
+        } catch {
+          return {
+            ok: true,
+            item,
+            cleared: false,
+            detail: `“${block.title}” is in the backlog, but the block could not be cleared from the day.`,
+          };
+        }
+      } catch (error) {
+        setBacklogStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The block could not be sent to the backlog.')
+            : 'The service did not answer. The block was not sent to the backlog.',
+        };
+      }
+    },
+    [applyBacklogItem, present.openSession, updateBlocks],
+  );
+
+  /**
    * A refused week write reads the same way as every other refusal: the
    * service's own sentence when it gave one, a plain fallback otherwise. The
    * board keeps its columns; only the sentence and the mark change.
@@ -2004,6 +2063,8 @@ export function useWorkspace() {
     setBacklogOpen,
     backlogReload,
     setBacklogReload,
+    backlogDropActive,
+    setBacklogDropActive,
     pendingIdeaWrites,
     setPendingIdeaWrites,
     now,
@@ -2131,6 +2192,7 @@ export function useWorkspace() {
     handleBacklogDrop,
     handleBacklogReschedule,
     retryBacklog,
+    handleSendToBacklog,
     weekFailure,
     handleWeekMove,
     handleWeekCopy,

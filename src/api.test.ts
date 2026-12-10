@@ -23,6 +23,7 @@ import {
   patchIdea,
   importArchive,
   importState,
+  interruptBlock,
   pickIdea,
   removeBlock,
   restoreBlock,
@@ -117,6 +118,34 @@ describe('saveBacklogNote', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(init.keepalive).toBeUndefined();
+  });
+});
+
+describe('interruptBlock', () => {
+  it('posts to the block interrupt route and returns the item it answers', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ item: backlogItem }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(interruptBlock('block-1')).resolves.toEqual(backlogItem);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1/interrupt');
+    expect(init.method).toBe('POST');
+  });
+
+  it('keeps the service detail on a refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(response({ error: 'conflict', detail: 'Already in the backlog.' }, 409)),
+    );
+
+    await expect(interruptBlock('block-1')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      detail: 'Already in the backlog.',
+    });
   });
 });
 
