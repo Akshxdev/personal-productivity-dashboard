@@ -8,6 +8,7 @@
      surfaces' aliases, kept so a mounted component reads one token file. */
   --ground: var(--ui-ground);
   --panel: var(--ui-panel);
+  --raised: var(--ui-raised);
   --hairline: var(--ui-hairline);
   --ink: var(--ui-ink);
   --muted: var(--ui-muted);
@@ -910,7 +911,9 @@ body {
   animation: sheet-scrim-in 150ms ease-out;
 }
 
-.interrupt-sheet {
+/* One panel for every question the page asks mid-action: the interruption
+   sheet and the copy confirm share the box, the scrim and the two answers. */
+.sheet-panel {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -2782,17 +2785,24 @@ body {
   margin-top: 10px;
 }
 
+/* Seven columns, never narrower than a block can be read in. When the frame's
+   two rails leave less than that — a 1280px screen gives the week about 400px —
+   the columns keep their width and the board scrolls sideways inside itself.
+   The page never scrolls sideways: the shell clips `overflow-x` on its root. */
 .week-columns {
   display: grid;
   flex: 1;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(118px, 1fr);
   gap: 8px;
   min-width: 0;
   min-height: 0;
   margin: 0;
   padding: 0 0 10px;
   list-style: none;
+  overflow-x: auto;
   overflow-y: auto;
+  scroll-snap-type: x proximity;
 }
 
 .week-column {
@@ -2802,6 +2812,7 @@ body {
   gap: 8px;
   min-height: 0;
   padding: 8px;
+  scroll-snap-align: start;
   border: 1px solid var(--hairline);
   border-radius: 4px;
   background: var(--panel);
@@ -2867,7 +2878,9 @@ body {
 }
 
 /* Planned against worked, on one scale, so a day that worked more than it
-   planned reads longer instead of being capped at full. */
+   planned reads longer instead of being capped at full. Planned is a faint
+   outline of the window the plan reserved; worked is the solid fill of what the
+   sessions actually covered. */
 .week-bars {
   display: flex;
   flex-direction: column;
@@ -2876,10 +2889,10 @@ body {
 
 .week-bar {
   display: block;
-  height: 3px;
+  height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--panel);
+  background: transparent;
 }
 
 .week-bar > span {
@@ -2888,10 +2901,19 @@ body {
   transition: width 160ms ease-out;
 }
 
-.week-bar-planned > span {
-  background: var(--hairline);
+/* The plan is an outline: a 1px hairline ring around a faint fill, so a planned
+   day reads as reserved space rather than as work done. */
+.week-bar-planned {
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
+.week-bar-planned > span {
+  background: var(--hairline);
+  opacity: 0.55;
+}
+
+/* The work is a solid fill. No ring: a day with nothing worked draws nothing,
+   which is a different fact from a day with nothing planned. */
 .week-bar-worked > span {
   background: var(--sage);
 }
@@ -3199,6 +3221,95 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* The confirm a copy must pass. It reuses the sheet's scrim, title, lead and
+   actions, so a bulk write reads like the interruption question: one decision,
+   two answers, and the facts that decision depends on. */
+.week-copy-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.week-copy-clear {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* The collisions. One line each, in time order, saying which two windows share
+   minutes and how many; the list scrolls inside the dialog when a copy is
+   busy rather than pushing the two answers off screen. */
+.week-copy-collisions {
+  padding: 8px 10px;
+  border: 1px solid var(--warning);
+  border-radius: 4px;
+  background: var(--panel);
+}
+
+.week-copy-collisions-lead {
+  margin: 0 0 5px;
+  font-size: 11px;
+  color: var(--warning);
+}
+
+.week-copy-collisions-list {
+  max-height: 132px;
+  margin: 0;
+  padding-left: 16px;
+  overflow-y: auto;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.week-copy-collisions-list li {
+  margin-bottom: 3px;
+  overflow-wrap: anywhere;
+}
+
+.week-copy-collisions-note {
+  margin: 6px 0 0;
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* At a phone width the seven columns cannot both be legible and fit. They stay
+   seven and the board scrolls sideways inside its own height, so a block keeps
+   a readable width and the page never scrolls sideways. */
+@media (max-width: 720px) {
+  .week-board {
+    padding: 0 12px 14px;
+  }
+
+  .week-toolbar {
+    gap: 10px;
+  }
+
+  .week-copy {
+    margin-left: 0;
+  }
+
+  .week-columns {
+    grid-auto-columns: minmax(148px, 1fr);
+  }
+
+  .week-block {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* A snap is movement the page chose, not the person. */
+  .week-columns {
+    scroll-snap-type: none;
+  }
+
+  .week-column {
+    scroll-snap-align: none;
+  }
+}
+
 @media (max-width: 1100px) {
   .week-main {
     flex-direction: column;
@@ -3382,9 +3493,11 @@ body {
     background-color 150ms ease-out;
 }
 
-/* A cell in the current week says so, so the place is never lost. */
+/* A cell in the current week says so, so the place is never lost. The raised
+   ground is one step above a panel: visible beside its quiet neighbours without
+   competing with the accent that marks today. */
 .month-cell[data-current-week='true'] {
-  background: var(--panel);
+  background: var(--raised);
 }
 
 /* A neighbouring month's day is readable but quiet: the month on screen is
@@ -3433,6 +3546,7 @@ body {
 
 .month-cell-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 4px;
 }
@@ -3473,11 +3587,14 @@ body {
   text-transform: uppercase;
 }
 
+/* A day with a note carries a dot, not a word: the grid is scanned, and a dot
+   is the smallest mark that survives a month. The cell label says it in words. */
 .month-cell-note {
+  width: 4px;
+  height: 4px;
   margin-left: auto;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--sage);
+  border-radius: 50%;
+  background: var(--sage);
 }
 
 /* Planned is the outline, worked is the fill. One scale for the whole month. */
@@ -3490,10 +3607,10 @@ body {
 
 .month-bar {
   display: block;
-  height: 3px;
+  height: 4px;
   overflow: hidden;
   border-radius: 2px;
-  background: var(--panel);
+  background: transparent;
 }
 
 .month-bar > span {
@@ -3502,8 +3619,15 @@ body {
   transition: width 160ms ease-out;
 }
 
+/* The same twin bar the week draws, one scale down: the plan is a faint outline,
+   the work is a solid fill. */
+.month-bar-planned {
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
 .month-bar-planned > span {
   background: var(--hairline);
+  opacity: 0.55;
 }
 
 .month-bar-worked > span {
@@ -3516,6 +3640,7 @@ body {
   background: transparent;
   border-top: 1px dashed var(--hairline);
   border-radius: 0;
+  box-shadow: none;
 }
 
 .month-legend {
@@ -3550,6 +3675,13 @@ body {
   background: var(--warning);
 }
 
+.month-key[data-kind='note'] {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sage);
+}
+
 .month-key[data-kind='sealed'] {
   width: 8px;
   height: 8px;
@@ -3567,8 +3699,19 @@ body {
     margin-left: 0;
   }
 
+  /* Seven columns at a phone width: the cell keeps its day, its dot and its two
+     bars, and gives up the padding instead. */
   .month-cell-button {
     min-height: 44px;
+    padding: 4px 4px 5px;
+  }
+
+  .month-grid {
+    border-spacing: 3px;
+  }
+
+  .month-cell-head {
+    gap: 2px;
   }
 }
 
