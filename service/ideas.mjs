@@ -228,10 +228,12 @@ export function validateStatus(value) {
 }
 
 /**
- * Validate a POST /api/ideas body.
+ * Validate a POST /api/ideas body. Tags are optional and are written with the
+ * idea itself, so a capture with a tag is one write, never a create and then a
+ * patch that a reload could come between.
  *
  * @param {unknown} input
- * @returns {Result<{ title: string, body: string }>}
+ * @returns {Result<{ title: string, body: string, tags: string[] }>}
  */
 export function validateCreate(input) {
   if (!isRecord(input)) {
@@ -248,7 +250,14 @@ export function validateCreate(input) {
     body = validated.value;
   }
 
-  return { ok: true, value: { title: title.value, body } };
+  let tags = [];
+  if (Object.prototype.hasOwnProperty.call(input, 'tags')) {
+    const validated = validateTags(input.tags);
+    if (!validated.ok) return validated;
+    tags = validated.value;
+  }
+
+  return { ok: true, value: { title: title.value, body, tags } };
 }
 
 /**
@@ -617,7 +626,7 @@ export function createIdea(db, input, now = new Date()) {
 
   const id = randomUUID();
   const at = now.toISOString();
-  const { title, body } = validated.value;
+  const { title, body, tags } = validated.value;
 
   transact(db, () => {
     appendEvent(db, {
@@ -626,7 +635,18 @@ export function createIdea(db, input, now = new Date()) {
       type: 'idea_created',
       payload: { ideaId: id, title, body },
     });
-    insertIdeaRow(db, id, title, body, 'open', '', nextQueueOrder(db), [], null, at, at, null);
+    insertIdeaRow(db, id, title, body, 'open', '', nextQueueOrder(db), tags, null, at, at, null);
+    // The event vocabulary says a tag change is its own event, and the
+    // projection is rebuilt from the log: without this the tag would live only
+    // in the row and a rebuild would lose it. Both events commit together.
+    if (tags.length > 0) {
+      appendEvent(db, {
+        at,
+        day: dayOf(now),
+        type: 'idea_tags_changed',
+        payload: { ideaId: id, from: [], to: tags },
+      });
+    }
   });
 
   const idea = findIdea(db, id);

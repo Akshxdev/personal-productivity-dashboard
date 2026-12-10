@@ -160,6 +160,36 @@ describe('POST /api/ideas', () => {
     expect(read.ideas).toEqual([idea]);
   });
 
+  it('writes the tags with the idea, in one request', async () => {
+    const server = await boot();
+    const response = await request(`${server.url}/api/ideas`, {
+      title: 'Tagged on the way in',
+      tags: ['infra', 'workflow'],
+    });
+
+    expect(response.status).toBe(201);
+    const idea = await response.json();
+    expect(idea.tags).toEqual(['infra', 'workflow']);
+
+    // The log is the record: the tag change is an event in the same
+    // transaction, so a reload between "create" and "tag" cannot exist.
+    const log = events(server);
+    expect(log.map((event) => event.type)).toEqual(['idea_created', 'idea_tags_changed']);
+    expect(log[1].payload).toMatchObject({
+      ideaId: idea.id,
+      from: [],
+      to: ['infra', 'workflow'],
+    });
+
+    // The projection is a cache: replaying the log restores the tags.
+    rebuildIdeas(server.db);
+    const read = await list(server);
+    expect(read.ideas.find((entry) => entry.id === idea.id)?.tags).toEqual([
+      'infra',
+      'workflow',
+    ]);
+  });
+
   it('stores the body and ignores a status sent by the client', async () => {
     const server = await boot();
     const idea = await create(server, {

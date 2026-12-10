@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CadenceView,
   archiveCount,
+  archiveReading,
   ideaColumnState,
   ideasReadable,
   noteColumnState,
@@ -70,21 +71,30 @@ function render(
   notesStatus: 'loading' | 'ready' | 'unread' = 'ready',
   ideasStatus: 'ok' | 'offline' | 'loading' = 'ok',
   initialFilter: 'all' | 'notes' | 'ideas' = 'all',
+  unsavedIds?: ReadonlySet<string>,
 ): string {
   return renderToStaticMarkup(
     <CadenceView
       entries={entries}
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
+      unsavedIds={unsavedIds}
       onOpenDay={() => undefined}
       onCreateIdea={noWrite}
-      onPatchIdea={noWrite}
       onRetryIdeas={() => undefined}
       onReloadNotes={() => undefined}
       initialFilter={initialFilter}
     />,
   );
 }
+
+/** The archive's own stylesheet, read as text: the card must not hide its tail. */
+const styles =
+  (import.meta.glob('./styles.css', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./styles.css'] ?? '';
 
 describe('the archive page', () => {
   it('opens as two columns, each with its own capture line', () => {
@@ -203,6 +213,22 @@ describe('the empty archive, once per half', () => {
     expect(archiveCount({ reading: false, shown: 1, total: 1 })).toBe('1 of 1 entry');
     expect(archiveCount({ reading: false, shown: 0, total: 0 })).toBe('');
   });
+
+  it('does not claim a total while either half has not answered', () => {
+    expect(archiveReading('ready', 'ok')).toBe(false);
+    expect(archiveReading('loading', 'ok')).toBe(true);
+    expect(archiveReading('unread', 'ok')).toBe(true);
+    expect(archiveReading('ready', 'loading')).toBe(true);
+    expect(archiveReading('ready', 'offline')).toBe(true);
+    expect(archiveReading('ready', 'bad-answer')).toBe(true);
+  });
+
+  it('says it is reading, not shown-of-total, when a half is unread', () => {
+    const html = render(ENTRIES, 'unread', 'ok');
+
+    expect(html).toContain('reading the record…');
+    expect(html).not.toContain('of 4 entries');
+  });
 });
 
 describe('a column that cannot be read', () => {
@@ -243,5 +269,50 @@ describe('a column that cannot be read', () => {
     expect(
       ideaColumnState({ status: 'ok', held: 2, shown: 0, query: '', tag: 'infra' }).message,
     ).toBe('No ideas tagged “infra”.');
+  });
+});
+
+describe('a write that was refused', () => {
+  it('marks the idea not saved instead of drawing its tag as ordinary', () => {
+    const marked = render(ENTRIES, 'ready', 'ok', 'all', new Set(['idea-1']));
+
+    expect(marked).toContain('data-unsaved="true"');
+    expect(marked).toContain('not saved');
+    // The value the write tried to set is still on the card, beside the mark.
+    expect(marked).toContain('>research<');
+
+    const plain = render();
+    expect(plain).not.toContain('not saved');
+    expect(plain).not.toContain('data-unsaved');
+  });
+});
+
+describe('a note that keeps growing', () => {
+  const LONG: CadenceEntry = {
+    kind: 'note',
+    id: '2026-06-05',
+    day: '2026-06-05',
+    at: '2026-06-05T09:00:00.000Z',
+    title: 'A long note',
+    text: `A long note\n\n${'first part '.repeat(40)}\n\nThe appended line is last`,
+    status: null,
+  };
+
+  it('shows the appended line however long the note already is', () => {
+    const html = render([LONG]);
+    expect(html).toContain('The appended line is last');
+  });
+
+  it('does not clamp the note card to a few lines in CSS', () => {
+    const rule = /\.cadence-note-text \{[^}]*\}/.exec(styles)?.[0] ?? '';
+    expect(rule).not.toBe('');
+    expect(rule).not.toContain('-webkit-line-clamp');
+    expect(rule).not.toContain('overflow: hidden');
+  });
+});
+
+describe('arriving at the archive', () => {
+  it('renders a section a view change can put focus on', () => {
+    expect(render()).toContain('tabindex="-1"');
   });
 });

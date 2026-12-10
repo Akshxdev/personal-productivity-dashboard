@@ -1,6 +1,6 @@
 import { dayOf, isDayKey } from '../service/day.mjs';
 import type { Idea, ListedNote } from './api';
-import { STATUS_LABEL, sortIdeas } from './ideas';
+import { STATUS_LABEL, sortIdeas, tagsOf } from './ideas';
 import { parseNote, plainText } from './markdown';
 import { formatDayKey } from './time';
 
@@ -115,10 +115,14 @@ export function noteTitle(markdown: string): string {
   return first === undefined ? 'Untitled note' : clip(first, 90);
 }
 
-/** What the archive shows under a note's title. */
-export function noteExcerpt(markdown: string, limit = 220): string {
-  const blocks = blockTexts(markdown);
-  return clip(blocks.slice(1).join(' '), limit);
+/**
+ * What the archive shows under a note's title: every block after the first,
+ * joined. Complete by design - a note is one growing field per day, and an
+ * appended line must never be clipped out of sight. The card is as long as the
+ * note is; there is no hidden tail.
+ */
+export function noteExcerpt(markdown: string): string {
+  return blockTexts(markdown).slice(1).join(' ');
 }
 
 /**
@@ -200,17 +204,17 @@ export function searchEntries(
   });
 }
 
-/** The tags the archive holds, one per spelling, alphabetically. */
+/**
+ * The tags the archive holds, one per spelling, alphabetically. Notes carry no
+ * tags, and the rule for what counts as one tag is the ideas surface's own
+ * (`tagsOf`); this only hands it the idea entries.
+ */
 export function entryTags(entries: readonly CadenceEntry[]): string[] {
-  const seen = new Map<string, string>();
-  for (const entry of entries) {
-    if (entry.kind !== 'idea') continue;
-    for (const tag of entry.tags ?? []) {
-      const key = tag.toLowerCase();
-      if (!seen.has(key)) seen.set(key, tag);
-    }
-  }
-  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  return tagsOf(
+    entries
+      .filter((entry) => entry.kind === 'idea')
+      .map((entry) => ({ tags: entry.tags ?? [] })),
+  );
 }
 
 /** Keep the entries carrying a tag; `null` keeps them all. */
@@ -235,6 +239,126 @@ export function appendNoteLine(markdown: string, text: string): string {
   if (line.length === 0) return markdown;
   const body = markdown.trimEnd();
   return body.length === 0 ? line : `${body}\n\n${line}`;
+}
+
+/** The two facts a note write is based on: its text and the version it read. */
+export interface NoteVersion {
+  markdown: string;
+  updatedAt: string | null;
+}
+
+export interface NoteCaptureDeps {
+  /** Read the note as the record has it now. */
+  read(): Promise<NoteVersion>;
+  /** Write the text only if the note still stands at `baseUpdatedAt`. */
+  write(markdown: string, baseUpdatedAt: string | null): Promise<NoteVersion>;
+}
+
+export type NoteCaptureResult =
+  | { ok: true; note: NoteVersion; merged: boolean }
+  | { ok: false; reason: 'conflict' | 'failed'; detail: string };
+
+/** True when a write was refused because the note moved under it (HTTP 409). */
+export function isNoteConflict(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { status?: unknown }).status === 409
+  );
+}
+
+/**
+ * Add one line to a day's note without overwriting what another tab or the
+ * drawer committed between the read and the write. The write carries the
+ * `updatedAt` it was based on, so the record can refuse it instead of taking it
+ * blind. On a refusal the note is read again, the line is merged into the newer
+ * text and written once more against the new base. A second refusal is
+ * surfaced, never retried into the dark.
+ */
+export async function captureNoteLine(
+  text: string,
+  deps: NoteCaptureDeps,
+): Promise<NoteCaptureResult> {
+  const line = text.trim();
+  if (line.length === 0) {
+    return { ok: false, reason: 'failed', detail: 'The note is empty.' };
+  }
+
+  let current: NoteVersion;
+  try {
+    current = await deps.read();
+  } catch {
+    return { ok: false, reason: 'failed', detail: 'The note could not be read.' };
+  }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const markdown = appendNoteLine(current.markdown, line);
+    try {
+      const saved = await deps.write(markdown, current.updatedAt);
+      return { ok: true, note: saved, merged: attempt > 0 };
+    } catch (error) {
+      if (!isNoteConflict(error)) {
+        return { ok: false, reason: 'failed', detail: 'The note could not be saved.' };
+      }
+      if (attempt === 1) {
+        return {
+          ok: false,
+          reason: 'conflict',
+          detail: 'The note changed while this line was being added. Nothing was overwritten.',
+        };
+      }
+      try {
+        current = await deps.read();
+      } catch {
+        return { ok: false, reason: 'failed', detail: 'The note could not be read again.' };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'conflict',
+    detail: 'The note kept changing. Nothing was overwritten.',
+  };
+}
+
+export interface IdeaCaptureInput {
+  text: string;
+  tag: string;
+}
+
+export interface IdeaCaptureDeps {
+  /** One request: the idea and its tag together. */
+  create(input: { title: string; body: string; tags?: string[] }): Promise<
+    { ok: true } | { ok: false; detail: string }
+  >;
+}
+
+export type IdeaCaptureResult =
+  | { ok: true }
+  | { ok: false; detail: string; keep: IdeaCaptureInput };
+
+/**
+ * Queue an idea with its tag in one write. The tag travels with the create,
+ * never as a second patch, so a reload between two writes cannot lose it. A
+ * failure keeps the words and the tag, so the same capture can be retried.
+ */
+export async function captureIdea(
+  input: IdeaCaptureInput,
+  deps: IdeaCaptureDeps,
+): Promise<IdeaCaptureResult> {
+  const title = input.text.trim();
+  if (title.length === 0) {
+    return { ok: false, detail: 'An idea needs a line.', keep: input };
+  }
+  const tag = input.tag.trim();
+  const result = await deps.create({
+    title,
+    body: '',
+    ...(tag.length > 0 ? { tags: [tag] } : {}),
+  });
+  if (!result.ok) return { ok: false, detail: result.detail, keep: input };
+  return { ok: true };
 }
 
 /** Group entries by their day, in the order `sortEntries` put them. */

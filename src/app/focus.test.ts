@@ -54,6 +54,22 @@ describe('focusForView', () => {
     expect(day.focused).toBe(1);
   });
 
+  it('lands on the archive when Cadence opens', () => {
+    const day = target('day tab');
+    const cadence = target('cadence section');
+
+    expect(focusForView('cadence', { day, cadence })).toBe(true);
+    expect(cadence.focused).toBe(1);
+    expect(day.focused).toBe(0);
+  });
+
+  it('falls back to the tab when the archive is not mounted yet', () => {
+    const day = target('day tab');
+
+    expect(focusForView('cadence', { day, cadence: null })).toBe(true);
+    expect(day.focused).toBe(1);
+  });
+
   it('falls back to the tab when the board is not mounted', () => {
     const day = target('day tab');
 

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
-import { DayRequestError, fetchNote, fetchNotes, isRefused, saveNote, type Idea, type IdeaPatch } from './api';
+import { fetchNote, fetchNotes, saveNote, type Idea } from './api';
 import type { IdeasStatus } from './IdeasPanel';
 import {
   CADENCE_FILTERS,
-  appendNoteLine,
   cadenceDays,
+  captureIdea,
+  captureNoteLine,
   countKind,
   entryTags,
   filterByTag,
@@ -55,12 +56,19 @@ export interface CadenceViewProps {
   entries: readonly CadenceEntry[];
   notesStatus: NotesStatus;
   ideasStatus: IdeasStatus;
+  /** Ideas whose last write was refused; each is marked not saved. */
+  unsavedIds?: ReadonlySet<string> | undefined;
   /** Open a note's day in the drawer, from an entry. */
   onOpenDay: (day: string) => void;
-  /** Queue an idea; the shell owns the list so the rail and the archive agree. */
-  onCreateIdea: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
-  /** Attach the captured tag to the idea that was just queued. */
-  onPatchIdea: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
+  /**
+   * Queue an idea, tag included, in one write; the shell owns the list so the
+   * rail and the archive agree.
+   */
+  onCreateIdea: (input: {
+    title: string;
+    body: string;
+    tags?: string[];
+  }) => Promise<IdeaWriteResult>;
   /** Re-read the ideas half after a failed read. */
   onRetryIdeas: () => void;
   /** Read the notes half again, after a write or a failed read. */
@@ -73,6 +81,8 @@ export interface CadenceViewProps {
    * through the tablist keeps its focus where the arrows put it.
    */
   searchRef?: RefObject<HTMLInputElement | null> | undefined;
+  /** The page section itself, so a view change can land focus on it. */
+  sectionRef?: RefObject<HTMLElement | null> | undefined;
 }
 
 const CLOCK = new Intl.DateTimeFormat('en-GB', {
@@ -122,9 +132,14 @@ export function archiveCount({ reading, shown, total }: ArchiveCountState): stri
   return `${shown} of ${total} ${entriesWord(total)}`;
 }
 
-/** The service's refusal when it gave one, the caller's sentence when it did not. */
-function writeFailure(error: unknown, fallback: string): string {
-  return error instanceof DayRequestError && error.detail ? error.detail : fallback;
+/**
+ * True while the archive is not fully answered. A half that is still loading
+ * has not answered; neither has one whose read failed. Until both are in, the
+ * entries in hand are a stale or partial total, so the count line says it is
+ * reading instead of claiming a shown-of-total.
+ */
+export function archiveReading(notesStatus: NotesStatus, ideasStatus: IdeasStatus): boolean {
+  return notesStatus !== 'ready' || ideasStatus === 'loading' || !ideasReadable(ideasStatus);
 }
 
 export interface ColumnRead {
@@ -199,13 +214,14 @@ export function CadenceView({
   entries,
   notesStatus,
   ideasStatus,
+  unsavedIds,
   onOpenDay,
   onCreateIdea,
-  onPatchIdea,
   onRetryIdeas,
   onReloadNotes,
   initialFilter = 'all',
   searchRef: sharedSearchRef,
+  sectionRef,
 }: CadenceViewProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CadenceFilter>(initialFilter);
@@ -244,7 +260,7 @@ export function CadenceView({
   const total = entries.length;
   const shown =
     filter === 'notes' ? notesShown : filter === 'ideas' ? ideasShown : notesShown + ideasShown;
-  const reading = notesStatus === 'loading' || ideasStatus === 'loading';
+  const reading = archiveReading(notesStatus, ideasStatus);
   const count = archiveCount({ reading, shown, total });
   const searching = query.trim().length > 0;
   const notesUnread = notesStatus === 'unread';
@@ -277,22 +293,25 @@ export function CadenceView({
     if (text.length === 0 || noteDay.length === 0 || noteBusy) return;
     setNoteBusy(true);
     setNoteNotice(null);
-    try {
-      const current = await fetchNote(noteDay);
-      await saveNote(noteDay, appendNoteLine(current.markdown, text));
+    const result = await captureNoteLine(text, {
+      read: () => fetchNote(noteDay),
+      write: (markdown, baseUpdatedAt) => saveNote(noteDay, markdown, { baseUpdatedAt }),
+    });
+    if (result.ok) {
       setNoteText('');
-      setNoteNotice({ ok: true, text: `Added to the note for ${noteDay}.` });
-      onReloadNotes();
-    } catch (error) {
       setNoteNotice({
-        ok: false,
-        text: isRefused(error)
-          ? writeFailure(error, 'The note was refused.')
-          : 'The note was not saved: the record is unreachable.',
+        ok: true,
+        text: result.merged
+          ? `Added to the note for ${noteDay}, merged with a change made meanwhile.`
+          : `Added to the note for ${noteDay}.`,
       });
-    } finally {
-      setNoteBusy(false);
+      onReloadNotes();
+    } else {
+      // Nothing is overwritten on a refusal, and a conflict keeps the line on
+      // screen so it can be retried against the record as it now stands.
+      setNoteNotice({ ok: false, text: result.detail });
     }
+    setNoteBusy(false);
   };
 
   const queueIdea = async (event: FormEvent<HTMLFormElement>) => {
@@ -301,25 +320,17 @@ export function CadenceView({
     if (title.length === 0 || ideaBusy) return;
     setIdeaBusy(true);
     setIdeaNotice(null);
-    const created = await onCreateIdea({ title, body: '' });
-    if (!created.ok) {
-      setIdeaNotice({ ok: false, text: created.detail });
-      setIdeaBusy(false);
-      return;
+    const result = await captureIdea(
+      { text: ideaText, tag: ideaTag },
+      { create: (input) => onCreateIdea(input) },
+    );
+    if (result.ok) {
+      setIdeaText('');
+      setIdeaTag('');
+    } else {
+      // The words and the tag stay: the same capture can be sent again.
+      setIdeaNotice({ ok: false, text: result.detail });
     }
-    const capturedTag = ideaTag.trim();
-    if (capturedTag.length > 0) {
-      const tagged = await onPatchIdea(created.value.id, { tags: [capturedTag] });
-      if (!tagged.ok) {
-        setIdeaNotice({
-          ok: false,
-          text: `Queued, but the tag was not saved: ${tagged.detail}`,
-        });
-      } else {
-        setIdeaTag('');
-      }
-    }
-    setIdeaText('');
     setIdeaBusy(false);
   };
 
@@ -329,7 +340,12 @@ export function CadenceView({
   };
 
   return (
-    <section className="cadence" aria-labelledby="cadence-title">
+    <section
+      className="cadence"
+      aria-labelledby="cadence-title"
+      ref={sectionRef}
+      tabIndex={-1}
+    >
       <header className="cadence-head">
         <div className="cadence-head-title">
           <h2 className="cadence-title" id="cadence-title">
@@ -654,9 +670,15 @@ export function CadenceView({
               <ol className="cadence-idea-list">
                 {ideaList.map((entry) => {
                   const excerpt = ideaExcerpt(entry.text);
+                  // A refused write keeps its value on the card; the mark is
+                  // what stops that value from reading as saved.
+                  const unsaved = unsavedIds?.has(entry.id) ?? false;
                   return (
                     <li className="cadence-idea" key={entry.id}>
-                      <article className="cadence-idea-card">
+                      <article
+                        className="cadence-idea-card"
+                        data-unsaved={unsaved ? 'true' : undefined}
+                      >
                         <p className="cadence-idea-title">{entry.title}</p>
                         {excerpt.length > 0 ? (
                           <p className="cadence-idea-text">{excerpt}</p>
@@ -671,10 +693,17 @@ export function CadenceView({
                           ) : null}
                           <span className="cadence-idea-tags">
                             {(entry.tags ?? []).map((ideaTagName) => (
-                              <span className="cadence-idea-tag" key={ideaTagName}>
+                              <span
+                                className="cadence-idea-tag"
+                                data-unsaved={unsaved ? 'true' : undefined}
+                                key={ideaTagName}
+                              >
                                 {ideaTagName}
                               </span>
                             ))}
+                            {unsaved ? (
+                              <span className="cadence-idea-unsaved">not saved</span>
+                            ) : null}
                           </span>
                         </footer>
                       </article>
@@ -694,27 +723,35 @@ export interface CadenceProps {
   /** The ideas list the shell read; `null` before anything is known. */
   ideas: readonly Idea[] | null;
   ideasStatus: IdeasStatus;
+  /** Ideas whose last write was refused; each is marked not saved. */
+  unsavedIds?: ReadonlySet<string>;
   active?: boolean;
   /** Bumped when the record grows, so the archive re-reads. */
   revision?: number;
   onOpenDay: (day: string) => void;
-  onCreateIdea: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
-  onPatchIdea: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
+  onCreateIdea: (input: {
+    title: string;
+    body: string;
+    tags?: string[];
+  }) => Promise<IdeaWriteResult>;
   onRetryIdeas: () => void;
   /** The search box the `c` shortcut focuses; see `CadenceViewProps`. */
   searchRef?: RefObject<HTMLInputElement | null> | undefined;
+  /** The page section, for focus on arrival; see `CadenceViewProps`. */
+  sectionRef?: RefObject<HTMLElement | null> | undefined;
 }
 
 export function Cadence({
   ideas,
   ideasStatus,
+  unsavedIds,
   active = false,
   revision = 0,
   onOpenDay,
   onCreateIdea,
-  onPatchIdea,
   onRetryIdeas,
   searchRef,
+  sectionRef,
 }: CadenceProps) {
   const [notes, setNotes] = useState<CadenceEntry[] | null>(null);
   const [notesStatus, setNotesStatus] = useState<NotesStatus>('loading');
@@ -753,12 +790,13 @@ export function Cadence({
       entries={entries}
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
+      unsavedIds={unsavedIds}
       onOpenDay={onOpenDay}
       onCreateIdea={onCreateIdea}
-      onPatchIdea={onPatchIdea}
       onRetryIdeas={onRetryIdeas}
       onReloadNotes={() => setNotesReload((count) => count + 1)}
       searchRef={searchRef}
+      sectionRef={sectionRef}
     />
   );
 }

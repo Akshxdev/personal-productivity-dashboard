@@ -678,12 +678,13 @@ export function Shell() {
                 <Cadence
                   ideas={ws.ideas}
                   ideasStatus={ws.ideasStatus}
+                  unsavedIds={ws.unsavedIdeaIds}
                   active={ws.view === 'cadence'}
                   revision={ws.logRevision}
                   searchRef={ws.cadenceSearchRef}
+                  sectionRef={ws.cadenceRef}
                   onOpenDay={ws.openNote}
                   onCreateIdea={ws.handleCreateIdea}
-                  onPatchIdea={ws.handlePatchIdea}
                   onRetryIdeas={ws.retryIdeas}
                 />
               </TabsPanel>

@@ -4523,15 +4523,12 @@ body {
 }
 
 .cadence-note-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
   color: var(--muted);
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .cadence-note-open {
@@ -4661,7 +4658,23 @@ body {
   color: var(--muted);
 }
 
+.cadence-idea-tag[data-unsaved='true'] {
+  border-color: var(--warning);
+}
+
+.cadence-idea-unsaved {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--warning);
+}
+
 /* ---------- focus ---------- */
+
+.cadence:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 
 .cadence-search-input:focus-visible,
 .cadence-capture-input:focus-visible,
