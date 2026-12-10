@@ -284,6 +284,7 @@ const logPayload: DayLogPayload = {
       afterMidnight: false,
       outOfDay: false,
       sentence: 'Created "Deep work", 09:00–10:00',
+      subject: null,
       annotation: null,
       target: null,
     },

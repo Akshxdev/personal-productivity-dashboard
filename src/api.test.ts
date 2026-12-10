@@ -812,6 +812,7 @@ const logPayload: DayLogPayload = {
       afterMidnight: false,
       outOfDay: false,
       sentence: 'Created "Deep work", 09:00–10:00',
+      subject: { kind: 'block', label: 'Deep work' },
       annotation: null,
       target: null,
     },
@@ -825,6 +826,7 @@ const logPayload: DayLogPayload = {
       afterMidnight: false,
       outOfDay: false,
       sentence: 'The hard part',
+      subject: null,
       annotation: null,
       target: {
         id: 'event-1',
@@ -943,6 +945,24 @@ describe('parseDayLogPayload', () => {
 
   it('rejects a non-object entry', () => {
     expect(parseLogEntry('not an event')).toBeNull();
+  });
+
+  it('reads the Block or Habit a row belongs to, and tolerates a snapshot without one', () => {
+    expect(parseLogEntry(logPayload.entries[0])?.subject).toEqual({
+      kind: 'block',
+      label: 'Deep work',
+    });
+
+    // A snapshot written before subjects existed still reads; the sentence
+    // already carries the fact, so the subject is null rather than fatal.
+    const legacy: Record<string, unknown> = { ...logPayload.entries[0] };
+    delete legacy.subject;
+    expect(parseLogEntry(legacy)?.subject).toBeNull();
+
+    expect(
+      parseLogEntry({ ...logPayload.entries[0], subject: { kind: 'idea', label: 'Ship it' } })
+        ?.subject,
+    ).toBeNull();
   });
 });
 

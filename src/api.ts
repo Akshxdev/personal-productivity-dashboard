@@ -491,6 +491,16 @@ export interface LogTarget {
 }
 
 /**
+ * The Block or the Habit an event belongs to. Null for a fact that belongs to
+ * neither — a note, a seal, an idea — because the row says what it is about
+ * rather than inventing a subject for it.
+ */
+export interface LogSubject {
+  kind: 'block' | 'habit';
+  label: string;
+}
+
+/**
  * One row of the Log. `kind` is the glyph's fact: `system` is what the service
  * recorded, `annotation` is a line a person wrote about another event.
  */
@@ -505,6 +515,8 @@ export interface LogEntry {
   outOfDay: boolean;
   /** A readable sentence. The payload is never rendered as raw JSON. */
   sentence: string;
+  /** The Block or Habit the fact belongs to, when it belongs to one. */
+  subject: LogSubject | null;
   /** The latest annotation on this event, or null. Earlier ones stay as rows. */
   annotation: LogAnnotation | null;
   /** Set on an annotation row: the event it explains, when it is on this day. */
@@ -1610,6 +1622,19 @@ function parseLogTarget(value: unknown): LogTarget | null {
 }
 
 /**
+ * A subject is decoration beside a sentence that already carries the fact, so
+ * a malformed one reads as "belongs to nothing" rather than making the whole
+ * row unreadable. A snapshot written before subjects existed has none.
+ */
+function parseLogSubject(value: unknown): LogSubject | null {
+  if (!isRecord(value)) return null;
+
+  const { kind, label } = value;
+  if ((kind !== 'block' && kind !== 'habit') || typeof label !== 'string') return null;
+  return { kind, label };
+}
+
+/**
  * Validate one log row read from the service or from the snapshot. A malformed
  * row makes the payload unreadable rather than rendering half a fact: a row
  * the page cannot read is not an event it can show.
@@ -1648,6 +1673,7 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     afterMidnight,
     outOfDay,
     sentence,
+    subject: parseLogSubject(value.subject),
     annotation: parseLogAnnotation(value.annotation),
     target: parseLogTarget(value.target),
   };

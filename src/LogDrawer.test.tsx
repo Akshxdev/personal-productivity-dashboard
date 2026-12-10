@@ -8,6 +8,12 @@ import { LOG_SNAPSHOT_KEY } from './cache';
  * A render smoke test for the drawer's shell and its rows. Effects do not run
  * in static markup, so the snapshot is the first paint: the service is down,
  * the last confirmed read is on screen, and no spinner is needed.
+ *
+ * The annotation is proven to be a new event at three levels: the service
+ * suite shows that `POST /api/events/:id/annotation` appends a row and leaves
+ * the target untouched, `api.test.ts` shows the drawer's transport posts and
+ * never patches, and this file shows the two rows on screen with no edit or
+ * delete control offered.
  */
 
 const base: DayLogPayload = {
@@ -25,7 +31,8 @@ const base: DayLogPayload = {
       timeLabel: '09:00',
       afterMidnight: false,
       outOfDay: false,
-      sentence: 'Created a block',
+      sentence: 'Created "Deep work", 09:00–10:00',
+      subject: { kind: 'block', label: 'Deep work' },
       annotation: {
         id: 'event-2',
         at: '2026-12-04T09:05:00.000Z',
@@ -46,11 +53,30 @@ const base: DayLogPayload = {
       afterMidnight: false,
       outOfDay: false,
       sentence: 'The hard part',
+      subject: null,
       annotation: null,
-      target: { id: 'event-1', timeLabel: '09:00', sentence: 'Created a block' },
+      target: {
+        id: 'event-1',
+        timeLabel: '09:00',
+        sentence: 'Created "Deep work", 09:00–10:00',
+      },
     },
     {
       id: 'event-3',
+      at: '2026-12-04T11:20:00.000Z',
+      day: '2026-12-04',
+      type: 'habit_ticked',
+      kind: 'system',
+      timeLabel: '11:20',
+      afterMidnight: false,
+      outOfDay: false,
+      sentence: 'Ticked "Read 20 pages"',
+      subject: { kind: 'habit', label: 'Read 20 pages' },
+      annotation: null,
+      target: null,
+    },
+    {
+      id: 'event-4',
       at: '2026-12-05T00:12:00.000Z',
       day: '2026-12-04',
       type: 'session_stopped',
@@ -58,7 +84,8 @@ const base: DayLogPayload = {
       timeLabel: '00:12',
       afterMidnight: true,
       outOfDay: false,
-      sentence: 'Stopped a session after 22m',
+      sentence: 'Stopped "Deep work" after 22m',
+      subject: { kind: 'block', label: 'Deep work' },
       annotation: null,
       target: null,
     },
@@ -103,29 +130,95 @@ afterEach(() => {
 });
 
 describe('LogDrawer', () => {
-  it('renders the day, the system glyph, the note glyph and their sentences', () => {
+  it('groups the day by the hour it happened in, newest hour first', () => {
     mountLog(base);
     const html = render();
 
-    expect(html).toContain('Log');
-    expect(html).toContain('Friday 4 December');
-    expect(html).toContain('aria-label="Close log"');
+    const eleven = html.indexOf('>11:00</h3>');
+    const nine = html.indexOf('>09:00</h3>');
+    const midnight = html.indexOf('>00:00</h3>');
 
-    // Two kinds, two glyphs, two classes: the system's fact and the person's
-    // note are never mistaken for each other.
-    expect(html).toContain('data-kind="system"');
+    expect(eleven).toBeGreaterThan(-1);
+    expect(nine).toBeGreaterThan(-1);
+    expect(midnight).toBeGreaterThan(-1);
+    expect(eleven).toBeLessThan(nine);
+    expect(nine).toBeLessThan(midnight);
+    expect(html).toContain('aria-label="Events at 09:00"');
+  });
+
+  it('shows the time, the sentence, and the Block or Habit the fact belongs to', () => {
+    mountLog(base);
+    const html = render();
+
+    expect(html).toContain('Created &quot;Deep work&quot;, 09:00–10:00');
+    expect(html).toContain('Ticked &quot;Read 20 pages&quot;');
+
+    expect(html).toContain('data-subject="block"');
+    expect(html).toContain('data-subject="habit"');
+    expect(html).toContain('Block');
+    expect(html).toContain('>Deep work<');
+    expect(html).toContain('Habit');
+    expect(html).toContain('>Read 20 pages<');
+  });
+
+  it('keeps an annotation as a new row and never edits the row it explains', () => {
+    mountLog(base);
+    const html = render();
+
+    // The original fact is unchanged and still carries its note; the
+    // annotation is its own event row, naming what it is about.
+    expect(html).toContain('Created &quot;Deep work&quot;, 09:00–10:00');
+    expect(html).toContain('The hard part');
     expect(html).toContain('data-kind="annotation"');
-    expect(html).toContain('▸');
-    expect(html).toContain('✎');
-    expect(html).toContain('System event:');
+    expect(html).toContain('on ');
     expect(html).toContain('Your note:');
 
-    expect(html).toContain('Created a block');
-    expect(html).toContain('The hard part');
-    expect(html).toContain('on ');
-    expect(html).toContain('09:00');
-    expect(html).toContain('Edit note for 09:00');
+    // The drawer reads; it does not rewrite a fact. No edit, no delete.
+    expect(html).not.toContain('Edit');
+    expect(html).not.toContain('Delete');
+    expect(html).not.toContain('Remove');
+    expect(html).not.toContain('log-edit');
+    expect(html).not.toContain('log-delete');
+  });
+
+  it('offers a one-line note only where no note exists', () => {
+    mountLog(base);
+    const html = render();
+
+    // event-1 is already annotated; event-2 and event-4 are not.
+    expect(html).not.toContain('Add note for 09:00');
     expect(html).toContain('Add note for 09:05');
+    expect(html).toContain('Add note for 00:12');
+    expect(html).toContain('Add note');
+  });
+
+  it('reads a sealed day, marks it, and still accepts notes', () => {
+    mountLog({ ...base, sealed: true });
+    const html = render();
+
+    expect(html).toContain('log-sealed-mark');
+    expect(html).toContain('>sealed<');
+    expect(html).toContain('notes can still be added');
+
+    // Sealing freezes the facts, not the person's one-line note.
+    expect(html).toContain('Add note for 00:12');
+    expect(html).not.toContain('disabled');
+  });
+
+  it('offers the four filters and says how many rows are hidden', () => {
+    mountLog(base);
+    const html = render();
+
+    expect(html).toContain('aria-label="Filter events"');
+    for (const label of ['All', 'Sessions', 'Blocks', 'Habits']) {
+      expect(html).toContain(`>${label}<`);
+    }
+    expect(html).toContain('data-filter="all"');
+    expect(html).toContain('aria-pressed="true"');
+
+    // The day opens unfiltered: nothing is hidden, and the count says so.
+    expect(html).toContain('4 of 4 shown');
+    expect(html).toContain('0 hidden');
   });
 
   it('marks a wall time after midnight that belongs to the previous day', () => {
@@ -134,25 +227,16 @@ describe('LogDrawer', () => {
 
     expect(html).toContain('00:12');
     expect(html).toContain('+1 day');
-    expect(html).toContain('Stopped a session after 22m');
+    expect(html).toContain('Stopped &quot;Deep work&quot; after 22m');
   });
 
   it('says a day has nothing yet instead of showing an empty box', () => {
     mountLog({ ...base, entries: [] });
     const html = render();
 
-    expect(html).toContain('Nothing has happened yet today');
-    expect(html).toContain('never what you planned');
+    expect(html).toContain('Nothing yet today. The log fills as you work.');
     expect(html).not.toContain('data-kind=');
-  });
-
-  it('carries the seal and still offers annotations on a sealed day', () => {
-    mountLog({ ...base, sealed: true });
-    const html = render();
-
-    expect(html).toContain('sealed day');
-    expect(html).toContain('annotations can still be added');
-    expect(html).toContain('Annotate');
+    expect(html).not.toContain('log-filters');
   });
 
   it('opens on "Reading the log" with no cached read', () => {
@@ -160,7 +244,7 @@ describe('LogDrawer', () => {
     const html = render();
 
     expect(html).toContain('Reading the log…');
-    expect(html).not.toContain('Created a block');
+    expect(html).not.toContain('Created &quot;Deep work&quot;');
   });
 
   it('does not render another day from the one-day cache', () => {

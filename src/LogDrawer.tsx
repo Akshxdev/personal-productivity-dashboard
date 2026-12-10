@@ -9,20 +9,26 @@ import {
 } from './api';
 import { readLogSnapshot, writeLogSnapshot } from './cache';
 import { formatNoteDay } from './NoteDrawer';
+import {
+  LOG_FILTERS,
+  MAX_ANNOTATION_LENGTH,
+  filterLog,
+  hourGroups,
+  type LogFilter,
+} from './log';
 
 /**
- * The Log drawer: the day's events in time order, each as a sentence, with an
- * optional one-line annotation on any event.
+ * The Log drawer: the day's events grouped by the hour they happened in, newest
+ * hour first, each as a sentence naming the Block or Habit it belongs to.
  *
- * The drawer reads; it never edits an event. An annotation appends an
- * `event_annotated` event on the service and the drawer adopts the whole log it
- * answers with, so the row the annotation is about is exactly the row the
- * service recorded. The system's facts and the person's notes carry different
- * glyphs and different colour, and nothing is drawn from raw JSON.
+ * The drawer reads; it never edits an event, and it offers no edit or delete
+ * control. A one-line annotation is a new `event_annotated` event, and the
+ * drawer adopts the whole log the service answers with, so the row the note is
+ * about is exactly the row the service recorded and still holds.
  *
- * Every state is written: reading, a day with no events, a day with only
- * system facts, offline with and without a cached read, an unreadable answer,
- * a refused annotation, and the full list. It opens with the service down: the
+ * Every state is written: reading, a day with no events, a filter that hides
+ * every row, offline with and without a cached read, an unreadable answer, a
+ * refused annotation, and the full list. It opens with the service down: the
  * last read renders from localStorage and the mark says the read is stale.
  */
 
@@ -79,14 +85,16 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   });
   const [status, setStatus] = useState<LogStatus>('loading');
   const [reload, setReload] = useState(0);
+  const [filter, setFilter] = useState<LogFilter>('all');
 
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
 
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const annotateRefs = useRef(new Map<string, HTMLButtonElement>());
+  const noteRefs = useRef(new Map<string, HTMLParagraphElement>());
   // Every accepted annotation bumps this. A read that started before it is
   // older than what the page holds, so its answer is dropped rather than
   // overwriting the annotation's whole-log answer.
@@ -129,15 +137,17 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
     requestAnimationFrame(() => annotateRefs.current.get(id)?.focus());
   }, []);
 
-  const startEditing = useCallback((entry: LogEntry) => {
-    setEditingId(entry.id);
-    setDraft(entry.annotation?.text ?? '');
+  const startAnnotating = useCallback((entry: LogEntry) => {
+    // Never a prefilled draft: there is no edit here, only a new note.
+    setAnnotatingId(entry.id);
+    setDraft('');
     setError(null);
   }, []);
 
-  const cancelEditing = useCallback(
+  const cancelAnnotating = useCallback(
     (id: string) => {
-      setEditingId(null);
+      setAnnotatingId(null);
+      setDraft('');
       setError(null);
       focusAnnotate(id);
     },
@@ -162,8 +172,11 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
         setPayload(next);
         writeLogSnapshot(next);
         setStatus('ok');
-        setEditingId(null);
-        focusAnnotate(entry.id);
+        setAnnotatingId(null);
+        setDraft('');
+        // The row now shows its note and the add control is gone, so the note
+        // itself takes focus rather than dropping it on the page.
+        requestAnimationFrame(() => noteRefs.current.get(entry.id)?.focus());
       } catch (failure) {
         setError({
           id: entry.id,
@@ -176,7 +189,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
         setSaving(false);
       }
     },
-    [draft, focusAnnotate, saving],
+    [draft, saving],
   );
 
   const onKeyDown = useCallback(
@@ -184,16 +197,21 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      if (editingId !== null) {
-        cancelEditing(editingId);
+      if (annotatingId !== null) {
+        cancelAnnotating(annotatingId);
         return;
       }
       onClose();
     },
-    [cancelEditing, editingId, onClose],
+    [annotatingId, cancelAnnotating, onClose],
   );
 
   const entries = payload?.entries ?? [];
+  // The day as recorded is kept whole for the counts; the filter decides what
+  // is drawn. A hidden row is never dropped from the record, only from view.
+  const { visible, hidden } = filterLog(entries, filter);
+  const groups = hourGroups(visible);
+  const filterLabel = LOG_FILTERS.find((option) => option.id === filter)?.label ?? 'All';
   const mark =
     status === 'offline' || status === 'bad-answer'
       ? payload === null
@@ -232,7 +250,8 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
 
       {payload?.sealed ? (
         <p className="log-sealed" role="status">
-          sealed day · events cannot change; annotations can still be added
+          <span className="log-sealed-mark">sealed</span>
+          <span className="log-sealed-hint">notes can still be added</span>
         </p>
       ) : null}
 
@@ -263,125 +282,187 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
             ? 'The service is not answering, and the last read had nothing to show.'
             : status === 'bad-answer'
               ? 'The newest answer was unreadable, and the last read had nothing to show.'
-              : payload.sealed
-                ? 'This day is sealed and nothing was recorded on it.'
-                : 'Nothing has happened yet today. The log records what you start, stop and change, never what you planned.'}
+              : 'Nothing yet today. The log fills as you work.'}
         </p>
       ) : (
-        <ol className="log-list" aria-label={`Events for ${formatNoteDay(day)}`}>
-          {entries.map((entry) => {
-            const editing = editingId === entry.id;
-            const rowError = error?.id === entry.id ? error.message : null;
-            const inputId = `log-note-${entry.id}`;
-            const errorId = `log-note-error-${entry.id}`;
+        <>
+          <div className="log-filters" role="group" aria-label="Filter events">
+            {LOG_FILTERS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className="log-filter"
+                data-filter={option.id}
+                aria-pressed={filter === option.id}
+                onClick={() => setFilter(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
 
-            return (
-              <li key={entry.id} className="log-row" data-kind={entry.kind}>
-                <span className="log-glyph" aria-hidden="true">
-                  {glyphFor(entry)}
-                </span>
-                <div className="log-row-body">
-                  <p className="log-line">
-                    <span className="visually-hidden">{kindLabel(entry)}</span>
-                    <time
-                      className="log-time mono"
-                      dateTime={entry.at}
-                      data-out-of-day={entry.outOfDay ? true : undefined}
-                    >
-                      {entry.timeLabel}
-                    </time>
-                    {entry.afterMidnight ? (
-                      <span
-                        className="log-day-shift mono"
-                        title="After midnight; it belongs to the previous day"
-                      >
-                        +1 day
-                      </span>
-                    ) : null}
-                    <span className="log-sentence">{entry.sentence}</span>
-                  </p>
+          <p className="log-count mono" role="status">
+            {visible.length} of {entries.length} shown · {hidden} hidden
+          </p>
 
-                  {entry.target ? (
-                    <p className="log-target">
-                      on <span className="mono">{entry.target.timeLabel}</span> ·{' '}
-                      {entry.target.sentence}
-                    </p>
-                  ) : null}
+          {visible.length === 0 ? (
+            <p className="log-empty">
+              No {filterLabel.toLowerCase()} in this day. The filter hides {hidden}{' '}
+              {hidden === 1 ? 'row' : 'rows'}.
+            </p>
+          ) : (
+            <div className="log-groups">
+              {groups.map((group, groupIndex) => {
+                const headingId = `log-hour-${groupIndex}`;
+                return (
+                  <section className="log-hour" key={group.key} aria-labelledby={headingId}>
+                    <h3 className="log-hour-heading mono" id={headingId}>
+                      {group.label}
+                    </h3>
+                    <ol className="log-list" aria-label={`Events at ${group.label}`}>
+                      {group.entries.map((entry) => {
+                        const annotating = annotatingId === entry.id;
+                        const rowError = error?.id === entry.id ? error.message : null;
+                        const inputId = `log-note-${entry.id}`;
+                        const hintId = `log-note-hint-${entry.id}`;
+                        const errorId = `log-note-error-${entry.id}`;
 
-                  {entry.annotation ? (
-                    <p className="log-note">
-                      <span className="log-note-glyph" aria-hidden="true">
-                        ✎
-                      </span>
-                      <span className="visually-hidden">Your note: </span>
-                      <span className="log-note-text">{entry.annotation.text}</span>
-                      <span className="log-note-time mono">
-                        {entry.annotation.timeLabel}
-                        {entry.annotation.afterMidnight ? ' +1 day' : ''}
-                      </span>
-                    </p>
-                  ) : null}
+                        return (
+                          <li key={entry.id} className="log-row" data-kind={entry.kind}>
+                            <span className="log-glyph" aria-hidden="true">
+                              {glyphFor(entry)}
+                            </span>
+                            <div className="log-row-body">
+                              <p className="log-line">
+                                <span className="visually-hidden">{kindLabel(entry)}</span>
+                                <time
+                                  className="log-time mono"
+                                  dateTime={entry.at}
+                                  data-out-of-day={entry.outOfDay ? true : undefined}
+                                >
+                                  {entry.timeLabel}
+                                </time>
+                                {entry.afterMidnight ? (
+                                  <span
+                                    className="log-day-shift mono"
+                                    title="After midnight; it belongs to the previous day"
+                                  >
+                                    +1 day
+                                  </span>
+                                ) : null}
+                                <span className="log-sentence">{entry.sentence}</span>
+                              </p>
 
-                  {editing ? (
-                    <form
-                      className="log-annotate-form"
-                      onSubmit={(event) => void save(event, entry)}
-                    >
-                      <label className="visually-hidden" htmlFor={inputId}>
-                        Annotation for {entry.timeLabel}, {entry.sentence}
-                      </label>
-                      <input
-                        id={inputId}
-                        className="log-annotate-input"
-                        value={draft}
-                        maxLength={280}
-                        autoFocus
-                        placeholder="One line about this event"
-                        autoComplete="off"
-                        aria-invalid={rowError === null ? undefined : true}
-                        aria-describedby={rowError === null ? undefined : errorId}
-                        onChange={(event) => setDraft(event.target.value)}
-                      />
-                      <button
-                        type="submit"
-                        className="log-annotate-save"
-                        disabled={saving}
-                      >
-                        {saving ? 'Saving…' : 'Save'}
-                      </button>
-                      <button
-                        type="button"
-                        className="log-annotate-cancel"
-                        onClick={() => cancelEditing(entry.id)}
-                      >
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <button
-                      type="button"
-                      className="log-annotate"
-                      ref={(node) => {
-                        if (node) annotateRefs.current.set(entry.id, node);
-                        else annotateRefs.current.delete(entry.id);
-                      }}
-                      aria-label={`${entry.annotation ? 'Edit' : 'Add'} note for ${entry.timeLabel}`}
-                      onClick={() => startEditing(entry)}
-                    >
-                      {entry.annotation ? 'Edit note' : 'Annotate'}
-                    </button>
-                  )}
+                              {entry.subject ? (
+                                <p className="log-subject" data-subject={entry.subject.kind}>
+                                  <span className="log-subject-kind">
+                                    {entry.subject.kind === 'block' ? 'Block' : 'Habit'}
+                                  </span>
+                                  <span className="log-subject-name">{entry.subject.label}</span>
+                                </p>
+                              ) : null}
 
-                  {rowError ? (
-                    <p className="log-error" id={errorId} role="alert">
-                      {rowError}
-                    </p>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                              {entry.target ? (
+                                <p className="log-target">
+                                  on <span className="mono">{entry.target.timeLabel}</span> ·{' '}
+                                  {entry.target.sentence}
+                                </p>
+                              ) : null}
+
+                              {entry.annotation ? (
+                                <p
+                                  className="log-note"
+                                  tabIndex={-1}
+                                  ref={(node) => {
+                                    if (node) noteRefs.current.set(entry.id, node);
+                                    else noteRefs.current.delete(entry.id);
+                                  }}
+                                >
+                                  <span className="log-note-glyph" aria-hidden="true">
+                                    ✎
+                                  </span>
+                                  <span className="visually-hidden">Your note: </span>
+                                  <span className="log-note-text">{entry.annotation.text}</span>
+                                  <span className="log-note-time mono">
+                                    {entry.annotation.timeLabel}
+                                    {entry.annotation.afterMidnight ? ' +1 day' : ''}
+                                  </span>
+                                </p>
+                              ) : null}
+
+                              {annotating ? (
+                                <form
+                                  className="log-annotate-form"
+                                  onSubmit={(event) => void save(event, entry)}
+                                >
+                                  <label className="visually-hidden" htmlFor={inputId}>
+                                    Note for {entry.timeLabel}, {entry.sentence}
+                                  </label>
+                                  <input
+                                    id={inputId}
+                                    className="log-annotate-input"
+                                    value={draft}
+                                    maxLength={MAX_ANNOTATION_LENGTH}
+                                    autoFocus
+                                    placeholder="One line about this event"
+                                    autoComplete="off"
+                                    aria-invalid={rowError === null ? undefined : true}
+                                    aria-describedby={
+                                      rowError === null ? hintId : `${hintId} ${errorId}`
+                                    }
+                                    onChange={(event) => setDraft(event.target.value)}
+                                  />
+                                  <p className="log-annotate-hint" id={hintId}>
+                                    One line, up to {MAX_ANNOTATION_LENGTH} characters.
+                                  </p>
+                                  <button
+                                    type="submit"
+                                    className="log-annotate-save"
+                                    disabled={saving}
+                                  >
+                                    {saving ? 'Saving…' : 'Save'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="log-annotate-cancel"
+                                    onClick={() => cancelAnnotating(entry.id)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </form>
+                              ) : entry.annotation === null ? (
+                                // An annotated row offers nothing: an annotation
+                                // is a fact, and a fact is not edited here.
+                                <button
+                                  type="button"
+                                  className="log-annotate"
+                                  ref={(node) => {
+                                    if (node) annotateRefs.current.set(entry.id, node);
+                                    else annotateRefs.current.delete(entry.id);
+                                  }}
+                                  aria-label={`Add note for ${entry.timeLabel}`}
+                                  onClick={() => startAnnotating(entry)}
+                                >
+                                  Add note
+                                </button>
+                              ) : null}
+
+                              {rowError ? (
+                                <p className="log-error" id={errorId} role="alert">
+                                  {rowError}
+                                </p>
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </aside>
   );

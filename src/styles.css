@@ -1582,13 +1582,104 @@ body {
   outline-offset: 2px;
 }
 
-/* Sealing freezes the plan and its facts; a note about a fact is allowed. */
+/* Sealing freezes the plan and its facts; a note about a fact is allowed. The
+   mark is small on purpose: it states the day's state, it does not warn. */
 .log-sealed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin: 10px 0 0;
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1.5;
   color: var(--muted);
+}
+
+.log-sealed-mark {
+  padding: 1px 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.log-sealed-hint {
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+/* The four filters. A toggle, not a tab: every one of them is the same day. */
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 14px 0 0;
+}
+
+.log-filter {
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.log-filter:hover {
+  color: var(--ink);
+}
+
+.log-filter[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.log-filter:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The day is not the list on screen while a filter is on, and says so. */
+.log-count {
+  margin: 6px 0 0;
+  font-size: 9px;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.log-groups {
+  margin: 12px 0 0;
+}
+
+.log-hour {
+  margin: 14px 0 0;
+}
+
+.log-hour-heading {
+  margin: 0;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.log-hour .log-list {
+  margin-top: 0;
 }
 
 .log-drawer .panel-mark {
@@ -1619,6 +1710,10 @@ body {
   gap: 8px;
   padding: 9px 0 10px;
   border-top: 1px solid var(--hairline);
+}
+
+.log-row-body {
+  min-width: 0;
 }
 
 .log-row:last-child {
@@ -1663,6 +1758,40 @@ body {
 
 .log-sentence {
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* What the fact belongs to: the Block or Habit, named as the log names it. */
+.log-subject {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  margin: 3px 0 0;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.log-subject-kind {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.log-subject[data-subject='block'] .log-subject-kind {
+  color: var(--sage);
+}
+
+.log-subject[data-subject='habit'] .log-subject-kind {
+  color: var(--accent);
+}
+
+.log-subject-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .log-row[data-kind='annotation'] .log-sentence {
@@ -1689,6 +1818,12 @@ body {
   font-size: 12px;
   line-height: 1.45;
   color: var(--ink);
+}
+
+/* After a note is saved the control is gone, so the note takes focus. */
+.log-note:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .log-note-glyph {
@@ -1736,8 +1871,18 @@ body {
 .log-annotate-form {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 6px;
   margin-top: 6px;
+}
+
+.log-annotate-hint {
+  flex: 1 1 100%;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 .log-annotate-input {
