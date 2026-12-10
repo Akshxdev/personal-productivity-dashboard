@@ -4,6 +4,7 @@ import {
   annotateEvent,
   createBlock,
   createIdea,
+  duplicateBlock,
   exportArchive,
   exportState,
   exportEvents,
@@ -23,6 +24,8 @@ import {
   importArchive,
   importState,
   pickIdea,
+  removeBlock,
+  restoreBlock,
   saveBacklogNote,
   saveNote,
   setNoteCheck,
@@ -266,6 +269,78 @@ describe('patchBlock', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
 
     await expect(patchBlock('block-1', { title: 'x' })).rejects.toThrow('Failed to fetch');
+  });
+});
+
+describe('block actions: remove, restore, duplicate', () => {
+  const removed = {
+    id: 'block-1',
+    taskId: null,
+    ideaId: null,
+    day: '2026-12-04',
+    startMin: 540,
+    endMin: 600,
+    title: 'Deep work',
+    conflict: false,
+    plannedMinutes: 60,
+    workedMinutes: 0,
+    coverage: 0,
+    outcome: 'missed' as const,
+  };
+
+  it('removes with DELETE and returns the removed snapshot', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(removed));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(removeBlock('block-1')).resolves.toEqual(removed);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1');
+    expect(init.method).toBe('DELETE');
+  });
+
+  it('carries the running refusal with its reason', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            error: 'block_running',
+            detail: 'This block is running. Stop its session before it can be removed.',
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(removeBlock('block-1')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      detail: 'This block is running. Stop its session before it can be removed.',
+    });
+  });
+
+  it('restores with POST to the restore path', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(removed));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(restoreBlock('block-1')).resolves.toEqual(removed);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1/restore');
+    expect(init.method).toBe('POST');
+  });
+
+  it('duplicates with POST to the duplicate path and returns the copy', async () => {
+    const copy = { ...removed, id: 'block-2' };
+    const fetchMock = vi.fn().mockResolvedValue(response(copy, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(duplicateBlock('block-1')).resolves.toEqual(copy);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/blocks/block-1/duplicate');
+    expect(init.method).toBe('POST');
   });
 });
 

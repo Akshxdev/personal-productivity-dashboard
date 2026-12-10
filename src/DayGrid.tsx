@@ -6,6 +6,14 @@ import type {
   ReactNode,
 } from 'react';
 import { bindDrag, dragThreshold } from '@ui-sdk/core';
+import { Button } from '@ui-sdk/react/button';
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+} from '@ui-sdk/react/menu';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
 import type { BlockPatch, DayBlock } from './api';
 import {
@@ -25,7 +33,7 @@ import {
 import { OUTCOME_LABEL, coverageLabel } from './coverage';
 import { formatDayMinutes } from './time';
 import { focusBlock as focusBlockRef } from './app/focus';
-import { withPendingPatches } from './app/writes';
+import { withPendingPatches, type BlockActionResult } from './app/writes';
 
 /**
  * The clock label lives in a pure module (src/time.ts) so alert, backlog and
@@ -41,6 +49,24 @@ export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
 const SEALED_NOTE_ID = 'day-grid-sealed';
 /** No pending patches, in one object, so the memo is not rebuilt each render. */
 const EMPTY_PATCHES: ReadonlyMap<string, BlockPatch> = new Map();
+
+/** Every grid time, for the inline editor's start and end selects. */
+const QUARTER_MINUTES: readonly number[] = Array.from({ length: 97 }, (_, i) => i * 15);
+
+/**
+ * What the grid is saying outside a block: a confirmed outcome, a refusal, or
+ * the running block's stop-then-remove offer. The undo offer is not here: it
+ * follows the workspace's last removal, so it survives this grid re-rendering.
+ */
+type GridNotice =
+  | { kind: 'status'; text: string }
+  | { kind: 'error'; text: string }
+  | { kind: 'running'; block: DayBlock };
+
+/** The clock an editor option reads: the day's last edge is 24:00, not 00:00. */
+function quarterLabel(minutes: number): string {
+  return minutes === DAY_MINUTES ? '24:00' : formatDayMinutes(minutes);
+}
 
 // One rule per hour, plus the closing rule at 24:00.
 const HOUR_OFFSETS = Array.from({ length: MINUTES_PER_DAY / 60 + 1 }, (_, index) => index);
@@ -85,12 +111,26 @@ export interface DayGridProps {
    * the person put it and marked as pending; nothing here says saved.
    */
   pendingPatches?: ReadonlyMap<string, BlockPatch> | undefined;
-  /** Start or stop the block's session; the caller decides which. */
-  onToggleSession: (block: DayBlock) => void;
+  /** Start or stop the block's session; the caller decides which. Resolves
+   * true when the session actually started or stopped, so stop-then-remove
+   * chains on the answer rather than on hope. */
+  onToggleSession: (block: DayBlock) => Promise<boolean> | void;
   /** Persist a new block; resolves with it, or null when the write failed. */
   onCreate: (range: MinuteRange, title: string) => Promise<DayBlock | null>;
-  /** Persist a move, resize or rename. The row changes when the answer does. */
-  onPatch: (id: string, patch: BlockPatch) => void;
+  /** Persist a move, resize, rename or retime. Resolves true only when the
+   * service confirmed the change; the row changes when the answer does. */
+  onPatch: (id: string, patch: BlockPatch) => Promise<boolean>;
+  /** Remove a block as a recorded event. Resolves with the service's answer:
+   * the removed snapshot, or the refusal sentence. Absent hides the action. */
+  onRemove?: ((block: DayBlock) => Promise<BlockActionResult>) | undefined;
+  /** Duplicate a block. Absent hides the action. */
+  onDuplicate?: ((block: DayBlock) => Promise<BlockActionResult>) | undefined;
+  /** The block whose removal the service last confirmed, offered for undo. */
+  lastRemoved?: DayBlock | null | undefined;
+  /** Undo the last removal. Absent hides the undo offer. */
+  onUndoRemove?: (() => Promise<BlockActionResult>) | undefined;
+  /** Let the last removal stand, taking the undo offer away. */
+  onDismissRemoved?: (() => void) | undefined;
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
 }
@@ -112,18 +152,33 @@ export function DayGrid({
   onToggleSession,
   onCreate,
   onPatch,
+  onRemove,
+  onDuplicate,
+  lastRemoved,
+  onUndoRemove,
+  onDismissRemoved,
   children,
 }: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
+  const [editStartMin, setEditStartMin] = useState(0);
+  const [editEndMin, setEditEndMin] = useState(0);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState<{
+    blockId: string;
+    action: 'remove' | 'duplicate' | 'stop-remove';
+  } | null>(null);
+  const [notice, setNotice] = useState<GridNotice | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftBlock | null>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLElement>());
   const dragCleanup = useRef<(() => void) | null>(null);
-  const editFinished = useRef(false);
   const draftRef = useRef<DraftBlock | null>(null);
   draftRef.current = draft;
 
@@ -138,6 +193,9 @@ export function DayGrid({
     setEditingId(null);
     setDraft(null);
     setDrag(null);
+    setNotice(null);
+    setUndoError(null);
+    setActionBusy(null);
   }, [day]);
 
   useEffect(() => {
@@ -187,65 +245,259 @@ export function DayGrid({
     [onPatch, sealed],
   );
 
-  // ---------------- title editing (existing blocks) ----------------
+  // ---------------- inline editing (title and time) ----------------
 
   const startEditing = useCallback(
     (block: DayBlock) => {
       if (sealed) return;
-      editFinished.current = false;
       setSelectedId(block.id);
+      setNotice((current) => (current?.kind === 'running' ? null : current));
       setEditingId(block.id);
       setEditTitle(block.title);
+      setEditStartMin(block.startMin);
+      setEditEndMin(block.endMin);
+      setEditError(null);
+      setEditBusy(false);
     },
     [sealed],
   );
 
-  /**
-   * End the rename. The title input goes away on the next paint, so focus is
-   * handed back to the block it renamed — but only when the keyboard ended the
-   * edit. A click elsewhere blurred the input on purpose, and pulling focus back
-   * would undo where the person just went.
-   */
-  const finishEditing = useCallback(
-    (commit: boolean, restoreFocus: boolean) => {
-      if (editFinished.current) return;
-      editFinished.current = true;
-
-      const id = editingId;
-      const block = blocks.find((candidate) => candidate.id === id);
+  const closeEditing = useCallback(
+    (id: string | null, restoreFocus: boolean) => {
       setEditingId(null);
+      setEditError(null);
+      setEditBusy(false);
       if (id && restoreFocus) {
         requestAnimationFrame(() => focusBlockRef(blockRefs.current, id));
       }
-      if (!commit || sealed || !id || !block) return;
-
-      const title = editTitle.trim();
-      if (title.length > 0 && title !== block.title) {
-        onPatch(id, { title });
-      }
     },
-    [blocks, editTitle, editingId, onPatch, sealed],
+    [],
   );
 
+  /**
+   * Save the inline edit. The editor stays open, busy, while the service
+   * answers: it closes only on the confirmed answer, and a refusal leaves the
+   * typed values in place with the reason, ready to try again. Nothing here
+   * says saved before that answer.
+   */
+  const saveEditing = useCallback(async () => {
+    const id = editingId;
+    const block = blocks.find((candidate) => candidate.id === id);
+    if (!id || !block || editBusy) return;
+
+    const title = editTitle.trim();
+    if (title.length === 0) {
+      setEditError('Give the block a title.');
+      return;
+    }
+    if (editEndMin <= editStartMin) {
+      setEditError('End time must be after the start time.');
+      return;
+    }
+
+    const patch: BlockPatch = {};
+    if (title !== block.title) patch.title = title;
+    if (editStartMin !== block.startMin) patch.startMin = editStartMin;
+    if (editEndMin !== block.endMin) patch.endMin = editEndMin;
+    if (Object.keys(patch).length === 0) {
+      closeEditing(id, true);
+      return;
+    }
+
+    setEditBusy(true);
+    setEditError(null);
+    const saved = await onPatch(id, patch).catch(() => false);
+    if (saved) {
+      closeEditing(id, true);
+      setNotice({ kind: 'status', text: `Saved “${title}”.` });
+    } else {
+      setEditBusy(false);
+      setEditError('Not saved. The service did not confirm this change. Try again.');
+    }
+  }, [blocks, closeEditing, editBusy, editEndMin, editStartMin, editTitle, editingId, onPatch]);
+
+  const cancelEditing = useCallback(() => {
+    if (editBusy) return;
+    closeEditing(editingId, true);
+  }, [closeEditing, editBusy, editingId]);
+
   const onEditKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    (event: ReactKeyboardEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (event.key === 'Enter') {
+      if (event.key === 'Escape') {
         event.preventDefault();
-        finishEditing(true, true);
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        finishEditing(false, true);
+        cancelEditing();
       }
     },
-    [finishEditing],
+    [cancelEditing],
+  );
+
+  // ---------------- block actions: remove, undo, duplicate ----------------
+
+  /** Put focus on the block after the one that just went, or on the grid. */
+  const focusAfterRemoval = useCallback(
+    (removedId: string, orderedIds: readonly string[]) => {
+      const removedIndex = orderedIds.indexOf(removedId);
+      const neighbour =
+        orderedIds.slice(removedIndex + 1).find((id) => id !== removedId) ??
+        orderedIds.slice(0, removedIndex).reverse().find((id) => id !== removedId);
+      requestAnimationFrame(() => {
+        if (neighbour && focusBlockRef(blockRefs.current, neighbour)) return;
+        gridRef.current?.focus();
+      });
+    },
+    [],
+  );
+
+  const runRemove = useCallback(
+    async (block: DayBlock, action: 'remove' | 'stop-remove'): Promise<BlockActionResult> => {
+      if (!onRemove) return { ok: false, detail: 'Removal is not available here.' };
+      const orderedIds = orderedBlocks.map((candidate) => candidate.id);
+      setActionBusy({ blockId: block.id, action });
+      const result = await onRemove(block);
+      setActionBusy(null);
+      if (result.ok) {
+        setNotice(null);
+        focusAfterRemoval(block.id, orderedIds);
+      } else {
+        setNotice({ kind: 'error', text: result.detail });
+      }
+      return result;
+    },
+    [focusAfterRemoval, onRemove, orderedBlocks],
+  );
+
+  /**
+   * Stop a running block's session, then remove it — in that order, each on
+   * its own answer. The stop is not claimed until the service confirms it,
+   * and the removal only starts after that.
+   */
+  const runStopThenRemove = useCallback(
+    async (block: DayBlock) => {
+      setActionBusy({ blockId: block.id, action: 'stop-remove' });
+      let stopped = false;
+      try {
+        stopped = (await onToggleSession(block)) === true;
+      } catch {
+        stopped = false;
+      }
+      if (stopped !== true) {
+        setActionBusy(null);
+        setNotice({
+          kind: 'error',
+          text: `The session for “${block.title}” was not stopped, so the block was not removed.`,
+        });
+        return;
+      }
+      setActionBusy({ blockId: block.id, action: 'remove' });
+      await runRemove(block, 'stop-remove');
+    },
+    [onToggleSession, runRemove],
+  );
+
+  /**
+   * Remove, with the running refusal answered in the open: a running block is
+   * not sent to the service at all from here, and the offer is stop, then
+   * remove, as two recorded acts.
+   */
+  const attemptRemove = useCallback(
+    (block: DayBlock) => {
+      if (sealed || actionBusy) return;
+      if (runningId === block.id) {
+        setNotice({ kind: 'running', block });
+        return;
+      }
+      void runRemove(block, 'remove');
+    },
+    [actionBusy, runRemove, runningId, sealed],
+  );
+
+  const runDuplicate = useCallback(
+    async (block: DayBlock): Promise<BlockActionResult> => {
+      if (!onDuplicate) return { ok: false, detail: 'Duplicating is not available here.' };
+      setActionBusy({ blockId: block.id, action: 'duplicate' });
+      const result = await onDuplicate(block);
+      setActionBusy(null);
+      if (result.ok) {
+        setSelectedId(result.block.id);
+        setNotice({ kind: 'status', text: `Duplicated “${block.title}”.` });
+        requestAnimationFrame(() => focusBlock(result.block.id));
+      } else {
+        setNotice({ kind: 'error', text: result.detail });
+      }
+      return result;
+    },
+    [focusBlock, onDuplicate],
+  );
+
+  const runUndo = useCallback(async () => {
+    if (!onUndoRemove || undoBusy) return;
+    setUndoBusy(true);
+    setUndoError(null);
+    const result = await onUndoRemove();
+    setUndoBusy(false);
+    if (result.ok) {
+      setNotice({ kind: 'status', text: `Restored “${result.block.title}”.` });
+      setSelectedId(result.block.id);
+      requestAnimationFrame(() => focusBlock(result.block.id));
+    } else {
+      setUndoError(result.detail);
+    }
+  }, [focusBlock, onUndoRemove, undoBusy]);
+
+  const dismissUndo = useCallback(() => {
+    onDismissRemoved?.();
+    setUndoError(null);
+    requestAnimationFrame(() => gridRef.current?.focus());
+  }, [onDismissRemoved]);
+
+  const handleMenuAction = useCallback(
+    async (block: DayBlock, value: string) => {
+      if (value === 'toggle') {
+        onToggleSession(block);
+        return;
+      }
+      if (value === 'edit') {
+        startEditing(block);
+        return;
+      }
+      if (value === 'duplicate') {
+        const result = await runDuplicate(block);
+        if (!result.ok) throw new Error(result.detail);
+        return;
+      }
+      if (value === 'remove') {
+        if (runningId === block.id) {
+          setNotice({ kind: 'running', block });
+          return;
+        }
+        const result = await runRemove(block, 'remove');
+        if (!result.ok) throw new Error(result.detail);
+      }
+    },
+    [onToggleSession, runDuplicate, runRemove, runningId, startEditing],
   );
 
   // ---------------- keyboard ----------------
 
+  /**
+   * The block's keys, on its own aria-keyshortcuts: S start or stop, E or
+   * Enter edit title and time, D duplicate, Delete remove. Ctrl+Z undoes the
+   * last removal from anywhere in the grid. Plain letters act only with the
+   * block focused and no modifier held, like S has always worked; arrows
+   * keep their selection and geometry meanings.
+   */
   const onBlockKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>, block: DayBlock) => {
       if (editingId === block.id) return;
+
+      if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'z' || event.key === 'Z')) {
+        if (lastRemoved && onUndoRemove) {
+          event.preventDefault();
+          void runUndo();
+        }
+        return;
+      }
 
       // Tab is not ours. It moves focus out of the grid like it does everywhere
       // else, so a keyboard user is never trapped in the plan.
@@ -267,20 +519,53 @@ export function DayGrid({
         return;
       }
 
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (actionBusy || editBusy) return;
+
       if (event.key === 's' || event.key === 'S') {
         if (sealed) return;
-        if (event.metaKey || event.ctrlKey || event.altKey) return;
         event.preventDefault();
         onToggleSession(block);
         return;
       }
 
-      if (event.key === 'Enter') {
+      if (event.key === 'Enter' || event.key === 'e' || event.key === 'E') {
+        if (sealed) return;
         event.preventDefault();
         startEditing(block);
+        return;
+      }
+
+      if (event.key === 'd' || event.key === 'D') {
+        if (sealed || !onDuplicate) return;
+        event.preventDefault();
+        void runDuplicate(block);
+        return;
+      }
+
+      if (event.key === 'Delete') {
+        if (sealed || !onRemove) return;
+        event.preventDefault();
+        attemptRemove(block);
       }
     },
-    [applyRange, editingId, moveSelection, onToggleSession, sealed, startEditing],
+    [
+      actionBusy,
+      applyRange,
+      attemptRemove,
+      editBusy,
+      editingId,
+      lastRemoved,
+      moveSelection,
+      onDuplicate,
+      onRemove,
+      onToggleSession,
+      onUndoRemove,
+      runDuplicate,
+      runUndo,
+      sealed,
+      startEditing,
+    ],
   );
 
   // ---------------- pointer drag (SDK bindDrag) ----------------
@@ -412,6 +697,14 @@ export function DayGrid({
       // A block or a title input owns its own keys; only the grid itself acts.
       if (event.target !== event.currentTarget) return;
 
+      if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'z' || event.key === 'Z')) {
+        if (lastRemoved && onUndoRemove) {
+          event.preventDefault();
+          void runUndo();
+        }
+        return;
+      }
+
       if (event.key === 'Enter') {
         event.preventDefault();
         if (sealed || nowMinutes === null) return;
@@ -434,7 +727,7 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [moveSelection, nowMinutes, sealed, startDraft],
+    [lastRemoved, moveSelection, nowMinutes, onUndoRemove, runUndo, sealed, startDraft],
   );
 
   const onGridClick = useCallback(
@@ -534,6 +827,91 @@ export function DayGrid({
       tabIndex={0}
       onKeyDown={onGridKeyDown}
     >
+      <div className="grid-notices">
+        {sealed ? null : (
+        <p className="block-key-help">
+          Block keys: <kbd>S</kbd> start/stop · <kbd>E</kbd> edit · <kbd>D</kbd>{' '}
+          duplicate · <kbd>Delete</kbd> remove · <kbd>Ctrl+Z</kbd> undo removal
+        </p>
+        )}
+        {lastRemoved && onUndoRemove ? (
+          <div className="block-notice" data-kind="removed" role="status">
+            <span>
+              Removed “{lastRemoved.title}”, {formatDayMinutes(lastRemoved.startMin)} –{' '}
+              {formatDayMinutes(lastRemoved.endMin)}
+              {sealed ? '. This day is sealed, so it cannot be restored.' : '.'}
+            </span>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={undoBusy || sealed}
+              aria-busy={undoBusy || undefined}
+              aria-keyshortcuts="Control+Z"
+              onClick={() => void runUndo()}
+            >
+              {undoBusy ? 'Restoring…' : 'Undo removal'}
+            </Button>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={undoBusy}
+              onClick={dismissUndo}
+            >
+              Keep removed
+            </Button>
+            {undoError ? (
+              <span className="block-notice-error" role="alert">
+                {undoError}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {notice?.kind === 'running' ? (
+          <div className="block-notice" data-kind="running" role="group" aria-label="Remove a running block">
+            <span>
+              “{notice.block.title}” is running. It cannot be removed while its session runs.
+            </span>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={actionBusy !== null}
+              aria-busy={actionBusy?.action === 'stop-remove' || undefined}
+              onClick={() => void runStopThenRemove(notice.block)}
+            >
+              {actionBusy?.action === 'stop-remove'
+                ? 'Stopping…'
+                : actionBusy
+                  ? 'Removing…'
+                  : 'Stop session and remove'}
+            </Button>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={actionBusy !== null}
+              onClick={() => setNotice(null)}
+            >
+              Not now
+            </Button>
+          </div>
+        ) : null}
+        {notice?.kind === 'error' ? (
+          <div className="block-notice" data-kind="error" role="alert">
+            <span>{notice.text}</span>
+            <Button type="button" className="block-action-btn" onClick={() => setNotice(null)}>
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+        {notice?.kind === 'status' ? (
+          <div className="block-notice" data-kind="status" role="status">
+            <span>{notice.text}</span>
+            <Button type="button" className="block-action-btn" onClick={() => setNotice(null)}>
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
       <div className="hour-lines">
         {HOUR_OFFSETS.map((offset) => {
           const hour = DAY_START_HOUR + offset;
@@ -581,6 +959,9 @@ export function DayGrid({
           const knownOutcome = block.outcome !== null || block.coverage !== null;
           const inProgress = running;
           const later = !running && block.outcome === null && knownOutcome;
+          const busyAction = actionBusy?.blockId === block.id ? actionBusy.action : null;
+          const editInvalid =
+            editing && (editTitle.trim().length === 0 || editEndMin <= editStartMin);
 
           return (
             <article
@@ -593,7 +974,7 @@ export function DayGrid({
               style={{
                 ...columnStyle(block.id),
                 top: blockTop(range.startMin, HOUR_HEIGHT),
-                height: blockHeight(range, HOUR_HEIGHT),
+                height: editing ? undefined : blockHeight(range, HOUR_HEIGHT),
               }}
               data-selected={selected ? 'true' : undefined}
               data-conflict={conflict ? 'true' : undefined}
@@ -606,68 +987,203 @@ export function DayGrid({
               data-coverage={coveragePercent ?? undefined}
               data-later={later ? 'true' : undefined}
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
+              data-editing={editing ? 'true' : undefined}
+              data-action-busy={busyAction ?? undefined}
+              aria-busy={busyAction !== null || undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               // A block is an article, not a grid cell: `aria-current` is the
               // selection a screen reader can read on it, `data-selected` is the
               // outline the page draws.
               aria-current={selected ? 'true' : undefined}
-              aria-keyshortcuts="S"
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${fromIdea ? ', picked from an idea' : ''}`}
+              aria-keyshortcuts={sealed ? undefined : 'S E D Delete Enter'}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, Delete remove'}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
             >
               {editing ? (
-                <input
-                  className="block-title-input"
-                  value={editTitle}
-                  autoFocus
-                  aria-label={`Title for ${block.title}`}
-                  onChange={(event) => setEditTitle(event.target.value)}
+                <form
+                  className="block-editor"
+                  aria-label={`Edit ${block.title}`}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void saveEditing();
+                  }}
                   onKeyDown={onEditKeyDown}
-                  onBlur={() => finishEditing(true, false)}
                   onPointerDown={(event) => event.stopPropagation()}
-                />
-              ) : (
-                <h2 className="block-title">{block.title}</h2>
-              )}
-              <p className="block-time">
-                {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
-                {outcomeWord ? (
-                  <span className="block-outcome"> · {outcomeWord}</span>
-                ) : null}
-                {later ? <span className="block-later"> · later</span> : null}
-              </p>
-              {coveragePercent !== null ? (
-                <>
-                  <span className="block-coverage" aria-hidden="true">
-                    <span
-                      style={{
-                        width: '100%',
-                        clipPath: `inset(0 ${100 - coveragePercent}% 0 0)`,
+                >
+                  <label className="block-editor-field">
+                    <span>Title</span>
+                    <input
+                      className="block-title-input"
+                      value={editTitle}
+                      autoFocus
+                      disabled={editBusy}
+                      aria-label={`Title for ${block.title}`}
+                      onChange={(event) => {
+                        setEditTitle(event.target.value);
+                        if (editError) setEditError(null);
                       }}
                     />
+                  </label>
+                  <div className="block-editor-times">
+                    <label className="block-editor-field">
+                      <span>Start</span>
+                      <select
+                        value={editStartMin}
+                        disabled={editBusy}
+                        aria-label={`Start time for ${block.title}`}
+                        onChange={(event) => {
+                          setEditStartMin(Number(event.target.value));
+                          if (editError) setEditError(null);
+                        }}
+                      >
+                        {QUARTER_MINUTES.filter((minute) => minute < DAY_MINUTES).map(
+                          (minute) => (
+                            <option key={minute} value={minute}>
+                              {quarterLabel(minute)}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </label>
+                    <label className="block-editor-field">
+                      <span>End</span>
+                      <select
+                        value={editEndMin}
+                        disabled={editBusy}
+                        aria-label={`End time for ${block.title}`}
+                        onChange={(event) => {
+                          setEditEndMin(Number(event.target.value));
+                          if (editError) setEditError(null);
+                        }}
+                      >
+                        {QUARTER_MINUTES.filter((minute) => minute > 0).map((minute) => (
+                          <option key={minute} value={minute}>
+                            {quarterLabel(minute)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {editTitle.trim().length === 0 ? (
+                    <p className="block-editor-hint">Give the block a title.</p>
+                  ) : editEndMin <= editStartMin ? (
+                    <p className="block-editor-hint">End time must be after the start time.</p>
+                  ) : null}
+                  {editError ? (
+                    <p className="block-editor-error" role="alert">
+                      {editError}
+                    </p>
+                  ) : null}
+                  <div className="block-editor-actions">
+                    <Button
+                      type="submit"
+                      className="block-action-btn"
+                      disabled={editBusy || editInvalid}
+                      aria-busy={editBusy || undefined}
+                    >
+                      {editBusy ? 'Saving…' : 'Save changes'}
+                    </Button>
+                    <Button
+                      type="button"
+                      className="block-action-btn"
+                      disabled={editBusy}
+                      onClick={cancelEditing}
+                    >
+                      Cancel
+                    </Button>
+                    <span className="block-editor-keys">Enter saves · Escape cancels</span>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <h2 className="block-title">{block.title}</h2>
+                  <p className="block-time">
+                    {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
+                    {outcomeWord ? (
+                      <span className="block-outcome"> · {outcomeWord}</span>
+                    ) : null}
+                    {later ? <span className="block-later"> · later</span> : null}
+                  </p>
+                  {coveragePercent !== null ? (
+                    <>
+                      <span className="block-coverage" aria-hidden="true">
+                        <span
+                          style={{
+                            width: '100%',
+                            clipPath: `inset(0 ${100 - coveragePercent}% 0 0)`,
+                          }}
+                        />
+                      </span>
+                      <span className="block-coverage-label" aria-hidden="true">
+                        {coverage}
+                      </span>
+                    </>
+                  ) : null}
+                  {conflict ? <span className="block-overlap">overlap</span> : null}
+                  {running && elapsed ? (
+                    <span className="block-timer mono" aria-hidden="true">
+                      {elapsed}
+                      {inProgress ? <span className="block-timer-state">in progress</span> : null}
+                    </span>
+                  ) : null}
+                  {later ? <span className="block-later-mark">later</span> : null}
+                  {saving ? <span className="block-saving-mark">saving…</span> : null}
+                  {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
+                  {busyAction ? (
+                    <span className="block-saving-mark">
+                      {busyAction === 'duplicate'
+                        ? 'duplicating…'
+                        : busyAction === 'stop-remove'
+                          ? 'stopping…'
+                          : 'removing…'}
+                    </span>
+                  ) : null}
+                  <span
+                    className="block-actions"
+                    onPointerDown={(event) => event.stopPropagation()}
+                  >
+                    <Menu onAction={(value) => handleMenuAction(block, value)}>
+                      <MenuTrigger
+                        className="block-actions-trigger"
+                        aria-label={`Actions for ${block.title}`}
+                      >
+                        Actions
+                      </MenuTrigger>
+                      <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
+                        <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
+                          {running ? 'Stop session' : 'Start session'}
+                        </MenuItem>
+                        <MenuItem value="edit" shortcut="E" disabled={sealed}>
+                          Edit title and time
+                        </MenuItem>
+                        <MenuItem
+                          value="duplicate"
+                          shortcut="D"
+                          disabled={sealed || !onDuplicate || busyAction !== null}
+                        >
+                          Duplicate block
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem
+                          value="remove"
+                          shortcut="Delete"
+                          className="block-menu-remove"
+                          disabled={sealed || !onRemove || busyAction !== null}
+                        >
+                          Remove block
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
                   </span>
-                  <span className="block-coverage-label" aria-hidden="true">
-                    {coverage}
-                  </span>
+                  <span
+                    className="block-handle"
+                    aria-hidden="true"
+                    onPointerDown={(event) => beginDrag(event, block, 'resize')}
+                  />
                 </>
-              ) : null}
-              {conflict ? <span className="block-overlap">overlap</span> : null}
-              {running && elapsed ? (
-                <span className="block-timer mono" aria-hidden="true">
-                  {elapsed}
-                  {inProgress ? <span className="block-timer-state">in progress</span> : null}
-                </span>
-              ) : null}
-              {later ? <span className="block-later-mark">later</span> : null}
-              {saving ? <span className="block-saving-mark">saving…</span> : null}
-              {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
-              <span
-                className="block-handle"
-                aria-hidden="true"
-                onPointerDown={(event) => beginDrag(event, block, 'resize')}
-              />
+              )}
             </article>
           );
         })}

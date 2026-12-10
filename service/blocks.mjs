@@ -459,6 +459,190 @@ export function updateBlock(db, id, patch, now = new Date()) {
 }
 
 /**
+ * The snapshot a removal carries: enough of the block to name it in the log
+ * after the projection drops it, and to put the same row back on a restore.
+ *
+ * @param {ProjectedBlock} block
+ * @returns {Record<string, unknown>}
+ */
+function removalSnapshot(block) {
+  return {
+    blockId: block.id,
+    day: block.day,
+    title: block.title,
+    startMin: block.startMin,
+    endMin: block.endMin,
+    taskId: block.taskId,
+    ideaId: block.ideaId,
+  };
+}
+
+/**
+ * Remove one block. Removal is an event, never a hard delete: `block_removed`
+ * is appended (carrying the block's snapshot, so the log can still name it)
+ * and the projection row goes in the same transaction. A block whose session
+ * is running is refused: the work in progress is a fact the log keeps, and
+ * stopping it is the person's separate act.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} [now]
+ * @returns {{ ok: true, block: ProjectedBlock } | { ok: false, error: string, detail: string, status?: number } | null}
+ */
+export function removeBlock(db, id, now = new Date()) {
+  const current = findBlock(db, id);
+  if (!current) return null;
+
+  const at = now.toISOString();
+  return transact(db, () => {
+    if (isDaySealed(db, current.day)) return sealedDayFailure(current.day);
+
+    const open = db
+      .prepare('SELECT block_id FROM sessions WHERE block_id = ? AND stopped_at IS NULL LIMIT 1')
+      .get(current.id);
+    if (open) {
+      return {
+        ok: false,
+        error: 'block_running',
+        detail: 'This block is running. Stop its session before it can be removed.',
+        status: 409,
+      };
+    }
+
+    appendEvent(db, {
+      at,
+      day: current.day,
+      type: 'block_removed',
+      payload: removalSnapshot(current),
+    });
+    db.prepare('DELETE FROM blocks WHERE id = ?').run(current.id);
+
+    return { ok: true, block: current };
+  });
+}
+
+/**
+ * Undo a removal by putting the removed block back. The restore reads the
+ * latest `block_removed` for the id and appends `block_restored` with the
+ * same snapshot, in one transaction with the projection row. One level is
+ * the contract the page offers: a block with no removal waiting, or one
+ * already restored, is refused rather than guessed at.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} [now]
+ * @returns {{ ok: true, block: ProjectedBlock } | { ok: false, error: string, detail: string, status?: number } | null}
+ */
+export function restoreBlock(db, id, now = new Date()) {
+  const current = findBlock(db, id);
+  // A restored block sits in the projection already: there is nothing waiting.
+  if (current) {
+    return {
+      ok: false,
+      error: 'block_not_removed',
+      detail: 'This block is on the day. There is no removal to undo.',
+      status: 409,
+    };
+  }
+
+  const removedRows = db
+    .prepare(
+      `SELECT day, type, payload FROM events
+        WHERE type IN ('block_removed', 'block_restored')
+        ORDER BY at, rowid`,
+    )
+    .all();
+
+  /** @type {{ day: string, payload: Record<string, unknown> } | null} */
+  let waiting = null;
+  for (const row of removedRows) {
+    /** @type {Record<string, unknown>} */
+    let payload;
+    try {
+      payload = JSON.parse(String(row.payload));
+    } catch {
+      continue;
+    }
+    if (!isRecord(payload) || payload.blockId !== id) continue;
+    waiting =
+      String(row.type) === 'block_removed'
+        ? { day: String(row.day), payload }
+        : null;
+  }
+  if (!waiting) {
+    return {
+      ok: false,
+      error: 'block_not_removed',
+      detail: 'No removed block with that id is waiting to be restored.',
+      status: 404,
+    };
+  }
+
+  const range = validateRange(waiting.payload.startMin, waiting.payload.endMin);
+  if (!range.ok) return range;
+  const title = validateTitle(waiting.payload.title);
+  if (!title.ok) return title;
+  if (!isDayKey(waiting.day)) {
+    return invalid('invalid_day', 'day must be a day key such as 2026-12-04.');
+  }
+  const taskId =
+    typeof waiting.payload.taskId === 'string' ? waiting.payload.taskId : null;
+  const ideaId =
+    typeof waiting.payload.ideaId === 'string' ? waiting.payload.ideaId : null;
+  const block = {
+    id,
+    taskId,
+    ideaId,
+    day: waiting.day,
+    startMin: range.value.startMin,
+    endMin: range.value.endMin,
+    title: title.value,
+  };
+
+  const at = now.toISOString();
+  return transact(db, () => {
+    if (isDaySealed(db, block.day)) return sealedDayFailure(block.day);
+    appendEvent(db, {
+      at,
+      day: block.day,
+      type: 'block_restored',
+      payload: removalSnapshot(block),
+    });
+    db.prepare(
+      `INSERT INTO blocks (id, task_id, idea_id, day, start_min, end_min, title)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(block.id, block.taskId, block.ideaId, block.day, block.startMin, block.endMin, block.title);
+    return { ok: true, block };
+  });
+}
+
+/**
+ * Duplicate one block: a fresh `block_created` with a new id and the same
+ * day, window and title. Sessions, coverage and outcomes stay behind, the
+ * same rule copying a whole plan follows. The copy overlapping the original
+ * is the day read's conflict mark to show, never a silent offset.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} [now]
+ * @returns {{ ok: true, block: ProjectedBlock } | { ok: false, error: string, detail: string, status?: number } | null}
+ */
+export function duplicateBlock(db, id, now = new Date()) {
+  const current = findBlock(db, id);
+  if (!current) return null;
+  return createBlock(
+    db,
+    {
+      day: current.day,
+      startMin: current.startMin,
+      endMin: current.endMin,
+      title: current.title,
+    },
+    now,
+  );
+}
+
+/**
  * Rebuild one day's projection from its events alone. The projection is a
  * cache: emptying it and calling this must produce the same blocks.
  *
@@ -602,6 +786,24 @@ export function rebuildDay(db, dayKey) {
         }
 
         move.run(range.value.startMin, range.value.endMin, blockId);
+        replayed += 1;
+        continue;
+      }
+
+      if (type === 'block_removed') {
+        remove.run(blockId, eventDay);
+        replayed += 1;
+        continue;
+      }
+
+      if (type === 'block_restored') {
+        const range = validateRange(payload.startMin, payload.endMin);
+        if (!range.ok) continue;
+        const title = validateTitle(payload.title);
+        if (!title.ok) continue;
+        const taskId = typeof payload.taskId === 'string' ? payload.taskId : null;
+        const ideaId = typeof payload.ideaId === 'string' ? payload.ideaId : null;
+        insert.run(blockId, taskId, ideaId, eventDay, range.value.startMin, range.value.endMin, title.value);
         replayed += 1;
         continue;
       }

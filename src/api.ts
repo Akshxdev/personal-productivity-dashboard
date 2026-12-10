@@ -1248,6 +1248,109 @@ export function patchBlock(
   );
 }
 
+/**
+ * Remove a block. The service appends `block_removed` and drops the
+ * projection row; nothing is hard-deleted, so the log still shows the
+ * removal and says what was removed. The answer is the removed block's
+ * snapshot. A running block is refused (409) rather than removed under its
+ * session.
+ */
+export async function removeBlock(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  const response = await call(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options, 'write'),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const block = parseBlock(await response.json());
+  if (!block) {
+    throw new DayRequestError('Service answered with a malformed removed block');
+  }
+  return block;
+}
+
+/**
+ * Undo a removal. The service appends `block_restored` from the removal's own
+ * snapshot and puts the projection row back; the answer is the restored
+ * block with its derived facts.
+ */
+export async function restoreBlock(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  const response = await call(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/restore`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options, 'write'),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const block = parseBlock(await response.json());
+  if (!block) {
+    throw new DayRequestError('Service answered with a malformed restored block');
+  }
+  return block;
+}
+
+/**
+ * Duplicate a block. The service appends a fresh `block_created` with a new
+ * id and the same day, window and title; the answer is the new block.
+ */
+export async function duplicateBlock(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DayBlock> {
+  const response = await call(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/duplicate`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options, 'write'),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const block = parseBlock(await response.json());
+  if (!block) {
+    throw new DayRequestError('Service answered with a malformed duplicated block');
+  }
+  return block;
+}
+
 /** Read the week that contains `date`; the answer is always Monday to Sunday. */
 export async function fetchWeek(
   date: string,

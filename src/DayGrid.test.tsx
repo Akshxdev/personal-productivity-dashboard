@@ -48,7 +48,9 @@ function render(
       sealed={false}
       onToggleSession={() => undefined}
       onCreate={() => Promise.resolve(null)}
-      onPatch={() => undefined}
+      onPatch={() => Promise.resolve(true)}
+      onRemove={() => Promise.resolve({ ok: false, detail: 'no' })}
+      onDuplicate={() => Promise.resolve({ ok: false, detail: 'no' })}
       {...overrides}
     />,
   );
@@ -100,6 +102,34 @@ describe('the grid a screen reader is given', () => {
     expect(html).toContain('10:00 – 11:00');
   });
 
+  it('advertises the block keys and offers its actions', () => {
+    const html = render();
+
+    expect(html).toContain('aria-keyshortcuts="S E D Delete Enter"');
+    expect(html).toContain('keyboard: S start or stop, E or Enter edit, D duplicate, Delete remove');
+    expect(html).toContain('Actions for Read');
+    expect(html).toContain('Block keys');
+    expect(html).toContain('Ctrl+Z');
+  });
+
+  it('advertises no block keys on a sealed day', () => {
+    const html = render({ sealed: true });
+
+    expect(html).not.toContain('aria-keyshortcuts="S E D Delete Enter"');
+    expect(html).not.toContain('Block keys');
+  });
+
+  it('offers the undo where the eye is, in the notice at the top of the grid', () => {
+    const html = render({
+      lastRemoved: block({ id: 'gone', title: 'Gone block' }),
+      onUndoRemove: () => Promise.resolve({ ok: false, detail: 'no' }),
+    });
+
+    expect(html).toContain('Undo removal');
+    expect(html).toContain('Gone block');
+    expect(html).toContain('aria-keyshortcuts="Control+Z"');
+  });
+
   it('marks a refused block as not saved, and never as saving', () => {
     const html = render({ unsavedIds: new Set(['b1']) });
 
@@ -134,16 +164,25 @@ function handlerBody(source: string, name: string): string {
 }
 
 describe('focus after an input unmounts', () => {
-  it('returns focus to the block it renamed, and only from the keyboard', () => {
-    const body = handlerBody(gridSource, 'finishEditing');
+  it('closes the editor only on the confirmed answer, then returns focus to the block', () => {
+    const body = handlerBody(gridSource, 'saveEditing');
 
-    // The block takes focus back after the input is gone.
+    // The write is awaited; nothing closes or claims saved before it answers.
+    expect(body).toContain('await onPatch(id, patch)');
+    expect(body).toContain('if (saved)');
+    expect(body).toContain('closeEditing(id, true)');
+    // A refusal stays in the editor with the reason, ready to try again.
+    expect(body).toContain('setEditError(');
+  });
+
+  it('returns focus to the block an edit began on, from the keyboard paths', () => {
+    const body = handlerBody(gridSource, 'closeEditing');
+
     expect(body).toContain('focusBlockRef(blockRefs.current, id)');
-    // A click elsewhere blurred the input on purpose; focus is not pulled back.
     expect(body).toContain('if (id && restoreFocus)');
-    expect(gridSource).toContain('onBlur={() => finishEditing(true, false)}');
-    expect(gridSource).toContain('finishEditing(true, true)');
-    expect(gridSource).toContain('finishEditing(false, true)');
+    // Escape cancels through the same door, so focus lands the same way.
+    expect(gridSource).toContain('closeEditing(editingId, true)');
+    expect(gridSource).toContain("event.key === 'Escape'");
   });
 
   it('returns focus to the grid when Escape throws a new draft away', () => {
@@ -151,4 +190,4 @@ describe('focus after an input unmounts', () => {
 
     expect(body).toContain('gridRef.current?.focus()');
   });
-});
+});;

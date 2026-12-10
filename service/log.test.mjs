@@ -746,6 +746,25 @@ describe('describeEvent', () => {
     expect(describeEvent('block_renamed', { from: 'Old', to: 'New' }, lookups)).toBe(
       'Renamed "Old" to "New"',
     );
+    expect(
+      describeEvent(
+        'block_removed',
+        { blockId: 'b1', title: 'Deep work', startMin: 540, endMin: 600 },
+        lookups,
+      ),
+    ).toBe('Removed "Deep work", 09:00–10:00');
+    expect(
+      describeEvent(
+        'block_restored',
+        { blockId: 'b1', title: 'Deep work', startMin: 540, endMin: 600 },
+        lookups,
+      ),
+    ).toBe('Restored "Deep work", 09:00–10:00');
+    // A removal names its block from the event, because the projection has
+    // already dropped the row by the time the log is read.
+    expect(
+      describeEvent('block_removed', { blockId: 'gone', title: 'Gone' }, { blocks: new Map(), ideas: new Map(), backlog: new Map(), habits: new Map() }),
+    ).toBe('Removed "Gone"');
   });
 
   it('reads session events with the block name and its duration', () => {

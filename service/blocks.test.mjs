@@ -2,7 +2,16 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DAY_MINUTES, createBlock, readDayProjection, rebuildDay } from './blocks.mjs';
+import {
+  DAY_MINUTES,
+  createBlock,
+  duplicateBlock,
+  readDayProjection,
+  rebuildDay,
+  removeBlock,
+  restoreBlock,
+} from './blocks.mjs';
+import { sealDay } from './seal.mjs';
 import { startServer } from './server.mjs';
 
 /**
@@ -539,15 +548,257 @@ describe('method guards on the block paths', () => {
     expect(response.headers.get('allow')).toBe('GET, POST, OPTIONS');
   });
 
-  it('answers 404, not 405, for DELETE on a block', async () => {
+  it('answers 404 for DELETE on an unknown block', async () => {
+    const server = await boot();
+
+    const response = await fetch(`${server.url}/api/blocks/does-not-exist`, {
+      method: 'DELETE',
+    });
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ error: 'not_found' });
+    expect(events(server)).toHaveLength(0);
+  });
+});
+
+describe('DELETE /api/blocks/:id — removal as an event', () => {
+  it('appends block_removed, drops the projection row and answers with the snapshot', async () => {
     const server = await boot();
     const block = await create(server);
 
     const response = await fetch(`${server.url}/api/blocks/${block.id}`, {
       method: 'DELETE',
     });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      id: block.id,
+      day: '2026-12-04',
+      startMin: 540,
+      endMin: 600,
+      title: 'Deep work',
+    });
+
+    expect((await readDay(server)).blocks).toEqual([]);
+
+    const log = events(server);
+    expect(log.map((event) => event.type)).toEqual(['block_created', 'block_removed']);
+    expect(log[1].payload).toMatchObject({
+      blockId: block.id,
+      title: 'Deep work',
+      startMin: 540,
+      endMin: 600,
+    });
+  });
+
+  it('still reads in the day log as a removal, named from the event itself', async () => {
+    const server = await boot();
+    const block = await create(server);
+    await fetch(`${server.url}/api/blocks/${block.id}`, { method: 'DELETE' });
+
+    const response = await fetch(`${server.url}/api/day/2026-12-04/log`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    const removal = body.entries.find((entry) => entry.type === 'block_removed');
+    expect(removal).toMatchObject({
+      sentence: 'Removed "Deep work", 09:00–10:00',
+      subject: { kind: 'block', label: 'Deep work' },
+    });
+  });
+
+  it('refuses a running block with the reason, and writes nothing', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    const started = await fetch(`${server.url}/api/blocks/${block.id}/start`, {
+      method: 'POST',
+    });
+    expect(started.status).toBe(200);
+
+    const response = await fetch(`${server.url}/api/blocks/${block.id}`, {
+      method: 'DELETE',
+    });
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: 'block_running',
+      detail: expect.stringContaining('Stop its session'),
+    });
+
+    expect((await readDay(server)).blocks.map((candidate) => candidate.id)).toEqual([
+      block.id,
+    ]);
+    expect(events(server).map((event) => event.type)).not.toContain('block_removed');
+
+    const stopped = await fetch(`${server.url}/api/blocks/${block.id}/stop`, {
+      method: 'POST',
+    });
+    expect(stopped.status).toBe(200);
+    const removed = await fetch(`${server.url}/api/blocks/${block.id}`, {
+      method: 'DELETE',
+    });
+    expect(removed.status).toBe(200);
+    expect((await readDay(server)).blocks).toEqual([]);
+  });
+
+  it('replays a removal: the rebuilt day stays empty', async () => {
+    const server = await boot();
+    const block = await create(server);
+    await fetch(`${server.url}/api/blocks/${block.id}`, { method: 'DELETE' });
+
+    server.db.prepare('DELETE FROM blocks').run();
+    expect(rebuildDay(server.db, '2026-12-04')).toMatchObject({ ok: true, value: 2 });
+    expect((await readDay(server)).blocks).toEqual([]);
+  });
+});
+
+describe('POST /api/blocks/:id/restore — undoing a removal', () => {
+  it('puts the same block back, with the same id, and appends block_restored', async () => {
+    const server = await boot();
+    const block = await create(server);
+    await fetch(`${server.url}/api/blocks/${block.id}`, { method: 'DELETE' });
+
+    const response = await fetch(`${server.url}/api/blocks/${block.id}/restore`, {
+      method: 'POST',
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      id: block.id,
+      startMin: 540,
+      endMin: 600,
+      title: 'Deep work',
+    });
+
+    expect((await readDay(server)).blocks.map((candidate) => candidate.id)).toEqual([
+      block.id,
+    ]);
+    expect(events(server).map((event) => event.type)).toEqual([
+      'block_created',
+      'block_removed',
+      'block_restored',
+    ]);
+  });
+
+  it('replays a restore: the rebuilt day holds the block again', async () => {
+    const server = await boot();
+    const block = await create(server);
+    await fetch(`${server.url}/api/blocks/${block.id}`, { method: 'DELETE' });
+    await fetch(`${server.url}/api/blocks/${block.id}/restore`, { method: 'POST' });
+
+    server.db.prepare('DELETE FROM blocks').run();
+    expect(rebuildDay(server.db, '2026-12-04')).toMatchObject({ ok: true, value: 3 });
+    expect((await readDay(server)).blocks.map((candidate) => candidate.id)).toEqual([
+      block.id,
+    ]);
+  });
+
+  it('refuses a second restore, a restore of a live block, and an unknown id', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    const live = await fetch(`${server.url}/api/blocks/${block.id}/restore`, {
+      method: 'POST',
+    });
+    expect(live.status).toBe(409);
+    await expect(live.json()).resolves.toMatchObject({ error: 'block_not_removed' });
+
+    await fetch(`${server.url}/api/blocks/${block.id}`, { method: 'DELETE' });
+    await fetch(`${server.url}/api/blocks/${block.id}/restore`, { method: 'POST' });
+    const second = await fetch(`${server.url}/api/blocks/${block.id}/restore`, {
+      method: 'POST',
+    });
+    expect(second.status).toBe(409);
+
+    const unknown = await fetch(`${server.url}/api/blocks/does-not-exist/restore`, {
+      method: 'POST',
+    });
+    expect(unknown.status).toBe(404);
+
+    expect(events(server).map((event) => event.type)).toEqual([
+      'block_created',
+      'block_removed',
+      'block_restored',
+    ]);
+  });
+});
+
+describe('POST /api/blocks/:id/duplicate', () => {
+  it('creates a fresh block with a new id and the same day, window and title', async () => {
+    const server = await boot();
+    const block = await create(server);
+
+    const response = await fetch(`${server.url}/api/blocks/${block.id}/duplicate`, {
+      method: 'POST',
+    });
+    expect(response.status).toBe(201);
+    const copy = await response.json();
+    expect(copy).toMatchObject({
+      day: '2026-12-04',
+      startMin: 540,
+      endMin: 600,
+      title: 'Deep work',
+    });
+    expect(copy.id).not.toBe(block.id);
+
+    const day = await readDay(server);
+    expect(day.blocks).toHaveLength(2);
+    expect(day.blocks.every((candidate) => candidate.conflict)).toBe(true);
+    expect(events(server).map((event) => event.type)).toEqual([
+      'block_created',
+      'block_created',
+    ]);
+  });
+
+  it('answers 404 for an unknown id and writes nothing', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks/does-not-exist/duplicate`, {
+      method: 'POST',
+    });
     expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toMatchObject({ error: 'not_found' });
+    expect(events(server)).toHaveLength(0);
+  });
+});
+
+describe('block actions on a sealed day', () => {
+  it('refuses removal, restore and duplicate in the data layer', async () => {
+    const server = await boot();
+    const created = createBlock(
+      server.db,
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Yesterday' },
+      FIXTURE_NOW,
+    );
+    expect(created.ok).toBe(true);
+    const removed = removeBlock(server.db, created.block.id, FIXTURE_NOW);
+    expect(removed.ok).toBe(true);
+
+    expect(sealDay(server.db, '2026-12-03', FIXTURE_NOW)).toMatchObject({ ok: true });
+
+    expect(restoreBlock(server.db, created.block.id, FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      error: 'day_sealed',
+    });
+    expect(
+      events(server).map((event) => event.type),
+    ).not.toContain('block_restored');
+    expect(server.db.prepare('SELECT COUNT(*) AS n FROM blocks').get().n).toBe(0);
+  });
+
+  it('refuses removing and duplicating a block on the sealed day', async () => {
+    const server = await boot();
+    const created = createBlock(
+      server.db,
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Yesterday' },
+      FIXTURE_NOW,
+    );
+    expect(created.ok).toBe(true);
+    expect(sealDay(server.db, '2026-12-03', FIXTURE_NOW)).toMatchObject({ ok: true });
+
+    expect(removeBlock(server.db, created.block.id, FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      error: 'day_sealed',
+    });
+    expect(duplicateBlock(server.db, created.block.id, FIXTURE_NOW)).toMatchObject({
+      ok: false,
+      error: 'day_sealed',
+    });
+    expect(server.db.prepare('SELECT COUNT(*) AS n FROM blocks').get().n).toBe(1);
   });
 });
 

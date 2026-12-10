@@ -4725,3 +4725,323 @@ html[data-input-modality='pointer'] a:active {
     transition-delay: 0s !important;
   }
 }
+
+/* ---------- block actions: menu, inline editor, notices ---------- */
+
+/* The help line and the action notices ride at the top of the grid while it
+   scrolls, so an undo offer is never scrolled away from the person who just
+   removed a block. The help line itself takes no clicks. */
+.grid-notices {
+  position: sticky;
+  top: 8px;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.block-key-help {
+  margin: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.block-key-help kbd {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--ink);
+}
+
+.block-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  pointer-events: auto;
+}
+
+.block-notice[data-kind='error'] {
+  border-color: var(--warning);
+}
+
+.block-notice-error {
+  flex-basis: 100%;
+  color: var(--warning);
+}
+
+/* The empty-day sentence sits below the sticky help line, on solid ground
+   so the now line never strikes through its words. */
+.day-grid .grid-empty {
+  top: 38px;
+  padding: 2px 4px;
+  background: var(--ground);
+}
+
+@media (max-width: 520px) {
+  .block-key-help {
+    white-space: normal;
+  }
+
+  .day-grid .grid-empty {
+    top: 64px;
+  }
+}
+
+/* One small button shape for every block action, in every state. */
+.block-action-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    transform var(--ui-motion-press) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.block-action-btn:active {
+  transform: scale(0.97);
+}
+
+.block-action-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.block-action-btn[data-disabled],
+.block-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.block-action-btn[data-disabled]:active,
+.block-action-btn:disabled:active {
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block-action-btn:hover:not(:disabled) {
+    background: var(--raised);
+  }
+}
+
+/* The actions cluster rides on the selected block: quiet until the block is
+   the one being worked on, then its one way to remove, edit and duplicate. */
+.block-actions {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.block[data-selected='true'] .block-actions,
+.block:focus-within .block-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block:hover .block-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.block[data-running='true'] .block-actions {
+  top: auto;
+  bottom: 14px;
+}
+
+.block-actions-trigger {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.block-actions-trigger:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.block-actions-trigger:active {
+  transform: scale(0.97);
+}
+
+/* The menu is the SDK's behaviour with our look: raised surface, ink text,
+   a destructive last item in the warning colour. */
+.block-menu {
+  min-width: 208px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.block-menu[data-starting-style],
+.block-menu[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.block-menu [data-slot='menu-item'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  outline: none;
+}
+
+.block-menu [data-slot='menu-item'][data-highlighted] {
+  background: var(--panel);
+}
+
+.block-menu [data-slot='menu-item'][data-disabled] {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.7;
+}
+
+.block-menu [data-slot='menu-item'][data-pending] {
+  color: var(--muted);
+}
+
+.block-menu .block-menu-remove {
+  color: var(--warning);
+}
+
+.block-menu [data-slot='menu-separator'] {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--hairline);
+}
+
+/* The inline editor replaces the block's own words and times, in place. It
+   grows instead of squeezing: height auto, above its neighbours. */
+.block[data-editing='true'] {
+  z-index: 6;
+  overflow: visible;
+  height: auto;
+  min-width: min(280px, 92vw);
+  padding-bottom: 10px;
+  background: var(--raised);
+  cursor: default;
+}
+
+.block-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.block-editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.block-editor .block-title-input {
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 13px;
+  user-select: text;
+}
+
+.block-editor-times {
+  display: flex;
+  gap: 8px;
+}
+
+.block-editor-times select {
+  padding: 4px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.block-editor select:focus-visible,
+.block-editor .block-title-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.block-editor-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.block-editor-error {
+  margin: 0;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.block-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.block-editor-keys {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* A block with an action in flight says so where its other marks live. */
+.block[data-action-busy] {
+  border-block-end-style: dashed;
+}

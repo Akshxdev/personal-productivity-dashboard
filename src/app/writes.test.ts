@@ -391,6 +391,33 @@ describe('the ordered write is what the handlers use', () => {
     expect(before).not.toContain('updateBlocks(');
   });
 
+  it('sends a block removal through it, dropping the block only on the answer', () => {
+    const body = handlerBody(workspaceSource, 'handleRemoveBlock');
+
+    expect(body).toContain('showAfterWrite');
+    expect(body).toContain('removeBlockRequest(block.id)');
+    const before = body.slice(0, body.indexOf('showAfterWrite'));
+    expect(before).not.toMatch(/\bset[A-Z]\w*\(/);
+    expect(before).not.toContain('updateBlocks(');
+    // The undo offer is made from the answer, never before it.
+    expect(body).toContain('setLastRemoved(removed)');
+  });
+
+  it('sends the undo and the duplicate through it the same way', () => {
+    for (const name of ['handleUndoRemove', 'handleDuplicateBlock']) {
+      const body = handlerBody(workspaceSource, name);
+      expect(body).toContain('showAfterWrite');
+      const before = body.slice(0, body.indexOf('showAfterWrite'));
+      expect(before).not.toContain('updateBlocks(');
+    }
+    expect(handlerBody(workspaceSource, 'handleUndoRemove')).toContain(
+      'restoreBlockRequest(removed.id)',
+    );
+    expect(handlerBody(workspaceSource, 'handleDuplicateBlock')).toContain(
+      'duplicateBlockRequest(block.id)',
+    );
+  });
+
   it('sends a habit tick through it, with no flip before the request', () => {
     const body = handlerBody(workspaceSource, 'handleHabitTick');
 
