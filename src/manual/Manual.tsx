@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import type { Ref } from 'react';
-import { IntroCanvas } from './IntroCanvas';
 import './Manual.css';
 
 /**
@@ -63,8 +62,9 @@ export function markManualSeen(store: ManualStorage | null = defaultStore()): bo
 }
 
 /**
- * What Skip does: write the key, then leave. Escape closes without writing, so
- * a person who only wanted to look around still meets the manual next time.
+ * What both ways forward do on a first run: write the key, then leave. Escape
+ * closes without writing, so a person who only wanted to look around still
+ * meets the manual next time.
  */
 export function completeManual(onDone: () => void, store: ManualStorage | null = defaultStore()): void {
   markManualSeen(store);
@@ -78,18 +78,16 @@ export interface ManualProps {
   reopened?: boolean | undefined;
   /** Test seam. In the page this is `window.localStorage`. */
   store?: ManualStorage | null | undefined;
-  /** Test seam for the canvas. In the page the media query answers. */
-  reducedMotion?: boolean | undefined;
 }
 
-export function Manual({ onDone, reopened = false, store, reducedMotion }: ManualProps) {
-  const seen = hasSeenManual(store === undefined ? defaultStore() : store);
-  const firstRun = !seen && !reopened;
+export function Manual({ onDone, reopened = false, store }: ManualProps) {
+  const resolvedStore = store === undefined ? defaultStore() : store;
+  const firstRun = !hasSeenManual(resolvedStore) && !reopened;
   const dialogRef = useRef<HTMLElement | null>(null);
 
   // The dialog takes focus when it opens. It is `tabIndex={-1}`, so the first
   // thing a screen reader reads is the title and the lead paragraph, and Tab
-  // then reaches Skip or Close rather than the controls behind the overlay.
+  // then reaches the two buttons rather than the controls behind the overlay.
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
@@ -104,6 +102,11 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onDone]);
 
+  // The primary action and Skip both commit the first run. On a reopen the
+  // key is already written, so the primary action only closes; Skip stays in
+  // the same place in the bar and still closes.
+  const finish = (): void => completeManual(onDone, resolvedStore);
+
   return (
     <section
       className="manual"
@@ -115,71 +118,52 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
     >
       <div className="manual-bar">
         <p className="manual-mark">Manual</p>
-        {firstRun ? (
-          <button
-            type="button"
-            className="manual-skip"
-            onClick={() => completeManual(onDone, store === undefined ? defaultStore() : store)}
-          >
-            Skip
-          </button>
-        ) : (
-          <button type="button" className="manual-close" onClick={onDone}>
-            Close
-          </button>
-        )}
+        <button type="button" className="manual-skip" onClick={finish}>
+          Skip
+        </button>
       </div>
 
       <div className="manual-scroll">
         <div className="manual-page">
-          <header className="manual-head">
+          <header className="manual-hero">
             <h1 id="manual-title" className="manual-title">
               How this page works
             </h1>
             <p className="manual-lead">
-              One page for a day: a plan, a backlog, notes, and a log of what actually
-              happened. It runs in this browser and nowhere else.
+              A plan, a backlog, notes and a log of what happened here.
             </p>
+            <div className="manual-actions">
+              <button
+                type="button"
+                className="manual-start"
+                onClick={firstRun ? finish : onDone}
+              >
+                {firstRun ? 'Start using the page' : 'Close the manual'}
+              </button>
+            </div>
           </header>
-
-          <IntroCanvas reducedMotion={reducedMotion} />
 
           <div className="manual-body">
             <section aria-labelledby="manual-what">
-              <h2 id="manual-what">
-                <span className="manual-index" aria-hidden="true">
-                  01
-                </span>
-                What this is
-              </h2>
+              <h2 id="manual-what">What this is</h2>
               <p>
-                A local-first page for one person. You put blocks on a timeline, work on them
+                A local-first page for one person. Put blocks on a timeline, work on them
                 in sessions, and the page writes down what happened as it happens.
               </p>
               <p>
-                There is no account, no server and no sync. Nothing is sent anywhere, and
-                there is no telemetry. Nothing runs while the page is closed.
-              </p>
-              <p>
-                The page needs no network once it has loaded. With the network unplugged it
-                still opens, still draws the plan from the last confirmed read, and marks
-                anything it could not write.
+                There is no account, no server and no sync. Once loaded, the page works
+                with the network unplugged.
               </p>
             </section>
 
             <section aria-labelledby="manual-day">
-              <h2 id="manual-day">
-                <span className="manual-index" aria-hidden="true">
-                  02
-                </span>
-                The Day
-              </h2>
+              <h2 id="manual-day">The Day</h2>
               <p>
                 A day runs from 00:00 to 24:00 in your local time, and the grid draws
                 those 24 hours on every day, including the two days a year the clocks
                 change: a block is a pair of wall-clock times on one day, not a length of
                 elapsed time. A block belongs to the day it starts on, so nothing crosses
-                midnight — 24:00 is the end of the day, not the start of the next one.
+                midnight. 24:00 is the end of the day, not the start of the next one.
               </p>
               <p>
                 A block is one scheduled thing, with a start and an end. Create one on
@@ -205,12 +189,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
             </section>
 
             <section aria-labelledby="manual-log">
-              <h2 id="manual-log">
-                <span className="manual-index" aria-hidden="true">
-                  03
-                </span>
-                The event log
-              </h2>
+              <h2 id="manual-log">The event log</h2>
               <p>
                 Every action is written as an event: what happened, and when. The write
                 lands before the screen says saved.
@@ -227,12 +206,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
             </section>
 
             <section aria-labelledby="manual-storage">
-              <h2 id="manual-storage">
-                <span className="manual-index" aria-hidden="true">
-                  04
-                </span>
-                Where your data lives
-              </h2>
+              <h2 id="manual-storage">Where your data lives</h2>
               <dl className="manual-facts">
                 <div className="manual-fact">
                   <dt>Where it lives</dt>
@@ -242,19 +216,12 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                   </dd>
                 </div>
                 <div className="manual-fact">
-                  <dt>What deletes it</dt>
-                  <dd>
-                    Clearing this site&rsquo;s data, browser storage pressure, a private
-                    window closing, or seven days without a tap in iPhone or iPad Safari.
-                  </dd>
-                </div>
-                <div className="manual-fact">
-                  <dt>persist() status</dt>
+                  <dt>Kept on this device</dt>
                   <dd>
                     The page does not ask the browser to keep this storage on its own.
                     The Storage panel has a button that asks, and the panel says whether
-                    the request was granted. Until it is, the browser may evict this
-                    site&rsquo;s data under pressure.
+                    the request was granted. Until it is, the browser may delete the data
+                    if the disk fills.
                   </dd>
                 </div>
                 <div className="manual-fact">
@@ -283,12 +250,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
             </section>
 
             <section aria-labelledby="manual-deletes">
-              <h2 id="manual-deletes">
-                <span className="manual-index" aria-hidden="true">
-                  05
-                </span>
-                What deletes it
-              </h2>
+              <h2 id="manual-deletes">What deletes it</h2>
               <ul className="manual-list">
                 <li>
                   <strong>Clearing site data.</strong> Clearing this site&rsquo;s cookies
@@ -334,12 +296,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
             </section>
 
             <section aria-labelledby="manual-backup">
-              <h2 id="manual-backup">
-                <span className="manual-index" aria-hidden="true">
-                  06
-                </span>
-                Backup and export
-              </h2>
+              <h2 id="manual-backup">Backup and export</h2>
               <p>
                 Export now sits in the app shell, with the time since the last export beside
                 it. One export is one .zip file: <code>events.jsonl</code>,{' '}
@@ -348,15 +305,15 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
                 sequence number, and a SHA-256 of both data files.
               </p>
               <p>
-                Import checks the hashes and the counts, replays the events into a scratch
-                database, and shows the current and incoming counts and date ranges before
-                it replaces anything. It takes the write lock and swaps the whole store at
-                once. It never half-imports.
+                Import checks the hashes, the counts, the seq order and the database
+                header, replays the events into a scratch database, and shows the current
+                and incoming counts and date ranges before it replaces anything. The swap
+                is one write, so it never half-imports.
               </p>
               <p>
                 On Chromium desktop you can choose a backup folder. Auto-export writes{' '}
-                <code>backup-YYYY-MM-DD.zip</code> once a day, on the first sealed day or
-                after 24 hours with new writes, and keeps the last 14. If the folder loses
+                <code>backup-YYYY-MM-DD.zip</code> once a day, on the first open of the day,
+                whenever the record is not empty, and keeps the last 14. If the folder loses
                 permission, a banner offers to re-authorize it.
               </p>
               <p>
@@ -370,12 +327,7 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
             </section>
 
             <section aria-labelledby="manual-keys">
-              <h2 id="manual-keys">
-                <span className="manual-index" aria-hidden="true">
-                  07
-                </span>
-                Keyboard shortcuts
-              </h2>
+              <h2 id="manual-keys">Keyboard shortcuts</h2>
               <p>
                 No shortcut is the only way to do anything. Every action has a button and a
                 keyboard path.
@@ -479,8 +431,8 @@ export function Manual({ onDone, reopened = false, store, reducedMotion }: Manua
 
             <footer className="manual-foot">
               <p>
-                This page is text and one small drawing. It opens with the network
-                unplugged, and it is the same words whenever you come back.
+                This page is text. It opens with the network unplugged, and it is the same
+                words whenever you come back.
               </p>
             </footer>
           </div>

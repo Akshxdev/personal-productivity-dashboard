@@ -1,38 +1,25 @@
+/* Hallmark · v2.0.0 · Persuade · modern-minimal · locked by DESIGN.md */
+/* Hallmark · pre-emit critique: P4 H5 E5 S4 R5 V3 · weakest: V, the locked
+   palette and a text-only manual leave little room for structural novelty */
+/* Hallmark · waive 26b · both buttons stay enabled and named · no disabled or aria-disabled control here */
+
 /*
- * The manual's stylesheet, and the only place its colours come from.
+ * The manual's stylesheet. Every colour, font, size and duration comes from
+ * `src/ui/tokens.css` — the one token file, declared at :root. This file adds
+ * no palette and carries no literal. The manual is a full-page document that
+ * scrolls in its own box, so it renders the same with or without the app's
+ * global reset.
  *
- * The app's tokens (`--ground`, `--panel`, `--ink`, `--muted`, `--accent`,
- * `--sage`, `--warning`, `--hairline`, `--sans`, `--mono`) are declared in
- * `src/styles.css`; `src/ui/tokens.css` does not exist in this tree. So this
- * file declares the same values under `--manual-` names on its own roots,
- * rather than depending on the app stylesheet's load order or a shared import.
- * Values are identical to the app's; when the app's palette moves, this block
- * moves with it.
- *
- * Contrast on the ground (#101312), measured:
- *   ink      #e8e6e0  14.98:1
- *   muted    #9a9f9b   6.95:1
- *   accent   #d8a657   8.47:1
- *   sage     #7fa98a   7.07:1
- * On a panel (#171b19):
- *   ink      #e8e6e0  13.94:1
- *   muted    #9a9f9b   6.47:1
+ * Contrast measured on the tokens (WCAG relative luminance):
+ *   --ui-ink   on --ui-ground 14.37:1, on --ui-panel 13.31:1
+ *   --ui-muted on --ui-ground  6.94:1, on --ui-panel  6.42:1
+ *   --ui-accent (focus and the now mark) on --ui-ground 8.38:1
+ * All body text clears 4.5:1; control edges clear 3:1.
  */
 
 .manual,
 .manual-open {
-  --manual-ground: #101312;
-  --manual-panel: #171b19;
-  --manual-hairline: #262b28;
-  --manual-ink: #e8e6e0;
-  --manual-muted: #9a9f9b;
-  --manual-accent: #d8a657;
-  --manual-warning: #e08a5c;
-  --manual-sage: #7fa98a;
-  --manual-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
-    sans-serif;
-  --manual-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
-    'Liberation Mono', monospace;
+  color-scheme: dark;
 }
 
 /* The manual carries its own box model so it renders the same whether or not
@@ -46,76 +33,108 @@
   box-sizing: border-box;
 }
 
-/* A full page, not a dialog: it owns the screen while it is open and scrolls
-   inside itself, so the shell behind it never moves and the address bar is the
-   only chrome on a phone. */
+/* A full page, not a drawer: it owns the screen while it is open and scrolls
+   inside itself, so the shell behind it never moves. */
 .manual {
   position: fixed;
   inset: 0;
   z-index: 60;
   display: flex;
   flex-direction: column;
-  background: var(--manual-ground);
-  color: var(--manual-ink);
-  font-family: var(--manual-sans);
-  color-scheme: dark;
+  background: var(--ui-ground);
+  color: var(--ui-ink);
+  font-family: var(--ui-sans);
 }
 
-/* The dialog itself takes focus when it opens (`tabIndex={-1}`), so the first
-   thing read is the title. A focus ring around the whole page would be noise:
-   the ring belongs to the Skip and Close buttons, which are real controls. */
+/* The dialog itself takes focus when it opens (`tabIndex={-1}`). A ring around
+   the whole page would be noise: focus is shown on the two real controls. */
 .manual:focus {
   outline: none;
 }
 
+.manual ::selection {
+  background: var(--ui-accent);
+  color: var(--ui-ground);
+}
+
+/* The bar never scrolls: Skip stays visible from the first line to the last.
+   Its height comes from the 44px control, not from a fixed vh measurement. */
 .manual-bar {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--manual-hairline);
-  background: var(--manual-ground);
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-2) var(--ui-space-5);
+  border-bottom: 1px solid var(--ui-hairline);
+  background: var(--ui-ground);
 }
 
+/* The wordmark is a word: sentence case, the body face, in full ink. It is not
+   an eyebrow and it is not tracked capitals. */
 .manual-mark {
   margin: 0;
-  font-family: var(--manual-mono);
-  font-size: 10px;
-  letter-spacing: 0.13em;
-  text-transform: uppercase;
-  color: var(--manual-muted);
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  color: var(--ui-ink);
 }
 
 .manual-skip,
-.manual-close,
+.manual-start,
 .manual-open {
-  padding: 3px 12px;
-  border: 1px solid var(--manual-hairline);
-  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--manual-ink);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.6;
+  color: var(--ui-ink);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-text-base);
+  line-height: 1;
   cursor: pointer;
   transition:
-    border-color 140ms ease-out,
-    background-color 140ms ease-out;
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+}
+
+/* One primary style: it commits the first run and closes the manual. */
+.manual-start {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-ground);
+  font-weight: 600;
+  padding-inline: var(--ui-space-5);
 }
 
 .manual-skip:hover,
-.manual-close:hover,
 .manual-open:hover {
-  border-color: var(--manual-muted);
-  background: var(--manual-panel);
+  border-color: var(--ui-ink);
+  background: var(--ui-panel);
 }
 
+.manual-start:hover {
+  background: var(--ui-ink);
+  border-color: var(--ui-ink);
+  color: var(--ui-ground);
+}
+
+.manual-skip:active,
+.manual-start:active,
+.manual-open:active {
+  transform: scale(0.97);
+}
+
+/* Focus is instant: no transition touches outline or outline-color. */
 .manual-skip:focus-visible,
-.manual-close:focus-visible,
+.manual-start:focus-visible,
 .manual-open:focus-visible {
-  outline: 2px solid var(--manual-accent);
+  outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 
@@ -124,139 +143,160 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-color: var(--ui-line-strong) transparent;
+  scrollbar-width: thin;
 }
 
+.manual-scroll::-webkit-scrollbar {
+  width: var(--ui-space-2);
+}
+
+.manual-scroll::-webkit-scrollbar-thumb {
+  background: var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+}
+
+.manual-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* One column for the hero and for the body — no wide banner over a narrow
+   document. The cap is a token and the gutters grow with the viewport. */
 .manual-page {
-  width: 100%;
-  max-width: 780px;
-  margin: 0 auto;
-  padding: 26px 20px 72px;
+  width: min(100%, var(--ui-column));
+  margin-inline: auto;
+  padding: var(--ui-space-7) var(--ui-space-5);
+}
+
+.manual-hero {
+  margin: 0 0 var(--ui-space-6);
 }
 
 .manual-title {
-  margin: 0 0 10px;
-  font-size: clamp(26px, 5vw, 34px);
+  margin: 0 0 var(--ui-space-4);
+  min-width: 0;
+  max-width: 20ch;
+  overflow-wrap: break-word;
+  font-size: clamp(var(--ui-text-xl), 5vw, var(--ui-text-display));
+  text-wrap: balance;
   font-weight: 500;
+  line-height: var(--ui-leading-tight);
   letter-spacing: -0.02em;
-  line-height: 1.12;
+}
+
+.manual-lead {
+  margin: 0 0 var(--ui-space-5);
+  max-width: var(--ui-measure);
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
+}
+
+.manual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+
+/* Every section starts on the same left edge and the same rhythm: more space
+   above a head than below it, one rule between sections, no numbered labels. */
+.manual-body section + section {
+  margin-top: var(--ui-space-7);
+  padding-top: var(--ui-space-5);
+  border-top: 1px solid var(--ui-hairline);
+}
+
+.manual-body h2 {
+  margin: 0 0 var(--ui-space-3);
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-size: var(--ui-text-lg);
+  text-wrap: balance;
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.manual-body p,
+.manual-body li,
+.manual-fact dd,
+.manual-key dd {
+  max-width: var(--ui-measure);
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-reading);
+}
+
+.manual-body p {
+  margin: 0 0 var(--ui-space-3);
+}
+
+/* A full paragraph clears the fold at both target sizes: the next one starts
+   after the gap rather than half a line into it. */
+.manual-body p + p {
+  margin-top: var(--ui-space-5);
 }
 
 .manual-lead,
 .manual-body p,
 .manual-body li,
-.manual-list {
-  max-width: 66ch;
-}
-
-.manual-lead {
-  margin: 0 0 22px;
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--manual-muted);
-}
-
-/*
- * The drawing reserves its own box from its width and height attributes, so it
- * cannot shift the page when the first frame lands. `aspect-ratio` keeps the
- * box stable even when the backing store is resized for the pixel ratio.
- */
-.manual-canvas {
-  display: block;
-  width: 100%;
-  max-width: 1200px;
-  height: auto;
-  aspect-ratio: 2 / 1;
-  margin: 0 0 28px;
-  border: 1px solid var(--manual-hairline);
-  border-radius: 4px;
-  background: #0d100f;
-}
-
-.manual-body section + section {
-  margin-top: 26px;
-  padding-top: 24px;
-  border-top: 1px solid var(--manual-hairline);
-}
-
-.manual-body h2 {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin: 0 0 10px;
-  font-family: var(--manual-mono);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--manual-accent);
-}
-
-.manual-index {
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  color: var(--manual-muted);
-}
-
-.manual-body p {
-  margin: 0 0 11px;
-  font-size: 14px;
-  line-height: 1.65;
+.manual-fact dd,
+.manual-key dd,
+.manual-foot p {
+  overflow-wrap: break-word;
 }
 
 .manual-body strong {
-  color: var(--manual-ink);
+  color: var(--ui-ink);
   font-weight: 600;
 }
 
 .manual-list {
-  margin: 0 0 12px;
+  margin: 0 0 var(--ui-space-4);
   padding: 0;
   list-style: none;
 }
 
 .manual-list li {
   position: relative;
-  margin: 0 0 10px;
-  padding-left: 16px;
-  font-size: 14px;
-  line-height: 1.65;
+  margin: 0 0 var(--ui-space-3);
+  padding-left: var(--ui-space-4);
 }
 
 .manual-list li::before {
   position: absolute;
-  top: 0.68em;
-  left: 2px;
-  width: 5px;
+  top: 0.7em;
+  left: 0;
+  width: var(--ui-space-2);
   height: 1px;
-  background: var(--manual-muted);
+  background: var(--ui-line-strong);
   content: '';
 }
 
 .manual-body code {
   padding: 1px 4px;
-  border: 1px solid var(--manual-hairline);
-  border-radius: 2px;
-  background: var(--manual-panel);
-  color: var(--manual-ink);
-  font-family: var(--manual-mono);
-  font-size: 12px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xs);
 }
 
-/* The four Storage facts, in the same order the Storage panel states them. */
+/* The Storage facts, in the order the Storage panel states them. Labels are
+   the body face, one step smaller, sentence case, untracked. */
 .manual-facts {
-  margin: 0 0 14px;
-  padding: 0;
-  border: 1px solid var(--manual-hairline);
-  border-radius: 4px;
-  background: var(--manual-panel);
+  margin: 0 0 var(--ui-space-4);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
 }
 
 .manual-fact {
   display: grid;
-  grid-template-columns: minmax(124px, 168px) minmax(0, 1fr);
-  gap: 3px 16px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--manual-hairline);
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-top: 1px solid var(--ui-hairline);
 }
 
 .manual-fact:first-child {
@@ -264,130 +304,112 @@
 }
 
 .manual-fact dt {
-  padding-top: 1px;
-  font-family: var(--manual-mono);
-  font-size: 10px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--manual-muted);
+  font-size: var(--ui-text-base);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
 }
 
 .manual-fact dd {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--manual-ink);
+  color: var(--ui-ink);
 }
 
 /* One row per shortcut. The keys keep their shape; the sentence can wrap. */
 .manual-keys {
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--manual-hairline);
+  border-top: 1px solid var(--ui-hairline);
 }
 
 .manual-key {
   display: grid;
-  grid-template-columns: minmax(88px, 148px) minmax(0, 1fr);
-  gap: 4px 14px;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+  gap: var(--ui-space-2) var(--ui-space-4);
   align-items: baseline;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--manual-hairline);
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px solid var(--ui-hairline);
 }
 
 .manual-key dt {
-  line-height: 1.9;
+  font-size: var(--ui-text-base);
 }
 
 .manual-key dd {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--manual-muted);
+  color: var(--ui-muted);
 }
 
 .manual-body kbd {
   display: inline-block;
-  padding: 0 5px;
-  border: 1px solid var(--manual-hairline);
-  border-radius: 2px;
-  background: var(--manual-panel);
-  color: var(--manual-ink);
-  font-family: var(--manual-mono);
-  font-size: 11px;
-  line-height: 1.7;
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xs);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
   white-space: nowrap;
 }
 
 .manual-foot {
-  margin-top: 28px;
-  padding-top: 18px;
-  border-top: 1px solid var(--manual-hairline);
+  margin-top: var(--ui-space-7);
+  padding-top: var(--ui-space-4);
+  border-top: 1px solid var(--ui-hairline);
 }
 
 .manual-foot p {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--manual-muted);
+  font-size: var(--ui-text-base);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
 }
 
-/*
- * The `?` control lives in the shell's header, outside `.manual`, so it carries
- * the same tokens on its own root. It is square and small; the label is its
- * accessible name, not its paint.
- */
+/* The `?` lives in the shell's header, outside `.manual`, so it carries the
+   same tokens on its own root. Its label is its accessible name, not its paint. */
 .manual-open {
-  width: 26px;
-  height: 26px;
   padding: 0;
-  font-family: var(--manual-mono);
-  font-size: 12px;
-  line-height: 1;
+  font-size: var(--ui-text-base);
 }
 
-.manual-scroll::-webkit-scrollbar {
-  width: 8px;
-}
-
-.manual-scroll::-webkit-scrollbar-thumb {
-  background: #2c332f;
-  border-radius: 4px;
-}
-
-.manual-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-/* 375 px is the narrow target. The facts stack, the keys keep their column. */
+/* At 375 px the facts and the key rows stack and the gutter stays at 16px.
+   The reading leading and the 16px body are unchanged: the narrow screen does
+   not get tighter type. */
 @media (max-width: 560px) {
   .manual-bar {
-    padding: 8px 14px;
+    padding-inline: var(--ui-space-4);
   }
 
   .manual-page {
-    padding: 22px 14px 56px;
+    padding: var(--ui-space-5) var(--ui-space-4);
   }
 
-  .manual-fact {
+  .manual-hero {
+    margin-bottom: var(--ui-space-5);
+  }
+
+  .manual-body section + section {
+    margin-top: var(--ui-space-6);
+    padding-top: var(--ui-space-4);
+  }
+
+  .manual-fact,
+  .manual-key {
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
+    gap: var(--ui-space-1);
   }
 
   .manual-key {
-    grid-template-columns: minmax(72px, 108px) minmax(0, 1fr);
-    gap: 4px 10px;
+    gap: var(--ui-space-2);
+    padding-block: var(--ui-space-3);
   }
 }
 
-/*
- * Motion here is one hover colour on the controls the person reaches for.
- * Reduced motion removes it, and the canvas draws its still frame instead of
- * animating (see IntroCanvas).
- */
+/* Motion is a hover colour and a press on controls the person reaches for.
+   Reduced motion removes it; every word is already visible with no script. */
 @media (prefers-reduced-motion: reduce) {
   .manual-skip,
-  .manual-close,
+  .manual-start,
   .manual-open {
     transition: none;
   }
