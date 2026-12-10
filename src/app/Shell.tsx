@@ -244,6 +244,8 @@ function DaySurface({ ws }: { ws: Workspace }) {
           lastRemoved={ws.lastRemoved}
           onUndoRemove={ws.handleUndoRemove}
           onDismissRemoved={ws.dismissRemoved}
+          onSendToBacklog={ws.handleSendToBacklog}
+          onBacklogDropTargetChange={ws.setBacklogDropActive}
         >
           {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
         </DayGrid>
@@ -338,6 +340,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
         now={ws.now}
         today={ws.displayedDay}
         open={ws.backlogOpen}
+        dropActive={ws.backlogDropActive}
         onToggle={() => ws.setBacklogOpen((open) => !open)}
         onNote={ws.handleBacklogNote}
         onReschedule={ws.handleBacklogReschedule}

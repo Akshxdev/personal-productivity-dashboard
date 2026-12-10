@@ -4,6 +4,7 @@ import {
   ageDays,
 } from '../service/backlog.mjs';
 import type { BacklogItem, BacklogPayload } from './api';
+import { DAY_MINUTES, SNAP_MINUTES, minutesAtOffset, snapMinutes } from './blocks';
 
 /**
  * The words and arithmetic for the backlog surface. The rules about what may
@@ -19,6 +20,16 @@ export { MAX_BACKLOG_NOTE_LENGTH, MAX_DROP_REASON_LENGTH, ageDays };
 /** A write result the panel can render: the item, or the detail to show. */
 export type BacklogWriteResult =
   | { ok: true; value: BacklogItem }
+  | { ok: false; detail: string };
+
+/**
+ * What dropping a block on the backlog answers. `ok` means the item is in the
+ * queue; `cleared` says whether the block also left the day. They are two
+ * facts because the second write can fail after the first landed, and the
+ * surface must say which one happened instead of claiming a clean move.
+ */
+export type BacklogDropResult =
+  | { ok: true; item: BacklogItem; cleared: boolean; detail: string }
   | { ok: false; detail: string };
 
 /** Open first, oldest first; tie by id so the order is stable. */
@@ -94,6 +105,26 @@ export function replaceBacklogItem(
     ? items.map((item) => (item.id === updated.id ? updated : item))
     : [...items, updated];
   return sortBacklog(next);
+}
+
+/**
+ * The timeline slot a dragged backlog row would land on. The pointer's offset
+ * is snapped to the grid and clamped so the item's whole duration fits the
+ * day; the day key comes from the grid the pointer is over, never from here.
+ */
+export function backlogDropSlot(args: {
+  day: string;
+  offsetPx: number;
+  hourHeight: number;
+  durationMinutes: number;
+}): { day: string; startMin: number; endMin: number } {
+  const duration = Math.min(
+    DAY_MINUTES,
+    Math.max(SNAP_MINUTES, Math.round(args.durationMinutes)),
+  );
+  const raw = minutesAtOffset(args.offsetPx, args.hourHeight);
+  const startMin = Math.min(Math.max(snapMinutes(raw), 0), DAY_MINUTES - duration);
+  return { day: args.day, startMin, endMin: startMin + duration };
 }
 
 /** The payload the snapshot stores, from the items the page holds. */

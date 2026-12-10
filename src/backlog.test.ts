@@ -9,6 +9,7 @@ import {
 import {
   MAX_BACKLOG_NOTE_LENGTH,
   ageDays,
+  backlogDropSlot,
   backlogPayload,
   backlogSummaryLabel,
   compareBacklog,
@@ -260,5 +261,25 @@ describe('the write caps', () => {
   it('match the short-note intent', () => {
     expect(MAX_BACKLOG_NOTE_LENGTH).toBe(200);
     expect([...BACKLOG_CAUSES]).toEqual(['missed', 'interrupted']);
+  });
+});
+
+describe('backlogDropSlot', () => {
+  it('snaps the pointer to the grid and keeps the item duration', () => {
+    expect(
+      backlogDropSlot({ day: '2026-12-10', offsetPx: 54 * 9 + 13, hourHeight: 54, durationMinutes: 30 }),
+    ).toEqual({ day: '2026-12-10', startMin: 555, endMin: 585 });
+  });
+
+  it('clamps the start so the whole item stays inside the day', () => {
+    expect(
+      backlogDropSlot({ day: '2026-12-10', offsetPx: 10_000, hourHeight: 54, durationMinutes: 60 }),
+    ).toEqual({ day: '2026-12-10', startMin: 1380, endMin: 1440 });
+  });
+
+  it('never makes a slot shorter than the grid', () => {
+    expect(
+      backlogDropSlot({ day: '2026-12-10', offsetPx: 0, hourHeight: 54, durationMinutes: 0 }),
+    ).toEqual({ day: '2026-12-10', startMin: 0, endMin: 15 });
   });
 });

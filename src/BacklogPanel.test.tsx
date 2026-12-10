@@ -59,9 +59,13 @@ function noop(): Promise<BacklogWriteResult> {
 
 function render(
   items: readonly BacklogItem[] | null,
-  options: { open?: boolean; status?: 'ok' | 'loading' | 'offline' } = {},
+  options: {
+    open?: boolean;
+    status?: 'ok' | 'loading' | 'offline';
+    dropActive?: boolean;
+  } = {},
 ): string {
-  const { open = false, status = 'ok' } = options;
+  const { open = false, status = 'ok', dropActive = false } = options;
   return renderToStaticMarkup(
     <BacklogPanel
       items={items}
@@ -69,6 +73,7 @@ function render(
       now={NOW}
       today="2026-12-10"
       open={open}
+      dropActive={dropActive}
       onToggle={() => undefined}
       onNote={noop}
       onReschedule={noop}
@@ -399,5 +404,30 @@ describe('the age rule, imported from the service', () => {
     expect(ageDays('2026-12-04T12:00:00.000Z', NOW)).toBe(6);
     expect(ageDays('2026-12-10T12:00:00.000Z', NOW)).toBe(0);
     expect(ageDays('not a date', NOW)).toBe(0);
+  });
+});
+
+describe('the block drop target and the row drag', () => {
+  it('is a named drop target at rest, without claiming a block is over it', () => {
+    const html = render([item()], { open: true });
+
+    expect(html).toContain('data-block-drop="backlog"');
+    expect(html).not.toContain('data-drop-active');
+    expect(html).not.toContain('Release to send the block');
+  });
+
+  it('says what a release would do only while a block is over it', () => {
+    const html = render([item()], { open: true, dropActive: true });
+
+    expect(html).toContain('data-drop-active="true"');
+    expect(text(html)).toContain('Release to send the block to the backlog');
+  });
+
+  it('gives a row a pointer grip and no ghost until a drag starts', () => {
+    const html = render([item()], { open: true });
+
+    expect(html).toContain('class="backlog-drag"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toContain('backlog-drag-ghost');
   });
 });

@@ -20,21 +20,30 @@ import type { BlockPatch, DayBlock } from './api';
 import {
   DAY_MINUTES,
   MIN_DURATION_MINUTES,
+  SNAP_MINUTES,
   blockAtMinute,
   blockHeight,
   blockTop,
+  clampRange,
   conflictIds,
   createRange,
   layoutDay,
   moveRange,
+  nextFreeRange,
+  overlapsOf,
+  planPush,
   resizeRange,
+  resizeRangeTop,
+  roundRangeToGrid,
   snappedMinutesAtOffset,
   type MinuteRange,
+  type PushPlan,
 } from './blocks';
-import { OUTCOME_LABEL, coverageLabel } from './coverage';
+import { OUTCOME_LABEL, coverageLabel, formatDuration } from './coverage';
 import { formatDayMinutes } from './time';
 import { focusBlock as focusBlockRef } from './app/focus';
 import { withPendingPatches, type BlockActionResult } from './app/writes';
+import type { BacklogDropResult } from './backlog';
 
 /**
  * The clock label lives in a pure module (src/time.ts) so alert, backlog and
@@ -76,19 +85,66 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
+function rangeLabel(range: MinuteRange): string {
+  return `${formatDayMinutes(range.startMin)} – ${formatDayMinutes(range.endMin)}`;
+}
+
+function rangeDuration(range: MinuteRange): string {
+  return formatDuration(range.endMin - range.startMin);
+}
+
+/** Only the edges that changed, so a move stays a move and a resize a resize. */
+function timePatch(from: MinuteRange, to: MinuteRange): BlockPatch {
+  const patch: BlockPatch = {};
+  if (to.startMin !== from.startMin) patch.startMin = to.startMin;
+  if (to.endMin !== from.endMin) patch.endMin = to.endMin;
+  return patch;
+}
+
+/** The backlog panel under the pointer, if any. */
+function backlogUnderPointer(x: number, y: number): boolean {
+  if (typeof document === 'undefined') return false;
+  const element = document.elementFromPoint(x, y);
+  return element instanceof Element && element.closest('[data-block-drop="backlog"]') !== null;
+}
+
 interface DraftBlock {
   id: string;
   startMin: number;
   endMin: number;
   title: string;
   status: 'editing' | 'saving' | 'failed';
+  error: string | null;
 }
+
+type DragMode = 'move' | 'resize-start' | 'resize-end';
 
 interface DragPreview {
   id: string;
-  mode: 'move' | 'resize';
-  startMin: number;
-  endMin: number;
+  mode: DragMode;
+  origin: MinuteRange;
+  range: MinuteRange;
+  /** Shift is held: the preview is exact, the commit returns to the grid. */
+  exact: boolean;
+  /** What a move would do to the blocks under it. Null while resizing. */
+  push: PushPlan | null;
+  /** The reason the current preview cannot be committed, if it cannot. */
+  refusal: string | null;
+  /** The pointer is over the backlog row. */
+  dropTarget: 'backlog' | null;
+}
+
+/** One block's before and after, kept so the last move can be undone. */
+interface MoveChange {
+  id: string;
+  title: string;
+  from: MinuteRange;
+  to: MinuteRange;
+}
+
+interface LastMove {
+  label: string;
+  changes: MoveChange[];
 }
 
 export interface DayGridProps {
@@ -132,14 +188,22 @@ export interface DayGridProps {
   onUndoRemove?: (() => Promise<BlockActionResult>) | undefined;
   /** Let the last removal stand, taking the undo offer away. */
   onDismissRemoved?: (() => void) | undefined;
+  /** Send a block to the backlog, where it becomes (or reopens) an item.
+   * Absent hides the drag target and the B key. */
+  onSendToBacklog?: ((block: DayBlock) => Promise<BacklogDropResult>) | undefined;
+  /** The backlog lights up while a block is over it. */
+  onBacklogDropTargetChange?: ((active: boolean) => void) | undefined;
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
 }
 
 /**
  * The interactive day. A plain hour grid until the pointer touches it:
- * click an empty spot to create, drag the body to move, drag the bottom
- * handle to resize. Every coordinate is minutes since midnight, snapped to 15.
+ * click an empty spot to create, drag the body to move, drag either edge to
+ * resize. Every coordinate is minutes since midnight, snapped to 15 unless
+ * Shift asks for exact minutes. A move that lands on other blocks shows what
+ * it would push before release; a resize that would overlap refuses with a
+ * reason instead of writing an overlap.
  */
 export function DayGrid({
   day,
@@ -158,6 +222,8 @@ export function DayGrid({
   lastRemoved,
   onUndoRemove,
   onDismissRemoved,
+  onSendToBacklog,
+  onBacklogDropTargetChange,
   children,
 }: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -179,12 +245,29 @@ export function DayGrid({
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [sessionStartId, setSessionStartId] = useState<string | null>(null);
   const prevRunningId = useRef<string | null>(null);
+  // The move's own undo: one level, the last committed drag or keyboard move.
+  const [lastMove, setLastMove] = useState<LastMove | null>(null);
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const [backlogBusyId, setBacklogBusyId] = useState<string | null>(null);
+  // Synchronous guard: two key repeats in one frame must not send two moves
+  // from the same origin before the busy state renders.
+  const moveInFlight = useRef(false);
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<string, HTMLElement>());
   const dragCleanup = useRef<(() => void) | null>(null);
   const draftRef = useRef<DraftBlock | null>(null);
   draftRef.current = draft;
+  const dragRef = useRef<DragPreview | null>(null);
+  // Mirrored so a drag handler does not re-subscribe on every parent render.
+  const backlogTargetChange = useRef(onBacklogDropTargetChange);
+  backlogTargetChange.current = onBacklogDropTargetChange;
+
+  const showDrag = useCallback((next: DragPreview | null) => {
+    dragRef.current = next;
+    setDrag(next);
+  }, []);
 
   const orderedBlocks = useMemo(
     () => [...blocks].sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id)),
@@ -197,11 +280,14 @@ export function DayGrid({
     setEditingId(null);
     setDraft(null);
     setDrag(null);
+    setLastMove(null);
+    setMoveError(null);
     setNotice(null);
     setUndoError(null);
     setActionBusy(null);
     setJustCreatedId(null);
     setSessionStartId(null);
+    backlogTargetChange.current?.(false);
   }, [day]);
 
   // Session start is a state change; mark it so the motion plays once, never on
@@ -223,6 +309,7 @@ export function DayGrid({
   useEffect(() => {
     return () => {
       dragCleanup.current?.();
+      backlogTargetChange.current?.(false);
     };
   }, []);
 
@@ -251,21 +338,129 @@ export function DayGrid({
     [orderedBlocks, selectedId, select],
   );
 
-  const applyRange = useCallback(
-    (block: DayBlock, range: MinuteRange) => {
-      if (sealed) return;
-      if (range.startMin === block.startMin && range.endMin === block.endMin) return;
+  /**
+   * The blocks a range would newly overlap. An overlap that was already there
+   * is not this edit's doing: the existing mark stays, and the edit is judged
+   * only on what it adds.
+   */
+  const freshOverlaps = useCallback(
+    (block: DayBlock, range: MinuteRange): DayBlock[] => {
+      const existing = new Set(overlapsOf(block, blocks, block.id).map((other) => other.id));
+      return overlapsOf(range, blocks, block.id).filter((other) => !existing.has(other.id));
+    },
+    [blocks],
+  );
 
-      if (range.startMin !== block.startMin) {
-        // A move shifts both edges; the service records block_moved.
-        onPatch(block.id, { startMin: range.startMin, endMin: range.endMin });
+  /** Why a resize cannot land, in the words the notice will show. */
+  const resizeRefusal = useCallback(
+    (block: DayBlock, range: MinuteRange): string | null => {
+      const first = freshOverlaps(block, range)[0];
+      if (!first) return null;
+      return `“${first.title}” is already at ${rangeLabel(first)}. Shorten this block or move the other one.`;
+    },
+    [freshOverlaps],
+  );
+
+  /**
+   * Apply a set of time changes in order, one answer at a time. Nothing says
+   * saved before the service confirms; whatever landed is kept for undo even
+   * when a later change is refused.
+   */
+  const commitChanges = useCallback(
+    async (label: string, changes: { block: DayBlock; from: MinuteRange; to: MinuteRange }[]) => {
+      if (sealed || moveBusy || moveInFlight.current) return;
+      const real = changes.filter(
+        (change) =>
+          change.from.startMin !== change.to.startMin ||
+          change.from.endMin !== change.to.endMin,
+      );
+      if (real.length === 0) return;
+
+      moveInFlight.current = true;
+      setMoveBusy(true);
+      setMoveError(null);
+      const done: MoveChange[] = [];
+      let failure: string | null = null;
+
+      for (const change of real) {
+        const patch = timePatch(change.from, change.to);
+        const saved = await onPatch(change.block.id, patch).catch(() => false);
+        if (!saved) {
+          failure = `“${change.block.title}” was not saved. The record did not confirm the change.`;
+          break;
+        }
+        done.push({
+          id: change.block.id,
+          title: change.block.title,
+          from: change.from,
+          to: change.to,
+        });
+      }
+
+      moveInFlight.current = false;
+      setMoveBusy(false);
+      if (done.length > 0) {
+        setLastMove({ label, changes: done });
+        setNotice(null);
+      }
+      if (failure) {
+        setMoveError(failure);
+        setNotice({ kind: 'error', text: failure });
+      }
+    },
+    [moveBusy, onPatch, sealed],
+  );
+
+  /** Resize through the same refusal rule as the pointer. */
+  const commitResize = useCallback(
+    (block: DayBlock, range: MinuteRange) => {
+      const target = roundRangeToGrid(range);
+      const refusal = resizeRefusal(block, target);
+      if (refusal) {
+        setNotice({ kind: 'error', text: refusal });
         return;
       }
-      // Only the bottom edge moved; the service records block_resized.
-      onPatch(block.id, { endMin: range.endMin });
+      void commitChanges(`Resized “${block.title}” to ${rangeLabel(target)}`, [
+        { block, from: { startMin: block.startMin, endMin: block.endMin }, to: target },
+      ]);
     },
-    [onPatch, sealed],
+    [commitChanges, resizeRefusal],
   );
+
+  const runUndoMove = useCallback(async () => {
+    if (!lastMove || moveBusy || moveInFlight.current) return;
+    moveInFlight.current = true;
+    setMoveBusy(true);
+    setMoveError(null);
+    const remaining: MoveChange[] = [];
+    let failure: string | null = null;
+
+    for (const change of lastMove.changes) {
+      const saved = await onPatch(change.id, {
+        startMin: change.from.startMin,
+        endMin: change.from.endMin,
+      }).catch(() => false);
+      if (!saved) {
+        remaining.push(change);
+        failure = `“${change.title}” could not be put back. The record did not confirm it.`;
+      }
+    }
+
+    moveInFlight.current = false;
+    setMoveBusy(false);
+    setLastMove(remaining.length > 0 ? { ...lastMove, changes: remaining } : null);
+    if (failure) {
+      setMoveError(failure);
+      setNotice({ kind: 'error', text: failure });
+    } else {
+      setNotice({ kind: 'status', text: 'The move was undone.' });
+    }
+  }, [lastMove, moveBusy, onPatch]);
+
+  const dismissMove = useCallback(() => {
+    setLastMove(null);
+    setMoveError(null);
+  }, []);
 
   // ---------------- inline editing (title and time) ----------------
 
@@ -379,6 +574,9 @@ export function DayGrid({
       const result = await onRemove(block);
       setActionBusy(null);
       if (result.ok) {
+        // The removal is now the newest edit: Ctrl+Z must undo it, not the
+        // move that came before it.
+        setLastMove(null);
         setNotice(null);
         focusAfterRemoval(block.id, orderedIds);
       } else {
@@ -477,6 +675,67 @@ export function DayGrid({
     requestAnimationFrame(() => gridRef.current?.focus());
   }, [onDismissRemoved]);
 
+  /**
+   * Undo, in the order the person made the facts: the last move first, then
+   * the last removal. Both offers may be on screen; the most recent edit wins.
+   */
+  const undoLast = useCallback(() => {
+    if (lastMove) {
+      void runUndoMove();
+      return;
+    }
+    if (lastRemoved && onUndoRemove) void runUndo();
+  }, [lastMove, lastRemoved, onUndoRemove, runUndo, runUndoMove]);
+
+  // ---------------- backlog and reschedule, by pointer or key ----------------
+
+  const sendToBacklog = useCallback(
+    async (block: DayBlock) => {
+      if (!onSendToBacklog || backlogBusyId !== null || sealed) return;
+      if (runningId === block.id) {
+        setNotice({
+          kind: 'error',
+          text: 'Stop the session before sending this block to the backlog.',
+        });
+        return;
+      }
+      setBacklogBusyId(block.id);
+      const result = await onSendToBacklog(block).catch(
+        (): BacklogDropResult => ({ ok: false, detail: 'The service did not answer.' }),
+      );
+      setBacklogBusyId(null);
+      setNotice({ kind: result.ok ? 'status' : 'error', text: result.detail });
+      if (result.ok) {
+        // The block may have left the day. The backlog row takes focus when it
+        // can; this only rescues focus when nothing else claimed it.
+        requestAnimationFrame(() => {
+          const active = document.activeElement;
+          if (!active || active === document.body || active === gridRef.current) {
+            gridRef.current?.focus();
+          }
+        });
+      }
+    },
+    [backlogBusyId, onSendToBacklog, runningId, sealed],
+  );
+
+  /** The keyboard's schedule: the next free slot on this day. */
+  const reschedule = useCallback(
+    (block: DayBlock) => {
+      if (sealed) return;
+      const duration = block.endMin - block.startMin;
+      const next = nextFreeRange(blocks, duration, block.endMin, block.id);
+      if (!next) {
+        setNotice({ kind: 'error', text: 'No free slot is left on this day.' });
+        return;
+      }
+      void commitChanges(`Moved “${block.title}” to ${rangeLabel(next)}`, [
+        { block, from: { startMin: block.startMin, endMin: block.endMin }, to: next },
+      ]);
+    },
+    [blocks, commitChanges, sealed],
+  );
+
   const handleMenuAction = useCallback(
     async (block: DayBlock, value: string) => {
       if (value === 'toggle') {
@@ -485,6 +744,14 @@ export function DayGrid({
       }
       if (value === 'edit') {
         startEditing(block);
+        return;
+      }
+      if (value === 'backlog') {
+        void sendToBacklog(block);
+        return;
+      }
+      if (value === 'reschedule') {
+        reschedule(block);
         return;
       }
       if (value === 'duplicate') {
@@ -501,32 +768,44 @@ export function DayGrid({
         if (!result.ok) throw new Error(result.detail);
       }
     },
-    [onToggleSession, runDuplicate, runRemove, runningId, startEditing],
+    [onToggleSession, reschedule, runDuplicate, runRemove, runningId, sendToBacklog, startEditing],
   );
 
   // ---------------- keyboard ----------------
 
   /**
    * The block's keys, on its own aria-keyshortcuts: S start or stop, E or
-   * Enter edit title and time, D duplicate, Delete remove. Ctrl+Z undoes the
-   * last removal from anywhere in the grid. Plain letters act only with the
-   * block focused and no modifier held, like S has always worked; arrows
-   * keep their selection and geometry meanings.
+   * Enter edit title and time, D duplicate, Delete remove, B send to the
+   * backlog, R reschedule into the next free slot, Alt+Arrow resize (Shift for
+   * the top edge). Ctrl+Z undoes the last move, or the last removal from
+   * anywhere in the grid. Plain letters act only with the block focused and
+   * no modifier held; arrows keep their selection and geometry meanings.
    */
   const onBlockKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>, block: DayBlock) => {
       if (editingId === block.id) return;
 
       if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'z' || event.key === 'Z')) {
-        if (lastRemoved && onUndoRemove) {
+        if (lastMove || (lastRemoved && onUndoRemove)) {
           event.preventDefault();
-          void runUndo();
+          undoLast();
         }
         return;
       }
 
       // Tab is not ours. It moves focus out of the grid like it does everywhere
       // else, so a keyboard user is never trapped in the plan.
+
+      if (event.altKey && !event.metaKey && !event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const delta = direction * MIN_DURATION_MINUTES;
+        const range = event.shiftKey
+          ? resizeRangeTop(block, delta)
+          : resizeRange(block, delta);
+        commitResize(block, range);
+        return;
+      }
 
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault();
@@ -537,16 +816,18 @@ export function DayGrid({
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         const direction = event.key === 'ArrowDown' ? 1 : -1;
-        if (event.shiftKey) {
-          applyRange(block, resizeRange(block, direction * MIN_DURATION_MINUTES));
-        } else {
-          applyRange(block, moveRange(block, direction * MIN_DURATION_MINUTES));
-        }
+        void commitChanges(`Moved “${block.title}”`, [
+          {
+            block,
+            from: { startMin: block.startMin, endMin: block.endMin },
+            to: roundRangeToGrid(moveRange(block, direction * MIN_DURATION_MINUTES)),
+          },
+        ]);
         return;
       }
 
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (actionBusy || editBusy) return;
+      if (actionBusy || editBusy || moveBusy) return;
 
       if (event.key === 's' || event.key === 'S') {
         if (sealed) return;
@@ -559,6 +840,21 @@ export function DayGrid({
         if (sealed) return;
         event.preventDefault();
         startEditing(block);
+        return;
+      }
+
+      if (event.key === 'b' || event.key === 'B') {
+        if (sealed || !onSendToBacklog) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void sendToBacklog(block);
+        return;
+      }
+
+      if (event.key === 'r' || event.key === 'R') {
+        if (sealed) return;
+        event.preventDefault();
+        reschedule(block);
         return;
       }
 
@@ -577,28 +873,34 @@ export function DayGrid({
     },
     [
       actionBusy,
-      applyRange,
       attemptRemove,
+      commitChanges,
+      commitResize,
       editBusy,
       editingId,
+      lastMove,
       lastRemoved,
+      moveBusy,
       moveSelection,
       onDuplicate,
       onRemove,
+      onSendToBacklog,
       onToggleSession,
       onUndoRemove,
+      reschedule,
       runDuplicate,
-      runUndo,
       sealed,
+      sendToBacklog,
       startEditing,
+      undoLast,
     ],
   );
 
   // ---------------- pointer drag (SDK bindDrag) ----------------
 
   const beginDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, block: DayBlock, mode: 'move' | 'resize') => {
-      if (sealed) return;
+    (event: ReactPointerEvent<HTMLElement>, block: DayBlock, mode: DragMode) => {
+      if (sealed || moveBusy) return;
       if (event.button !== 0) return;
       if (editingId === block.id) return;
 
@@ -612,7 +914,6 @@ export function DayGrid({
       const element = event.currentTarget;
       const downY = event.clientY;
       const origin: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
-      let next = origin;
       let started = false;
 
       dragCleanup.current = bindDrag(element, event.nativeEvent, {
@@ -620,64 +921,190 @@ export function DayGrid({
         cancelOnEscape: true,
         onStart: () => {
           started = true;
-          setDrag({ id: block.id, mode, ...origin });
+          showDrag({
+            id: block.id,
+            mode,
+            origin,
+            range: origin,
+            exact: false,
+            push: null,
+            refusal: null,
+            dropTarget: null,
+          });
           return true;
         },
         onMove: (sample) => {
-          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT);
-          next = mode === 'move' ? moveRange(origin, delta) : resizeRange(origin, delta);
-          setDrag({ id: block.id, mode, ...next });
+          const step = sample.event.shiftKey ? 1 : SNAP_MINUTES;
+          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT, step);
+          const range =
+            mode === 'move'
+              ? moveRange(origin, delta, step)
+              : mode === 'resize-end'
+                ? resizeRange(origin, delta, step)
+                : resizeRangeTop(origin, delta, step);
+          const dropTarget = backlogUnderPointer(sample.x, sample.y) ? 'backlog' : null;
+          backlogTargetChange.current?.(dropTarget !== null);
+
+          if (mode === 'move') {
+            const push = planPush(roundRangeToGrid(range), blocks, block.id);
+            showDrag({
+              id: block.id,
+              mode,
+              origin,
+              range,
+              exact: step !== SNAP_MINUTES,
+              push,
+              refusal: push.kind === 'refused' ? push.reason : null,
+              dropTarget,
+            });
+            return;
+          }
+
+          showDrag({
+            id: block.id,
+            mode,
+            origin,
+            range,
+            exact: step !== SNAP_MINUTES,
+            push: null,
+            refusal: resizeRefusal(block, range),
+            dropTarget,
+          });
         },
         onEnd: (_up, canceled) => {
           dragCleanup.current = null;
-          setDrag(null);
-          if (!started || canceled) return;
-          applyRange(block, next);
+          const preview = dragRef.current;
+          showDrag(null);
+          backlogTargetChange.current?.(false);
+          if (!started || canceled || !preview) return;
+
+          if (preview.dropTarget === 'backlog') {
+            void sendToBacklog(block);
+            return;
+          }
+          if (preview.refusal) {
+            setNotice({ kind: 'error', text: preview.refusal });
+            return;
+          }
+          if (mode === 'move' && preview.push) {
+            if (preview.push.kind === 'refused') {
+              setNotice({ kind: 'error', text: preview.push.reason });
+              return;
+            }
+            // A press that did not actually move the block must not rearrange
+            // the blocks it already overlapped.
+            if (
+              preview.push.range.startMin === origin.startMin &&
+              preview.push.range.endMin === origin.endMin
+            ) {
+              return;
+            }
+            const pushed = preview.push.shifts
+              .map((shift) => {
+                const other = blocks.find((candidate) => candidate.id === shift.id);
+                return other
+                  ? { block: other, from: shift.from, to: shift.to }
+                  : null;
+              })
+              .filter((change): change is { block: DayBlock; from: MinuteRange; to: MinuteRange } => change !== null);
+            void commitChanges(`Moved “${block.title}” to ${rangeLabel(preview.push.range)}`, [
+              { block, from: origin, to: preview.push.range },
+              ...pushed,
+            ]);
+            return;
+          }
+          const target = roundRangeToGrid(preview.range);
+          // Rounding can land on a neighbour the exact preview missed, so the
+          // refusal rule is asked once more on the value that would be written.
+          if (mode !== 'move') {
+            const refusal = resizeRefusal(block, target);
+            if (refusal) {
+              setNotice({ kind: 'error', text: refusal });
+              return;
+            }
+          }
+          void commitChanges(
+            mode === 'move'
+              ? `Moved “${block.title}” to ${rangeLabel(target)}`
+              : `Resized “${block.title}” to ${rangeLabel(target)}`,
+            [{ block, from: origin, to: target }],
+          );
         },
       });
     },
-    [applyRange, editingId, sealed],
+    [blocks, commitChanges, editingId, moveBusy, resizeRefusal, sealed, sendToBacklog, showDrag],
   );
 
   // ---------------- creation ----------------
 
-  const commitDraft = useCallback(async () => {
+  const updateDraftRange = useCallback((range: MinuteRange) => {
     const current = draftRef.current;
     if (!current || current.status !== 'editing') return;
+    const next: DraftBlock = { ...current, ...clampRange(range), error: null };
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
 
-    const title = current.title.trim();
-    if (title.length === 0) {
-      draftRef.current = null;
-      setDraft(null);
-      return;
-    }
+  const commitDraft = useCallback(
+    async (options: { emptyCancels?: boolean } = {}) => {
+      const current = draftRef.current;
+      if (!current || current.status !== 'editing') return;
 
-    const saving: DraftBlock = { ...current, status: 'saving' };
-    draftRef.current = saving;
-    setDraft(saving);
+      const title = current.title.trim();
+      if (title.length === 0) {
+        if (options.emptyCancels) {
+          draftRef.current = null;
+          setDraft(null);
+          return;
+        }
+        const next: DraftBlock = { ...current, error: 'Give the block a title.' };
+        draftRef.current = next;
+        setDraft(next);
+        return;
+      }
 
-    const created = await onCreate(
-      { startMin: current.startMin, endMin: current.endMin },
-      title,
-    );
-    if (created) {
-      draftRef.current = null;
-      setDraft(null);
-      setSelectedId(created.id);
-      setJustCreatedId(created.id);
-      window.setTimeout(() => {
-        setJustCreatedId((current) => (current === created.id ? null : current));
-      }, 220);
-      // The block arrives from the caller's state; focus it on the next paint.
-      requestAnimationFrame(() => focusBlock(created.id));
-      return;
-    }
+      const target = roundRangeToGrid({ startMin: current.startMin, endMin: current.endMin });
+      const first = overlapsOf(target, blocks)[0];
+      if (first) {
+        const next: DraftBlock = {
+          ...current,
+          ...target,
+          error: `“${first.title}” is already at ${rangeLabel(first)}. Choose a free time.`,
+        };
+        draftRef.current = next;
+        setDraft(next);
+        return;
+      }
 
-    // The write failed, but the block must not vanish from the screen.
-    const failed: DraftBlock = { ...saving, status: 'failed' };
-    draftRef.current = failed;
-    setDraft(failed);
-  }, [focusBlock, onCreate]);
+      const saving: DraftBlock = { ...current, ...target, status: 'saving', error: null };
+      draftRef.current = saving;
+      setDraft(saving);
+
+      const created = await onCreate(target, title);
+      if (created) {
+        draftRef.current = null;
+        setDraft(null);
+        setSelectedId(created.id);
+        setJustCreatedId(created.id);
+        window.setTimeout(() => {
+          setJustCreatedId((current) => (current === created.id ? null : current));
+        }, 220);
+        // The block arrives from the caller's state; focus it on the next paint.
+        requestAnimationFrame(() => focusBlock(created.id));
+        return;
+      }
+
+      // The write failed, but the block must not vanish from the screen.
+      const failed: DraftBlock = {
+        ...saving,
+        status: 'failed',
+        error: 'Not saved. The service did not confirm the new block.',
+      };
+      draftRef.current = failed;
+      setDraft(failed);
+    },
+    [blocks, focusBlock, onCreate],
+  );
 
   // Escape on a new block's title throws the draft away. The input unmounts
   // with it, so focus goes back to the grid the draft was started from.
@@ -697,14 +1124,30 @@ export function DayGrid({
       endMin: range.endMin,
       title: '',
       status: 'editing',
+      error: null,
     };
     draftRef.current = next;
     setDraft(next);
   }, []);
 
+  /**
+   * The title field is a field, not a keyboard trap: typing keys stay typing,
+   * while the editor's own keys (Enter, Escape, Alt+Arrow) still act on the
+   * draft around it.
+   */
   const onDraftKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement>) => {
-      event.stopPropagation();
+      if (event.altKey && !event.metaKey && !event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        const current = draftRef.current;
+        if (!current) return;
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const delta = direction * MIN_DURATION_MINUTES;
+        updateDraftRange(
+          event.shiftKey ? resizeRangeTop(current, delta) : resizeRange(current, delta),
+        );
+        return;
+      }
       if (event.key === 'Enter') {
         event.preventDefault();
         void commitDraft();
@@ -713,12 +1156,46 @@ export function DayGrid({
         cancelDraft();
       }
     },
-    [cancelDraft, commitDraft],
+    [cancelDraft, commitDraft, updateDraftRange],
   );
 
   const onDraftBlur = useCallback(() => {
-    if (draftRef.current?.status === 'editing') void commitDraft();
+    if (draftRef.current?.status === 'editing') void commitDraft({ emptyCancels: true });
   }, [commitDraft]);
+
+  /** The draft's two edges, resized before it is committed. */
+  const beginDraftResize = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, edge: 'start' | 'end') => {
+      const current = draftRef.current;
+      if (!current || current.status !== 'editing' || sealed) return;
+      if (event.button !== 0) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      dragCleanup.current?.();
+      const element = event.currentTarget;
+      const downY = event.clientY;
+      const origin: MinuteRange = { startMin: current.startMin, endMin: current.endMin };
+
+      dragCleanup.current = bindDrag(element, event.nativeEvent, {
+        threshold: dragThreshold,
+        cancelOnEscape: true,
+        onMove: (sample) => {
+          const step = sample.event.shiftKey ? 1 : SNAP_MINUTES;
+          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT, step);
+          updateDraftRange(
+            edge === 'end' ? resizeRange(origin, delta, step) : resizeRangeTop(origin, delta, step),
+          );
+        },
+        onEnd: (_up, canceled) => {
+          dragCleanup.current = null;
+          if (canceled) updateDraftRange(origin);
+        },
+      });
+    },
+    [sealed, updateDraftRange],
+  );
 
   const pending = pendingPatches ?? EMPTY_PATCHES;
 
@@ -728,9 +1205,9 @@ export function DayGrid({
       if (event.target !== event.currentTarget) return;
 
       if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'z' || event.key === 'Z')) {
-        if (lastRemoved && onUndoRemove) {
+        if (lastMove || (lastRemoved && onUndoRemove)) {
           event.preventDefault();
-          void runUndo();
+          undoLast();
         }
         return;
       }
@@ -757,14 +1234,14 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [lastRemoved, moveSelection, nowMinutes, onUndoRemove, runUndo, sealed, startDraft],
+    [lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
   );
 
   const onGridClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       if (sealed) return;
       const target = event.target;
-      if (target instanceof Element && target.closest('.block')) return;
+      if (target instanceof Element && target.closest('.block, .block-ghost')) return;
       // While a title is open, the click only blurs it (which commits or
       // cancels); a failed draft is replaced when the person starts a new one.
       if (draftRef.current && draftRef.current.status !== 'failed') return;
@@ -786,17 +1263,12 @@ export function DayGrid({
 
   // ---------------- render ----------------
 
-  // A drag previews where the block will go; a patch already sent keeps the
-  // block where the person put it while the service answers. Both are drawn
-  // marks, never a claim that the record has changed.
+  // A patch already sent keeps the block where the person put it while the
+  // service answers. The drag preview is a ghost on top, never the block
+  // itself: the block stays at the range the record holds until the answer.
   const displayedBlocks = useMemo(
-    () =>
-      withPendingPatches(blocks, pending).map((block) =>
-        drag && drag.id === block.id
-          ? { ...block, startMin: drag.startMin, endMin: drag.endMin }
-          : block,
-      ),
-    [blocks, drag, pending],
+    () => withPendingPatches(blocks, pending),
+    [blocks, pending],
   );
 
   const conflicts = useMemo(() => {
@@ -845,6 +1317,11 @@ export function DayGrid({
     ? { startMin: draft.startMin, endMin: draft.endMin }
     : null;
 
+  const draggedBlock = drag ? blocks.find((block) => block.id === drag.id) ?? null : null;
+  const ghostTitle = draggedBlock?.title ?? 'Block';
+  const ghostBelow = drag ? drag.range.startMin < 60 : false;
+  const titleOfBlock = (id: string) => blocks.find((block) => block.id === id)?.title ?? 'the next block';
+
   return (
     <div
       className="day-grid"
@@ -854,6 +1331,8 @@ export function DayGrid({
       aria-label="Day schedule"
       aria-describedby={sealed ? SEALED_NOTE_ID : undefined}
       data-sealed={sealed ? 'true' : undefined}
+      data-day={day}
+      data-hour-height={HOUR_HEIGHT}
       tabIndex={0}
       onKeyDown={onGridKeyDown}
     >
@@ -861,7 +1340,8 @@ export function DayGrid({
         {sealed ? null : (
         <p className="block-key-help">
           Block keys: <kbd>S</kbd> start/stop · <kbd>E</kbd> edit · <kbd>D</kbd>{' '}
-          duplicate · <kbd>Delete</kbd> remove · <kbd>Ctrl+Z</kbd> undo removal
+          duplicate · <kbd>Delete</kbd> remove · <kbd>Alt+↑↓</kbd> resize ·{' '}
+          <kbd>B</kbd> backlog · <kbd>R</kbd> reschedule · <kbd>Ctrl+Z</kbd> undo
         </p>
         )}
         {lastRemoved && onUndoRemove ? (
@@ -893,6 +1373,29 @@ export function DayGrid({
             {undoError ? (
               <span className="block-notice-error" role="alert">
                 {undoError}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {lastMove ? (
+          <div className="block-notice" data-kind="moved" role="status">
+            <span>{lastMove.label}.</span>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={moveBusy}
+              aria-busy={moveBusy || undefined}
+              aria-keyshortcuts="Control+Z"
+              onClick={() => void runUndoMove()}
+            >
+              {moveBusy ? 'Putting back…' : 'Undo move'}
+            </Button>
+            <Button type="button" className="block-action-btn" disabled={moveBusy} onClick={dismissMove}>
+              Keep
+            </Button>
+            {moveError ? (
+              <span className="block-notice-error" role="alert">
+                {moveError}
               </span>
             ) : null}
           </div>
@@ -969,14 +1472,14 @@ export function DayGrid({
           const conflict = conflicts.has(block.id);
           const selected = selectedId === block.id;
           const editing = editingId === block.id;
-          const dragging = drag?.id === block.id;
+          const moving = drag?.id === block.id;
           const unsaved = unsavedIds.has(block.id);
           const saving = !unsaved && pending.has(block.id);
           const running = runningId === block.id;
           // A block picked from an idea carries that idea's id, not a task id.
           const fromIdea = block.ideaId !== null;
           // One pair of values drives both the spoken label and the drawn
-          // times, including while a drag previews a new position.
+          // times. The drag ghost is a separate layer: this stays the record's.
           const range: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
           // The service owns coverage and outcome. A null outcome means the
           // block is in progress or not due yet, so the render adds no stripes
@@ -991,8 +1494,9 @@ export function DayGrid({
           const inProgress = running;
           const later = !running && block.outcome === null && knownOutcome;
           const busyAction = actionBusy?.blockId === block.id ? actionBusy.action : null;
-          const editInvalid =
+          const editingInvalid =
             editing && (editTitle.trim().length === 0 || editEndMin <= editStartMin);
+          const sending = backlogBusyId === block.id;
 
           return (
             <article
@@ -1009,7 +1513,7 @@ export function DayGrid({
               }}
               data-selected={selected ? 'true' : undefined}
               data-conflict={conflict ? 'true' : undefined}
-              data-dragging={dragging ? 'true' : undefined}
+              data-dragging={moving ? 'true' : undefined}
               data-unsaved={unsaved ? 'true' : undefined}
               data-saving={saving ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
@@ -1022,14 +1526,14 @@ export function DayGrid({
               data-compact={blockHeight(range, HOUR_HEIGHT) < 44 ? 'true' : undefined}
               data-editing={editing ? 'true' : undefined}
               data-action-busy={busyAction ?? undefined}
-              aria-busy={busyAction !== null || undefined}
+              aria-busy={busyAction !== null || sending || undefined}
               tabIndex={selected || (selectedId === null && index === 0) ? 0 : -1}
               // A block is an article, not a grid cell: `aria-current` is the
               // selection a screen reader can read on it, `data-selected` is the
               // outline the page draws.
               aria-current={selected ? 'true' : undefined}
-              aria-keyshortcuts={sealed ? undefined : 'S E D Delete Enter'}
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, Delete remove'}`}
+              aria-keyshortcuts={sealed ? undefined : 'S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown'}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${sending ? ', sending to the backlog' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize'}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -1113,7 +1617,7 @@ export function DayGrid({
                     <Button
                       type="submit"
                       className="block-action-btn"
-                      disabled={editBusy || editInvalid}
+                      disabled={editBusy || editingInvalid}
                       aria-busy={editBusy || undefined}
                     >
                       {editBusy ? 'Saving…' : 'Save changes'}
@@ -1164,6 +1668,7 @@ export function DayGrid({
                   {later ? <span className="block-later-mark">later</span> : null}
                   {saving ? <span className="block-saving-mark">saving…</span> : null}
                   {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
+                  {sending ? <span className="block-saving-mark">sending…</span> : null}
                   {busyAction ? (
                     <span className="block-saving-mark">
                       {busyAction === 'duplicate'
@@ -1194,6 +1699,9 @@ export function DayGrid({
                           <Icon name="edit" size={16} />
                           <span>Edit title and time</span>
                         </MenuItem>
+                        <MenuItem value="reschedule" shortcut="R" disabled={sealed || moveBusy}>
+                          Reschedule to the next free slot
+                        </MenuItem>
                         <MenuItem
                           value="duplicate"
                           shortcut="D"
@@ -1203,6 +1711,13 @@ export function DayGrid({
                           <span>Duplicate block</span>
                         </MenuItem>
                         <MenuSeparator />
+                        <MenuItem
+                          value="backlog"
+                          shortcut="B"
+                          disabled={sealed || !onSendToBacklog || sending || moveBusy}
+                        >
+                          Send to the backlog
+                        </MenuItem>
                         <MenuItem
                           value="remove"
                           shortcut="Delete"
@@ -1216,15 +1731,62 @@ export function DayGrid({
                     </Menu>
                   </span>
                   <span
-                    className="block-handle"
+                    className="block-handle block-handle-start"
                     aria-hidden="true"
-                    onPointerDown={(event) => beginDrag(event, block, 'resize')}
+                    onPointerDown={(event) => beginDrag(event, block, 'resize-start')}
+                  />
+                  <span
+                    className="block-handle block-handle-end"
+                    aria-hidden="true"
+                    onPointerDown={(event) => beginDrag(event, block, 'resize-end')}
                   />
                 </>
               )}
             </article>
           );
         })}
+        {drag ? (
+          <div
+            className="block-ghost"
+            style={{
+              ...columnStyle(drag.id),
+              top: blockTop(drag.range.startMin, HOUR_HEIGHT),
+              height: blockHeight(drag.range, HOUR_HEIGHT),
+            }}
+            data-mode={drag.mode}
+            data-refused={drag.refusal ? 'true' : undefined}
+            data-drop={drag.dropTarget ?? undefined}
+            aria-hidden="true"
+          >
+            <span className="block-ghost-title">{ghostTitle}</span>
+            <span
+              className="block-ghost-tooltip"
+              data-side={ghostBelow ? 'below' : 'above'}
+            >
+              <span className="block-ghost-time mono">
+                {rangeLabel(drag.range)} · {rangeDuration(drag.range)}
+                {drag.exact ? ' · exact' : ''}
+              </span>
+              {drag.dropTarget === 'backlog' ? (
+                <span className="block-ghost-line">Release to send to the backlog</span>
+              ) : drag.refusal ? (
+                <span className="block-ghost-line block-ghost-refusal">{drag.refusal}</span>
+              ) : drag.push?.kind === 'push' ? (
+                <span className="block-ghost-line">
+                  Pushes “{titleOfBlock(drag.push.shifts[0]?.id ?? '')}” to{' '}
+                  {drag.push.shifts[0]
+                    ? formatDayMinutes(drag.push.shifts[0].to.startMin)
+                    : ''}
+                  {drag.push.shifts.length > 1 ? ` and ${drag.push.shifts.length - 1} more` : ''}
+                </span>
+              ) : drag.exact ? (
+                <span className="block-ghost-line">
+                  Snaps to {rangeLabel(roundRangeToGrid(drag.range))} on release
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
 
         {draft && draftRange ? (
           <article
@@ -1246,8 +1808,9 @@ export function DayGrid({
                 autoFocus
                 placeholder="Name this block"
                 aria-label="Block title"
+                aria-describedby={draft.error ? 'draft-error' : undefined}
                 onChange={(event) => {
-                  const next = { ...draft, title: event.target.value };
+                  const next = { ...draft, title: event.target.value, error: null };
                   draftRef.current = next;
                   setDraft(next);
                 }}
@@ -1258,11 +1821,33 @@ export function DayGrid({
               <h2 className="block-title">{draft.title}</h2>
             )}
             <p className="block-time">
-              {formatDayMinutes(draftRange.startMin)} – {formatDayMinutes(draftRange.endMin)}
+              {rangeLabel(draftRange)} · {rangeDuration(draftRange)}
             </p>
+            <span className="block-draft-readout mono" aria-hidden="true">
+              {rangeDuration(draftRange)}
+            </span>
             {conflicts.has(draft.id) ? <span className="block-overlap">overlap</span> : null}
             {draft.status === 'failed' ? (
               <span className="block-unsaved-mark">not saved</span>
+            ) : null}
+            {draft.error ? (
+              <p className="block-editor-error" id="draft-error" role="alert">
+                {draft.error}
+              </p>
+            ) : null}
+            {draft.status === 'editing' ? (
+              <>
+                <span
+                  className="block-handle block-handle-start"
+                  aria-hidden="true"
+                  onPointerDown={(event) => beginDraftResize(event, 'start')}
+                />
+                <span
+                  className="block-handle block-handle-end"
+                  aria-hidden="true"
+                  onPointerDown={(event) => beginDraftResize(event, 'end')}
+                />
+              </>
             ) : null}
           </article>
         ) : null}

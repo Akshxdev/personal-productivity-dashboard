@@ -105,8 +105,8 @@ describe('the grid a screen reader is given', () => {
   it('advertises the block keys and offers its actions', () => {
     const html = render();
 
-    expect(html).toContain('aria-keyshortcuts="S E D Delete Enter"');
-    expect(html).toContain('keyboard: S start or stop, E or Enter edit, D duplicate, Delete remove');
+    expect(html).toContain('aria-keyshortcuts="S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown"');
+    expect(html).toContain('keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize');
     expect(html).toContain('Actions for Read');
     expect(html).toContain('Block keys');
     expect(html).toContain('Ctrl+Z');
@@ -151,7 +151,9 @@ const gridSource =
 function handlerBody(source: string, name: string): string {
   const start = source.indexOf(`const ${name} = useCallback(`);
   expect(start, `${name} is in the source`).toBeGreaterThanOrEqual(0);
-  const open = source.indexOf('{', start);
+  // The arrow's body, not the first brace: a parameter may be an object type.
+  const arrow = source.indexOf('=> {', start);
+  const open = arrow === -1 ? source.indexOf('{', start) : arrow + 3;
   let depth = 0;
   for (let index = open; index < source.length; index += 1) {
     if (source[index] === '{') depth += 1;
@@ -190,4 +192,63 @@ describe('focus after an input unmounts', () => {
 
     expect(body).toContain('gridRef.current?.focus()');
   });
-});;
+});
+
+describe('the timeline editor', () => {
+  it('previews a drag as a ghost and never moves the block before the answer', () => {
+    // The ghost is a separate layer; the block stays at the record's range.
+    expect(gridSource).toContain('block-ghost');
+    expect(gridSource).toContain('withPendingPatches(blocks, pending)');
+    expect(gridSource).not.toContain('drag && drag.id === block.id');
+  });
+
+  it('gives the draft both edges and states its live duration', () => {
+    expect(gridSource).toContain('rangeDuration(draftRange)');
+    expect(gridSource).toContain("beginDraftResize(event, 'start')");
+    expect(gridSource).toContain("beginDraftResize(event, 'end')");
+  });
+
+  it('keeps Alt+Arrow for resize, and B and R for backlog and reschedule', () => {
+    expect(gridSource).toContain(
+      "event.altKey && !event.metaKey && !event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')",
+    );
+    expect(gridSource).toContain("event.key === 'b' || event.key === 'B'");
+    expect(gridSource).toContain("event.key === 'r' || event.key === 'R'");
+  });
+
+  it('refuses a draft that would overlap instead of creating it', () => {
+    const body = handlerBody(gridSource, 'commitDraft');
+
+    expect(body).toContain('overlapsOf(target, blocks)');
+    expect(body).toContain('error:');
+    expect(body.indexOf('overlapsOf')).toBeLessThan(body.indexOf('onCreate'));
+  });
+
+  it('rounds a Shift preview back to the quarter-hour record on commit', () => {
+    expect(gridSource).toContain('roundRangeToGrid(preview.range)');
+    expect(gridSource).toContain('sample.event.shiftKey ? 1 : SNAP_MINUTES');
+  });
+
+  it('keeps whatever landed for undo when a later change is refused', () => {
+    const body = handlerBody(gridSource, 'commitChanges');
+
+    expect(body).toContain('await onPatch(');
+    expect(body).toContain('done.push(');
+    expect(body).toContain('if (done.length > 0)');
+  });
+
+  it('does not trap the draft field: only Enter, Escape and Alt+Arrow are handled', () => {
+    const body = handlerBody(gridSource, 'onDraftKeyDown');
+
+    expect(body).not.toContain('event.stopPropagation()');
+    expect(body).toContain("event.key === 'Enter'");
+    expect(body).toContain("event.key === 'Escape'");
+    expect(body).toContain('event.altKey');
+  });
+
+  it('lets the newest edit own Ctrl+Z: a removal drops the older move offer', () => {
+    const body = handlerBody(gridSource, 'runRemove');
+
+    expect(body).toContain('setLastMove(null)');
+  });
+});

@@ -2329,6 +2329,39 @@ export function dropBacklogItem(
 }
 
 /**
+ * Put a block in the backlog with the cause the service derives. A block an
+ * item was rescheduled from reopens that same item, note and all, so dropping
+ * it here is the round trip back. The answer is the item.
+ */
+export async function interruptBlock(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<BacklogItem> {
+  const response = await call(
+    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/interrupt`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: signalFor(options, 'write'),
+    },
+  );
+
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+
+  const body = await readServiceJson(response, 'backlog item');
+  const item = isRecord(body) ? parseBacklogItem(body.item) : null;
+  if (!item) throw new DayRequestError('Service answered with a malformed backlog item');
+  return item;
+}
+
+/**
  * Validate the interruption question. Anything unreadable is dropped whole:
  * the page would otherwise draw a choice it cannot submit.
  */
