@@ -321,6 +321,9 @@ export function useWorkspace() {
   const backlogWrites = useRef(0);
   // One sequence per idea: two fast writes must not let the older answer win.
   const ideaWriteSeq = useRef(new Map<string, number>());
+  // One sequence per block: two fast patches must not let the older answer
+  // revert a newer committed edit.
+  const blockWriteSeq = useRef(new Map<string, number>());
   // Once this render's day has been touched, a slow read must not overwrite it.
   const mutated = useRef(false);
   // Every local write bumps this counter. A read that started before a write
@@ -417,21 +420,25 @@ export function useWorkspace() {
   // board's own element when the week or the month opens, and a tab when the
   // day comes back. `w`, `m`, `c` and the header tabs share this path. The refs
   // are attached in `Shell.tsx`; `focusForView` owns the decision, including
-  // the fallback for a board that is not mounted. Cadence is the exception:
-  // it takes its own focus, on its search box, because that is where its one
-  // job starts, so this effect leaves it alone.
+  // the fallback for a board that is not mounted.
+  // Focus follows a deliberate view change, never a re-render. If the keyboard
+  // is already inside the tab list, the tab button keeps focus: moving it to
+  // the board would be a jump the user did not ask for. Comparing the previous
+  // view also survives StrictMode's double effect, which a firstRender flag
+  // does not. Cadence is the exception: it takes its own focus, on its search
+  // box, because that is where its one job starts, so this effect leaves it alone.
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
 
-  const firstRender = useRef(true);
+  const previousView = useRef(view);
   useEffect(() => {
-    if (firstRender.current) {
-      firstRender.current = false;
-      return;
-    }
+    if (previousView.current === view) return;
+    previousView.current = view;
     // Cadence focuses its search box itself; never steal that for a tab.
     if (view === 'cadence') return;
+    const active = document.activeElement;
+    if (active && viewTabsRef.current?.contains(active)) return;
     focusForView(view, {
       day: viewTabsRef.current?.querySelector<HTMLElement>('button') ?? null,
       week: weekRef.current,
@@ -510,13 +517,14 @@ export function useWorkspace() {
   useEffect(() => {
     if (!plan || plan.date !== displayedDay) return;
     if (status === 'offline' || status === 'rejected') return;
+    if (unsavedIds.size > 0) return;
 
     if (writeSnapshot(plan)) {
       if (status === 'not-saved') setStatus('ok');
     } else if (status !== 'not-saved') {
       setStatus('not-saved');
     }
-  }, [displayedDay, plan, status]);
+  }, [displayedDay, plan, status, unsavedIds]);
 
   // The habits read follows the day on screen, because its window ends there.
   // It is cached like the ideas list, so a cold start with the service down
@@ -1080,6 +1088,11 @@ export function useWorkspace() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.defaultPrevented) return;
 
+      // A modal owns the keyboard while it is open. The Manual is a real
+      // dialog now, and a shortcut reaching the inert shell behind it would
+      // change a view the user cannot see.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
       const target = event.target;
       if (target instanceof HTMLElement) {
         // A modal AlertDialog owns the keyboard: while one is open, d/w/m/b/h/l
@@ -1214,6 +1227,8 @@ export function useWorkspace() {
     (id: string, patch: BlockPatch) => {
       mutated.current = true;
       writeSeq.current += 1;
+      const seq = (blockWriteSeq.current.get(id) ?? 0) + 1;
+      blockWriteSeq.current.set(id, seq);
 
       void showAfterWrite<DayBlock>({
         write: () => patchBlock(id, patch),
@@ -1223,6 +1238,7 @@ export function useWorkspace() {
           setPendingBlockPatches((previous) => new Map(previous).set(id, patch));
         },
         onAnswer: (updated) => {
+          if (blockWriteSeq.current.get(id) !== seq) return;
           updateBlocks((blocks) =>
             blocks.map((block) => (block.id === updated.id ? updated : block)),
           );
@@ -1236,6 +1252,7 @@ export function useWorkspace() {
           setMonthReload((count) => count + 1);
         },
         onRefusal: (error) => {
+          if (blockWriteSeq.current.get(id) !== seq) return;
           // The service answered, so the change may now be drawn on screen —
           // marked, never as saved.
           updateBlocks((blocks) => withPendingPatches(blocks, new Map([[id, patch]])));
@@ -1873,6 +1890,7 @@ export function useWorkspace() {
     backlogRead,
     backlogWrites,
     ideaWriteSeq,
+    blockWriteSeq,
     mutated,
     writeSeq,
     reloadRef,
@@ -1890,7 +1908,6 @@ export function useWorkspace() {
     cachedMonth,
     readMonth,
     boardMonth,
-    firstRender,
     openNote,
     openDay,
     closeHabits,

@@ -732,6 +732,7 @@ export function Shell() {
 
         {ws.noteDay ? (
           <NoteDrawer
+            key={ws.noteDay}
             day={ws.noteDay}
             revision={ws.logRevision}
             onClose={() => ws.setNoteDay(null)}

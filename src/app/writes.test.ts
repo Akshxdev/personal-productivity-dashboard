@@ -222,7 +222,11 @@ describe('the ordered write is what the handlers use', () => {
     const body = handlerBody(workspaceSource, 'handlePatch');
 
     expect(body).toContain('showAfterWrite');
-    expect(body.indexOf('showAfterWrite')).toBeLessThan(body.indexOf('set'));
+    // The screen setters, not every `set`: the per-block sequence counter's
+    // `blockWriteSeq.current.set(...)` is bookkeeping, not a screen call.
+    expect(body.indexOf('showAfterWrite')).toBeLessThan(
+      body.indexOf('setPendingBlockPatches'),
+    );
   });
 
   it('sends a habit tick through it, with no flip before the request', () => {

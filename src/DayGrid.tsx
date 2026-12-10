@@ -709,7 +709,7 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <p className="grid-empty">
+          <p className="grid-empty" id={sealed ? SEALED_NOTE_ID : undefined}>
             {sealed
               ? 'This day is sealed. Its plan cannot change.'
               : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
