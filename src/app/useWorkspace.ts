@@ -281,6 +281,12 @@ export function useWorkspace() {
   const [weekSnapshot] = useState(() => readWeekSnapshot());
   const [week, setWeek] = useState<WeekPayload | null>(null);
   const [weekStatus, setWeekStatus] = useState<WeekStatus>('loading');
+  // Seq of the write the week is showing but the worker has not confirmed
+  // by re-read yet. `-1` means the columns on screen are confirmed. While a
+  // write is unconfirmed the status is 'unconfirmed' and the optimistic
+  // payload is neither shown as ok nor cached: only the `fetchWeek` answer
+  // in the read effect — or a newer write's own re-read — clears it.
+  const weekUnconfirmedSeq = useRef(-1);
   const [weekReload, setWeekReload] = useState(0);
   // Every week write bumps this. A week read that started before a write
   // answers with older state than the board holds, so its answer is dropped.
@@ -639,6 +645,10 @@ export function useWorkspace() {
         if (!active) return;
         // A write landed while the read was in flight; its result is newer.
         if (seq !== weekSeq.current) return;
+        // The re-read is the confirmation the write was waiting for. Clearing
+        // the pending seq here — and only here — is what lets the week be
+        // shown as ok and cached.
+        weekUnconfirmedSeq.current = -1;
         setWeek(payload);
         setWeekStatus('ok');
       })
@@ -655,10 +665,12 @@ export function useWorkspace() {
   }, [view, weekStartKey, weekReload]);
 
   // The week is cached as a whole, so the next open draws it with the service
-  // down. A week for another range is never written under this one's key.
+  // down. A week for another range is never written under this one's key, and
+  // an unconfirmed week is never written at all: its columns are a local
+  // guess until the re-read answers.
   useEffect(() => {
     if (!week || week.start !== weekStartKey) return;
-    if (weekStatus !== 'ok') return;
+    if (weekStatus !== 'ok' || weekUnconfirmedSeq.current !== -1) return;
     if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
   }, [week, weekStartKey, weekStatus]);
 
@@ -795,10 +807,16 @@ export function useWorkspace() {
         reload();
         // The Day read is not the whole page: the Week board's copy preview
         // and the Month rail would run against stale facts for as long as
-        // they stayed open. Refresh whichever board is on screen, and the
-        // month rail after a day write, by bumping their reads.
-        if (viewRef.current === 'week') setWeekReload((count) => count + 1);
-        if (viewRef.current === 'month') setMonthReload((count) => count + 1);
+        // they stayed open. Refresh the week whenever the week view is open
+        // (and mark it unconfirmed until that re-read answers), and refresh
+        // the month rail on *any* remote write — the rail is mounted beside
+        // the day view too, so gating the month on the open view left it on
+        // the pre-write month until the next view switch.
+        weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
+        setWeekReload((count) => count + 1);
+        setMonthReload((count) => count + 1);
       }, 50);
     };
 
@@ -1561,13 +1579,16 @@ export function useWorkspace() {
         // The optimistic move stands until the re-read lands; it already marks
         // overlaps through `conflictIds` in the pure layer. The re-read then
         // answers with the service's own conflict flags, so neither board can
-        // keep a stale overlap picture.
+        // keep a stale overlap picture. Until that re-read answers the week
+        // is unconfirmed, not ok, and the optimistic move is not cached.
         setWeek((previous) =>
           previous && previous.start === weekStartKey
             ? applyBlockMove(previous, id, toDay, moved)
             : previous,
         );
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
         setMonthReload((count) => count + 1);
 
@@ -1579,7 +1600,6 @@ export function useWorkspace() {
           });
         }
 
-        setWeekStatus('ok');
         return { ok: true, value: moved };
       } catch (error) {
         return weekFailure(error, 'The block was not moved.');
@@ -1607,13 +1627,16 @@ export function useWorkspace() {
         );
         // Re-read: the service owns the overlap flags, and blocks already on
         // the target day must be marked the moment a copy lands on them.
+        // Until that re-read answers the week is unconfirmed, not ok, and
+        // the optimistic copy is not cached.
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
         setMonthReload((count) => count + 1);
         if (to === displayedDay && result.blocks.length > 0) {
           updateBlocks((blocks) => [...blocks, ...result.blocks]);
         }
-        setWeekStatus('ok');
         return { ok: true, copied: result.copied };
       } catch (error) {
         return weekFailure(error, 'The plan was not copied.');
@@ -1632,6 +1655,8 @@ export function useWorkspace() {
       const result = await handleBacklogReschedule(id, day);
       if (result.ok) {
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
       }
       return result;
@@ -1645,6 +1670,8 @@ export function useWorkspace() {
       const result = await pickIdeaOn(id, day);
       if (result.ok) {
         weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
       }
       return result;

@@ -51,6 +51,7 @@ import {
 
 export type WeekStatus =
   | 'loading'
+  | 'unconfirmed'
   | 'ok'
   | 'offline'
   | 'bad-answer'
@@ -59,6 +60,7 @@ export type WeekStatus =
 
 const STATUS_MARK: Record<Exclude<WeekStatus, 'ok'>, string> = {
   loading: 'reading the week…',
+  unconfirmed: 'unconfirmed · refreshing the week…',
   offline: 'offline · showing the last read',
   'bad-answer': 'bad answer · showing the last read',
   rejected: 'change refused',
@@ -112,6 +114,36 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+/**
+ * Whether two previews describe the same copy. Blocks and collisions are
+ * compared by the facts the confirm shows — identity, title and window — so
+ * a re-derived preview can tell “unchanged” from “changed underneath”.
+ */
+export function sameCopyPreview(
+  a: CopyPlanPreview,
+  b: CopyPlanPreview,
+): boolean {
+  if (a.from !== b.from || a.to !== b.to) return false;
+  if (a.blocks.length !== b.blocks.length) return false;
+  if (a.collisions.length !== b.collisions.length) return false;
+  const sameBlock = (x: DayBlock, y: DayBlock): boolean =>
+    x.id === y.id &&
+    x.title === y.title &&
+    x.startMin === y.startMin &&
+    x.endMin === y.endMin;
+  return (
+    a.blocks.every((block, index) => sameBlock(block, b.blocks[index]!)) &&
+    a.collisions.every((collision, index) => {
+      const other = b.collisions[index]!;
+      return (
+        sameBlock(collision.incoming, other.incoming) &&
+        sameBlock(collision.existing, other.existing) &&
+        collision.overlapMinutes === other.overlapMinutes
+      );
+    })
+  );
+}
+
 export function WeekBoard({
   boardRef,
   week,
@@ -150,6 +182,53 @@ export function WeekBoard({
   // A copy is a bulk write of one event per block, so it is confirmed before it
   // is sent. The preview carries the collisions, never a silent overwrite.
   const [confirmCopy, setConfirmCopy] = useState<CopyPlanPreview | null>(null);
+  // The confirm as of the last render, mirrored for the effects below: a
+  // fresh week payload must be able to refresh the preview without the
+  // effect depending on the preview itself (which would loop).
+  const confirmCopyRef = useRef<CopyPlanPreview | null>(null);
+  useEffect(() => {
+    confirmCopyRef.current = confirmCopy;
+  }, [confirmCopy]);
+
+  // A newer week payload invalidates a preview built on the old columns.
+  // Re-derive it from the days now on screen — or refuse the copy outright
+  // when the new read sealed the target or emptied the source — rather than
+  // letting a confirm written against yesterday's facts send the copy. While
+  // a copy this tab sent is in flight the snapshot is left alone: `runCopy`
+  // holds the from/to it dispatched and closes the dialog itself.
+  useEffect(() => {
+    const shown = confirmCopyRef.current;
+    if (!shown || busyRef.current) return;
+    const refusal = copyPlanRefusal(shown.from, shown.to, week.days);
+    if (refusal) {
+      setConfirmCopy(null);
+      setSentence(`${refusal} Nothing was copied.`);
+      return;
+    }
+    const fresh = copyPlanPreview(week.days, shown.from, shown.to);
+    if (fresh.blocks.length === 0) {
+      setConfirmCopy(null);
+      setSentence(
+        `${columnLabel(shown.from)} has nothing to copy anymore. Nothing was copied.`,
+      );
+      return;
+    }
+    if (!sameCopyPreview(fresh, shown)) setConfirmCopy(fresh);
+  }, [week]);
+
+  // The week going unconfirmed — a write landed elsewhere, in this tab or
+  // another — retires a pending confirm at once, before the re-read even
+  // lands. The dialog the person was answering described columns that no
+  // longer hold; nothing is sent from it. A copy already in flight is not
+  // interrupted (`busyRef`), because its write is past the point of asking.
+  useEffect(() => {
+    if (status !== 'unconfirmed' || busyRef.current) return;
+    if (!confirmCopyRef.current) return;
+    setConfirmCopy(null);
+    setSentence(
+      'The week changed elsewhere. Nothing was copied — check the plan and try again.',
+    );
+  }, [status]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickDay, setPickDay] = useState(
     week.days.some((day) => day.day === today) ? today : week.start,
@@ -174,7 +253,7 @@ export function WeekBoard({
   }, []);
 
   const scale = weekBarScale(week.days);
-  const emptyWeek = hasRead && isWeekEmpty(week);
+  const emptyWeek = hasRead && status !== 'unconfirmed' && isWeekEmpty(week);
   const mark =
     status === 'ok' || (status === 'loading' && hasRead)
       ? null
@@ -310,6 +389,10 @@ export function WeekBoard({
       setSentence('The week has not been read yet, so there is nothing to copy. Nothing was written.');
       return;
     }
+    if (status === 'unconfirmed') {
+      setSentence('The week has not been read again yet, so there is nothing to copy. Nothing was written.');
+      return;
+    }
     if (copyRefusal) {
       setSentence(copyRefusal);
       return;
@@ -325,10 +408,34 @@ export function WeekBoard({
 
   const runCopy = async (preview: CopyPlanPreview) => {
     if (busyRef.current) return;
-    const { from, to } = preview;
+    // Re-derive at confirm time: the week on screen now is the authority,
+    // not the snapshot shown when the dialog opened. If a re-read changed
+    // the plan underneath — another tab's write, a sealed target, an
+    // emptied source — the fresh preview replaces the shown one and the
+    // person answers again; a copy nobody agreed to is never sent.
+    const refusal = copyPlanRefusal(preview.from, preview.to, week.days);
+    if (refusal) {
+      setConfirmCopy(null);
+      setSentence(`${refusal} Nothing was copied.`);
+      return;
+    }
+    const fresh = copyPlanPreview(week.days, preview.from, preview.to);
+    if (fresh.blocks.length === 0) {
+      setConfirmCopy(null);
+      setSentence(
+        `${columnLabel(preview.from)} has nothing to copy anymore. Nothing was copied.`,
+      );
+      return;
+    }
+    if (!sameCopyPreview(fresh, preview)) {
+      setConfirmCopy(fresh);
+      setSentence('The plan changed. Review the copy again — nothing was copied.');
+      return;
+    }
+    const { from, to } = fresh;
     // Unique incoming blocks that would overlap — a pair count overstates
     // when one copy lands on two existing blocks.
-    const collisionCount = new Set(preview.collisions.map((c) => c.incoming.id)).size;
+    const collisionCount = new Set(fresh.collisions.map((c) => c.incoming.id)).size;
     // The confirm stays open while the write is in flight, so its two answers
     // are visibly disabled and the same copy cannot be sent twice.
     setBusyGuarded(true);
@@ -461,10 +568,14 @@ export function WeekBoard({
           <button
             type="submit"
             className="panel-button"
-            disabled={busy || !hasRead || copyRefusal !== null}
+            disabled={busy || !hasRead || status === 'unconfirmed' || copyRefusal !== null}
             title={
               copyRefusal ??
-              (!hasRead ? 'The week has not been read yet.' : undefined)
+              (!hasRead
+                ? 'The week has not been read yet.'
+                : status === 'unconfirmed'
+                  ? 'The week is being read again.'
+                  : undefined)
             }
           >
             Copy plan
