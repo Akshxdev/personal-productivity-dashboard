@@ -12,6 +12,10 @@ import {
 import { formatDayMinutes } from './DayGrid';
 import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control';
+import {
   DEFAULT_IDEA_FILTER,
   STATUS_LABEL,
   filterIdeas,
@@ -19,6 +23,7 @@ import {
   queueNumbers,
   sortIdeas,
   tagsOf,
+  toggleDoneStatus,
   type IdeaFilter,
   type IdeaListWriteResult,
   type IdeaWriteResult,
@@ -106,6 +111,59 @@ export async function submitIdeaEdit(args: {
   return false;
 }
 
+/**
+ * Run a one-line capture and clear the line only on its answer. An empty
+ * title never reaches the write; a refused one keeps the words with the
+ * reason showing, so the line never reads as saved while it is not.
+ */
+export async function submitIdeaCapture(args: {
+  title: string;
+  write: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
+  onSaved: () => void;
+  onFailed: (detail: string) => void;
+}): Promise<boolean> {
+  const title = args.title.trim();
+  if (title.length === 0) {
+    args.onFailed('An idea needs a title.');
+    return false;
+  }
+  const result = await args.write({ title, body: '' });
+  if (result.ok) {
+    args.onSaved();
+    return true;
+  }
+  args.onFailed(result.detail);
+  return false;
+}
+
+/** What a key press on the queue asks for, once it is allowed to act. */
+export type IdeaListAction = 'next' | 'prev' | 'edit' | 'toggle-done';
+
+/**
+ * The queue keyboard map, decided before any DOM is touched: j/k move,
+ * e edits, x toggles done. A press carrying a modifier, or made while the
+ * person is typing in a field, is never the queue's to take.
+ */
+export function ideaListAction(args: {
+  key: string;
+  inField: boolean;
+  modified: boolean;
+}): IdeaListAction | null {
+  if (args.inField || args.modified) return null;
+  switch (args.key.toLowerCase()) {
+    case 'j':
+      return 'next';
+    case 'k':
+      return 'prev';
+    case 'e':
+      return 'edit';
+    case 'x':
+      return 'toggle-done';
+    default:
+      return null;
+  }
+}
+
 export interface IdeasPanelProps {
   /** The day a picked idea lands on. */
   day: string;
@@ -142,7 +200,6 @@ export function IdeasPanel({
   onClose,
 }: IdeasPanelProps) {
   const [newTitle, setNewTitle] = useState('');
-  const [newBody, setNewBody] = useState('');
   const [newError, setNewError] = useState<string | null>(null);
   const [newTitleInvalid, setNewTitleInvalid] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -166,13 +223,20 @@ export function IdeasPanel({
   // One alert area per card. A refused patch and a refused pick both use it;
   // the next attempt for that idea clears it.
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
-  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  // Writes in flight, per idea, so a control can say it is busy and refuse a
+  // second press instead of flipping ahead of its own answer.
+  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({});
+  // The card the queue keys act on: roving focus, one tab stop for the list.
+  const [activeCardId, setActiveCardId] = useState<string | null>(null);
+  const [announce, setAnnounce] = useState('');
+  const cardRefs = useRef(new Map<string, HTMLElement>());
   // Per-idea write attempts. A slower, older answer must not put its error on
   // a card that a newer attempt already answered.
   const writeTokens = useRef(new Map<string, number>());
   // Synchronous twin of `savingEdit`: a second submit in the same tick must
   // not send a second write before the saving state renders.
   const editInFlight = useRef(false);
+  const captureInFlight = useRef(false);
 
   const sorted = ideas ? sortIdeas(ideas) : [];
   const openCount = ideas ? ideas.filter((idea) => idea.status === 'open').length : 0;
@@ -183,6 +247,10 @@ export function IdeasPanel({
   const numbers = queueNumbers(ideas ?? []);
   const tagChoices = tagsOf(ideas ?? []);
   const filtering = filter.status !== 'all' || filter.tag !== null;
+  const activeVisibleId =
+    activeCardId !== null && visibleIds.includes(activeCardId)
+      ? activeCardId
+      : (visibleIds[0] ?? null);
 
   // While the first read is in flight, the body already says "Reading"; do not
   // say it twice. A list-less panel says why in the body instead.
@@ -214,36 +282,65 @@ export function IdeasPanel({
     return token;
   };
 
-  const writeIdea = async (id: string, patch: IdeaPatch): Promise<IdeaWriteResult> => {
+  // The silent form is for controls that show their own refusal beside
+  // themselves (tags, the action line, the edit and drop forms); the card
+  // error line is for the rest, so a refusal is stated once, in one place.
+  const writeIdea = async (
+    id: string,
+    patch: IdeaPatch,
+    options?: { silent?: boolean },
+  ): Promise<IdeaWriteResult> => {
     const token = nextWriteToken(id);
     clearCardError(id);
-    const result = await onPatch(id, patch);
-    if (!result.ok && writeTokens.current.get(id) === token) {
-      showCardError(id, result.detail);
+    setPendingCounts((previous) => ({ ...previous, [id]: (previous[id] ?? 0) + 1 }));
+    try {
+      const result = await onPatch(id, patch);
+      if (
+        !result.ok &&
+        !options?.silent &&
+        writeTokens.current.get(id) === token
+      ) {
+        showCardError(id, result.detail);
+      }
+      return result;
+    } finally {
+      setPendingCounts((previous) => {
+        const next = { ...previous };
+        const count = (next[id] ?? 1) - 1;
+        if (count <= 0) delete next[id];
+        else next[id] = count;
+        return next;
+      });
     }
-    return result;
   };
 
+  const isPending = (id: string): boolean => (pendingCounts[id] ?? 0) > 0;
+
   const submitNew = async () => {
-    const title = newTitle.trim();
-    if (title.length === 0) {
+    if (captureInFlight.current) return;
+    if (newTitle.trim().length === 0) {
       setNewError('An idea needs a title.');
       setNewTitleInvalid(true);
       return;
     }
-
+    captureInFlight.current = true;
+    setSaving(true);
     setNewError(null);
     setNewTitleInvalid(false);
-    setSaving(true);
-    const result = await onCreate({ title, body: newBody });
-    setSaving(false);
-
-    if (!result.ok) {
-      setNewError(result.detail);
-      return;
+    try {
+      await submitIdeaCapture({
+        title: newTitle,
+        write: (input) => onCreate(input),
+        onSaved: () => {
+          setNewTitle('');
+          setAnnounce('Idea added.');
+        },
+        onFailed: (detail) => setNewError(detail),
+      });
+    } finally {
+      captureInFlight.current = false;
+      setSaving(false);
     }
-    setNewTitle('');
-    setNewBody('');
   };
 
   const onSubmitNew = (event: FormEvent<HTMLFormElement>) => {
@@ -251,19 +348,19 @@ export function IdeasPanel({
     void submitNew();
   };
 
-  const onNewBodyKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      void submitNew();
+  // The card itself is the keyboard home: editing swaps fields inside it,
+  // never unmounts it, so focus can land back on it in the same tick.
+  const focusCard = (id: string) => {
+    setActiveCardId(id);
+    const card = cardRefs.current.get(id);
+    if (card) {
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: 'nearest' });
     }
   };
 
-  const focusEditButton = (id: string) => {
-    // The form unmounts this tick; the Edit button is back by the next frame.
-    requestAnimationFrame(() => editButtonRefs.current.get(id)?.focus());
-  };
-
   const startEditing = (idea: Idea) => {
+    setActiveCardId(idea.id);
     setEditingId(idea.id);
     setEditTitle(idea.title);
     setEditBody(idea.body);
@@ -273,7 +370,7 @@ export function IdeasPanel({
   const stopEditing = (id: string) => {
     setEditingId(null);
     setEditError(null);
-    focusEditButton(id);
+    focusCard(id);
   };
 
   // The form stays open (in a saving state) until the write answers: only a
@@ -290,8 +387,11 @@ export function IdeasPanel({
     setEditError(null);
     try {
       await submitIdeaEdit({
-        write: () => writeIdea(idea.id, { title, body: editBody.trim() }),
-        onSaved: () => stopEditing(idea.id),
+        write: () => writeIdea(idea.id, { title, body: editBody.trim() }, { silent: true }),
+        onSaved: () => {
+          setAnnounce('Saved.');
+          stopEditing(idea.id);
+        },
         onFailed: (detail) => setEditError(detail),
       });
     } finally {
@@ -342,10 +442,11 @@ export function IdeasPanel({
     setDroppingId(idea.id);
   };
 
-  const dropWithReason = async (idea: Idea, reason: string): Promise<boolean> => {
-    const result = await writeIdea(idea.id, { status: 'dropped', reason });
-    return result.ok;
-  };
+  const dropWithReason = async (
+    idea: Idea,
+    reason: string,
+  ): Promise<IdeaWriteResult> =>
+    writeIdea(idea.id, { status: 'dropped', reason }, { silent: true });
 
   const changeStatus = (idea: Idea, value: IdeaStatus) => {
     if (idea.status === value) return;
@@ -354,7 +455,77 @@ export function IdeasPanel({
       return;
     }
     setDroppingId(null);
-    void writeIdea(idea.id, { status: value });
+    void writeIdea(idea.id, { status: value }).then((result) => {
+      if (result.ok) {
+        setAnnounce(
+          value === 'done'
+            ? 'Marked done.'
+            : value === 'open'
+              ? 'Reopened.'
+              : 'Status updated.',
+        );
+        focusAfterStatusLeaves(idea, value);
+      }
+    });
+  };
+
+  // A status change the filter hides takes its card off the list; focus must
+  // not fall to the page body with it. It lands on the next card, or on the
+  // capture line when the filtered list is empty.
+  const focusAfterStatusLeaves = (idea: Idea, nextStatus: IdeaStatus) => {
+    if (filter.status === 'all' || filter.status === nextStatus) return;
+    const index = visibleIds.indexOf(idea.id);
+    if (index < 0) return;
+    const destination = visible[index + 1] ?? visible[index - 1];
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (destination) focusCard(destination.id);
+        else document.getElementById('idea-new-title')?.focus();
+      });
+    });
+  };
+
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
+    const target = event.target as HTMLElement;
+    const inField =
+      target.closest('input, textarea, select') !== null || target.isContentEditable;
+    const action = ideaListAction({
+      key: event.key,
+      inField,
+      modified: event.ctrlKey || event.metaKey || event.altKey,
+    });
+    if (!action) return;
+
+    const card = target.closest<HTMLElement>('[data-idea-id]');
+    const id = card?.dataset.ideaId;
+    if (!id) return;
+    const index = visibleIds.indexOf(id);
+    const idea = visible[index];
+    if (index < 0 || !idea) return;
+
+    if (action === 'next' || action === 'prev') {
+      const destination = visible[index + (action === 'next' ? 1 : -1)];
+      if (!destination) return;
+      event.preventDefault();
+      focusCard(destination.id);
+      return;
+    }
+
+    event.preventDefault();
+    if (action === 'edit') {
+      if (editingId !== idea.id) startEditing(idea);
+      return;
+    }
+
+    if (isPending(idea.id)) return;
+    const nextStatus = toggleDoneStatus(idea.status);
+    setDroppingId((previous) => (previous === idea.id ? null : previous));
+    void writeIdea(idea.id, { status: nextStatus }).then((result) => {
+      if (result.ok) {
+        setAnnounce(nextStatus === 'done' ? 'Marked done.' : 'Reopened.');
+        focusAfterStatusLeaves(idea, nextStatus);
+      }
+    });
   };
 
   const move = async (idea: Idea, delta: -1 | 1) => {
@@ -386,6 +557,10 @@ export function IdeasPanel({
         </p>
       ) : null}
 
+      <p className="visually-hidden" role="status">
+        {announce}
+      </p>
+
       {status === 'offline' || status === 'bad-answer' ? (
         <button type="button" className="panel-button panel-retry" onClick={onRetry}>
           Try again
@@ -393,81 +568,67 @@ export function IdeasPanel({
       ) : null}
 
       <form className="idea-new" onSubmit={onSubmitNew}>
-        <label className="visually-hidden" htmlFor="idea-new-title">
-          New idea
-        </label>
-        <input
-          id="idea-new-title"
-          className="idea-input idea-input-title"
-          value={newTitle}
-          placeholder="New idea"
-          autoComplete="off"
-          aria-invalid={newTitleInvalid ? true : undefined}
-          aria-describedby={newError ? 'idea-new-error' : undefined}
-          onChange={(event) => {
-            setNewTitle(event.target.value);
-            if (newTitleInvalid) setNewTitleInvalid(false);
-          }}
-        />
-        <label className="visually-hidden" htmlFor="idea-new-body">
-          Details
-        </label>
-        <textarea
-          id="idea-new-body"
-          className="idea-input idea-input-body"
-          value={newBody}
-          placeholder="What is it? (optional)"
-          rows={2}
-          onChange={(event) => setNewBody(event.target.value)}
-          onKeyDown={onNewBodyKeyDown}
-        />
-        <div className="idea-new-foot">
-          <button type="submit" className="panel-button" disabled={saving}>
-            {saving ? 'Saving…' : 'Add idea'}
+        <div className="idea-new-line">
+          <label className="visually-hidden" htmlFor="idea-new-title">
+            New idea
+          </label>
+          <input
+            id="idea-new-title"
+            className="idea-input idea-input-title"
+            value={newTitle}
+            placeholder="New idea — Enter adds"
+            autoComplete="off"
+            disabled={saving}
+            aria-invalid={newTitleInvalid ? true : undefined}
+            aria-describedby={newError ? 'idea-new-error' : undefined}
+            onChange={(event) => {
+              setNewTitle(event.target.value);
+              if (newTitleInvalid) setNewTitleInvalid(false);
+            }}
+          />
+          <button
+            type="submit"
+            className="panel-button idea-add"
+            disabled={saving || newTitle.trim().length === 0}
+          >
+            {saving ? 'Adding…' : 'Add'}
           </button>
-          {newError ? (
-            <p className="idea-error" id="idea-new-error" role="alert">
-              {newError}
-            </p>
-          ) : null}
         </div>
+        {newError ? (
+          <p className="idea-error" id="idea-new-error" role="alert">
+            {newError}
+          </p>
+        ) : null}
       </form>
 
       {ideas !== null && sorted.length > 0 ? (
         <div className="idea-filters">
-          <div className="idea-filter-row">
-            <label className="visually-hidden" htmlFor="idea-filter-status">
-              Status filter
-            </label>
-            <select
-              id="idea-filter-status"
-              className="idea-filter-select"
-              value={filter.status}
-              onChange={(event) =>
+          <SegmentedControl
+            aria-label="Status filter"
+            className="idea-filter-chips"
+            value={filter.status}
+            onValueChange={(next) => {
+              if (next !== null) {
                 setFilter((previous) => ({
                   ...previous,
-                  status: event.target.value as IdeaStatus | 'all',
-                }))
+                  status: next as IdeaStatus | 'all',
+                }));
               }
-            >
-              <option value="all">All statuses</option>
-              {IDEA_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {STATUS_LABEL[value]}
-                </option>
-              ))}
-            </select>
-
-            {filter.tag !== null ? (
-              <button
-                type="button"
-                className="panel-link"
-                onClick={() => setFilter((previous) => ({ ...previous, tag: null }))}
+            }}
+          >
+            <SegmentedControlItem className="idea-filter-chip" value="all">
+              All
+            </SegmentedControlItem>
+            {IDEA_STATUSES.map((value) => (
+              <SegmentedControlItem
+                key={value}
+                className="idea-filter-chip"
+                value={value}
               >
-                Any tag
-              </button>
-            ) : null}
-          </div>
+                {STATUS_LABEL[value]}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
 
           {tagChoices.length > 0 ? (
             <div className="idea-tag-filter" role="group" aria-label="Filter by tag">
@@ -542,12 +703,12 @@ export function IdeasPanel({
           </button>
         </>
       ) : (
-        <ul className="idea-list">
+        <>
+          <ul className="idea-list" onKeyDown={onListKeyDown}>
           {visible.map((idea) => {
             const editing = editingId === idea.id;
             const unsaved = unsavedIds.has(idea.id);
             const cardError = cardErrors[idea.id];
-            const titleId = `idea-title-${idea.id}`;
             const position = numbers.get(idea.id) ?? 1;
             const firstVisible = visibleIds[0] === idea.id;
             const lastVisible = visibleIds[visibleIds.length - 1] === idea.id;
@@ -557,10 +718,46 @@ export function IdeasPanel({
               <li key={idea.id}>
                 <article
                   className="idea-card"
-                  aria-labelledby={titleId}
+                  aria-label={`Q${position} ${idea.title}, ${STATUS_LABEL[idea.status]}`}
                   data-status={idea.status}
                   data-unsaved={unsaved ? 'true' : undefined}
+                  data-idea-id={idea.id}
+                  tabIndex={idea.id === activeVisibleId ? 0 : -1}
+                  ref={(element) => {
+                    if (element) cardRefs.current.set(idea.id, element);
+                    else cardRefs.current.delete(idea.id);
+                  }}
+                  onFocus={() => setActiveCardId(idea.id)}
                 >
+                  <div className="idea-card-head">
+                    <span
+                      className="idea-q mono"
+                      aria-label={`Queue position ${position}`}
+                    >
+                      Q{position}
+                    </span>
+                    <SegmentedControl
+                      aria-label={`Status for ${idea.title}`}
+                      className="idea-status-chips"
+                      value={idea.status}
+                      disabled={isPending(idea.id)}
+                      onValueChange={(next) => {
+                        if (next !== null) changeStatus(idea, next as IdeaStatus);
+                      }}
+                    >
+                      {IDEA_STATUSES.map((value: IdeaStatus) => (
+                        <SegmentedControlItem
+                          key={value}
+                          className="idea-status-chip"
+                          value={value}
+                          data-status={value}
+                        >
+                          {STATUS_LABEL[value]}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+
                   {editing ? (
                     <form className="idea-edit" onSubmit={(event) => void saveEdit(event, idea)}>
                       <label className="visually-hidden" htmlFor={`idea-edit-title-${idea.id}`}>
@@ -571,6 +768,7 @@ export function IdeasPanel({
                         className="idea-input"
                         value={editTitle}
                         autoFocus
+                        disabled={savingEdit}
                         onChange={(event) => setEditTitle(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape' && !savingEdit) {
@@ -587,6 +785,8 @@ export function IdeasPanel({
                         className="idea-input"
                         value={editBody}
                         rows={3}
+                        placeholder="Body (optional)"
+                        disabled={savingEdit}
                         onChange={(event) => setEditBody(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape' && !savingEdit) {
@@ -618,22 +818,10 @@ export function IdeasPanel({
                     </form>
                   ) : (
                     <>
-                      <div className="idea-card-head">
-                        <span
-                          className="idea-q mono"
-                          aria-label={`Queue position ${position}`}
-                        >
-                          Q{position}
-                        </span>
-                        <h3 className="idea-card-title" id={titleId}>
-                          {idea.title}
-                        </h3>
+                      <div className="idea-title-row">
+                        <h3 className="idea-card-title">{idea.title}</h3>
                         <button
                           type="button"
-                          ref={(element) => {
-                            if (element) editButtonRefs.current.set(idea.id, element);
-                            else editButtonRefs.current.delete(idea.id);
-                          }}
                           className="panel-link idea-edit-open"
                           onClick={() => startEditing(idea)}
                         >
@@ -644,121 +832,113 @@ export function IdeasPanel({
                       {idea.body.length > 0 ? (
                         <p className="idea-body">{idea.body}</p>
                       ) : null}
-
-                      <IdeaTags idea={idea} onPatch={(patch) => writeIdea(idea.id, patch)} />
-
-                      <fieldset className="idea-status">
-                        <legend className="visually-hidden">Status</legend>
-                        {IDEA_STATUSES.map((value: IdeaStatus) => (
-                          <label key={value} className="idea-status-option">
-                            <input
-                              type="radio"
-                              name={`idea-status-${idea.id}`}
-                              value={value}
-                              checked={idea.status === value}
-                              onChange={() => changeStatus(idea, value)}
-                            />
-                            <span>{STATUS_LABEL[value]}</span>
-                          </label>
-                        ))}
-                      </fieldset>
-
-                      {droppingId === idea.id ? (
-                        <DropReasonForm
-                          idea={idea}
-                          onSubmit={(reason) => dropWithReason(idea, reason)}
-                          onCancel={() => setDroppingId(null)}
-                        />
-                      ) : idea.status === 'dropped' ? (
-                        <p className="idea-when mono">
-                          {idea.droppedAt
-                            ? `dropped ${formatStamp(idea.droppedAt)}`
-                            : 'dropped'}
-                          {idea.dropReason ? ` · ${idea.dropReason}` : ''}
-                        </p>
-                      ) : null}
-
-                      <ActionLine idea={idea} onPatch={writeIdea} />
-
-                      {idea.picks.length > 0 ? (
-                        <p className="idea-picks mono">
-                          {idea.picks.map((entry) => (
-                            <span key={entry.blockId} className="idea-pick">
-                              picked {entry.day === day ? 'today' : entry.day}{' '}
-                              {formatDayMinutes(entry.startMin)}–
-                              {formatDayMinutes(entry.endMin)}
-                            </span>
-                          ))}
-                        </p>
-                      ) : null}
-
-                      {notice ? (
-                        <p className="idea-pick-notice mono" role="status">
-                          Landed {notice.day === day ? 'today' : notice.day} at{' '}
-                          {formatDayMinutes(notice.startMin)}–
-                          {formatDayMinutes(notice.endMin)}. It is on the day.
-                        </p>
-                      ) : null}
-
-                      <div className="idea-card-foot">
-                        <div className="idea-move" role="group" aria-label="Queue order">
-                          <button
-                            type="button"
-                            className="panel-button idea-move-button"
-                            aria-label={`Move ${idea.title} up the queue`}
-                            disabled={reordering || firstVisible}
-                            onClick={() => void move(idea, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="panel-button idea-move-button"
-                            aria-label={`Move ${idea.title} down the queue`}
-                            disabled={reordering || lastVisible}
-                            onClick={() => void move(idea, 1)}
-                          >
-                            ↓
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="panel-button"
-                          disabled={idea.status !== 'open' || pickingId === idea.id || sealed}
-                          title={
-                            sealed
-                              ? 'This day is sealed and cannot take a new block.'
-                              : idea.status === 'open'
-                                ? 'Place this idea on the day at the first free slot from 09:00.'
-                                : 'Only open ideas can be picked into the day.'
-                          }
-                          onClick={() => void pick(idea)}
-                        >
-                          {pickingId === idea.id ? 'Picking…' : 'Pick into today'}
-                        </button>
-                        {idea.status !== 'open' ? (
-                          <span className="idea-hint">Only open ideas can be picked.</span>
-                        ) : sealed ? (
-                          <span className="idea-hint">This day is sealed.</span>
-                        ) : null}
-                        {unsaved ? (
-                          <span className="idea-unsaved-mark mono">not saved</span>
-                        ) : null}
-                      </div>
-
-                      {cardError ? (
-                        <p className="idea-error" role="alert">
-                          {cardError}
-                        </p>
-                      ) : null}
                     </>
                   )}
+
+                  <IdeaTags
+                    idea={idea}
+                    onPatch={(patch) => writeIdea(idea.id, patch, { silent: true })}
+                  />
+
+                  {droppingId === idea.id ? (
+                    <DropReasonForm
+                      idea={idea}
+                      onSubmit={(reason) => dropWithReason(idea, reason)}
+                      onCancel={() => setDroppingId(null)}
+                    />
+                  ) : idea.status === 'dropped' ? (
+                    <p className="idea-when mono">
+                      {idea.droppedAt
+                        ? `dropped ${formatStamp(idea.droppedAt)}`
+                        : 'dropped'}
+                      {idea.dropReason ? ` · ${idea.dropReason}` : ''}
+                    </p>
+                  ) : null}
+
+                  <ActionLine
+                    idea={idea}
+                    onPatch={(id, patch) => writeIdea(id, patch, { silent: true })}
+                  />
+
+                  {idea.picks.length > 0 ? (
+                    <p className="idea-picks mono">
+                      {idea.picks.map((entry) => (
+                        <span key={entry.blockId} className="idea-pick">
+                          picked {entry.day === day ? 'today' : entry.day}{' '}
+                          {formatDayMinutes(entry.startMin)}–
+                          {formatDayMinutes(entry.endMin)}
+                        </span>
+                      ))}
+                    </p>
+                  ) : null}
+
+                  {notice ? (
+                    <p className="idea-pick-notice mono" role="status">
+                      Landed {notice.day === day ? 'today' : notice.day} at{' '}
+                      {formatDayMinutes(notice.startMin)}–
+                      {formatDayMinutes(notice.endMin)}. It is on the day.
+                    </p>
+                  ) : null}
+
+                  <div className="idea-card-foot">
+                    <div className="idea-move" role="group" aria-label="Queue order">
+                      <button
+                        type="button"
+                        className="panel-button idea-move-button"
+                        aria-label={`Move ${idea.title} up the queue`}
+                        disabled={reordering || firstVisible}
+                        onClick={() => void move(idea, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="panel-button idea-move-button"
+                        aria-label={`Move ${idea.title} down the queue`}
+                        disabled={reordering || lastVisible}
+                        onClick={() => void move(idea, 1)}
+                      >
+                        ↓
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="panel-button"
+                      disabled={idea.status !== 'open' || pickingId === idea.id || sealed}
+                      title={
+                        sealed
+                          ? 'This day is sealed and cannot take a new block.'
+                          : idea.status === 'open'
+                            ? 'Place this idea on the day at the first free slot from 09:00.'
+                            : 'Only open ideas can be picked into the day.'
+                      }
+                      onClick={() => void pick(idea)}
+                    >
+                      {pickingId === idea.id ? 'Picking…' : 'Pick into today'}
+                    </button>
+                    {idea.status !== 'open' ? (
+                      <span className="idea-hint">Only open ideas can be picked.</span>
+                    ) : sealed ? (
+                      <span className="idea-hint">This day is sealed.</span>
+                    ) : null}
+                    {unsaved ? (
+                      <span className="idea-unsaved-mark mono">not saved</span>
+                    ) : null}
+                  </div>
+
+                  {cardError ? (
+                    <p className="idea-error" role="alert">
+                      {cardError}
+                    </p>
+                  ) : null}
                 </article>
               </li>
             );
           })}
-        </ul>
+          </ul>
+          <p className="idea-keys">j / k move · e edit · x toggle done</p>
+        </>
       )}
     </aside>
   );
@@ -778,10 +958,12 @@ function IdeaTags({
 }) {
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const inputId = `idea-tag-${idea.id}`;
 
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (busy) return;
     const tag = draft.trim();
     if (tag.length === 0) return;
     const tagError = ideaTagError(tag, idea.tags);
@@ -790,14 +972,19 @@ function IdeaTags({
       return;
     }
     setError(null);
-    setDraft('');
+    setBusy(true);
     const result = await onPatch({ tags: [...idea.tags, tag] });
-    if (!result.ok) setError(result.detail);
+    setBusy(false);
+    if (result.ok) setDraft('');
+    else setError(result.detail);
   };
 
   const remove = async (tag: string) => {
+    if (busy) return;
     setError(null);
+    setBusy(true);
     const result = await onPatch({ tags: idea.tags.filter((entry) => entry !== tag) });
+    setBusy(false);
     if (!result.ok) setError(result.detail);
   };
 
@@ -812,6 +999,7 @@ function IdeaTags({
                 type="button"
                 className="idea-tag-remove"
                 aria-label={`Remove the tag ${tag}`}
+                disabled={busy}
                 onClick={() => void remove(tag)}
               >
                 <span aria-hidden="true">×</span>
@@ -831,13 +1019,19 @@ function IdeaTags({
           value={draft}
           placeholder="Add tag"
           autoComplete="off"
+          disabled={busy}
+          aria-invalid={error ? true : undefined}
           onChange={(event) => {
             setDraft(event.target.value);
             if (error) setError(null);
           }}
         />
-        <button type="submit" className="panel-link" disabled={draft.trim().length === 0}>
-          Add
+        <button
+          type="submit"
+          className="panel-link"
+          disabled={busy || draft.trim().length === 0}
+        >
+          {busy ? 'Adding…' : 'Add'}
         </button>
       </form>
 
@@ -851,9 +1045,10 @@ function IdeaTags({
 }
 
 /**
- * A drop needs a reason, so the status radio opens this line instead of
+ * A drop needs a reason, so the status chips open this line instead of
  * writing at once. Enter or Drop records `idea.status_changed` with the reason;
- * Keep leaves the idea where it was. The reason is trimmed and must be non-empty.
+ * Keep leaves the idea where it was. The reason is trimmed and must be non-empty,
+ * and a refused drop keeps the form with the refusal showing.
  */
 function DropReasonForm({
   idea,
@@ -861,7 +1056,7 @@ function DropReasonForm({
   onCancel,
 }: {
   idea: Idea;
-  onSubmit: (reason: string) => Promise<boolean>;
+  onSubmit: (reason: string) => Promise<IdeaWriteResult>;
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState('');
@@ -878,9 +1073,10 @@ function DropReasonForm({
     }
     setError(null);
     setSaving(true);
-    const ok = await onSubmit(trimmed);
+    const result = await onSubmit(trimmed);
     setSaving(false);
-    if (ok) onCancel();
+    if (result.ok) onCancel();
+    else setError(result.detail);
   };
 
   return (
@@ -896,6 +1092,7 @@ function DropReasonForm({
           autoFocus
           placeholder="Why is this one not worth keeping?"
           autoComplete="off"
+          disabled={saving}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `idea-drop-error-${idea.id}` : undefined}
           onChange={(event) => {
@@ -912,7 +1109,12 @@ function DropReasonForm({
         <button type="submit" className="panel-button" disabled={saving}>
           {saving ? 'Dropping…' : 'Drop'}
         </button>
-        <button type="button" className="panel-link" onClick={onCancel}>
+        <button
+          type="button"
+          className="panel-link"
+          disabled={saving}
+          onClick={onCancel}
+        >
           Keep
         </button>
       </div>
@@ -926,8 +1128,10 @@ function DropReasonForm({
 }
 
 /**
- * The action-taken line. It is blank by default and saves on blur or Enter;
- * Escape puts the stored line back and leaves without writing.
+ * The action-taken line, always visible on the card. It is blank by default
+ * and saves on blur or Enter; Escape puts the stored line back and leaves
+ * without writing. While the save is out the line is disabled and says so,
+ * and a refusal keeps the words with the reason beside the line.
  */
 function ActionLine({
   idea,
@@ -937,16 +1141,26 @@ function ActionLine({
   onPatch: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
 }) {
   const [draft, setDraft] = useState(idea.actionTaken);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const canceled = useRef(false);
+  const inFlight = useRef(false);
   const inputId = `idea-action-${idea.id}`;
 
   useEffect(() => {
     setDraft(idea.actionTaken);
   }, [idea.actionTaken]);
 
-  const commit = () => {
+  const commit = async () => {
     const next = draft.trim();
-    if (next !== idea.actionTaken) void onPatch(idea.id, { actionTaken: next });
+    if (next === idea.actionTaken || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError(null);
+    const result = await onPatch(idea.id, { actionTaken: next });
+    inFlight.current = false;
+    setSaving(false);
+    if (!result.ok) setError(result.detail);
   };
 
   const onBlur = () => {
@@ -955,7 +1169,7 @@ function ActionLine({
       setDraft(idea.actionTaken);
       return;
     }
-    commit();
+    void commit();
   };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -974,19 +1188,33 @@ function ActionLine({
 
   return (
     <div className="idea-action">
-      <label className="idea-action-label" htmlFor={inputId}>
-        Action taken
-      </label>
+      <div className="idea-action-head">
+        <label className="idea-action-label" htmlFor={inputId}>
+          Action taken
+        </label>
+        {saving ? <span className="idea-action-state mono">Saving…</span> : null}
+      </div>
       <input
         id={inputId}
         className="idea-input idea-action-input"
         value={draft}
         placeholder="Blank until something is done"
         autoComplete="off"
-        onChange={(event) => setDraft(event.target.value)}
+        disabled={saving}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `idea-action-error-${idea.id}` : undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (error) setError(null);
+        }}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
       />
+      {error ? (
+        <p className="idea-error" id={`idea-action-error-${idea.id}`} role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

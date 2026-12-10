@@ -13,6 +13,7 @@ import {
   replaceIdea,
   sortIdeas,
   tagsOf,
+  toggleDoneStatus,
 } from './ideas';
 
 function idea(overrides: Partial<Idea> = {}): Idea {
@@ -32,6 +33,20 @@ function idea(overrides: Partial<Idea> = {}): Idea {
     ...overrides,
   };
 }
+
+describe('toggleDoneStatus', () => {
+  it('marks an open idea done', () => {
+    expect(toggleDoneStatus('open')).toBe('done');
+  });
+
+  it('reopens a done idea', () => {
+    expect(toggleDoneStatus('done')).toBe('open');
+  });
+
+  it('marks a dropped idea done rather than reopening it silently', () => {
+    expect(toggleDoneStatus('dropped')).toBe('done');
+  });
+});
 
 describe('sortIdeas', () => {
   it('answers an empty list for an empty list', () => {

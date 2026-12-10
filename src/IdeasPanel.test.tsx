@@ -1,7 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Idea } from './api';
-import { IdeasPanel, ideaTagError, submitIdeaEdit, type IdeasStatus } from './IdeasPanel';
+import {
+  IdeasPanel,
+  ideaListAction,
+  ideaTagError,
+  submitIdeaCapture,
+  submitIdeaEdit,
+  type IdeasStatus,
+} from './IdeasPanel';
 import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 import type { IdeaFilter, IdeaListWriteResult, IdeaWriteResult } from './ideas';
 
@@ -128,10 +135,20 @@ describe('the queue and its filters', () => {
 
   it('renders a status filter and the tags to filter by', () => {
     const html = render(three, 'ok');
-    expect(html).toContain('id="idea-filter-status"');
-    expect(strip(html)).toContain('All statuses');
+    expect(html).toContain('aria-label="Status filter"');
+    expect(html).toContain('role="radiogroup"');
+    expect(strip(html)).toContain('All');
     expect(html).toContain('Filter by tag');
     expect(strip(html)).toContain('reading');
+  });
+
+  it('checks the status the default filter asks for, on the filter chips', () => {
+    const html = render(three, 'ok');
+    const filterHtml = html.slice(
+      html.indexOf('Status filter'),
+      html.indexOf('Filter by tag'),
+    );
+    expect(filterHtml).toContain('aria-checked="true" tabindex="0" data-checked="">Open');
   });
 
   it('writes the empty filter state with the hidden count', () => {
@@ -150,6 +167,113 @@ describe('the queue and its filters', () => {
       /aria-label="Move Rework the landing page up the queue"[^>]*disabled/,
     );
     expect(html).toMatch(/aria-label="Move Read the paper down the queue"[^>]*disabled/);
+  });
+});
+
+describe('capturing an idea on one line', () => {
+  it('renders one line: the title input and its Add button, no body field', () => {
+    const html = render([], 'ok');
+    expect(html).toContain('id="idea-new-title"');
+    expect(html).toContain('New idea — Enter adds');
+    expect(html).not.toContain('idea-new-body');
+    expect(html).not.toContain('What is it?');
+    expect(strip(html)).toContain('Add');
+  });
+
+  it('disables Add while the line is empty', () => {
+    const html = render([], 'ok');
+    expect(html).toMatch(/class="panel-button idea-add" disabled/);
+  });
+
+  it('never writes an empty capture', async () => {
+    let writes = 0;
+    const failures: string[] = [];
+    const saved = await submitIdeaCapture({
+      title: '   ',
+      write: async () => {
+        writes += 1;
+        return { ok: true, value: idea() };
+      },
+      onSaved: () => failures.push('saved'),
+      onFailed: (detail) => failures.push(detail),
+    });
+    expect(saved).toBe(false);
+    expect(writes).toBe(0);
+    expect(failures).toEqual(['An idea needs a title.']);
+  });
+
+  it('trims the line and clears it only when the write answers ok', async () => {
+    const events: string[] = [];
+    let release: (result: IdeaWriteResult) => void = () => undefined;
+    const gate = new Promise<IdeaWriteResult>((resolve) => {
+      release = resolve;
+    });
+    const saving = submitIdeaCapture({
+      title: '  A rough thought  ',
+      write: async (input) => {
+        events.push('write:' + input.title + ':' + String(input.body === ''));
+        return gate;
+      },
+      onSaved: () => events.push('saved'),
+      onFailed: (detail) => events.push('failed:' + detail),
+    });
+    await Promise.resolve();
+    expect(events).toEqual(['write:A rough thought:true']);
+
+    release({ ok: true, value: idea({ title: 'A rough thought' }) });
+    await expect(saving).resolves.toBe(true);
+    expect(events).toEqual(['write:A rough thought:true', 'saved']);
+  });
+
+  it('keeps the words and shows the refusal when the write fails', async () => {
+    const failures: string[] = [];
+    const saved = await submitIdeaCapture({
+      title: 'Kept words',
+      write: async () => ({ ok: false, detail: 'The service did not answer.' }),
+      onSaved: () => failures.push('saved'),
+      onFailed: (detail) => failures.push(detail),
+    });
+    expect(saved).toBe(false);
+    expect(failures).toEqual(['The service did not answer.']);
+  });
+});
+
+describe('the queue keyboard map', () => {
+  it('maps j and k to the next and previous card', () => {
+    expect(ideaListAction({ key: 'j', inField: false, modified: false })).toBe('next');
+    expect(ideaListAction({ key: 'k', inField: false, modified: false })).toBe('prev');
+  });
+
+  it('maps e to edit and x to toggle done', () => {
+    expect(ideaListAction({ key: 'e', inField: false, modified: false })).toBe('edit');
+    expect(ideaListAction({ key: 'x', inField: false, modified: false })).toBe('toggle-done');
+  });
+
+  it('answers the same for a capital key', () => {
+    expect(ideaListAction({ key: 'J', inField: false, modified: false })).toBe('next');
+    expect(ideaListAction({ key: 'X', inField: false, modified: false })).toBe('toggle-done');
+  });
+
+  it('never takes a key typed into a field', () => {
+    for (const key of ['j', 'k', 'e', 'x']) {
+      expect(ideaListAction({ key, inField: true, modified: false })).toBeNull();
+    }
+  });
+
+  it('never takes a modified key', () => {
+    expect(ideaListAction({ key: 'j', inField: false, modified: true })).toBeNull();
+    expect(ideaListAction({ key: 'e', inField: false, modified: true })).toBeNull();
+  });
+
+  it('leaves every other key alone', () => {
+    for (const key of ['a', 'Enter', 'Escape', 'ArrowDown', ' ']) {
+      expect(ideaListAction({ key, inField: false, modified: false })).toBeNull();
+    }
+  });
+
+  it('says the keys on the panel, where a person can see them', () => {
+    const text = strip(render(three, 'ok'));
+    expect(text).toContain('j / k move · e edit · x toggle done');
   });
 });
 
@@ -274,5 +398,55 @@ describe('one idea card', () => {
     expect(strip(render([idea()], 'rejected', new Set(['idea-1'])))).toContain(
       'not saved',
     );
+  });
+
+  it('offers Edit on the title row, without the card becoming a form', () => {
+    const html = render([idea({ title: 'Editable in place' })], 'ok');
+    expect(html).toContain('idea-title-row');
+    expect(strip(html)).toContain('Edit');
+    expect(html).not.toContain('idea-edit-title-idea-1');
+  });
+
+  it('keeps one tab stop for the queue: the first visible card', () => {
+    const html = render(three, 'ok');
+    expect(html).toContain('data-idea-id="a" tabindex="0"');
+    expect(html).toContain('data-idea-id="b" tabindex="-1"');
+  });
+});
+
+describe('the status chips', () => {
+  it.each([
+    ['open', 'Open'],
+    ['done', 'Done'],
+    ['dropped', 'Dropped'],
+  ] as const)(
+    'checks the %s chip on a %s idea, beside its Q number',
+    (status, label) => {
+      const html = render(
+        [
+          idea({
+            status,
+            dropReason: status === 'dropped' ? 'Decided against.' : null,
+          }),
+        ],
+        'ok',
+        new Set(),
+        { status: 'all', tag: null },
+      );
+      expect(html).toContain('Q1');
+      expect(html).toContain('aria-label="Status for An idea"');
+      expect(html).toContain(
+        'data-status="' + status + '" data-slot="segmented-control-item" role="radio" type="button" aria-checked="true"',
+      );
+      expect(strip(html)).toContain(label);
+    },
+  );
+
+  it('names the card and its status for a reader landing on it', () => {
+    const html = render([idea({ title: 'Named card', status: 'done' })], 'ok', new Set(), {
+      status: 'all',
+      tag: null,
+    });
+    expect(html).toContain('aria-label="Q1 Named card, Done"');
   });
 });
