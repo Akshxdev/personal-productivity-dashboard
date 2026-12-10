@@ -285,6 +285,24 @@ describe('engine: replacing the whole record', () => {
     expect(reloaded.projectionCount()).toBe(2)
   })
 
+  it('commits a replacement strictly, so an acknowledged import survives an OS crash', async () => {
+    const store = createStore()
+    const engine = await boot(store)
+    await engine.appendMany([makeInput(0), makeInput(1)])
+    const before = store.durabilities.length
+
+    await engine.replaceAll([
+      { id: '018f0000-0000-7000-8000-000000000001', kind: 'note.written', payload: { dayKey: '2026-12-10', text: 'one' } },
+    ])
+
+    // The swap is acknowledged to the person as their imported record. A
+    // relaxed commit may be lost in an OS crash after that acknowledgement,
+    // resurrecting the generation the import replaced, so it must be strict
+    // like a single user action and like wipe — unlike the batched appendBulk
+    // path, which is never acknowledged row-by-row.
+    expect(store.durabilities.slice(before)).toEqual(['strict'])
+  })
+
   it('refuses a replacement the view cannot replay, leaving the record intact', async () => {
     const store = createStore()
     const engine = await boot(store)

@@ -1468,6 +1468,44 @@ describe('the archive over the worker transport', () => {
     await expect(exportEvents()).rejects.toThrow(/malformed event log/);
   });
 
+  it('gives an archive import no read deadline, so a slow commit is not reported as an abort', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { worker } = port();
+      vi.stubGlobal('window', { __ppdWorker: worker });
+      vi.stubGlobal('fetch', vi.fn());
+
+      const bytes = new Uint8Array(await (await exportArchive()).arrayBuffer());
+      timeout.mockClear();
+
+      await expect(importArchive(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
+      // A write gets no 800 ms deadline (signalFor 'write', as importState and
+      // wipeAll already do): the commit can land long after a read would have
+      // given up, and an abort in that window used to reach the panel as
+      // "Nothing was replaced." for a record that had been replaced.
+      expect(timeout).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('refuses an archive import with no data worker instead of fetching a route the service does not have', async () => {
+    const { worker } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+    const bytes = new Uint8Array(await (await exportArchive()).arrayBuffer());
+
+    vi.stubGlobal('window', {});
+    const fetchMock = vi.fn(async () => response({ imported: 1, lastSeq: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(importArchive(bytes)).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: expect.stringMatching(/data worker/),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('wipes through the worker and reports the empty seq', async () => {
     const { worker, posted } = port();
     vi.stubGlobal('window', { __ppdWorker: worker });
@@ -1603,20 +1641,20 @@ describe('exportState and importState', () => {
     });
   });
 
-  it('imports over HTTP with the SQLite content type when there is no worker', async () => {
+  it('refuses an import with no data worker instead of fetching a route the service does not have', async () => {
+    // service/server.mjs has no /api/import route (fallthrough 404), so the
+    // old HTTP fallback could only ever fail — after the caller was told it
+    // was importing. With no worker there is nothing to import into, and the
+    // refusal must say so without touching the network.
     const fetchMock = vi.fn(async () => response({ imported: 1, lastSeq: 1 }));
     vi.stubGlobal('window', {});
     vi.stubGlobal('fetch', fetchMock);
 
     const bytes = new Uint8Array([1, 2, 3]);
-    await expect(importState(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:4317/api/import',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes,
-      }),
-    );
+    await expect(importState(bytes)).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: expect.stringMatching(/data worker/),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

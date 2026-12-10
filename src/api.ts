@@ -2715,28 +2715,27 @@ export interface ImportResult {
 }
 
 /**
- * Replace the record with a checkpoint's Events. The engine wipes, commits the
- * rows in bulk and checkpoints; a file that cannot be replayed is refused
- * before anything is replaced.
+ * Replace the record with a checkpoint's Events, through the data worker
+ * only. The router proves the bytes replay before the engine swaps the whole
+ * generation in one committed step; a file that cannot be replayed is refused
+ * before anything is replaced. There is no HTTP fallback: the local service
+ * has no `/api/import` route, so fetching one could only ever 404.
  */
 export async function importState(
   bytes: Uint8Array,
   options: FetchDayOptions = {},
 ): Promise<ImportResult> {
   const port = workerPort();
-  const response = port
-    ? await askWorker(port, '/api/import', {
-        method: 'POST',
-        body: bytes as unknown as BodyInit,
-        signal: signalFor(options, 'write'),
-      })
-    : await fetch(`${SERVICE_BASE}/api/import`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes as unknown as BodyInit,
-        cache: 'no-store',
-        signal: signalFor(options, 'write'),
-      });
+  if (!port) {
+    throw new DayRequestError(
+      'Import requires the data worker, which is not running in this page.',
+    );
+  }
+  const response = await askWorker(port, '/api/import', {
+    method: 'POST',
+    body: bytes as unknown as BodyInit,
+    signal: signalFor(options, 'write'),
+  });
 
   if (!response.ok) {
     throw new DayRequestError(
@@ -2936,8 +2935,11 @@ export async function importArchive(
 
   const port = workerPort();
   if (!port) {
-    // The HTTP service is the dev harness: it takes the checkpoint bytes.
-    return importState(archive.stateBytes, options);
+    // No HTTP fallback: the local service has no `/api/import` route, so
+    // posting the checkpoint there could only ever 404.
+    throw new DayRequestError(
+      'Import requires the data worker, which is not running in this page.',
+    );
   }
 
   const response = await askWorker(port, '/api/import', {
@@ -2946,7 +2948,10 @@ export async function importArchive(
       events: archive.eventsBytes,
       state: archive.stateBytes,
     } as unknown as BodyInit,
-    signal: signalFor(options),
+    // A write, like importState and wipeAll: no read deadline. Abandoning a
+    // write at 800 ms does not cancel it in the worker, so a slow commit
+    // would land while the caller was told it had aborted.
+    signal: signalFor(options, 'write'),
   });
   if (!response.ok) {
     throw new DayRequestError(

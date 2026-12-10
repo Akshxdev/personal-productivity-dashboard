@@ -182,6 +182,57 @@ function reasonOf(error: unknown): string {
   return String(error);
 }
 
+/**
+ * Whether a failure is a lost answer rather than a refusal: the caller's
+ * signal aborted, or a deadline fired (`AbortSignal.timeout` answers with a
+ * `TimeoutError`). Abandoning the promise does not cancel the request in the
+ * worker, so the commit may already have landed when this arrives — which is
+ * why an abort must never be reported the way a refusal is. Exported for the
+ * same reason as `afterRecordReplaced`: the rule can be proved without a DOM.
+ */
+export function isAbortFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'AbortError' || name === 'TimeoutError';
+}
+
+export type ImportOutcomeAfterAbort = 'replaced' | 'unchanged' | 'unknown';
+
+function sameEvent(a: EventRow, b: EventRow): boolean {
+  return (
+    a.seq === b.seq &&
+    a.id === b.id &&
+    a.ts === b.ts &&
+    a.kind === b.kind &&
+    a.payload === b.payload &&
+    a.schema === b.schema
+  );
+}
+
+/**
+ * What an aborted import actually did, settled by re-reading the record
+ * instead of assuming. `replaced` only when the re-read log is exactly the
+ * archive's events; `unchanged` only when the re-read succeeded and shows
+ * something else; `unknown` when the re-read itself failed. A caller may
+ * claim "was replaced" only in the first case and "nothing was
+ * replaced" only in the second — never from the abort alone.
+ */
+export async function importOutcomeAfterAbort(
+  archiveEvents: readonly EventRow[],
+  readCurrent: () => Promise<readonly EventRow[]>,
+): Promise<ImportOutcomeAfterAbort> {
+  let current: readonly EventRow[];
+  try {
+    current = await readCurrent();
+  } catch {
+    return 'unknown';
+  }
+  if (current.length !== archiveEvents.length) return 'unchanged';
+  return current.every((row, index) => sameEvent(row, archiveEvents[index]!))
+    ? 'replaced'
+    : 'unchanged';
+}
+
 function storageOf(): Storage | null {
   try {
     if (typeof window === 'undefined') return null;
@@ -515,11 +566,51 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         // otherwise render — and re-cache — the record this import replaced.
         afterRecordReplaced(clearSnapshots, announceReload, () => globalThis.location?.reload());
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (!mounted.current) return;
+        if (isAbortFailure(error)) {
+          // A lost answer is not a refusal: abandoning the promise does not
+          // cancel the worker, so the swap may have committed after the abort
+          // (the old 800 ms read deadline made exactly that window). Re-read
+          // the record and say only what the re-read proves.
+          let archiveEvents: readonly EventRow[] | null = null;
+          let outcome: ImportOutcomeAfterAbort = 'unknown';
+          try {
+            archiveEvents = (await readArchive(pending.bytes)).events;
+            outcome = await importOutcomeAfterAbort(archiveEvents, () =>
+              exportEvents(),
+            );
+          } catch {
+            outcome = 'unknown';
+          }
+          if (!mounted.current) return;
+          if (outcome === 'replaced' && archiveEvents !== null) {
+            const lastSeq = archiveEvents.reduce(
+              (max, event) => (event.seq > max ? event.seq : max),
+              0,
+            );
+            setImportNote(
+              `Imported ${archiveEvents.length} events · last seq ${lastSeq}. The import answer was lost, but a re-read shows the archive landed. Reloading the page.`,
+            );
+            setImportPreview(null);
+            pendingArchive.current = null;
+            afterRecordReplaced(clearSnapshots, announceReload, () =>
+              globalThis.location?.reload(),
+            );
+            return;
+          }
+          if (outcome === 'unchanged') {
+            setImportError(`${reasonOf(error)} Nothing was replaced.`);
+            return;
+          }
+          setImportError(
+            `${reasonOf(error)} The outcome is unknown: the record may have been replaced. Reload the page to check.`,
+          );
+          return;
+        }
         // The engine proved the whole generation before its single committed
         // swap, so a refusal here means the record is untouched; the sentence
-        // says so.
+        // says so. (An abort is not a refusal and never reaches this line.)
         setImportError(`${reasonOf(error)} Nothing was replaced.`);
       })
       .finally(() => {

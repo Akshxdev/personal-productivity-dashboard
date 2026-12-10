@@ -476,7 +476,13 @@ export class Engine {
         if (this.readOnlyFlag) {
           throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
         }
-        await this.journal.replaceAll(rows, 'relaxed')
+        // Strict, deliberately: this one swap is acknowledged to the person
+        // as their imported record (and then the page reloads onto it). A
+        // relaxed commit can be lost in an OS crash after that
+        // acknowledgement, which would resurrect the replaced generation.
+        // Relaxed is only for the batched appendBulk path, which is never
+        // acknowledged row-by-row and can be re-run whole after a crash.
+        await this.journal.replaceAll(rows, 'strict')
         this.lastLocalSeq = rows[rows.length - 1]!.seq
         this.logGenerationValue += 1
         this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }

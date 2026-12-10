@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
-import { afterRecordReplaced, autoExportDue, folderAfterCancel, watchForReload, writePreferences } from './useStorage';
+import {
+  afterRecordReplaced,
+  autoExportDue,
+  folderAfterCancel,
+  importOutcomeAfterAbort,
+  isAbortFailure,
+  watchForReload,
+  writePreferences,
+} from './useStorage';
+import type { EventRow } from '../../core/events';
 
 /**
  * The daily backup's due rule, without a browser: once per local day, and then
@@ -119,6 +128,48 @@ describe('a preference write', () => {
 
     // No storage at all is a refusal, not a silent success.
     expect(writePreferences(null, EMPTY_PREFERENCES)).toBe(false);
+  });
+});
+
+describe('an import whose answer was lost', () => {
+  const archiveRow: EventRow = {
+    seq: 1,
+    id: '018f0000-0000-7000-8000-000000000001',
+    ts: '2026-12-04T09:00:00.000Z',
+    kind: 'block.created',
+    payload: '{"dayKey":"2026-12-04"}',
+    schema: 1,
+  };
+  const previousRow: EventRow = { ...archiveRow, id: '018f0000-0000-7000-8000-000000000009', kind: 'note.written' };
+
+  it('recognises the abort a timed-out write answers with', () => {
+    expect(isAbortFailure(new DOMException('timed out', 'TimeoutError'))).toBe(true);
+    expect(isAbortFailure(new DOMException('aborted', 'AbortError'))).toBe(true);
+    expect(isAbortFailure(new Error('state.sqlite does not match'))).toBe(false);
+    expect(isAbortFailure(null)).toBe(false);
+  });
+
+  it('re-reads and reports replaced when the archive landed before the abort', async () => {
+    // Abort-after-commit: the worker committed the swap, then the answer was
+    // lost (the old 800 ms read deadline on importArchive). The panel must
+    // discover this by re-reading, not claim "Nothing was replaced."
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => [{ ...archiveRow }]),
+    ).resolves.toBe('replaced');
+  });
+
+  it('reports unchanged only when the re-read still shows the previous record', async () => {
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => [{ ...previousRow }]),
+    ).resolves.toBe('unchanged');
+  });
+
+  it('reports unknown, never unchanged, when the re-read itself fails', async () => {
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => {
+        throw new Error('data worker unavailable');
+      }),
+    ).resolves.toBe('unknown');
   });
 });
 

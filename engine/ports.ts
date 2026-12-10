@@ -12,9 +12,11 @@ export interface Checkpoint {
 }
 
 /**
- * `strict` is used for one user action: the write is acknowledged only after
- * IndexedDB has committed it. `relaxed` is used only by bulk import, where a
- * crash re-runs the whole import rather than showing half of it.
+ * `strict` is used for one user action and for a whole-record replacement:
+ * the write is acknowledged only after IndexedDB has committed it, so an
+ * acknowledged import cannot be lost in an OS crash. `relaxed` is used only
+ * by the batched bulk-append path, where a crash re-runs the whole import
+ * rather than showing half of it.
  */
 export type Durability = 'strict' | 'relaxed'
 
