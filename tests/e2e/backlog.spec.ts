@@ -214,11 +214,17 @@ test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss g
 
   const item = row(page, 'Keyboard work');
   await expect(item).toBeVisible();
-  await item.focus();
-  await page.keyboard.press('Enter');
-  const reached = await activeElement(page);
-  expect(reached.id, 'Enter lands on the day field').toMatch(/^backlog-day-/);
-  expect(reached.className).toContain('backlog-day-input');
+  // The row is a group of real controls, not a focusable widget claiming an
+  // Enter shortcut: focus goes to the note, the fields and the buttons.
+  expect(await item.getAttribute('tabindex')).toBeNull();
+  expect(await item.getAttribute('aria-keyshortcuts')).toBeNull();
+  const noteField = item.locator('.backlog-note-input');
+  await noteField.focus();
+  await page.keyboard.press('ArrowDown');
+  const stayed = await activeElement(page);
+  expect(stayed.className, 'a text field keeps its own arrow keys').toContain(
+    'backlog-note-input',
+  );
 
   // Dismiss: cancel with Escape, and the trigger takes the focus back.
   const dismissTrigger = item.locator('.backlog-drop-open');
@@ -244,20 +250,54 @@ test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss g
   await expect(item.locator('.backlog-drop')).toHaveCount(0);
   expect((await activeElement(page)).className).toContain('backlog-drop-open');
 
-  // A typed note is not thrown away when the tab goes: `pagehide` hands the
-  // draft to the record, so a reload starts from what was typed.
-  const noteField = item.locator('.backlog-note-input');
-  await noteField.fill('Typed then closed');
-  await expect(noteField).toHaveValue('Typed then closed');
+  // A typed note is not thrown away when the tab goes, and the closing flush
+  // does not race the save already in flight: slow the first note write down,
+  // blur (that save starts), then make a newer draft and dispatch pagehide.
+  // Through the one writer the flush waits for the older save and lands after
+  // it; a flush that wrote immediately would be overwritten by the older one.
+  await noteField.fill('first draft');
+  await page.evaluate(() => {
+    const worker = (window as unknown as WindowWithWorker).__ppdWorker;
+    if (!worker) throw new Error('the page has no data worker');
+    const original = worker.postMessage.bind(worker);
+    let delayed = false;
+    worker.postMessage = (message: unknown) => {
+      const request = message as { type?: string; method?: string; path?: string };
+      const isNoteWrite =
+        request.type === 'request' &&
+        request.method === 'PATCH' &&
+        String(request.path).startsWith('/api/backlog/');
+      if (isNoteWrite && !delayed) {
+        delayed = true;
+        setTimeout(() => original(message), 500);
+        return;
+      }
+      original(message);
+    };
+  });
+  await noteField.evaluate((element) => (element as HTMLElement).blur());
+  // The field is read-only while the save runs, but the draft can still move
+  // under it (a paste, an IME): set the value the way React notices.
+  await noteField.evaluate((element) => {
+    const input = element as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    setter?.call(input, 'second draft');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+
   await expect
     .poll(async () => {
-      const written = (await events(page)).filter(
-        (row) => row.kind === 'backlog.note_written',
+      const queue = await call(page, 'GET', '/api/backlog');
+      const kept = (queue.body.items as Array<Record<string, unknown>>).find(
+        (entry) => entry.blockId === blockId,
       );
-      return written.some((row) => payloadOf(row).to === 'Typed then closed');
+      return kept?.note;
     })
-    .toBe(true);
+    .toBe('second draft');
 
   console.log(`[backlog] keyboard gate on ${browserName}`);
 });

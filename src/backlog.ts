@@ -77,9 +77,11 @@ export function backlogSummaryLabel(
   items: readonly BacklogItem[],
   now: Date = new Date(),
 ): string {
-  const oldest = oldestOpenItem(items);
-  if (!oldest) return 'empty';
-  return `${countOpenBacklog(items)} · oldest ${formatAge(ageDays(oldest.enteredAt, now))}`;
+  // One derivation, used by the label and the snapshot alike: the service
+  // owns the rule, and the client mirrors it in exactly one named function.
+  const summary = summarizeBacklog(items, now);
+  if (summary.oldestOpenAgeDays === null) return 'empty';
+  return `${summary.openCount} · oldest ${formatAge(summary.oldestOpenAgeDays)}`;
 }
 
 /** Replace one item and keep the list in order; append it if it is new. */

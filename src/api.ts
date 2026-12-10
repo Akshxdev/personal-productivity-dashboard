@@ -429,6 +429,11 @@ export interface DayNote {
 export interface FetchDayOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /**
+   * Let the request outlive the page. The closing-tab flush of a note sets it
+   * so the browser finishes the write after the document is gone.
+   */
+  keepalive?: boolean;
 }
 
 export const IDEA_STATUSES = ['open', 'done', 'dropped'] as const;
@@ -2111,6 +2116,7 @@ async function requestBacklogItem(
         : { Accept: 'application/json', 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: 'no-store',
+    ...(options.keepalive ? { keepalive: true } : {}),
     signal: signalFor(options, 'write'),
   });
 

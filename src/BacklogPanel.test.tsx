@@ -8,6 +8,7 @@ import {
 import type { BacklogItem } from './api';
 import type { BacklogWriteResult } from './backlog';
 import {
+  BacklogNoteField,
   BacklogPanel,
   deferTargetDay,
   dismissReasonError,
@@ -147,22 +148,72 @@ describe('an item in the open queue', () => {
     expect(html).toMatch(new RegExp(`maxlength="${MAX_BACKLOG_NOTE_LENGTH}"`, 'i'));
   });
 
-  it('is a focusable group whose Enter hint names the fields it reaches', () => {
+  it('is a labelled group, not a focusable widget claiming an Enter shortcut', () => {
     const html = render([item()], { open: true });
 
     expect(html).toMatch(/<article[^>]*data-backlog-row="backlog-1"/);
-    expect(html).toMatch(/<article[^>]*tabindex="0"/);
     expect(html).toMatch(/<article[^>]*role="group"/);
     expect(html).toMatch(/<article[^>]*aria-labelledby="backlog-title-backlog-1"/);
-    expect(html).toContain('title="Enter moves to the day and start fields.');
+    // The row is a container of real controls. Focus goes to them; the row
+    // itself is not a widget and does not claim a key it does not own.
+    expect(html).not.toMatch(/<article[^>]*tabindex/);
+    expect(html).not.toMatch(/<article[^>]*aria-keyshortcuts/);
+    expect(html).not.toContain('title="Enter moves');
   });
 
-  it('says which note is unsaved before anything is written', () => {
-    const html = render([item({ note: 'recorded' })], { open: true });
+  it('marks a draft that differs from the record as unsaved', () => {
+    const html = renderToStaticMarkup(
+      <BacklogNoteField
+        id="note-1"
+        draft="typed but not saved"
+        saved={false}
+        busy={false}
+        error={null}
+        conflict={null}
+        maxLength={MAX_BACKLOG_NOTE_LENGTH}
+        onChange={() => undefined}
+        onBlur={() => undefined}
+        onKeyDown={() => undefined}
+        onUseSaved={() => undefined}
+      />,
+    );
 
-    expect(html).toContain('role="status"');
+    expect(html).toContain('value="typed but not saved"');
+    expect(html).toContain('>unsaved<');
     expect(html).not.toContain('aria-busy');
     expect(html).not.toContain('aria-invalid');
+  });
+
+  it('writes the saving, refused and conflict states instead of hiding them', () => {
+    const field = (overrides: Partial<Parameters<typeof BacklogNoteField>[0]>) => (
+      <BacklogNoteField
+        id="note-1"
+        draft="typed"
+        saved={false}
+        busy={false}
+        error={null}
+        conflict={null}
+        maxLength={MAX_BACKLOG_NOTE_LENGTH}
+        onChange={() => undefined}
+        onBlur={() => undefined}
+        onKeyDown={() => undefined}
+        onUseSaved={() => undefined}
+        {...overrides}
+      />
+    );
+
+    const saving = renderToStaticMarkup(field({ busy: true }));
+    expect(saving).toContain('saving…');
+    expect(saving).toContain('aria-busy="true"');
+
+    const refused = renderToStaticMarkup(field({ error: 'The note was not saved.' }));
+    expect(refused).toContain('aria-invalid="true"');
+    expect(refused).toContain('role="alert"');
+    expect(refused).toContain('aria-describedby="note-1-error"');
+
+    const conflict = renderToStaticMarkup(field({ conflict: 'from elsewhere' }));
+    expect(conflict).toContain('The record changed this note. Your draft is kept.');
+    expect(conflict).toContain('Use the saved note');
   });
 
   it('reads an empty queue as an achievement when opened', () => {
@@ -204,15 +255,27 @@ describe('the schedule rule, imported from the service', () => {
     expect(scheduleStartError('23:00', 60)).toBeNull();
   });
 
-  it('refuses a start the grid cannot draw', () => {
-    expect(scheduleStartError('09:07', 60)).toBe('Pick a start on the quarter hour.');
+  it('refuses a start the grid cannot draw, in the service’s words', () => {
+    expect(scheduleStartError('09:07', 60)).toBe(
+      'startMin and endMin must be multiples of 15.',
+    );
     expect(scheduleStartError('', 60)).toBe('Pick a start time.');
   });
 
-  it('refuses a block that would end after midnight', () => {
-    // The old panel said yes to this one; `validateRange` says no.
+  it('refuses a block that would end after midnight, in the service’s words', () => {
     expect(scheduleStartError('23:45', 60)).toBe(
-      'That block would end after midnight. Pick an earlier start.',
+      'The block must stay inside 0..1440 minutes.',
+    );
+  });
+
+  it('refuses an item with no usable length instead of padding it to a quarter hour', () => {
+    // The old caller padded a zero-length item to 15 minutes, so the field
+    // said yes to a duration the service refuses.
+    expect(scheduleStartError('09:15', 0)).toBe(
+      'startMin must be earlier than endMin.',
+    );
+    expect(scheduleStartError('09:15', -15)).toBe(
+      'startMin must be earlier than endMin.',
     );
   });
 });

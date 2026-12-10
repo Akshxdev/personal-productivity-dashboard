@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type {
+  FormEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  Ref,
+} from 'react';
 import {
   MAX_BACKLOG_NOTE_LENGTH,
   MAX_DROP_REASON_LENGTH,
@@ -10,6 +14,12 @@ import { GRID_MINUTES, validateRange } from '../service/blocks.mjs';
 import { addDays } from '../service/day.mjs';
 import type { BacklogItem } from './api';
 import { backlogSummaryLabel, formatAge, type BacklogWriteResult } from './backlog';
+import {
+  adoptNote,
+  createNoteWriter,
+  type NoteWriteOptions,
+  type NoteWriter,
+} from './backlogNote';
 import { formatDayMinutes, minutesFromClock } from './time';
 
 /**
@@ -54,10 +64,10 @@ export function dismissReasonError(reason: string): string | null {
 }
 
 /**
- * A scheduled block starts on the quarter-hour the grid draws and has to end
- * by midnight. `GRID_MINUTES` and `validateRange` are the service's own rule:
- * `23:45` plus an hour is refused here for the same reason the record refuses
- * it.
+ * A scheduled block must fit the day, on the grid, with a real length.
+ * `validateRange` is the service's own rule and its own sentence: the panel
+ * does not keep a second copy of the grid check or of the midnight check, so
+ * the field and the record cannot disagree about either.
  */
 export function scheduleStartError(
   value: string,
@@ -65,10 +75,8 @@ export function scheduleStartError(
 ): string | null {
   const startMin = minutesFromClock(value);
   if (startMin === null) return 'Pick a start time.';
-  if (startMin % GRID_MINUTES !== 0) return 'Pick a start on the quarter hour.';
   const range = validateRange(startMin, startMin + durationMinutes);
-  if (!range.ok) return 'That block would end after midnight. Pick an earlier start.';
-  return null;
+  return range.ok ? null : range.detail;
 }
 
 /**
@@ -95,7 +103,11 @@ export interface BacklogPanelProps {
   today: string;
   open: boolean;
   onToggle: () => void;
-  onNote: (id: string, note: string) => Promise<BacklogWriteResult>;
+  onNote: (
+    id: string,
+    note: string,
+    options?: NoteWriteOptions,
+  ) => Promise<BacklogWriteResult>;
   /**
    * Schedule an item onto a day and a start. Without `startMin` the service
    * picks the first free slot on that day.
@@ -182,10 +194,11 @@ export function BacklogPanel({
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+    // A text field keeps its own arrow keys.
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
 
     const row = target.closest<HTMLElement>('[data-backlog-row]');
-    // A note or a verb input keeps its own arrow keys.
-    if (!row || row !== target) return;
+    if (!row) return;
 
     const rows = Array.from(
       listRef.current?.querySelectorAll<HTMLElement>('[data-backlog-row]') ?? [],
@@ -196,8 +209,13 @@ export function BacklogPanel({
     const direction = event.key === 'ArrowDown' ? 1 : -1;
     const next = rows[nextRowIndex(index, rows.length, direction)];
     if (!next) return;
+    // The row is a group, not a widget: move focus to its first real control.
+    const control = next.querySelector<HTMLElement>(
+      'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    if (!control) return;
     event.preventDefault();
-    next.focus();
+    control.focus();
   };
 
   const onSectionKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -307,6 +325,88 @@ export function BacklogPanel({
   );
 }
 
+export interface BacklogNoteFieldProps {
+  id: string;
+  /** What the person has typed. */
+  draft: string;
+  /** True when the draft is already what the record holds. */
+  saved: boolean;
+  busy: boolean;
+  error: string | null;
+  /** The record's note when it changed under an edited draft. */
+  conflict: string | null;
+  maxLength: number;
+  inputRef?: Ref<HTMLInputElement>;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
+  /** Take the record's note and drop the kept draft. */
+  onUseSaved: () => void;
+}
+
+/**
+ * One note field, with every state it can be in written out: saved, unsaved,
+ * saving, refused, and the conflict where the record changed the note under a
+ * draft the person edited. It is a component of its own so the static suite
+ * can render the unsaved and conflict states, which a first paint of the panel
+ * never reaches.
+ */
+export function BacklogNoteField({
+  id,
+  draft,
+  saved,
+  busy,
+  error,
+  conflict,
+  maxLength,
+  inputRef,
+  onChange,
+  onBlur,
+  onKeyDown,
+  onUseSaved,
+}: BacklogNoteFieldProps) {
+  const errorId = `${id}-error`;
+  return (
+    <div className="backlog-note">
+      <label className="backlog-note-label" htmlFor={id}>
+        Why it is here
+      </label>
+      <input
+        id={id}
+        ref={inputRef}
+        className="idea-input backlog-note-input"
+        value={draft}
+        maxLength={maxLength}
+        placeholder="Optional note"
+        autoComplete="off"
+        aria-busy={busy ? true : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        readOnly={busy}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={onBlur}
+        onKeyDown={onKeyDown}
+      />
+      <span className="backlog-note-state mono" role="status">
+        {busy ? 'saving…' : saved ? '' : 'unsaved'}
+      </span>
+      {conflict !== null ? (
+        <p className="backlog-note-conflict" role="status">
+          The record changed this note. Your draft is kept.{' '}
+          <button type="button" className="panel-link" onClick={onUseSaved}>
+            Use the saved note
+          </button>
+        </p>
+      ) : null}
+      {error ? (
+        <p className="idea-error" id={errorId} role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The verb in flight, so the row can say it and refuse a second write. */
 type Verb = 'schedule' | 'defer' | 'dismiss';
 
@@ -330,7 +430,11 @@ function BacklogRow({
   item: BacklogItem;
   now: Date;
   today: string;
-  onNote: (id: string, note: string) => Promise<BacklogWriteResult>;
+  onNote: (
+    id: string,
+    note: string,
+    options?: NoteWriteOptions,
+  ) => Promise<BacklogWriteResult>;
   onReschedule: (
     id: string,
     day: string,
@@ -343,6 +447,7 @@ function BacklogRow({
 }) {
   const [noteDraft, setNoteDraft] = useState(item.note);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteConflict, setNoteConflict] = useState<string | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
   const [day, setDay] = useState(today);
   const [start, setStart] = useState(formatDayMinutes(item.startMin));
@@ -351,10 +456,11 @@ function BacklogRow({
   const [error, setError] = useState<VerbError | null>(null);
   const [verb, setVerb] = useState<Verb | null>(null);
   const canceledNote = useRef(false);
-  const noteWrite = useRef<Promise<boolean> | null>(null);
+  /** The record note this draft was last typed against. */
+  const noteBase = useRef(item.note);
+  const noteWriter = useRef<NoteWriter | null>(null);
   const verbBusy = useRef(false);
   const noteRef = useRef<HTMLInputElement | null>(null);
-  const dayRef = useRef<HTMLInputElement | null>(null);
   const dropTriggerRef = useRef<HTMLButtonElement | null>(null);
   const noteTakenFocus = useRef(false);
   const noteId = `backlog-note-${item.id}`;
@@ -372,13 +478,10 @@ function BacklogRow({
     onNoteFocused?.();
   }, [focusNote, onNoteFocused]);
 
-  useEffect(() => {
-    setNoteDraft(item.note);
-  }, [item.note]);
-
   /**
-   * The draft and the item it belongs to, for the one flush that cannot wait
-   * for React: a tab that is closing.
+   * The draft and the record it belongs to, for the callbacks that cannot wait
+   * for React: a tab that is closing, and a write that answers after the row
+   * has rendered again.
    */
   const draftRef = useRef(noteDraft);
   const savedRef = useRef(item.note);
@@ -387,58 +490,84 @@ function BacklogRow({
   savedRef.current = item.note;
   onNoteRef.current = onNote;
 
+  /**
+   * The record's note changed under the draft. A draft nobody edited follows
+   * it; an edited draft is kept, and the conflict is shown rather than
+   * silently clobbered by the next sweep.
+   */
   useEffect(() => {
-    // Closing or reloading the tab must not throw a typed note away. The write
-    // is started synchronously and the worker owns it, so a note that was
-    // typed is a note the record has been asked to keep.
+    const decision = adoptNote({
+      incoming: item.note,
+      draft: draftRef.current,
+      base: noteBase.current,
+    });
+    noteBase.current = item.note;
+    if (decision.status === 'adopted') {
+      setNoteDraft(decision.draft);
+      setNoteConflict(null);
+    } else {
+      setNoteConflict(decision.incoming);
+    }
+  }, [item.note]);
+
+  /** One write of the note, reporting the record's answer to the row. */
+  const writeNoteRef = useRef(
+    async (_text: string, _options?: NoteWriteOptions): Promise<boolean> => false,
+  );
+  writeNoteRef.current = async (text, options) => {
+    try {
+      const result = await onNoteRef.current(item.id, text, options);
+      if (!result.ok) {
+        setNoteError(result.detail);
+        return false;
+      }
+      setNoteError(null);
+      setNoteConflict(null);
+      noteBase.current = result.value.note;
+      savedRef.current = result.value.note;
+      setNoteDraft(result.value.note);
+      return true;
+    } catch {
+      setNoteError('The note was not saved. The record did not answer.');
+      return false;
+    }
+  };
+  if (noteWriter.current === null) {
+    noteWriter.current = createNoteWriter((text, options) =>
+      writeNoteRef.current(text, options),
+    );
+  }
+  const writer = noteWriter.current;
+
+  useEffect(() => {
+    // Closing or reloading the tab must not throw a typed note away. This goes
+    // through the same single-flight writer as a blur: an older save already in
+    // flight lands first, then the newest draft goes out with keepalive. A
+    // failure is put on the row instead of being swallowed.
     const flush = () => {
       const next = draftRef.current.trim();
       if (next === savedRef.current) return;
-      void onNoteRef.current(item.id, next).catch(() => undefined);
+      void writer.flush(next).then((saved) => {
+        if (!saved) setNoteError('The note was not saved. The record did not answer.');
+      });
     };
     window.addEventListener('pagehide', flush);
     return () => window.removeEventListener('pagehide', flush);
-  }, [item.id]);
+  }, [item.id, writer]);
 
   /**
    * Save the note. One save at a time: a blur, a verb and a second edit must
    * not race, so a caller that arrives while a save is in flight waits for its
-   * answer instead of starting a second write or clearing `noteBusy` under it.
+   * answer instead of starting a second write.
    */
-  const commitNote = (): Promise<boolean> => {
-    const inFlight = noteWrite.current;
-    if (inFlight) return inFlight;
-
-    const next = noteDraft.trim();
-    if (next === item.note) {
-      setNoteDraft(item.note);
+  const commitNote = (text: string = draftRef.current): Promise<boolean> => {
+    const next = text.trim();
+    if (next === savedRef.current) {
+      setNoteDraft(savedRef.current);
       return Promise.resolve(true);
     }
-
-    const run = (async (): Promise<boolean> => {
-      setNoteBusy(true);
-      try {
-        const result = await onNote(item.id, next);
-        if (!result.ok) {
-          setNoteError(result.detail);
-          return false;
-        }
-        setNoteError(null);
-        setNoteDraft(result.value.note);
-        return true;
-      } catch {
-        setNoteError('The note was not saved. The record did not answer.');
-        return false;
-      } finally {
-        setNoteBusy(false);
-      }
-    })();
-
-    noteWrite.current = run;
-    void run.then(() => {
-      if (noteWrite.current === run) noteWrite.current = null;
-    });
-    return run;
+    setNoteBusy(true);
+    return writer.save(next).finally(() => setNoteBusy(false));
   };
 
   /**
@@ -447,16 +576,32 @@ function BacklogRow({
    * silently and dropping the edit.
    */
   const flushNote = async (): Promise<boolean> => {
-    const inFlight = noteWrite.current;
-    if (inFlight) return inFlight;
-    if (noteDraft.trim() === item.note) return true;
+    const pending = writer.pending();
+    if (pending) return pending;
+    if (draftRef.current.trim() === savedRef.current) return true;
     return commitNote();
+  };
+
+  /** Take the record's note and drop the draft that was kept beside it. */
+  const useSavedNote = () => {
+    noteBase.current = item.note;
+    setNoteDraft(item.note);
+    setNoteConflict(null);
+    setNoteError(null);
+  };
+
+  /** Throw the draft away and go back to what the record holds. */
+  const cancelNote = () => {
+    noteBase.current = item.note;
+    setNoteDraft(item.note);
+    setNoteConflict(null);
+    setNoteError(null);
   };
 
   const onNoteBlur = () => {
     if (canceledNote.current) {
       canceledNote.current = false;
-      setNoteDraft(item.note);
+      cancelNote();
       return;
     }
     void commitNote();
@@ -472,7 +617,7 @@ function BacklogRow({
       event.preventDefault();
       event.stopPropagation();
       canceledNote.current = true;
-      setNoteDraft(item.note);
+      cancelNote();
       event.currentTarget.blur();
     }
   };
@@ -485,10 +630,7 @@ function BacklogRow({
     try {
       // The rule lives in the service; the panel asks it early so the person
       // reads one sentence instead of a refused round trip.
-      const startError = scheduleStartError(
-        start,
-        Math.max(GRID_MINUTES, item.endMin - item.startMin),
-      );
+      const startError = scheduleStartError(start, item.endMin - item.startMin);
       if (startError) {
         setError({ field: 'start', detail: startError });
         return;
@@ -589,15 +731,6 @@ function BacklogRow({
     dropTriggerRef.current?.focus();
   };
 
-  const onRowKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    // The first editable control, not the submit button: Enter twice must not
-    // create a block before the person has seen the day and the start.
-    dayRef.current?.focus();
-  };
-
   const headingId = `backlog-title-${item.id}`;
 
   return (
@@ -605,12 +738,8 @@ function BacklogRow({
       className="backlog-item"
       role="group"
       aria-labelledby={headingId}
-      aria-keyshortcuts="Enter"
       data-cause={item.cause}
       data-backlog-row={item.id}
-      tabIndex={0}
-      title="Enter moves to the day and start fields. Up and down move between items."
-      onKeyDown={onRowKeyDown}
     >
       <div className="backlog-item-head">
         <h3 className="backlog-title" id={headingId}>
@@ -627,38 +756,23 @@ function BacklogRow({
         waiting {formatAge(ageDays(item.enteredAt, now))}
       </p>
 
-      <div className="backlog-note">
-        <label className="backlog-note-label" htmlFor={noteId}>
-          Why it is here
-        </label>
-        <input
-          id={noteId}
-          ref={noteRef}
-          className="idea-input backlog-note-input"
-          value={noteDraft}
-          maxLength={MAX_BACKLOG_NOTE_LENGTH}
-          placeholder="Optional note"
-          autoComplete="off"
-          aria-busy={noteBusy ? true : undefined}
-          aria-invalid={noteError ? true : undefined}
-          aria-describedby={noteError ? `${noteId}-error` : undefined}
-          readOnly={noteBusy}
-          onChange={(event) => {
-            setNoteDraft(event.target.value);
-            if (noteError) setNoteError(null);
-          }}
-          onBlur={onNoteBlur}
-          onKeyDown={onNoteKeyDown}
-        />
-        <span className="backlog-note-state mono" role="status">
-          {noteBusy ? 'saving…' : noteSaved ? '' : 'unsaved'}
-        </span>
-        {noteError ? (
-          <p className="idea-error" id={`${noteId}-error`} role="alert">
-            {noteError}
-          </p>
-        ) : null}
-      </div>
+      <BacklogNoteField
+        id={noteId}
+        draft={noteDraft}
+        saved={noteSaved}
+        busy={noteBusy}
+        error={noteError}
+        conflict={noteConflict}
+        maxLength={MAX_BACKLOG_NOTE_LENGTH}
+        inputRef={noteRef}
+        onChange={(value) => {
+          setNoteDraft(value);
+          if (noteError) setNoteError(null);
+        }}
+        onBlur={onNoteBlur}
+        onKeyDown={onNoteKeyDown}
+        onUseSaved={useSavedNote}
+      />
 
       <div className="backlog-verbs">
         <form className="backlog-reschedule" noValidate onSubmit={schedule}>
@@ -667,7 +781,6 @@ function BacklogRow({
           </label>
           <input
             id={`backlog-day-${item.id}`}
-            ref={dayRef}
             className="backlog-day-input mono"
             type="date"
             value={day}

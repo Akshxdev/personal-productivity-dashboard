@@ -23,11 +23,13 @@ import {
   importArchive,
   importState,
   pickIdea,
+  saveBacklogNote,
   saveNote,
   setNoteCheck,
   startSession,
   stopSession,
   wipeAll,
+  type BacklogItem,
   type DayLogPayload,
   type DayPayload,
   type Idea,
@@ -70,6 +72,49 @@ function response(body: unknown, status = 200) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+const backlogItem: BacklogItem = {
+  id: 'backlog-1',
+  blockId: 'block-1',
+  cause: 'missed',
+  note: 'why it slipped',
+  status: 'open',
+  day: '2026-12-04',
+  startMin: 540,
+  endMin: 600,
+  title: 'Deep work',
+  enteredAt: '2026-12-04T10:00:00.000Z',
+  updatedAt: '2026-12-04T10:05:00.000Z',
+  resolvedAt: null,
+  rescheduledBlockId: null,
+  rescheduledDay: null,
+  late: false,
+  dropReason: null,
+};
+
+describe('saveBacklogNote', () => {
+  it('carries keepalive when the closing tab flushes the note', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(backlogItem));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await saveBacklogNote('backlog-1', 'why it slipped', { keepalive: true });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:4317/api/backlog/backlog-1');
+    expect(init.method).toBe('PATCH');
+    expect(init.keepalive).toBe(true);
+  });
+
+  it('leaves keepalive off an ordinary save', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(backlogItem));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await saveBacklogNote('backlog-1', 'why it slipped');
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.keepalive).toBeUndefined();
+  });
 });
 
 describe('fetchDay', () => {

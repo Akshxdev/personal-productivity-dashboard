@@ -7,6 +7,7 @@
  */
 
 import type { DayStatus } from './dayStatus';
+import { createRemoteNotice } from './remoteNotice';
 import type { IdeasStatus } from '../IdeasPanel';
 import type { HabitsStatus } from '../HabitsPanel';
 import type { BacklogFeedStatus } from '../BacklogPanel';
@@ -341,17 +342,6 @@ export function useWorkspace() {
   const writeSeq = useRef(0);
   // The reload in flight, so a newer one can abort it and the day can drop it.
   const reloadRef = useRef<AbortController | null>(null);
-  // The last seq this tab wrote itself, and the debounced read another tab's
-  // write asks for. The engine broadcasts every commit; a notice at or below
-  // `ownLastSeq` is already on screen, and one above it is a fact from another
-  // tab that this tab's view has not replayed yet.
-  const ownLastSeq = useRef(0);
-  // The highest seq another tab has announced. The 50 ms debounce must never
-  // throw a newer notice away just because a timer is already pending: the
-  // timer reads this maximum when it fires, so no burst can drop the fact
-  // that decides whether a refresh is owed at all.
-  const maxRemoteSeq = useRef(0);
-  const remoteReadTimer = useRef<number | null>(null);
   // The view as of the last render, mirrored for the broadcast listener: it
   // must refresh the board that is open without re-subscribing (and losing a
   // pending timer) on every view change.
@@ -787,8 +777,8 @@ export function useWorkspace() {
   }, [displayedDay]);
 
   // Every commit this tab makes is also pushed to the page, after the worker
-  // has applied it. Remember the highest one so the broadcast listener below
-  // can tell "my own write, already drawn" from "another tab's write".
+  // has applied it. The log grew; whoever reads it (the archive, an open note)
+  // re-reads.
   useEffect(() => {
     const worker = window.__ppdWorker as
       | (NonNullable<typeof window.__ppdWorker> & {
@@ -803,8 +793,6 @@ export function useWorkspace() {
     const onMessage = (event: MessageEvent): void => {
       const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
       if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      if (message.lastSeq > ownLastSeq.current) ownLastSeq.current = message.lastSeq;
-      // The log grew. Whoever reads it (the archive, an open note) re-reads.
       setLogRevision((revision) => revision + 1);
     };
     worker.addEventListener('message', onMessage);
@@ -813,9 +801,9 @@ export function useWorkspace() {
 
   // The other half of a multi-tab page: another tab's committed write reaches
   // the journal and the `ppd` channel, but this tab's view has not replayed it
-  // and its reads do not catch up on their own. Read the day once for a burst
-  // of notices, and let the write path's existing catch-up cover the case where
-  // this tab is writing too.
+  // and its reads do not catch up on their own. Refresh every surface once for
+  // a burst of notices: the day, the week's unconfirmed copy, the month rail and
+  // the backlog (the queue is a projection of the same log).
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     let channel: BroadcastChannel;
@@ -825,37 +813,25 @@ export function useWorkspace() {
       return;
     }
 
-    const onMessage = (event: MessageEvent): void => {
-      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
-      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      // Keep the highest seq of the burst, even while a refresh is already
-      // pending: the debounce is for the read it saves, not a reason to forget
-      // a fact that decides whether a refresh is owed at all.
-      if (message.lastSeq > maxRemoteSeq.current) maxRemoteSeq.current = message.lastSeq;
-      if (remoteReadTimer.current !== null) return;
-      remoteReadTimer.current = window.setTimeout(() => {
-        remoteReadTimer.current = null;
-        // The direct worker notice may have arrived first; then this was this
-        // tab's own write and the screen already has it.
-        if (maxRemoteSeq.current <= ownLastSeq.current) return;
-        setLogRevision((revision) => revision + 1);
-        reload();
-        // The Day read is not the whole page: the Week board's copy preview
-        // and the Month rail would run against stale facts for as long as
-        // they stayed open. Refresh the week whenever the week view is open
-        // (and mark it unconfirmed until that re-read answers), and refresh
-        // the month rail on *any* remote write — the rail is mounted beside
-        // the day view too, so gating the month on the open view left it on
-        // the pre-write month until the next view switch.
+    const notice = createRemoteNotice({
+      refreshLog: () => setLogRevision((revision) => revision + 1),
+      reloadDay: reload,
+      refreshWeek: () => {
+        // Mark the week unconfirmed until that re-read answers, so a local
+        // guess is never shown or cached as the service's answer.
         weekSeq.current += 1;
         weekUnconfirmedSeq.current = weekSeq.current;
         setWeekStatus('unconfirmed');
         setWeekReload((count) => count + 1);
-        setMonthReload((count) => count + 1);
-        // A write in another tab moves the backlog too: the queue is a
-        // projection of the same log. The sweep is also its read, so one pass
-        // brings that surface up to date with the day.
-      }, 50);
+      },
+      refreshMonth: () => setMonthReload((count) => count + 1),
+      refreshBacklog: () => setBacklogReload((count) => count + 1),
+    });
+
+    const onMessage = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
+      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
+      notice.notice(message.lastSeq);
     };
 
     // A wipe or an import in another tab does not replay a tail: those swap
@@ -879,10 +855,7 @@ export function useWorkspace() {
       channel.removeEventListener('message', onMessage);
       channel.removeEventListener('message', onReplaced);
       channel.close();
-      if (remoteReadTimer.current !== null) {
-        window.clearTimeout(remoteReadTimer.current);
-        remoteReadTimer.current = null;
-      }
+      notice.dispose();
     };
   }, [reload]);
 
@@ -1598,7 +1571,8 @@ export function useWorkspace() {
   );
 
   const handleBacklogNote = useCallback(
-    (id: string, note: string) => backlogWrite(() => saveBacklogNote(id, note)),
+    (id: string, note: string, options?: { keepalive?: boolean }) =>
+      backlogWrite(() => saveBacklogNote(id, note, options)),
     [backlogWrite],
   );
 
