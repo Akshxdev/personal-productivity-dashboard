@@ -39,6 +39,7 @@ import { NoteDrawer } from '../NoteDrawer';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
 import { countOpen } from '../ideas';
+import { streakUnit, streakZeroReason } from '../habits';
 import { shiftMonth } from '../month';
 import { shiftWeek } from '../week';
 import '../ui/tokens.css';
@@ -203,6 +204,10 @@ function RailMonth({ ws }: { ws: Workspace }) {
 /** The streak is a fact about habits, shown once beside them. */
 function RailStreak({ ws }: { ws: Workspace }) {
   const streak = ws.habits?.streak ?? null;
+  const zeroReason =
+    ws.habits !== null && ws.habits.streak.current === 0
+      ? streakZeroReason(ws.habits.lastJudgedDay)
+      : null;
 
   return (
     <section className="shell-panel shell-streak" aria-label="Streak">
@@ -213,11 +218,11 @@ function RailStreak({ ws }: { ws: Workspace }) {
       <p className="shell-streak-line">
         <span className="shell-streak-value">{streak ? streak.current : '—'}</span>
         <span className="shell-streak-unit">
-          {streak ? (streak.current === 1 ? 'clean day in a row' : 'clean days in a row') : 'not read yet'}
+          {streak ? streakUnit(streak.current) : 'not read yet'}
         </span>
       </p>
       <p className="shell-panel-note">
-        An off day leaves the run alone.
+        {zeroReason ?? 'An off day neither extends nor breaks the streak.'}
       </p>
     </section>
   );

@@ -562,6 +562,11 @@ export interface HabitsPayload {
   habits: Habit[];
   days: HabitDay[];
   streak: { current: number; best: number };
+  /**
+   * The newest scheduled day the server could judge. It explains a zero
+   * streak: either that day broke the run, or no day has been judged yet.
+   */
+  lastJudgedDay: string | null;
   generatedAt: string;
 }
 
@@ -2318,12 +2323,23 @@ export function parseHabitsPayload(value: unknown): HabitsPayload | null {
   const { current, best } = value.streak;
   if (!isFiniteNumber(current) || !isFiniteNumber(best)) return null;
 
+  const lastJudgedDay = value.lastJudgedDay;
+  if (
+    lastJudgedDay !== undefined &&
+    lastJudgedDay !== null &&
+    typeof lastJudgedDay !== 'string'
+  ) {
+    return null;
+  }
+
   return {
     today,
     window: { from, to },
     habits,
     days,
     streak: { current, best },
+    // An older cached read has no date. `null` says "not known", not a date.
+    lastJudgedDay: typeof lastJudgedDay === 'string' ? lastJudgedDay : null,
     generatedAt,
   };
 }

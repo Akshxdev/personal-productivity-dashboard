@@ -1,0 +1,391 @@
+/*
+ * The habits rail. Every colour, size and duration is a token from
+ * `ui/tokens.css`; no hex literal and no second palette lives here.
+ *
+ * The grid is seven fixed columns, so the first column keeps a readable name
+ * and the seven day cells divide the rest. Nothing here sets a minimum width on
+ * the table: at 375 px the rail scrolls inside itself rather than growing the
+ * document.
+ */
+
+.habits-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.habits-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.habits-heading {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+}
+
+.habits-streak {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1);
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.habits-streak-value {
+  color: var(--ui-accent);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-lg);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.habits-streak-value[data-zero='true'] {
+  color: var(--ui-warn);
+}
+
+.habits-streak-unit {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.habits-best,
+.habits-streak-why {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.habits-streak-why {
+  color: var(--ui-warn);
+}
+
+.habits-empty,
+.habits-error {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.habits-error {
+  color: var(--ui-warn);
+}
+
+/* The grid: names on the left, seven equal day columns. */
+.habits-grid {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.habits-corner {
+  inline-size: 40%;
+}
+
+.habits-day-head {
+  padding: var(--ui-space-1) 2px;
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  line-height: var(--ui-leading-tight);
+  text-align: center;
+  vertical-align: bottom;
+}
+
+.habits-day-head[data-today='true'] {
+  color: var(--ui-accent);
+}
+
+.habits-day-head[data-verdict='clean'] {
+  color: var(--ui-action);
+}
+
+.habits-day-head[data-verdict='failed'] {
+  color: var(--ui-warn);
+}
+
+.habits-day-head[data-verdict='off'] {
+  color: var(--ui-muted);
+}
+
+.habits-day-head[data-verdict='off'] .habits-weekday,
+.habits-day-head[data-verdict='off'] .habits-daynum {
+  opacity: 0.65;
+}
+
+.habits-weekday,
+.habits-daynum {
+  display: block;
+  white-space: nowrap;
+}
+
+.habits-day-mark {
+  display: block;
+  font-size: var(--ui-text-xs);
+  line-height: 1;
+}
+
+.habits-row {
+  border-block-start: 1px solid var(--ui-hairline);
+}
+
+.habits-name {
+  padding: var(--ui-space-1) var(--ui-space-1) var(--ui-space-1) 0;
+  overflow: visible;
+  text-align: start;
+  vertical-align: top;
+}
+
+.habits-name-text {
+  display: block;
+  overflow: hidden;
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  line-height: var(--ui-leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habits-cell {
+  padding: 2px;
+  vertical-align: top;
+}
+
+/* The tick is the whole cell, so the target is large on a phone. */
+.habits-tick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  min-block-size: var(--ui-space-5);
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.habits-tick:hover:not([aria-disabled='true']) {
+  border-color: var(--ui-accent);
+}
+
+.habits-tick:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.habits-tick[data-ticked='true'] {
+  border-color: var(--ui-action);
+}
+
+.habits-tick-mark {
+  display: block;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border: 1px solid var(--ui-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.habits-tick[data-ticked='true'] .habits-tick-mark {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+}
+
+/* An off day has no plan to judge. It is drawn hollow and dashed so it reads
+   as neutral beside a clean tick and a failed square. */
+.habits-tick[data-verdict='off'] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.habits-tick[data-verdict='failed'] {
+  border-color: color-mix(in srgb, var(--ui-warn) 55%, var(--ui-hairline));
+}
+
+.habits-tick[data-unsaved='true'] {
+  border-color: var(--ui-warn);
+}
+
+.habits-tick[data-unsaved='true'] .habits-tick-mark {
+  border-color: var(--ui-warn);
+  background: var(--ui-warn);
+}
+
+.habits-tick[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Retiring is a two-step, never a delete: the disclosure names what is kept. */
+.habits-retire-details {
+  margin-block-start: var(--ui-space-1);
+  min-inline-size: 0;
+}
+
+.habits-retire {
+  display: inline-block;
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.habits-retire::-webkit-details-marker {
+  display: none;
+}
+
+.habits-retire:hover {
+  color: var(--ui-warn);
+}
+
+.habits-retire:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.habits-retire-confirm {
+  margin-block-start: var(--ui-space-1);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.habits-retire-confirm p {
+  margin: 0 0 var(--ui-space-2);
+}
+
+.habits-retire-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+}
+
+.habits-retire-cancel {
+  padding: var(--ui-space-1);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  cursor: pointer;
+}
+
+.habits-retire-cancel:hover {
+  color: var(--ui-ink);
+}
+
+.habits-retire-cancel:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.habits-new {
+  display: flex;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+}
+
+.habits-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+}
+
+.habits-input:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.habits-new .panel-button {
+  flex: 0 0 auto;
+}
+
+/* The save state is a fact about the record, not decoration. */
+.habits-save {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.habits-save[data-saved='false'] {
+  color: var(--ui-warn);
+}
+
+.habits-save[data-saved='false'] .status-dot {
+  background: var(--ui-warn);
+}
+
+.habits-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+}
+
+.habits-key {
+  display: inline-block;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border: 1px solid var(--ui-muted);
+  border-radius: 50%;
+}
+
+.habits-key[data-verdict='clean'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+}
+
+.habits-key[data-verdict='failed'] {
+  border-color: var(--ui-warn);
+  background: var(--ui-warn);
+}
+
+.habits-key[data-verdict='off'] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.habits-off-note {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}

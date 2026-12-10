@@ -92,6 +92,38 @@ export const VERDICT_LABEL: Record<DayVerdict, string> = {
 };
 
 /**
+ * A mark for the same four states. Colour alone is not a state: the legend and
+ * the day heading carry this glyph too, so a person who cannot separate the
+ * palette still sees which kind of day it was.
+ */
+export const VERDICT_MARK: Record<DayVerdict, string> = {
+  off: '–',
+  clean: '✓',
+  failed: '×',
+  pending: '…',
+};
+
+/** The words after the number: `clean day` for one, `clean days` for the rest. */
+export function streakUnit(current: number): string {
+  return current === 1 ? 'clean day in a row' : 'clean days in a row';
+}
+
+/** The whole streak sentence, with the rule stated rather than implied. */
+export function streakRun(current: number): string {
+  return `${current} ${streakUnit(current)}`;
+}
+
+/**
+ * Why a zero streak is zero. It is not "never" by default: the service names
+ * the last day it could judge, and only when there is none does the page say
+ * that no day has been judged. Off days are not judged, so they never become
+ * this date.
+ */
+export function streakZeroReason(lastJudgedDay: string | null): string {
+  return lastJudgedDay === null ? 'no judged day yet' : `last judged ${lastJudgedDay}`;
+}
+
+/**
  * The line under the streak number. The best run is always stated beside the
  * current one, so a current zero is not mistaken for "never had a run": the
  * streak can be broken and still have a best.

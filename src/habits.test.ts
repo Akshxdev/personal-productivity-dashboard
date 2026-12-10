@@ -5,7 +5,11 @@ import {
   applyTick,
   replaceHabit,
   streakNote,
+  streakRun,
+  streakUnit,
+  streakZeroReason,
   verdictOf,
+  VERDICT_MARK,
   type DayVerdict,
 } from './habits';
 
@@ -56,6 +60,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       },
     ],
     streak: { current: 3, best: 7 },
+    lastJudgedDay: '2026-12-09',
     generatedAt: '2026-12-10T12:00:00.000Z',
     ...overrides,
   };
@@ -154,5 +159,26 @@ describe('the streak line', () => {
 
   it('states the best beside a broken current streak', () => {
     expect(streakNote(7)).toBe('best 7');
+  });
+
+  it('states the rule in words, singular for one day', () => {
+    expect(streakRun(0)).toBe('0 clean days in a row');
+    expect(streakRun(1)).toBe('1 clean day in a row');
+    expect(streakRun(4)).toBe('4 clean days in a row');
+    expect(streakUnit(1)).toBe('clean day in a row');
+    expect(streakUnit(2)).toBe('clean days in a row');
+  });
+
+  it('explains a zero streak with the last judged day, or none yet', () => {
+    expect(streakZeroReason('2026-12-09')).toBe('last judged 2026-12-09');
+    expect(streakZeroReason(null)).toBe('no judged day yet');
+  });
+});
+
+describe('the three day states', () => {
+  it('has a glyph for each verdict, so colour is not the only mark', () => {
+    expect(VERDICT_MARK.clean).toBe('✓');
+    expect(VERDICT_MARK.failed).toBe('×');
+    expect(VERDICT_MARK.off).toBe('–');
   });
 });

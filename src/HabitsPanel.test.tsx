@@ -40,6 +40,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       },
     ],
     streak: { current: 4, best: 9 },
+    lastJudgedDay: '2026-12-09',
     generatedAt: '2026-12-10T12:00:00.000Z',
     ...overrides,
   };
@@ -70,7 +71,7 @@ function render(
 }
 
 function strip(html: string): string {
-  return html.replace(/<[^>]*>/g, ' ');
+  return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 describe('the habits rail states', () => {
@@ -109,17 +110,90 @@ describe('the habits rail states', () => {
 });
 
 describe('the habits rail content', () => {
-  it('draws the streak, its unit and the best run', () => {
+  it('draws the streak with its rule and the best run', () => {
     const text = strip(render(payload(), 'ok'));
     expect(text).toContain('4');
-    expect(text).toContain('days');
+    expect(text).toContain('clean days in a row');
     expect(text).toContain('best 9');
+    expect(text).not.toContain('last judged');
   });
 
-  it('says day, singular, for a streak of one', () => {
+  it('says clean day, singular, for a streak of one', () => {
     const html = render(payload({ streak: { current: 1, best: 1 } }), 'ok');
     const unit = /class="habits-streak-unit">([^<]*)</.exec(html)?.[1];
-    expect(unit).toBe('day');
+    expect(unit).toBe('clean day in a row');
+  });
+
+  it('says why a zero streak is zero: the last judged day or none yet', () => {
+    const broken = strip(
+      render(payload({ streak: { current: 0, best: 9 } }), 'ok'),
+    );
+    expect(broken).toContain('0 clean days in a row');
+    expect(broken).toContain('last judged 2026-12-09');
+
+    const never = strip(
+      render(
+        payload({ streak: { current: 0, best: 0 }, lastJudgedDay: null }),
+        'ok',
+      ),
+    );
+    expect(never).toContain('no judged day yet');
+  });
+
+  it('draws clean, failed and off as three distinct day states', () => {
+    const html = render(
+      payload({
+        days: [
+          {
+            day: '2026-12-08',
+            scheduled: true,
+            sealed: true,
+            clean: true,
+            judged: true,
+            misses: 0,
+            ticks: {},
+          },
+          {
+            day: '2026-12-09',
+            scheduled: true,
+            sealed: true,
+            clean: false,
+            judged: true,
+            misses: 1,
+            ticks: {},
+          },
+          {
+            day: '2026-12-10',
+            scheduled: false,
+            sealed: true,
+            clean: false,
+            judged: true,
+            misses: 1,
+            ticks: {},
+          },
+        ],
+      }),
+      'ok',
+    );
+
+    expect(html).toContain('data-verdict="clean"');
+    expect(html).toContain('data-verdict="failed"');
+    expect(html).toContain('data-verdict="off"');
+    expect(html).toContain('An off day neither extends nor breaks the streak.');
+    expect(html).toContain('off · no Blocks');
+    expect(html).not.toContain('off · neutral');
+    // The day heading carries a glyph as well as a colour.
+    expect(strip(html)).toContain('✓');
+    expect(strip(html)).toContain('×');
+    expect(strip(html)).toContain('–');
+  });
+
+  it('confirms a retire and says the ticks are kept', () => {
+    const text = strip(render(payload(), 'ok'));
+    expect(text).toContain('Retire “Read 20 pages”? Its ticks are kept');
+    expect(text).toContain('Retire habit');
+    expect(text).toContain('Keep habit');
+    expect(text).not.toContain('Delete habit');
   });
 
   it('draws one column per day and one row per standing habit', () => {
@@ -151,9 +225,14 @@ describe('the habits rail content', () => {
     expect(html).not.toMatch(/class="habits-tick"[^>]*\sdisabled=/);
   });
 
-  it('marks an unconfirmed tick as unsaved without losing it', () => {
+  it('shows Saved, and Not saved while a tick is unconfirmed', () => {
+    const saved = strip(render(payload(), 'ok'));
+    expect(saved).toContain('Saved');
+    expect(saved).not.toContain('Not saved');
+
     const html = render(payload(), 'ok', new Set(['2026-12-10']));
     expect(html).toContain('data-unsaved="true"');
+    expect(strip(html)).toContain('Not saved');
   });
 
   it('names the verdict of every day in its heading', () => {
