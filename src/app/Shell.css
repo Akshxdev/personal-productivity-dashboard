@@ -209,6 +209,15 @@
   background: var(--ui-panel);
 }
 
+/* A rail panel never shrinks below its content: the rail (and the sheet
+   body at narrow widths) is the scroll port, so overflow scrolls instead
+   of compressing a panel — the streak row at the bottom included — until
+   its own rows clip inside its box. */
+.shell-rail > *,
+.shell-sheet-body > * {
+  flex: 0 0 auto;
+}
+
 .shell-rail-left {
   border-inline-end: 1px solid var(--ui-hairline);
 }
@@ -1121,8 +1130,14 @@
 }
 
 .shell-streak-unit {
-  color: var(--ui-muted);
+  color: var(--ui-ink);
   font-size: var(--ui-text-xs);
+}
+
+/* The streak panel's note is status prose at 12px on raised: ink, scoped
+   to this panel so other panels' notes keep their own treatment. */
+.shell-streak .shell-panel-note {
+  color: var(--ui-ink);
 }
 
 /* ---------- the month, compacted for the rail ---------- */
@@ -1143,50 +1158,29 @@
   border-block-end: 0;
 }
 
+/* The rail inherits the one header grid from styles.css — title line,
+   Previous/Next line, This month grouped on the line below — and only
+   compacts it. A second, rail-only set of tracks is what let This month
+   share a squeezed row with the title in the first place; here every
+   control keeps its own track and its words on one line at rail width. */
 .shell-panel-month .month-nav {
-  display: grid;
-  grid-template-areas: 'main' 'actions';
   inline-size: 100%;
   gap: var(--ui-space-1);
 }
 
-/* The rail's month header is a grid, not a squeezed flex row: the title
-   takes the whole first line and Previous/Next share the second, so at
-   every rail width the controls sit in their own tracks and the month's
-   name can never run under a button. */
 .shell-panel-month .month-nav-main {
-  grid-area: main;
-  display: grid;
-  grid-template-areas:
-    'title title'
-    'prev next';
-  align-items: center;
-  justify-content: space-between;
   gap: var(--ui-space-1) var(--ui-space-2);
   min-inline-size: 0;
   inline-size: 100%;
 }
 
-.shell-panel-month .month-nav-main .panel-button:first-child {
-  grid-area: prev;
-}
-
 .shell-panel-month .month-range {
-  grid-area: title;
   min-inline-size: 0;
-  text-align: center;
-  white-space: normal;
-  overflow-wrap: break-word;
   font-size: var(--ui-text-sm);
 }
 
-.shell-panel-month .month-nav-main .panel-button:last-child {
-  grid-area: next;
-  justify-self: end;
-}
-
 .shell-panel-month .month-nav-actions {
-  grid-area: actions;
+  flex-wrap: nowrap;
   justify-content: center;
 }
 

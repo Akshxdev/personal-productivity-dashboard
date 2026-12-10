@@ -135,7 +135,7 @@ test.describe('the frame at 923x836', () => {
     await quick.evaluate((element) => element.removeAttribute('placeholder'));
     await habit.evaluate((element) => element.removeAttribute('placeholder'));
 
-    await expect(quick).toHaveAccessibleName('Task to start now');
+    await expect(quick).toHaveAccessibleName('Quick start: task to start now');
     await expect(habit).toHaveAccessibleName('New habit');
   });
 

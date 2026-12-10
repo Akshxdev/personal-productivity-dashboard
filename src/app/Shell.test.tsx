@@ -364,11 +364,51 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(inkOnPanel).toBeGreaterThan(mutedOnPanel);
   });
 
-  it('gives the rail month header its own tracks, so the title never meets a control', () => {
-    const main = ownRule('.shell-panel-month .month-nav-main');
-    expect(main).toContain('grid-template-areas');
-    expect(main).toContain("'title title'");
-    expect(ownRule('.shell-panel-month .month-range')).toContain('grid-area: title');
+  it('gives the month header one grid at every width, so the title never meets a control', () => {
+    // The one layout lives in styles.css and the rail inherits it: the title
+    // owns the first line, Previous/Next the second in their own tracks,
+    // and This month is grouped on the line below — never absolutely
+    // positioned over either, never squeezed onto the title's line.
+    const styles = shellSources['../styles.css'] ?? '';
+    const ruleIn = (source: string, selector: string): string => {
+      const start = source.indexOf(selector);
+      expect(start, selector + ' has a rule').toBeGreaterThanOrEqual(0);
+      const open = source.indexOf('{', start);
+      const end = source.indexOf('}', open);
+      return source.slice(start, end + 1);
+    };
+    const nav = ruleIn(styles, '.month-nav {');
+    expect(nav).toContain('grid-template-areas:');
+    expect(nav).toContain("'main' 'actions'");
+    const main = ruleIn(styles, '.month-nav-main {');
+    expect(main).toContain('display: grid');
+    expect(main).toContain("'title title title'");
+    expect(main).toContain("'prev . next'");
+    expect(ruleIn(styles, '.month-range {')).toContain('grid-area: title');
+    expect(ruleIn(styles, '.month-nav-main .panel-button:first-child')).toContain(
+      'grid-area: prev',
+    );
+    expect(ruleIn(styles, '.month-nav-main .panel-button:last-child')).toContain(
+      'grid-area: next',
+    );
+    // This month keeps its words on one line and cannot shrink-wrap.
+    const link = ruleIn(styles, '.month-nav-actions .panel-link');
+    expect(link).toContain('white-space: nowrap');
+    // No shared absolute positioning anywhere in the header.
+    for (const selector of [
+      '.month-nav {',
+      '.month-nav-main {',
+      '.month-range {',
+      '.month-nav-actions {',
+    ]) {
+      expect(ruleIn(styles, selector)).not.toMatch(/position:\s*(absolute|fixed)/);
+    }
+    // The rail only compacts that grid; it does not redefine its tracks,
+    // and its actions row cannot wrap This month onto a second line.
+    expect(ownRule('.shell-panel-month .month-nav-main')).not.toContain(
+      'grid-template-areas',
+    );
+    expect(ownRule('.shell-panel-month .month-nav-actions')).toContain('flex-wrap: nowrap');
   });
 
   it('sizes the new-habit field and its button as one equal-height group', () => {
@@ -498,6 +538,135 @@ describe('the token file is the only place a colour is written', () => {
       expect(rule, `${selector} has a rule`).not.toBe('');
       expect(rule, `${selector} uses the control line`).toContain('var(--line-strong)');
     }
+  });
+
+  it('reads the day view microtext in ink, measured against its real background', () => {
+    // Every small text the screenshot review named: the mini-calendar
+    // weekday heads, the habits legend and its status lines, and the hour
+    // labels. Each is measured against the surface it actually sits on —
+    // raised for the rail panels, ground for the day grid and the full
+    // month — and must clear 4.5:1 as text. None may drift back to muted.
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const styles = shellSources['../styles.css'] ?? '';
+    const habits = shellSources['../HabitsPanel.css'] ?? '';
+    const shellCss =
+      Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
+    const alias: Record<string, string> = {
+      ink: '--ui-ink',
+      muted: '--ui-muted',
+      ground: '--ui-ground',
+      panel: '--ui-panel',
+      raised: '--ui-raised',
+      'line-strong': '--ui-line-strong',
+      'planned-bar': '--ui-planned',
+      accent: '--ui-accent',
+      warning: '--ui-warn',
+      sage: '--ui-action',
+    };
+    const ruleBody = (source: string, selector: string): string => {
+      // Prefer the selector's own rule over a later compound use of it.
+      const exact = source.indexOf('\n' + selector + ' {');
+      const start = exact >= 0 ? exact : source.indexOf(selector);
+      expect(start, selector + ' has a rule').toBeGreaterThanOrEqual(0);
+      const open = source.indexOf('{', start);
+      const end = source.indexOf('}', open);
+      return source.slice(open, end + 1);
+    };
+    const varOf = (body: string, property: string): string => {
+      const match = new RegExp(property + ':\\s*var\\((--[a-z-]+)\\)').exec(body);
+      expect(match, body + ' declares ' + property + ': var(--…)').not.toBeNull();
+      return (match as RegExpExecArray)[1] as string;
+    };
+    const colourOf = (varName: string): string => {
+      const tokenName = varName.startsWith('--ui-') ? varName : (alias[varName.slice(2)] ?? varName);
+      return tokenColour(tokens, tokenName);
+    };
+    const ink = tokenColour(tokens, '--ui-ink');
+
+    const textCases: Array<[string, string, string]> = [
+      // [selector, source key, background token it sits on]
+      ['.hour-label', styles, '--ui-ground'],
+      ['.month-weekday-head', styles, '--ui-raised'],
+      ['.month-weekday-head', styles, '--ui-ground'],
+      ['.month-legend', styles, '--ui-ground'],
+      ['.panel-mark', styles, '--ui-raised'],
+      ['.panel-mark', styles, '--ui-panel'],
+      ['.panel-mark', styles, '--ui-ground'],
+      ['.habits-legend', habits, '--ui-raised'],
+      ['.habits-save', habits, '--ui-raised'],
+      ['.habits-best', habits, '--ui-raised'],
+      ['.habits-streak-unit', habits, '--ui-raised'],
+      ['.habits-off-note', habits, '--ui-raised'],
+      ['.habits-empty', habits, '--ui-raised'],
+      ['.habits-day-head', habits, '--ui-raised'],
+      [".habits-day-head[data-verdict='off']", habits, '--ui-raised'],
+      ['.shell-streak-unit', shellCss, '--ui-raised'],
+      ['.shell-streak .shell-panel-note', shellCss, '--ui-raised'],
+    ];
+    for (const [selector, source, background] of textCases) {
+      const body = ruleBody(source, selector);
+      // styles.css reads the alias, the ui-token sheets read the token itself.
+      expect(body, selector + ' uses ink').toContain(
+        source === styles ? 'var(--ink)' : 'var(--ui-ink)',
+      );
+      const foreground = colourOf(varOf(body, 'color'));
+      expect(foreground, selector + ' resolves to the ink token').toBe(ink);
+      expect(
+        contrast(foreground, tokenColour(tokens, background)),
+        selector + ' on ' + background,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    // An off day head used to dim its weekday and day number with opacity,
+    // which measured 3.3:1 on raised. The dimming rule must stay gone.
+    expect(habits).not.toContain(".habits-day-head[data-verdict='off'] .habits-weekday");
+    expect(ruleBody(habits, ".habits-day-head[data-verdict='off']")).not.toContain('opacity:');
+  });
+
+  it('keeps the legend and bar marks at the 3:1 non-text minimum, undimmed', () => {
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const styles = shellSources['../styles.css'] ?? '';
+    const habits = shellSources['../HabitsPanel.css'] ?? '';
+    const ruleBody = (source: string, selector: string): string => {
+      const start = source.indexOf(selector);
+      expect(start, selector + ' has a rule').toBeGreaterThanOrEqual(0);
+      const open = source.indexOf('{', start);
+      const end = source.indexOf('}', open);
+      return source.slice(open, end + 1);
+    };
+    const surface = (name: string): string => tokenColour(tokens, name);
+
+    // Planned marks: token fill, no opacity dimming, on every cell ground.
+    const plannedKey = ruleBody(styles, ".month-key[data-kind='planned']");
+    expect(plannedKey).not.toContain('opacity');
+    const plannedBar = ruleBody(styles, '.month-bar-planned > span');
+    expect(plannedBar).not.toContain('opacity');
+    for (const background of ['--ui-ground', '--ui-panel', '--ui-raised']) {
+      expect(
+        contrast(surface('--ui-planned'), surface(background)),
+        'planned mark on ' + background,
+      ).toBeGreaterThanOrEqual(3);
+      // The sealed key is a border, not a fill: the strong line, not hairline.
+      expect(contrast(surface('--ui-line-strong'), surface(background))).toBeGreaterThanOrEqual(3);
+    }
+    expect(ruleBody(styles, ".month-key[data-kind='sealed']")).toContain('var(--line-strong)');
+    expect(ruleBody(styles, '.month-key {')).toContain('var(--line-strong)');
+
+    // Habits legend keys on the raised panel they sit on.
+    expect(ruleBody(habits, '.habits-key {')).toContain('var(--ui-muted)');
+    for (const mark of ['--ui-muted', '--ui-action', '--ui-warn']) {
+      expect(contrast(surface(mark), surface('--ui-raised')), mark + ' key on raised').toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('never shrinks a rail panel below its content, so the streak row cannot clip', () => {
+    const shellCss =
+      Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
+    const start = shellCss.indexOf('.shell-rail > *,\n.shell-sheet-body > *');
+    expect(start, 'rail children have a rule').toBeGreaterThanOrEqual(0);
+    const open = shellCss.indexOf('{', start);
+    const railRule = shellCss.slice(start, shellCss.indexOf('}', open) + 1);
+    expect(railRule).toContain('flex: 0 0 auto');
   });
 });
 
