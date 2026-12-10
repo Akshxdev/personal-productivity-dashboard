@@ -1132,6 +1132,23 @@ body {
   overflow-y: auto;
 }
 
+/* At 375 px the drawer is the screen. Below the frame it would sit under the
+   fixed sheet bar, and a tick at the bottom of the note could not be reached;
+   one full-height sheet over the shell is the only shape that keeps every line
+   and every box usable. */
+@media (max-width: 767px) {
+  .note-drawer {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    flex: 1 1 auto;
+    inline-size: 100%;
+    block-size: 100dvh;
+    padding: 18px 20px calc(18px + env(safe-area-inset-bottom));
+    border-left: 0;
+  }
+}
+
 @keyframes note-drawer-in {
   from {
     opacity: 0;
