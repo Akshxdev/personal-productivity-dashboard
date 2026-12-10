@@ -1610,8 +1610,10 @@ export async function createRouter(options) {
       // if they were its own. The projections they fed are thrown away
       // with them — the mirror is rebuilt from committed history, the same
       // recovery a failed commit already uses. A refusal that wrote
-      // nothing (the common case) leaves the mirror untouched.
-      await resetDomain({ keepChecks: false })
+      // nothing (the common case) leaves the mirror untouched. The note
+      // checks are not projections — the log cannot rebuild them — so they
+      // survive, which is what settle and handleOne already do.
+      await resetDomain()
     }
     return { ...result, body }
   }

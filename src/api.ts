@@ -2180,19 +2180,6 @@ export async function rescheduleBacklogItem(
   return { item, block };
 }
 
-/** Do the item late: the work is complete even though its block was missed. */
-export function completeBacklogItemLate(
-  id: string,
-  options: FetchDayOptions = {},
-): Promise<BacklogItem> {
-  return requestBacklogItem(
-    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/done`,
-    'POST',
-    undefined,
-    options,
-  );
-}
-
 /** Drop the item with a reason. The row stays; only its status changes. */
 export function dropBacklogItem(
   id: string,
