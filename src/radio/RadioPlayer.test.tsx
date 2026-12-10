@@ -98,7 +98,11 @@ describe('RadioPlayer', () => {
     expect(html).toContain('aria-haspopup="listbox"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('aria-labelledby=');
+    // The station's label is visible, not only in the accessibility tree: a
+    // bare dropdown with a station name gives no clue what it picks.
     expect(html).toContain('>Station<');
+    expect(html).toContain('radio-label');
+    expect(html).not.toContain('visually-hidden">Station');
     // The selected station's label is the trigger's text.
     expect(html).toContain('data-slot="select-value"');
     expect(html).toContain('Chillsynth');

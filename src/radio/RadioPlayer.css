@@ -36,6 +36,20 @@
   min-width: 0;
 }
 
+/* The station's own name sits beside it, so the picker is never a bare
+   dropdown of unknown purpose. The volume takes its own line: a 72 px slider
+   and the station name cannot share 240 px without one of them clipping. */
+.radio-controls {
+  flex-wrap: wrap;
+}
+
+.radio-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
 .radio-line {
   min-height: 26px;
 }
@@ -104,14 +118,14 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--ground);
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
   transition: border-color 140ms ease-out;
 }
@@ -170,13 +184,14 @@
 
 .radio-volume {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 1 1 100%;
   align-items: center;
   gap: 6px;
 }
 
 .radio-slider {
-  width: 72px;
+  flex: 1 1 auto;
+  width: auto;
   height: 18px;
   margin: 0;
   padding: 0;
@@ -247,19 +262,6 @@
 @media (max-width: 420px) {
   .radio {
     padding: 8px 10px;
-  }
-
-  .radio-controls {
-    flex-wrap: wrap;
-  }
-
-  .radio-volume {
-    flex: 1 1 100%;
-  }
-
-  .radio-slider {
-    flex: 1 1 auto;
-    width: auto;
   }
 }
 

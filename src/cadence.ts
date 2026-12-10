@@ -1,6 +1,6 @@
 import { dayOf, isDayKey } from '../service/day.mjs';
 import type { Idea, ListedNote } from './api';
-import { STATUS_LABEL } from './ideas';
+import { STATUS_LABEL, sortIdeas } from './ideas';
 import { parseNote, plainText } from './markdown';
 import { formatDayKey } from './time';
 
@@ -48,6 +48,10 @@ export interface CadenceEntry {
   text: string;
   /** An idea's status word; a note has none. */
   status: string | null;
+  /** An idea's tags; a note carries none. */
+  tags?: readonly string[];
+  /** An idea's queue position, one-based (Q1 first); a note has none. */
+  queue?: number | null;
 }
 
 export interface CadenceDay {
@@ -133,8 +137,15 @@ export function localDayKey(iso: string): string {
   return dayOf(new Date(parsed));
 }
 
-/** The ideas list as archive entries: grouped by the day each was created. */
+/**
+ * The ideas list as archive entries. The queue number is the idea's real place
+ * in the queue (Q1 first), read from the sorted list and kept on the entry, so
+ * a list shown newest first still names each idea by the number the Ideas panel
+ * uses for it.
+ */
 export function ideaEntries(ideas: readonly Idea[]): CadenceEntry[] {
+  const queue = new Map<string, number>();
+  sortIdeas(ideas).forEach((idea, index) => queue.set(idea.id, index + 1));
   return ideas.map((idea) => ({
     kind: 'idea',
     id: idea.id,
@@ -143,6 +154,8 @@ export function ideaEntries(ideas: readonly Idea[]): CadenceEntry[] {
     title: idea.title.trim().length > 0 ? idea.title.trim() : 'Untitled idea',
     text: idea.body,
     status: STATUS_LABEL[idea.status],
+    tags: idea.tags,
+    queue: queue.get(idea.id) ?? null,
   }));
 }
 
@@ -181,9 +194,47 @@ export function searchEntries(
   const words = queryWords(query);
   if (words.length === 0) return [...entries];
   return entries.filter((entry) => {
-    const haystack = `${entry.title}\n${entry.text}\n${entry.status ?? ''}\n${entry.day}`.toLowerCase();
+    const haystack =
+      `${entry.title}\n${entry.text}\n${entry.status ?? ''}\n${(entry.tags ?? []).join(' ')}\n${entry.day}`.toLowerCase();
     return words.every((word) => haystack.includes(word));
   });
+}
+
+/** The tags the archive holds, one per spelling, alphabetically. */
+export function entryTags(entries: readonly CadenceEntry[]): string[] {
+  const seen = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.kind !== 'idea') continue;
+    for (const tag of entry.tags ?? []) {
+      const key = tag.toLowerCase();
+      if (!seen.has(key)) seen.set(key, tag);
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/** Keep the entries carrying a tag; `null` keeps them all. */
+export function filterByTag(
+  entries: readonly CadenceEntry[],
+  tag: string | null,
+): CadenceEntry[] {
+  if (tag === null) return [...entries];
+  const wanted = tag.toLowerCase();
+  return entries.filter((entry) =>
+    (entry.tags ?? []).some((entryTag) => entryTag.toLowerCase() === wanted),
+  );
+}
+
+/**
+ * Add one captured line to a day's note without touching what is already
+ * there: a blank note becomes the line, and an existing note keeps its text
+ * with the line as a new paragraph.
+ */
+export function appendNoteLine(markdown: string, text: string): string {
+  const line = text.trim();
+  if (line.length === 0) return markdown;
+  const body = markdown.trimEnd();
+  return body.length === 0 ? line : `${body}\n\n${line}`;
 }
 
 /** Group entries by their day, in the order `sortEntries` put them. */

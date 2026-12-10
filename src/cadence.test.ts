@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Idea, ListedNote } from './api';
 import {
+  appendNoteLine,
   cadenceDays,
   countKind,
+  entryTags,
+  filterByTag,
   filterEntries,
   groupByDay,
   ideaEntries,
@@ -98,6 +101,19 @@ describe('ideaEntries', () => {
     expect(ideaEntries([idea({ title: '  ' })])[0]?.title).toBe('Untitled idea');
   });
 
+  it('keeps the queue number and the tags on the entry', () => {
+    // The list arrives in no particular order; the queue number comes from the
+    // real queue, not from where the entry happens to sit in this array.
+    const entries = ideaEntries([
+      idea({ id: 'second', qOrder: 1, tags: ['infra'] }),
+      idea({ id: 'first', qOrder: 0, tags: ['tooling', 'infra'] }),
+    ]);
+
+    expect(entries.find((entry) => entry.id === 'first')?.queue).toBe(1);
+    expect(entries.find((entry) => entry.id === 'second')?.queue).toBe(2);
+    expect(entries.find((entry) => entry.id === 'first')?.tags).toEqual(['tooling', 'infra']);
+  });
+
   it('keeps a one-line idea body whole, because it has no title line to skip', () => {
     const [entry] = ideaEntries([idea({ body: 'The only line' })]);
     expect(ideaExcerpt(entry?.text ?? '')).toBe('The only line');
@@ -140,6 +156,25 @@ describe('search', () => {
 
   it('searches the day key, so a month can be found', () => {
     expect(searchEntries(entries, '2026-06')).toHaveLength(1);
+  });
+
+  it('searches an idea by its tag', () => {
+    const tagged = ideaEntries([idea({ id: 'tagged', tags: ['infra'] })]);
+    expect(searchEntries(tagged, 'infra')).toHaveLength(1);
+    expect(entryTags(tagged)).toEqual(['infra']);
+    expect(filterByTag(tagged, 'INFRA')).toHaveLength(1);
+    expect(filterByTag(tagged, 'tooling')).toHaveLength(0);
+    expect(filterByTag(tagged, null)).toHaveLength(1);
+  });
+});
+
+describe('adding a captured line to a note', () => {
+  it('makes a new paragraph without touching the note that is there', () => {
+    expect(appendNoteLine('', '  hello  ')).toBe('hello');
+    expect(appendNoteLine('first', 'second')).toBe('first\n\nsecond');
+    expect(appendNoteLine('first\n\n', 'second')).toBe('first\n\nsecond');
+    // A blank capture is not a write.
+    expect(appendNoteLine('first', '   ')).toBe('first');
   });
 });
 

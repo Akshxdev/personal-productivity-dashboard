@@ -682,6 +682,9 @@ export function Shell() {
                   revision={ws.logRevision}
                   searchRef={ws.cadenceSearchRef}
                   onOpenDay={ws.openNote}
+                  onCreateIdea={ws.handleCreateIdea}
+                  onPatchIdea={ws.handlePatchIdea}
+                  onRetryIdeas={ws.retryIdeas}
                 />
               </TabsPanel>
             </main>

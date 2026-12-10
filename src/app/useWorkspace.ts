@@ -1155,16 +1155,16 @@ export function useWorkspace() {
       }
 
       // C is the Cadence archive: every note and every idea in one place.
-      // Toggling away returns to the day; toggling in lands in its search
-      // box, the one place the archive's focus is taken on purpose. The
-      // tab strip never does this: arrows there keep focus in the tablist.
+      // Arriving does not take focus - a search box focused on open shows a
+      // ring nobody asked for (and raises a keyboard on a phone). Pressing C
+      // again, while the archive is open, puts the cursor in its search box.
       if (event.key === 'c' || event.key === 'C') {
         event.preventDefault();
-        setView((current) => (current === 'cadence' ? 'day' : 'cadence'));
-        requestAnimationFrame(() => {
-          if (view === 'cadence') return;
+        if (view === 'cadence') {
           cadenceSearchRef.current?.focus();
-        });
+          return;
+        }
+        setView('cadence');
         return;
       }
 

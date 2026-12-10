@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { fetchNotes, type Idea } from './api';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { DayRequestError, fetchNote, fetchNotes, isRefused, saveNote, type Idea, type IdeaPatch } from './api';
 import type { IdeasStatus } from './IdeasPanel';
 import {
   CADENCE_FILTERS,
+  appendNoteLine,
   cadenceDays,
   countKind,
+  entryTags,
+  filterByTag,
   ideaEntries,
   ideaExcerpt,
   noteEntries,
@@ -13,28 +16,40 @@ import {
   type CadenceEntry,
   type CadenceFilter,
 } from './cadence';
-import { formatDayKey } from './time';
+import { dayOf } from '../service/day.mjs';
+import { MAX_TAG_LENGTH } from '../service/ideas.mjs';
+import type { IdeaWriteResult } from './ideas';
 
 /**
  * Cadence: one page for every Note and every Idea (#23).
  *
- * The page has two halves, like the rest of the product. `CadenceView` is the
- * page and holds only what a page owns — the query and the filter — so it
- * renders from a list it is given. `Cadence` reads the two facts the archive is
- * made of: the notes projection (`GET /api/notes`, the same table the drawer
- * reads one day from) and the ideas list the shell already read.
+ * Two parallel columns, notes on the left and ideas on the right, divided like
+ * the rest of the product: each half keeps its own header, its own capture line
+ * and its own empty, reading and error state, because the two halves fail
+ * separately. Notes are grouped by the day they are about, newest first. Ideas
+ * keep the queue's numbering (Q1 is the first slot) while the archive reads
+ * them newest first, so the number on an idea here is the number the Ideas
+ * panel shows for it.
+ *
+ * `CadenceView` is the page and holds only what a page owns - the query, the
+ * filter, the tag and the capture fields - so it renders from a list it is
+ * given. `Cadence` reads the two facts the archive is made of: the notes
+ * projection (`GET /api/notes`, the same table the drawer reads one day from)
+ * and the ideas list the shell already read. Writes go through the shell's
+ * handlers or the note service, never a second copy of the record.
  *
  * Reading waits until the page is actually open. The archive is the most
- * expensive read on the page — the whole log — and it must never stand between
+ * expensive read on the page - the whole log - and it must never stand between
  * the person and the day at boot. It also re-reads when the record grows, so a
  * note edited beside the archive (or in another tab) is in the list it is on.
- *
- * Every state is written, and each state says only what is known: reading,
- * unread (a half of the archive cannot be reached here), nothing yet, nothing
- * matching, and the filtered list.
  */
 
 type NotesStatus = 'loading' | 'ready' | 'unread';
+
+interface Notice {
+  ok: boolean;
+  text: string;
+}
 
 export interface CadenceViewProps {
   entries: readonly CadenceEntry[];
@@ -42,9 +57,19 @@ export interface CadenceViewProps {
   ideasStatus: IdeasStatus;
   /** Open a note's day in the drawer, from an entry. */
   onOpenDay: (day: string) => void;
+  /** Queue an idea; the shell owns the list so the rail and the archive agree. */
+  onCreateIdea: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
+  /** Attach the captured tag to the idea that was just queued. */
+  onPatchIdea: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
+  /** Re-read the ideas half after a failed read. */
+  onRetryIdeas: () => void;
+  /** Read the notes half again, after a write or a failed read. */
+  onReloadNotes: () => void;
+  /** Which slice opens; the page defaults to the whole archive. */
+  initialFilter?: CadenceFilter;
   /**
    * The search box, registered by whoever owns the `c` shortcut. It is
-   * focused only by that shortcut — never by tab activation, so arrowing
+   * focused only by that shortcut - never by tab activation, so arrowing
    * through the tablist keeps its focus where the arrows put it.
    */
   searchRef?: RefObject<HTMLInputElement | null> | undefined;
@@ -60,14 +85,17 @@ function clock(iso: string): string {
   return Number.isFinite(parsed) ? CLOCK.format(new Date(parsed)) : '';
 }
 
-const EMPTY: Record<CadenceFilter, string> = {
-  all: 'No notes and no ideas yet.',
-  notes: 'No notes yet.',
-  ideas: 'No ideas yet.',
-};
+/** Today's local day key, for the capture line's default date. */
+function todayKey(): string {
+  return dayOf(new Date());
+}
 
 function entriesWord(count: number): string {
   return count === 1 ? 'entry' : 'entries';
+}
+
+function noteWord(count: number): string {
+  return count === 1 ? 'note' : 'notes';
 }
 
 /** True when the ideas half of the archive is a list this page can trust. */
@@ -75,235 +103,589 @@ export function ideasReadable(status: IdeasStatus): boolean {
   return status !== 'offline' && status !== 'bad-answer';
 }
 
-export interface ArchiveState {
-  filter: CadenceFilter;
-  query: string;
+export interface ArchiveCountState {
   reading: boolean;
-  notesUnread: boolean;
-  ideasOk: boolean;
-  /** Entries the filter and the query leave; zero means the list is empty. */
+  /** Entries the query, the tag and the filter leave. */
   shown: number;
   /** Entries the archive holds at all, as far as it could be read. */
   total: number;
 }
 
-export interface ArchiveStatus {
-  /** The head's count line. */
-  count: string;
-  /** What could not be read, or null when the whole archive answered. */
+/**
+ * The line beside the page title. It never claims an empty archive - the
+ * column's empty state says that once - and makes no shown-of-total claim
+ * while a half is still loading, because the total is not the archive's yet.
+ */
+export function archiveCount({ reading, shown, total }: ArchiveCountState): string {
+  if (reading) return 'reading the record…';
+  if (total === 0) return '';
+  return `${shown} of ${total} ${entriesWord(total)}`;
+}
+
+/** The service's refusal when it gave one, the caller's sentence when it did not. */
+function writeFailure(error: unknown, fallback: string): string {
+  return error instanceof DayRequestError && error.detail ? error.detail : fallback;
+}
+
+export interface ColumnRead {
+  /** True when the half is loading and has nothing in hand yet. */
+  reading: boolean;
+  /** The sentence in place of a list, or null when the column has rows. */
+  message: string | null;
+  /** The failure line above what is still listed, or null. */
   warning: string | null;
-  /** The sentence in place of an empty list, or null when the list has rows. */
-  empty: string | null;
 }
 
 /**
- * The archive's three sentences, from what is actually known. A half that could
- * not be read is never described as empty: "No notes yet" is a claim about the
+ * What the notes half owes for what it does and does not know. A half that
+ * could not be read is never called empty: "No notes yet" is a claim about the
  * record, and this page may have no record to look at.
  */
-export function archiveStatus(state: ArchiveState): ArchiveStatus {
-  const { filter, query, reading, notesUnread, ideasOk, shown, total } = state;
-  const searching = query.trim().length > 0;
-
-  // While either half is still loading, `shown`/`total` describe only the
-  // half that answered, so no shown-of-total claim is made until both have.
-  const count = reading
-    ? 'reading the record…'
-    : total > 0
-      ? `${shown} of ${total} ${entriesWord(total)}`
-      : !notesUnread && ideasOk
-        ? 'nothing archived yet'
-        : 'not everything here could be read';
-
-  let warning: string | null = null;
-  if (notesUnread && ideasOk) {
-    warning =
-      'The notes cannot be read here, so the notes are missing. Ideas are still listed.';
-  } else if (notesUnread) {
-    warning =
-      'The notes cannot be read here, so the notes are missing, and the ideas could not be read either.';
-  } else if (!ideasOk) {
-    warning = 'The ideas could not be read, so the list is missing them.';
+export function noteColumnState(args: {
+  status: NotesStatus;
+  /** Note entries in hand, from this read or the last one. */
+  held: number;
+  /** Notes the query leaves. */
+  shown: number;
+  query: string;
+}): ColumnRead {
+  const query = args.query.trim();
+  const searching = query.length > 0;
+  const reading = args.status === 'loading' && args.held === 0;
+  const warning =
+    args.status === 'unread' && args.held > 0
+      ? 'The notes cannot be read here; this is the last read.'
+      : null;
+  let message: string | null = null;
+  if (reading) message = 'Reading the notes…';
+  else if (args.status === 'unread' && args.held === 0) {
+    message = 'The notes cannot be read here.';
+  } else if (args.shown === 0) {
+    message = searching ? `No notes match “${query}”.` : 'No notes yet.';
   }
-
-  let empty: string | null = null;
-  if (shown === 0 && !reading) {
-    if (searching) {
-      empty = `Nothing matches “${query.trim()}”.`;
-      if (notesUnread || !ideasOk) empty += ' Part of the archive cannot be read here.';
-    } else if (filter === 'notes' && notesUnread) {
-      empty = 'The notes cannot be read here, so there is nothing to show.';
-    } else if (filter === 'ideas' && !ideasOk) {
-      empty = 'The ideas cannot be read here, so there is nothing to show.';
-    } else if (filter === 'all' && notesUnread && !ideasOk) {
-      empty = 'Neither the notes nor the ideas can be read here.';
-    } else if (notesUnread) {
-      empty = 'The notes cannot be read here, and no ideas are archived yet.';
-    } else if (!ideasOk) {
-      empty = 'The ideas cannot be read here, and no notes are archived yet.';
-    } else {
-      empty = EMPTY[filter];
-    }
-  }
-
-  return { count, warning, empty };
+  return { reading, message, warning };
 }
 
-export function CadenceView({ entries, notesStatus, ideasStatus, onOpenDay, searchRef: sharedSearchRef }: CadenceViewProps) {
+/** What the ideas half owes; it also knows which tag is narrowing it. */
+export function ideaColumnState(args: {
+  status: IdeasStatus;
+  held: number;
+  shown: number;
+  query: string;
+  tag: string | null;
+}): ColumnRead {
+  const query = args.query.trim();
+  const searching = query.length > 0;
+  const readable = ideasReadable(args.status);
+  const reading = args.status === 'loading' && args.held === 0;
+  const warning =
+    !readable && args.held > 0
+      ? 'The ideas could not be read here; this is the last read.'
+      : null;
+  let message: string | null = null;
+  if (reading) message = 'Reading the ideas…';
+  else if (!readable && args.held === 0) message = 'The ideas cannot be read here.';
+  else if (args.shown === 0) {
+    message = searching
+      ? `No ideas match “${query}”.`
+      : args.tag !== null
+        ? `No ideas tagged “${args.tag}”.`
+        : 'No ideas yet.';
+  }
+  return { reading, message, warning };
+}
+
+export function CadenceView({
+  entries,
+  notesStatus,
+  ideasStatus,
+  onOpenDay,
+  onCreateIdea,
+  onPatchIdea,
+  onRetryIdeas,
+  onReloadNotes,
+  initialFilter = 'all',
+  searchRef: sharedSearchRef,
+}: CadenceViewProps) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<CadenceFilter>('all');
+  const [filter, setFilter] = useState<CadenceFilter>(initialFilter);
+  const [tag, setTag] = useState<string | null>(null);
   const ownSearchRef = useRef<HTMLInputElement | null>(null);
   const searchRef = sharedSearchRef ?? ownSearchRef;
 
-  const days = useMemo(() => cadenceDays(entries, { filter, query }), [entries, filter, query]);
-  const shown = days.reduce((total, day) => total + day.count, 0);
-  const notes = countKind(entries, 'note');
-  const ideas = countKind(entries, 'idea');
+  const [noteDay, setNoteDay] = useState(todayKey);
+  const [noteText, setNoteText] = useState('');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteNotice, setNoteNotice] = useState<Notice | null>(null);
 
-  const status = archiveStatus({
-    filter,
+  const [ideaText, setIdeaText] = useState('');
+  const [ideaTag, setIdeaTag] = useState('');
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [ideaNotice, setIdeaNotice] = useState<Notice | null>(null);
+
+  const noteDays = useMemo(
+    () => cadenceDays(entries, { filter: 'notes', query }),
+    [entries, query],
+  );
+  const ideaDays = useMemo(
+    () => cadenceDays(entries, { filter: 'ideas', query }),
+    [entries, query],
+  );
+  const ideaList = useMemo(
+    () => filterByTag(ideaDays.flatMap((day) => day.entries), tag),
+    [ideaDays, tag],
+  );
+  const ideaTags = useMemo(() => entryTags(entries), [entries]);
+
+  const notesShown = noteDays.reduce((total, day) => total + day.count, 0);
+  const ideasShown = ideaList.length;
+  const notesTotal = countKind(entries, 'note');
+  const ideasTotal = countKind(entries, 'idea');
+  const total = entries.length;
+  const shown =
+    filter === 'notes' ? notesShown : filter === 'ideas' ? ideasShown : notesShown + ideasShown;
+  const reading = notesStatus === 'loading' || ideasStatus === 'loading';
+  const count = archiveCount({ reading, shown, total });
+  const searching = query.trim().length > 0;
+  const notesUnread = notesStatus === 'unread';
+  const ideasOk = ideasReadable(ideasStatus);
+  const notesRead = noteColumnState({
+    status: notesStatus,
+    held: notesTotal,
+    shown: notesShown,
     query,
-    reading: notesStatus === 'loading' || ideasStatus === 'loading',
-    notesUnread: notesStatus === 'unread',
-    ideasOk: ideasReadable(ideasStatus),
-    shown,
-    total: entries.length,
   });
+  const ideasRead = ideaColumnState({
+    status: ideasStatus,
+    held: ideasTotal,
+    shown: ideasShown,
+    query,
+    tag,
+  });
+
+  // A tag filter that outlives its last idea would hide the whole column with
+  // no way back. When the tag is gone from the archive, the filter goes too.
+  useEffect(() => {
+    if (tag === null) return;
+    if (ideaTags.some((entry) => entry.toLowerCase() === tag.toLowerCase())) return;
+    setTag(null);
+  }, [ideaTags, tag]);
+
+  const addNote = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = noteText.trim();
+    if (text.length === 0 || noteDay.length === 0 || noteBusy) return;
+    setNoteBusy(true);
+    setNoteNotice(null);
+    try {
+      const current = await fetchNote(noteDay);
+      await saveNote(noteDay, appendNoteLine(current.markdown, text));
+      setNoteText('');
+      setNoteNotice({ ok: true, text: `Added to the note for ${noteDay}.` });
+      onReloadNotes();
+    } catch (error) {
+      setNoteNotice({
+        ok: false,
+        text: isRefused(error)
+          ? writeFailure(error, 'The note was refused.')
+          : 'The note was not saved: the record is unreachable.',
+      });
+    } finally {
+      setNoteBusy(false);
+    }
+  };
+
+  const queueIdea = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const title = ideaText.trim();
+    if (title.length === 0 || ideaBusy) return;
+    setIdeaBusy(true);
+    setIdeaNotice(null);
+    const created = await onCreateIdea({ title, body: '' });
+    if (!created.ok) {
+      setIdeaNotice({ ok: false, text: created.detail });
+      setIdeaBusy(false);
+      return;
+    }
+    const capturedTag = ideaTag.trim();
+    if (capturedTag.length > 0) {
+      const tagged = await onPatchIdea(created.value.id, { tags: [capturedTag] });
+      if (!tagged.ok) {
+        setIdeaNotice({
+          ok: false,
+          text: `Queued, but the tag was not saved: ${tagged.detail}`,
+        });
+      } else {
+        setIdeaTag('');
+      }
+    }
+    setIdeaText('');
+    setIdeaBusy(false);
+  };
+
+  const clearSearch = () => {
+    setQuery('');
+    searchRef.current?.focus();
+  };
 
   return (
     <section className="cadence" aria-labelledby="cadence-title">
       <header className="cadence-head">
-        <h2 className="cadence-title" id="cadence-title">
-          Cadence
-        </h2>
-        <p className="cadence-count" role="status">
-          {status.count}
-        </p>
-      </header>
-
-      <div className="cadence-bar">
-        <div className="cadence-search">
-          <label className="visually-hidden" htmlFor="cadence-search-input">
-            Search notes and ideas
-          </label>
-          <input
-            ref={searchRef}
-            id="cadence-search-input"
-            className="cadence-search-input"
-            type="search"
-            value={query}
-            placeholder="Search notes and ideas"
-            onChange={(event) => setQuery(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          {query.trim().length > 0 ? (
-            <button
-              type="button"
-              className="cadence-clear"
-              onClick={() => {
-                setQuery('');
-                searchRef.current?.focus();
-              }}
-            >
-              Clear
-            </button>
+        <div className="cadence-head-title">
+          <h2 className="cadence-title" id="cadence-title">
+            Cadence
+          </h2>
+          {count.length > 0 ? (
+            <p className="cadence-count" role="status">
+              {count}
+            </p>
           ) : null}
         </div>
 
-        <div className="cadence-filters" role="group" aria-label="Filter the archive">
-          {CADENCE_FILTERS.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className="cadence-filter"
-              data-filter={option.value}
-              aria-pressed={filter === option.value}
-              onClick={() => setFilter(option.value)}
-            >
-              {option.label}
-              <span className="cadence-filter-count" aria-hidden="true">
-                {option.value === 'notes'
-                  ? notes
+        <div className="cadence-bar">
+          <div className="cadence-search">
+            <label className="visually-hidden" htmlFor="cadence-search-input">
+              Search notes and ideas
+            </label>
+            <input
+              ref={searchRef}
+              id="cadence-search-input"
+              className="cadence-search-input"
+              type="search"
+              value={query}
+              placeholder="Search notes and ideas"
+              onChange={(event) => setQuery(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {searching ? (
+              <button type="button" className="cadence-clear" onClick={clearSearch}>
+                Clear
+              </button>
+            ) : null}
+          </div>
+
+          <div className="cadence-filters" role="group" aria-label="Filter the archive">
+            {CADENCE_FILTERS.map((option) => {
+              const optionCount =
+                option.value === 'notes'
+                  ? notesTotal
                   : option.value === 'ideas'
-                    ? ideas
-                    : entries.length}
-              </span>
-            </button>
-          ))}
+                    ? ideasTotal
+                    : total;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="cadence-filter"
+                  data-filter={option.value}
+                  aria-pressed={filter === option.value}
+                  onClick={() => setFilter(option.value)}
+                >
+                  {option.label}
+                  {optionCount > 0 ? (
+                    <span className="cadence-filter-count" aria-hidden="true">
+                      {optionCount}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </header>
 
-      {status.warning ? (
-        <p className="cadence-warn" role="status">
-          {status.warning}
-        </p>
-      ) : null}
-      {notesStatus === 'loading' || ideasStatus === 'loading' ? (
-        <p className="cadence-reading" role="status">
-          Reading the record…
-        </p>
-      ) : null}
+      <div className="cadence-columns" data-layout={filter === 'all' ? 'two' : 'one'}>
+        {filter === 'ideas' ? null : (
+          <section
+            className="cadence-column cadence-notes"
+            aria-labelledby="cadence-notes-title"
+          >
+            <header className="cadence-column-head">
+              <h3 className="cadence-column-title" id="cadence-notes-title">
+                Notes
+              </h3>
+              {notesShown > 0 ? (
+                <span className="cadence-column-count">{notesShown}</span>
+              ) : null}
+              <span className="cadence-column-meta">attached to a day</span>
+            </header>
 
-      {status.empty !== null ? (
-        <p className="cadence-empty">{status.empty}</p>
-      ) : (
-        <ol className="cadence-days">
-          {days.map((day) => (
-            <li className="cadence-day" key={day.day}>
-              <div className="cadence-day-head">
-                <h3 className="cadence-day-label">
-                  <time dateTime={day.day}>{day.label}</time>
-                </h3>
-                <span className="cadence-day-count">
-                  {day.count} {day.count === 1 ? 'entry' : 'entries'}
-                </span>
+            <form className="cadence-capture" onSubmit={addNote}>
+              <label className="visually-hidden" htmlFor="cadence-note-text">
+                Note text
+              </label>
+              <input
+                id="cadence-note-text"
+                className="cadence-capture-input"
+                value={noteText}
+                placeholder="Attach a note to a day…"
+                autoComplete="off"
+                onChange={(event) => setNoteText(event.target.value)}
+              />
+              <label className="visually-hidden" htmlFor="cadence-note-day">
+                Note date
+              </label>
+              <input
+                id="cadence-note-day"
+                className="cadence-capture-date"
+                type="date"
+                value={noteDay}
+                onChange={(event) => setNoteDay(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="cadence-capture-go"
+                disabled={noteBusy || noteText.trim().length === 0 || noteDay.length === 0}
+              >
+                {noteBusy ? 'Adding…' : 'Add'}
+              </button>
+            </form>
+
+            {noteNotice ? (
+              <p className="cadence-notice" data-tone={noteNotice.ok ? 'ok' : 'bad'} role="status">
+                {noteNotice.text}
+              </p>
+            ) : null}
+
+            {notesRead.warning !== null ? (
+              <p className="cadence-warn" role="status">
+                {notesRead.warning}
+                <button type="button" className="cadence-pane-action" onClick={onReloadNotes}>
+                  Try again
+                </button>
+              </p>
+            ) : null}
+
+            {notesRead.reading ? (
+              <div className="cadence-pane-reading" role="status">
+                <p className="cadence-reading">{notesRead.message}</p>
+                <div className="cadence-skeleton" aria-hidden="true">
+                  <span className="cadence-skeleton-row" />
+                  <span className="cadence-skeleton-row" />
+                  <span className="cadence-skeleton-row" />
+                </div>
               </div>
+            ) : notesRead.message !== null ? (
+              <div className="cadence-pane-state">
+                <p className="cadence-pane-lead">{notesRead.message}</p>
+                {notesUnread ? (
+                  <button type="button" className="cadence-pane-action" onClick={onReloadNotes}>
+                    Try again
+                  </button>
+                ) : searching ? null : (
+                  <p className="cadence-pane-hint">
+                    Write one above and it lands under its day.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <ol className="cadence-note-days">
+                {noteDays.map((day) => (
+                  <li className="cadence-note-day" key={day.day}>
+                    <div className="cadence-note-day-head">
+                      <h4 className="cadence-note-day-label">
+                        <time dateTime={day.day}>{day.label}</time>
+                      </h4>
+                      <span className="cadence-note-day-count">
+                        {day.count} {noteWord(day.count)}
+                      </span>
+                    </div>
+                    <ol className="cadence-note-list">
+                      {day.entries.map((entry) => {
+                        const excerpt = noteExcerpt(entry.text);
+                        const at = clock(entry.at);
+                        return (
+                          <li className="cadence-note" key={entry.id}>
+                            <article className="cadence-note-card">
+                              <div className="cadence-note-card-head">
+                                <h5 className="cadence-note-title">{entry.title}</h5>
+                                {at ? (
+                                  <time className="cadence-note-time" dateTime={entry.at}>
+                                    {at}
+                                  </time>
+                                ) : null}
+                              </div>
+                              {excerpt.length > 0 ? (
+                                <p className="cadence-note-text">{excerpt}</p>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="cadence-note-open"
+                                aria-label={`Open the note for ${day.label}`}
+                                onClick={() => onOpenDay(entry.day)}
+                              >
+                                Open note
+                              </button>
+                            </article>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        )}
 
-              <ol className="cadence-entries">
-                {day.entries.map((entry) => {
-                  // A note's first block is its title, so the excerpt is the
-                  // rest. An idea has its title beside the body: its first line
-                  // is body text, and skipping it would hide a one-line idea.
-                  const excerpt =
-                    entry.kind === 'note' ? noteExcerpt(entry.text) : ideaExcerpt(entry.text);
-                  const at = clock(entry.at);
+        {filter === 'notes' ? null : (
+          <section
+            className="cadence-column cadence-ideas"
+            aria-labelledby="cadence-ideas-title"
+          >
+            <header className="cadence-column-head">
+              <h3 className="cadence-column-title" id="cadence-ideas-title">
+                Ideas
+              </h3>
+              {ideasShown > 0 ? (
+                <span className="cadence-column-count">{ideasShown}</span>
+              ) : null}
+              <span className="cadence-column-meta">the Q queue</span>
+            </header>
+
+            {ideaTags.length > 0 ? (
+              <div className="cadence-tags" role="group" aria-label="Filter ideas by tag">
+                <button
+                  type="button"
+                  className="cadence-tag"
+                  aria-pressed={tag === null}
+                  onClick={() => setTag(null)}
+                >
+                  all
+                </button>
+                {ideaTags.map((ideaTagName) => (
+                  <button
+                    key={ideaTagName}
+                    type="button"
+                    className="cadence-tag"
+                    aria-pressed={tag?.toLowerCase() === ideaTagName.toLowerCase()}
+                    onClick={() =>
+                      setTag(
+                        tag?.toLowerCase() === ideaTagName.toLowerCase()
+                          ? null
+                          : ideaTagName,
+                      )
+                    }
+                  >
+                    {ideaTagName}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <form className="cadence-capture" onSubmit={queueIdea}>
+              <label className="visually-hidden" htmlFor="cadence-idea-text">
+                Idea text
+              </label>
+              <input
+                id="cadence-idea-text"
+                className="cadence-capture-input"
+                value={ideaText}
+                placeholder="Capture an idea…"
+                autoComplete="off"
+                onChange={(event) => setIdeaText(event.target.value)}
+              />
+              <label className="visually-hidden" htmlFor="cadence-idea-tag">
+                Idea tag
+              </label>
+              <input
+                id="cadence-idea-tag"
+                className="cadence-capture-tag"
+                value={ideaTag}
+                placeholder="tag"
+                list="cadence-tag-options"
+                autoComplete="off"
+                maxLength={MAX_TAG_LENGTH}
+                onChange={(event) => setIdeaTag(event.target.value)}
+              />
+              <datalist id="cadence-tag-options">
+                {ideaTags.map((ideaTagName) => (
+                  <option key={ideaTagName} value={ideaTagName} />
+                ))}
+              </datalist>
+              <button
+                type="submit"
+                className="cadence-capture-go"
+                disabled={ideaBusy || ideaText.trim().length === 0}
+              >
+                {ideaBusy ? 'Queueing…' : 'Queue'}
+              </button>
+            </form>
+
+            {ideaNotice ? (
+              <p className="cadence-notice" data-tone={ideaNotice.ok ? 'ok' : 'bad'} role="status">
+                {ideaNotice.text}
+              </p>
+            ) : null}
+
+            {ideasRead.warning !== null ? (
+              <p className="cadence-warn" role="status">
+                {ideasRead.warning}
+                <button type="button" className="cadence-pane-action" onClick={onRetryIdeas}>
+                  Try again
+                </button>
+              </p>
+            ) : null}
+
+            {ideasRead.reading ? (
+              <div className="cadence-pane-reading" role="status">
+                <p className="cadence-reading">{ideasRead.message}</p>
+                <div className="cadence-skeleton" aria-hidden="true">
+                  <span className="cadence-skeleton-row" />
+                  <span className="cadence-skeleton-row" />
+                  <span className="cadence-skeleton-row" />
+                </div>
+              </div>
+            ) : ideasRead.message !== null ? (
+              <div className="cadence-pane-state">
+                <p className="cadence-pane-lead">{ideasRead.message}</p>
+                {!ideasOk && ideasTotal === 0 ? (
+                  <button type="button" className="cadence-pane-action" onClick={onRetryIdeas}>
+                    Try again
+                  </button>
+                ) : searching || tag !== null ? null : (
+                  <p className="cadence-pane-hint">
+                    Queue one above; an idea needs no time until it is picked.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <ol className="cadence-idea-list">
+                {ideaList.map((entry) => {
+                  const excerpt = ideaExcerpt(entry.text);
                   return (
-                    <li className="cadence-entry" key={`${entry.kind}-${entry.id}`} data-kind={entry.kind}>
-                      <div className="cadence-entry-head">
-                        <span className="cadence-chip">
-                          {entry.kind === 'note' ? 'Note' : 'Idea'}
-                        </span>
-                        {entry.status ? (
-                          <span className="cadence-status">{entry.status}</span>
+                    <li className="cadence-idea" key={entry.id}>
+                      <article className="cadence-idea-card">
+                        <p className="cadence-idea-title">{entry.title}</p>
+                        {excerpt.length > 0 ? (
+                          <p className="cadence-idea-text">{excerpt}</p>
                         ) : null}
-                        {at ? (
-                          <time className="cadence-time" dateTime={entry.at}>
-                            {at}
-                          </time>
-                        ) : null}
-                      </div>
-                      <h4 className="cadence-entry-title">{entry.title}</h4>
-                      {excerpt.length > 0 ? (
-                        <p className="cadence-entry-text">{excerpt}</p>
-                      ) : null}
-                      {entry.kind === 'note' ? (
-                        <button
-                          type="button"
-                          className="cadence-open"
-                          onClick={() => onOpenDay(entry.day)}
-                        >
-                          Open the note for {formatDayKey(entry.day)}
-                        </button>
-                      ) : null}
+                        <footer className="cadence-idea-meta">
+                          <span className="cadence-idea-q">
+                            {entry.queue ? `Q${entry.queue} · ` : ''}
+                            {entry.day}
+                          </span>
+                          {entry.status && entry.status !== 'Open' ? (
+                            <span className="cadence-idea-status">{entry.status}</span>
+                          ) : null}
+                          <span className="cadence-idea-tags">
+                            {(entry.tags ?? []).map((ideaTagName) => (
+                              <span className="cadence-idea-tag" key={ideaTagName}>
+                                {ideaTagName}
+                              </span>
+                            ))}
+                          </span>
+                        </footer>
+                      </article>
                     </li>
                   );
                 })}
               </ol>
-            </li>
-          ))}
-        </ol>
-      )}
+            )}
+          </section>
+        )}
+      </div>
     </section>
   );
 }
@@ -316,13 +698,27 @@ export interface CadenceProps {
   /** Bumped when the record grows, so the archive re-reads. */
   revision?: number;
   onOpenDay: (day: string) => void;
+  onCreateIdea: (input: { title: string; body: string }) => Promise<IdeaWriteResult>;
+  onPatchIdea: (id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>;
+  onRetryIdeas: () => void;
   /** The search box the `c` shortcut focuses; see `CadenceViewProps`. */
   searchRef?: RefObject<HTMLInputElement | null> | undefined;
 }
 
-export function Cadence({ ideas, ideasStatus, active = false, revision = 0, onOpenDay, searchRef }: CadenceProps) {
+export function Cadence({
+  ideas,
+  ideasStatus,
+  active = false,
+  revision = 0,
+  onOpenDay,
+  onCreateIdea,
+  onPatchIdea,
+  onRetryIdeas,
+  searchRef,
+}: CadenceProps) {
   const [notes, setNotes] = useState<CadenceEntry[] | null>(null);
   const [notesStatus, setNotesStatus] = useState<NotesStatus>('loading');
+  const [notesReload, setNotesReload] = useState(0);
   const readSeq = useRef(0);
 
   // The log is read when the page opens, not at boot, and read again whenever
@@ -345,7 +741,7 @@ export function Cadence({ ideas, ideasStatus, active = false, revision = 0, onOp
         // half that cannot be read is said plainly, never wiped to [].
         setNotesStatus('unread');
       });
-  }, [active, revision]);
+  }, [active, revision, notesReload]);
 
   const entries = useMemo(
     () => sortEntries([...(notes ?? []), ...ideaEntries(ideas ?? [])]),
@@ -358,6 +754,10 @@ export function Cadence({ ideas, ideasStatus, active = false, revision = 0, onOp
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
       onOpenDay={onOpenDay}
+      onCreateIdea={onCreateIdea}
+      onPatchIdea={onPatchIdea}
+      onRetryIdeas={onRetryIdeas}
+      onReloadNotes={() => setNotesReload((count) => count + 1)}
       searchRef={searchRef}
     />
   );
