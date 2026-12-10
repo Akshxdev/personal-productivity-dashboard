@@ -59,6 +59,7 @@ import {
   type WeekPayload,
 } from '../api';
 import {
+  clearSnapshots,
   readBacklogSnapshot,
   readHabitsSnapshot,
   readIdeasSnapshot,
@@ -822,9 +823,26 @@ export function useWorkspace() {
       }, 50);
     };
 
+    // A wipe or an import in another tab does not replay a tail: those swap
+    // or erase the whole record, so this tab's view and its cached snapshots
+    // describe a log that no longer exists. The engine posts them on the
+    // `ppd` channel at commit time — before the importing tab's main thread
+    // replies, and even if that tab then closes — so handling them here is
+    // what keeps a closed-tab race from stranding this tab on the old
+    // record. Reload the page itself, snapshots cleared first, exactly as
+    // the importing tab reloads; a day re-read would draw the old grid.
+    const onReplaced = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown } | null;
+      if (message?.type !== 'wiped' && message?.type !== 'replaced') return;
+      clearSnapshots();
+      globalThis.location?.reload();
+    };
+
     channel.addEventListener('message', onMessage);
+    channel.addEventListener('message', onReplaced);
     return () => {
       channel.removeEventListener('message', onMessage);
+      channel.removeEventListener('message', onReplaced);
       channel.close();
       if (remoteReadTimer.current !== null) {
         window.clearTimeout(remoteReadTimer.current);

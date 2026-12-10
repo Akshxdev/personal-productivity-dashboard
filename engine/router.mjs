@@ -1,7 +1,7 @@
 import schemaSql from '../service/schema.sql?raw'
 import { loadSqlJs } from './sql.ts'
 import { View } from './view.ts'
-import { SUPPORTED_SCHEMA, assertEventInput, assertEventRow } from '../core/events.ts'
+import { assertEventInput, parseEventsJsonl } from '../core/events.ts'
 import { VIEW_SCHEMA_VERSION } from '../core/schema.ts'
 import { dayBounds, dayOf, isDayKey } from '../service/day.mjs'
 import {
@@ -1057,60 +1057,10 @@ export async function createRouter(options) {
   }
 
   /**
-   * Read `events.jsonl` as rows, with the same rules a stored row must pass.
-   * Nothing weaker than `assertEventRow` is allowed here: an archive is
-   * untrusted input, and a row this build cannot read must be refused before
-   * the record is replaced, not after.
-   */
-  function eventRowsFromJsonl(bytes) {
-    let text
-    try {
-      text = new TextDecoder().decode(bytes)
-    } catch (error) {
-      throw new Error(
-        `events.jsonl could not be decoded: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-    const rows = []
-    const lines = text.split('\n')
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index]
-      if (line === '') continue
-      let value
-      try {
-        value = JSON.parse(line)
-      } catch {
-        throw new Error(`events.jsonl line ${index + 1} is not JSON.`)
-      }
-      if (!isRecord(value)) {
-        throw new Error(`events.jsonl line ${index + 1} is not an event.`)
-      }
-      const row = {
-        seq: value.seq,
-        id: value.id,
-        ts: value.ts,
-        kind: value.kind,
-        payload: value.payload,
-        schema: value.schema,
-      }
-      if (typeof row.payload !== 'string') {
-        throw new Error(`events.jsonl line ${index + 1} does not carry its payload as text.`)
-      }
-      if (row.schema > SUPPORTED_SCHEMA) {
-        throw new Error(
-          `Event ${String(row.id)} uses schema ${String(row.schema)}, newer than supported ${SUPPORTED_SCHEMA}.`,
-        )
-      }
-      assertEventRow(row)
-      if (row.seq !== rows.length + 1) {
-        throw new Error(
-          `events.jsonl has seq ${String(row.seq)} where ${rows.length + 1} was expected; a complete log starts at 1 with no gaps.`,
-        )
-      }
-      rows.push(row)
-    }
-    return rows
-  }
+   * Read `events.jsonl` as rows, through the one parser `core/events` owns:
+   * the archive reader and this router must not disagree about which rows a
+   * log holds, or an import could be refused here after being confirmed
+   * there (or the reverse).
 
   /**
    * Replay the archive's own log into a scratch view and compare it with the
@@ -1187,7 +1137,7 @@ export async function createRouter(options) {
 
     let rows
     try {
-      rows = eventRowsFromJsonl(eventsBytes)
+      rows = parseEventsJsonl(eventsBytes)
     } catch (error) {
       return answer(400, {
         error: 'invalid_import',

@@ -49,6 +49,7 @@ export interface BootReport {
 
 export type EngineNotice =
   | { readonly type: 'events-appended'; readonly lastSeq: number }
+  | { readonly type: 'replaced'; readonly lastSeq: number }
   | { readonly type: 'read-only'; readonly reason: string }
   | { readonly type: 'wiped' }
   | { readonly type: 'warning'; readonly message: string }
@@ -665,7 +666,12 @@ export class Engine {
       lastSeq = this.lastLocalSeq
     })
 
-    this.post({ type: 'events-appended', lastSeq })
+    // A distinct notice, not `events-appended`: an import swaps the whole
+    // generation, so another tab must reload rather than replay a tail onto
+    // its old view. The engine posts this at commit time, before any reply
+    // reaches the importing tab's main thread — a tab that closes in between
+    // therefore cannot strand the others on the replaced record.
+    this.post({ type: 'replaced', lastSeq })
     return { seqs, lastSeq }
   }
 
@@ -834,6 +840,16 @@ export class Engine {
     if (lastSeq > 0 && this.lastLocalSeq > 0) {
       const journalFirst = await this.journal.idAt(1)
       if (journalFirst !== this.view.idAt(1)) {
+        await this.recoverReplacedLog('the journal was replaced by another tab')
+        return
+      }
+      // A forked archive can share seq 1 (an older backup of this same log)
+      // while differing from there on, with a lastSeq at or past this view's.
+      // Checking only where the two histories meet — this view's last seq —
+      // catches that splice; the tail beyond it is then replayed from the
+      // rebuilt view, never absorbed onto the old one.
+      const journalTail = await this.journal.idAt(this.lastLocalSeq)
+      if (journalTail !== this.view.idAt(this.lastLocalSeq)) {
         await this.recoverReplacedLog('the journal was replaced by another tab')
         return
       }

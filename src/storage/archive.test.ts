@@ -179,7 +179,7 @@ describe('refusing an archive that cannot be trusted', () => {
 
   it('refuses a log with a gap in its seq order', async () => {
     const file = await archiveOf([event(1), event(3)]);
-    await expect(readArchive(file)).rejects.toThrow(/jumps from seq 1 to 3/i);
+    await expect(readArchive(file)).rejects.toThrow(/has seq 3 where 2 was expected/i);
   });
 
   it('refuses a checkpoint that is not a SQLite database', async () => {
