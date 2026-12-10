@@ -321,7 +321,6 @@ function LeftRail({ ws }: { ws: Workspace }) {
         toggleRef={ws.habitsToggleRef}
         shortcut="h"
         controls="habits-panel"
-        closedNote="Hidden. Press H, or Show habits, to read the week."
       >
         <HabitsPanel
           payload={ws.habits}
@@ -365,7 +364,6 @@ function RightRail({ ws }: { ws: Workspace }) {
         id="rail-notes"
         title="Notes"
         icon="notes"
-        meta={ws.noteDay ?? ws.displayedDay}
         empty="No note is open."
         state="ready"
       >
@@ -390,9 +388,7 @@ function RightRail({ ws }: { ws: Workspace }) {
         toggleRef={ws.ideasToggleRef}
         controls="ideas-panel"
         closedNote={
-          firstOpen
-            ? `Q${firstOpen.number} · ${firstOpen.idea.title}. Show ideas to read them.`
-            : `${openIdeas} open. Show ideas to read them.`
+          firstOpen ? `Q${firstOpen.number} · ${firstOpen.idea.title}.` : undefined
         }
       >
         <IdeasPanel
@@ -432,9 +428,7 @@ function RightRail({ ws }: { ws: Workspace }) {
         </button>
       </PanelSlot>
 
-      <div className="shell-panel shell-radio">
-        <RadioPlayer />
-      </div>
+      <RadioPlayer />
     </>
   );
 }

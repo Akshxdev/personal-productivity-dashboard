@@ -1337,13 +1337,9 @@ export function DayGrid({
       onKeyDown={onGridKeyDown}
     >
       <div className="grid-notices">
-        {sealed ? null : (
-        <p className="block-key-help">
-          Block keys: <kbd>S</kbd> start/stop · <kbd>E</kbd> edit · <kbd>D</kbd>{' '}
-          duplicate · <kbd>Delete</kbd> remove · <kbd>Alt+↑↓</kbd> resize ·{' '}
-          <kbd>B</kbd> backlog · <kbd>R</kbd> reschedule · <kbd>Ctrl+Z</kbd> undo
-        </p>
-        )}
+        {/* The block keys are advertised on each block's own aria-label and
+            aria-keyshortcuts, and listed in the manual; a permanent line in
+            the grid restated both on every open day. */}
         {lastRemoved && onUndoRemove ? (
           <div className="block-notice" data-kind="removed" role="status">
             <span>
@@ -1491,7 +1487,6 @@ export function DayGrid({
               : Math.round(Math.min(1, Math.max(0, block.coverage ?? 0)) * 100);
           const outcomeWord = block.outcome === null ? null : OUTCOME_LABEL[block.outcome];
           const knownOutcome = block.outcome !== null || block.coverage !== null;
-          const inProgress = running;
           const later = !running && block.outcome === null && knownOutcome;
           const busyAction = actionBusy?.blockId === block.id ? actionBusy.action : null;
           const editingInvalid =
@@ -1662,7 +1657,6 @@ export function DayGrid({
                   {running && elapsed ? (
                     <span className="block-timer mono" aria-hidden="true">
                       {elapsed}
-                      {inProgress ? <span className="block-timer-state">in progress</span> : null}
                     </span>
                   ) : null}
                   {later ? <span className="block-later-mark">later</span> : null}

@@ -64,6 +64,31 @@
   --ui-space-6: 32px;
   --ui-space-7: 48px;
 
+  /* Alignment grid (ticket 53): every shell edge lands on one of these, so
+     the header, both rails, the panels, the present panel and the drawers
+     share one set of edges at every width. `--ui-edge-page` is the outer
+     inset of a region; Shell.css repoints it per viewport (24 wide, 12
+     narrow) from the two named values below. `--ui-edge-panel` is the inset
+     inside every panel, slot, sheet and drawer. Gaps between panels and
+     inside a panel are the two remaining roles. */
+  --ui-edge-page: 16px;
+  --ui-edge-page-lg: 24px;
+  --ui-edge-page-sm: 12px;
+  --ui-edge-panel: 16px;
+  --ui-gap-panel: 16px;
+  --ui-gap-inner: 8px;
+
+  /* Type hierarchy (ticket 53): one weight per level. Date keeps the
+     responsive --ui-text-lg/xl step; section is a panel or drawer title,
+     label is a control's own word, metadata is a count, time or note in
+     mono, and data is the timeline's micro-mono (hour labels, timers)
+     whose 10px ink is measured in styles.css. At most three of these are
+     visible in any one panel. */
+  --ui-type-section: var(--ui-text-base);
+  --ui-type-label: var(--ui-text-sm);
+  --ui-type-meta: var(--ui-text-xs);
+  --ui-type-data: 10px;
+
   /* Radii: 6 / 10 / 14. */
   --ui-radius-sm: 6px;
   --ui-radius-md: 10px;

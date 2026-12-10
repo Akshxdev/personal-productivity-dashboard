@@ -347,7 +347,7 @@ describe("the day view's present panel, rail and drawers", () => {
 
   it('puts the snapshot note and the planned/worked labels in measured ink', () => {
     expect(ownRule('.shell-export-note')).toContain('var(--ui-ink)');
-    expect(ownRule('.shell-export-note')).toContain('var(--ui-text-sm)');
+    expect(ownRule('.shell-export-note')).toContain('var(--ui-type-label)');
     expect(ownRule('.shell-stat-label')).toContain('var(--ui-ink)');
     // Measured, not guessed: ink on the panel the header sits on clears 7:1,
     // where the muted it replaces sat well below it at the same size.

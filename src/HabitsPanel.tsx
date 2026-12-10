@@ -402,13 +402,9 @@ export function HabitsPanel({
 
       {showStreakFacts && payload ? (
         <>
-          <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
-            <span className="status-dot" aria-hidden="true" />
-            {hasUnsavedTicks ? 'Not saved · waiting for the service' : 'Saved'}
-          </p>
-          {/* A legend explains marks that are on screen. With no habits the
-              panel has nothing to explain, and three keys plus a streak note
-              would crowd the one sentence that matters: there are no habits. */}
+          {/* The save line above already spoke for this fragment's facts:
+              one statement of the save state, then the legend for the marks
+              on screen. */}
           {habits.length > 0 ? (
             <>
               <p className="habits-legend mono">

@@ -371,7 +371,7 @@
    same tokens on its own root. Its label is its accessible name, not its paint. */
 .manual-open {
   padding: 0;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-label);
 }
 
 /* At 375 px the facts and the key rows stack and the gutter stays at 16px.

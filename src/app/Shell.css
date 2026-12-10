@@ -34,6 +34,17 @@
   min-block-size: 0;
 }
 
+/* The page edge itself, by viewport: 16px at medium (the base token), wider
+   when there is room, tighter when there is not. Every region below reads
+   this one variable, so no edge can drift from the others. */
+.shell[data-viewport='wide'] {
+  --ui-edge-page: var(--ui-edge-page-lg);
+}
+
+.shell[data-viewport='narrow'] {
+  --ui-edge-page: var(--ui-edge-page-sm);
+}
+
 .shell :focus-visible,
 .shell-sheet :focus-visible {
   outline: 2px solid var(--ui-accent);
@@ -47,9 +58,9 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-3) var(--ui-space-4);
+  gap: var(--ui-space-3) var(--ui-gap-panel);
   min-inline-size: 0;
-  padding: var(--ui-space-4) var(--ui-space-5);
+  padding: var(--ui-edge-panel) var(--ui-edge-page);
   border-block-end: 1px solid var(--ui-hairline);
   background: var(--ui-panel);
 }
@@ -86,7 +97,7 @@
   background: var(--ui-raised);
   color: var(--ui-ink);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -122,14 +133,14 @@
 
 .shell-stat-label {
   color: var(--ui-ink);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   text-transform: lowercase;
 }
 
 .shell-stat-value {
   color: var(--ui-ink);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-md);
+  font-size: var(--ui-type-label);
   font-variant-numeric: tabular-nums;
 }
 
@@ -162,7 +173,7 @@
   background: transparent;
   color: var(--ui-muted);
   font: inherit;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -185,7 +196,7 @@
 .shell-tab-key {
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   line-height: 1;
 }
 
@@ -201,7 +212,7 @@
   background: var(--ui-raised);
   color: var(--ui-muted);
   font: inherit;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-label);
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
@@ -238,10 +249,10 @@
 .shell-rail {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-3);
+  gap: var(--ui-gap-panel);
   min-block-size: 0;
   min-inline-size: 0;
-  padding: var(--ui-space-4);
+  padding: var(--ui-edge-page);
   overflow-y: auto;
   overscroll-behavior: contain;
   /* The rail is a scroll port at a short window. A thin, always-coloured bar
@@ -272,10 +283,10 @@
 .shell-main {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-4);
+  gap: var(--ui-gap-panel);
   min-block-size: 0;
   min-inline-size: 0;
-  padding: var(--ui-space-4);
+  padding: var(--ui-edge-page);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -299,9 +310,9 @@
 .shell-slot {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-panel);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-md);
   background: var(--ui-raised);
@@ -321,7 +332,7 @@
 
 .shell-slot-title {
   margin: 0;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-section);
   font-weight: 600;
   line-height: var(--ui-leading-tight);
   letter-spacing: 0.01em;
@@ -330,21 +341,21 @@
 .shell-slot-meta {
   color: var(--ui-accent);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
 .shell-slot-note {
   margin: 0;
   color: var(--ui-muted);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-meta);
   overflow-wrap: anywhere;
 }
 
 .shell-slot-body {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
 }
 
@@ -367,7 +378,7 @@
   background: var(--ui-panel);
   color: var(--ui-muted);
   font: inherit;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   writing-mode: vertical-rl;
@@ -401,15 +412,15 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--ui-space-2);
-  padding: var(--ui-space-2) var(--ui-space-3)
-    max(var(--ui-space-2), env(safe-area-inset-bottom));
+  padding: var(--ui-gap-inner) var(--ui-edge-page)
+    max(var(--ui-gap-inner), env(safe-area-inset-bottom));
   border-block-start: 1px solid var(--ui-hairline);
   background: var(--ui-panel);
 }
 
 .shell-sheet-trigger {
   min-inline-size: 0;
-  padding: var(--ui-space-2) var(--ui-space-3);
+  padding: var(--ui-gap-inner) var(--ui-edge-panel);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
@@ -442,8 +453,8 @@
 .shell-sheet {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-4);
+  gap: var(--ui-gap-inner);
+  padding: var(--ui-edge-panel);
   overflow: hidden;
   border: 1px solid var(--ui-hairline);
   background: var(--ui-panel);
@@ -603,10 +614,8 @@
 .shell-sheet-heading {
   margin: 0;
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-label);
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
 }
 
 .shell-keys {
@@ -648,26 +657,16 @@
 
 /* ---------- responsive detail ---------- */
 
-.shell[data-viewport='wide'] .shell-head {
-  padding: var(--ui-space-5) var(--ui-space-6);
-}
-
+/* Wide keeps only the date's larger step; the page edge itself comes from
+   the token repoint above, so head, rails and main share one inset. */
 .shell[data-viewport='wide'] .shell-date {
   font-size: var(--ui-text-xl);
-}
-
-.shell[data-viewport='wide'] .shell-main {
-  padding: var(--ui-space-5);
-}
-
-.shell[data-viewport='wide'] .shell-rail {
-  padding: var(--ui-space-5);
 }
 
 .shell[data-viewport='narrow'] .shell-head {
   flex-direction: column;
   align-items: stretch;
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-page);
 }
 
 .shell[data-viewport='narrow'] .shell-head-actions {
@@ -687,7 +686,7 @@
 }
 
 .shell[data-viewport='narrow'] .shell-main {
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-page);
   /* The fixed sheet bar sits over the scroll port; keep the day's last
      quarter hour above it. */
   padding-block-end: calc(var(--ui-space-7) * 2);
@@ -746,7 +745,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--ui-space-3);
+  gap: var(--ui-gap-panel);
   min-block-size: 0;
   min-inline-size: 0;
 }
@@ -777,7 +776,7 @@
 
 .shell-present .current-strip {
   margin: 0;
-  padding: var(--ui-space-3) var(--ui-space-4);
+  padding: var(--ui-edge-panel);
   border: 0;
   border-block-end: 1px solid var(--ui-hairline);
   background: transparent;
@@ -785,7 +784,7 @@
 
 .shell-present .quick-start {
   margin: 0;
-  padding: var(--ui-space-3) var(--ui-space-4);
+  padding: var(--ui-edge-panel);
   border: 0;
   background: transparent;
 }
@@ -793,7 +792,7 @@
 .shell-present .quick-start-label {
   color: var(--ui-ink);
   font-family: var(--ui-sans);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
@@ -804,7 +803,7 @@
   min-block-size: var(--ui-space-6);
   border-color: var(--ui-line-strong);
   background: var(--ui-ground);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
 }
 
 .shell-present .quick-start-go {
@@ -812,7 +811,7 @@
   padding-inline: var(--ui-space-3);
   border-color: var(--ui-line-strong);
   background: var(--ui-panel);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
 }
 
 /* ---------- alerts and the snapshot ---------- */
@@ -835,7 +834,7 @@
 
 .shell-export-note {
   color: var(--ui-ink);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   line-height: var(--ui-leading-tight);
   white-space: nowrap;
 }
@@ -851,7 +850,7 @@
   background: var(--ui-raised);
   color: var(--ui-ink);
   font: inherit;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -905,9 +904,7 @@
 
 .alerts-banner-when {
   color: var(--ui-accent);
-  font-size: var(--ui-text-xs);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--ui-type-meta);
 }
 
 .alerts-banner[data-type='catch-up'] .alerts-banner-when {
@@ -921,12 +918,12 @@
 
 .alerts-banner-time {
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 .alerts-banner-note {
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 .alerts-banner-actions {
@@ -943,7 +940,7 @@
   background: transparent;
   color: var(--ui-ink);
   font: inherit;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -992,14 +989,14 @@
 
 .alerts-control-title {
   margin: 0;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-section);
   line-height: var(--ui-leading-tight);
 }
 
 .alerts-control-note {
   margin: 0;
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   line-height: var(--ui-leading-body);
 }
 
@@ -1008,7 +1005,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-3);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
 }
 
 .alerts-control-field [data-slot='switch'] {
@@ -1056,7 +1053,7 @@
   margin: 0;
   color: var(--ui-muted);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 .alerts-control-permission[data-permission='denied'] {
@@ -1071,7 +1068,7 @@
   background: var(--ui-raised);
   color: var(--ui-ink);
   font: inherit;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   cursor: pointer;
   transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
@@ -1100,7 +1097,7 @@
   margin: 0;
   color: var(--ui-warn);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   white-space: nowrap;
 }
 
@@ -1125,15 +1122,15 @@
 
 .shell-tool-note {
   color: var(--ui-ink);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-meta);
 }
 
 .shell-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-gap-inner);
   min-inline-size: 0;
-  padding: var(--ui-space-3);
+  padding: var(--ui-edge-panel);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-md);
   background: var(--ui-raised);
@@ -1149,7 +1146,7 @@
 
 .shell-panel-title {
   margin: 0;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-section);
   font-weight: 600;
   line-height: var(--ui-leading-tight);
 }
@@ -1157,14 +1154,14 @@
 .shell-panel-meta {
   color: var(--ui-accent);
   font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
 .shell-panel-note {
   margin: 0;
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
 }
@@ -1175,7 +1172,7 @@
 .shell-panel-toggle {
   flex: none;
   padding-inline: var(--ui-space-2);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 .shell-link {
@@ -1189,7 +1186,7 @@
   background: var(--ui-panel);
   color: var(--ui-ink);
   font: inherit;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   text-align: center;
   cursor: pointer;
   overflow-wrap: anywhere;
@@ -1218,12 +1215,12 @@
   flex-direction: column;
   gap: var(--ui-space-1);
   min-inline-size: 0;
-  padding: var(--ui-space-2) var(--ui-space-3);
+  padding: var(--ui-gap-inner) var(--ui-edge-panel);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-ground);
   color: var(--ui-ink);
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-type-label);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
 }
@@ -1253,7 +1250,7 @@
 
 .shell-rail-preview-meta {
   color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1286,7 +1283,7 @@
 
 .shell-streak-unit {
   color: var(--ui-ink);
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
 }
 
 /* The streak panel's note is status prose at 12px on raised: ink, scoped
@@ -1298,7 +1295,7 @@
 /* ---------- the month, compacted for the rail ---------- */
 
 .shell-panel-month {
-  padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-3);
+  padding: var(--ui-edge-panel);
 }
 
 .shell-panel-month .month-board {
@@ -1388,7 +1385,7 @@
 .shell-sheet-body .backlog-panel {
   inline-size: 100%;
   max-block-size: none;
-  padding: var(--ui-space-2);
+  padding: var(--ui-edge-panel);
   border-radius: var(--ui-radius-md);
   background: var(--ui-raised);
 }
@@ -1408,9 +1405,26 @@
   position: static;
 }
 
-.shell-rail .ideas-rail .ideas-close,
-.shell-sheet-body .ideas-rail .ideas-close {
+/* The disclosure already titles this panel and its meta already counts
+   the open ideas; the ideas surface's own heading and close button restate
+   both inside the rail, so the whole head goes. The panel component keeps
+   them for its standalone contract. */
+.shell-rail .ideas-rail .ideas-head,
+.shell-sheet-body .ideas-rail .ideas-head {
   display: none;
+}
+
+/* Inside a rail panel the small panel buttons read at the metadata step:
+   the timeline's 10px data step is for hour labels and timers, and a
+   fourth size in these panels. Standalone panels (Cadence, Week) keep
+   the data step until their own slices. */
+.shell-rail .ideas-rail .panel-button,
+.shell-sheet-body .ideas-rail .panel-button,
+.shell-rail .habits-rail .panel-button,
+.shell-sheet-body .habits-rail .panel-button,
+.shell-rail .backlog-panel .panel-button,
+.shell-sheet-body .backlog-panel .panel-button {
+  font-size: var(--ui-type-meta);
 }
 
 /* ---------- the habits table, inside a rail ---------- */
@@ -1423,18 +1437,25 @@
   overflow-x: auto;
 }
 
+/* In the rail the disclosure titles the panel and the Streak panel below
+   it states the streak, its best run and why a zero is zero — the habits
+   surface's own heading row and streak facts would say each twice, so
+   they go here. The legend, which neither other panel carries, stays. */
 .shell-rail .habits-rail .habits-head,
-.shell-sheet-body .habits-rail .habits-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
+.shell-sheet-body .habits-rail .habits-head,
+.shell-rail .habits-rail .habits-best,
+.shell-sheet-body .habits-rail .habits-best,
+.shell-rail .habits-rail .habits-streak-why,
+.shell-sheet-body .habits-rail .habits-streak-why,
+.shell-rail .habits-rail .habits-off-note,
+.shell-sheet-body .habits-rail .habits-off-note {
+  display: none;
 }
 
 .shell-rail .habits-rail .habits-heading,
 .shell-sheet-body .habits-rail .habits-heading {
   margin: 0;
-  font-size: var(--ui-text-base);
+  font-size: var(--ui-type-section);
   font-weight: 600;
 }
 
@@ -1450,7 +1471,7 @@
 .shell-sheet-body .habits-rail th,
 .shell-sheet-body .habits-rail td {
   padding: 2px;
-  font-size: var(--ui-text-xs);
+  font-size: var(--ui-type-meta);
   text-align: center;
 }
 
@@ -1485,7 +1506,7 @@
 .shell-rail .habits-rail .habits-day-head,
 .shell-sheet-body .habits-rail .habits-day-head {
   overflow: hidden;
-  font-size: 10px;
+  font-size: var(--ui-type-data);
   line-height: 1.15;
 }
 
@@ -1533,6 +1554,7 @@
   overscroll-behavior: contain;
   border-inline-start: 1px solid var(--ui-hairline);
   box-shadow: var(--ui-shadow);
+  padding: var(--ui-edge-panel);
 }
 
 .shell .log-drawer {
@@ -1547,6 +1569,7 @@
   overscroll-behavior: contain;
   border-inline-start: 1px solid var(--ui-hairline);
   box-shadow: var(--ui-shadow);
+  padding: var(--ui-edge-panel);
 }
 
 @media (max-width: 767px) {
@@ -1556,16 +1579,13 @@
   }
 }
 
-/* ---------- the radio slot ---------- */
-
-.shell-radio {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.shell-radio .radio {
-  inline-size: 100%;
+/* Status lines inside a rail panel are metadata like every other count
+   there: the meta step, sentence case, in the panel's own ink (the shared
+   rule in styles.css keeps its measured ink colour). */
+.shell-rail .panel-mark,
+.shell-sheet-body .panel-mark {
+  font-size: var(--ui-type-meta);
+  letter-spacing: normal;
 }
 
 /* Reduced motion: the shell's own transitions are already token-driven, and
