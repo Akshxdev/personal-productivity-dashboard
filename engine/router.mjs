@@ -807,7 +807,14 @@ export async function createRouter(options) {
     if (written === null) return notFound('No event with that id.')
     if (!written.ok) return failure(written)
     const day = written.day
-    return projected(201, readDayLog(db(), day, now), () => readDayLog(db(), day, now))
+    const readBack = () => readDayLog(db(), day, now)
+
+    // The row is projected in the in-memory database immediately, but it is not
+    // in the journal until `settle()` commits it. `projected` re-reads the log
+    // after the commit whenever settle had to rebuild the mirror from the
+    // journal (another tab wrote in between), so the answer is not missing that
+    // tab's events. A repeated annotationId is the row already written: 200.
+    return projected(written.repeated === true ? 200 : 201, readBack(), readBack)
   }
 
   function handleWriteNote(dayKey, body, now) {
@@ -1507,6 +1514,24 @@ export async function createRouter(options) {
   }
 
   /**
+   * One request at a time, in arrival order. The router projects commands into
+   * the shared in-memory database and commits them with `settle()`, so two
+   * handlers interleaving would let one read the other's uncommitted rows and
+   * commit them a second time. The queue is a promise that never rejects, so a
+   * failed request cannot stop the ones behind it.
+   */
+  let queue = Promise.resolve()
+
+  function handle(request) {
+    const run = queue.then(() => handleOne(request))
+    queue = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  /**
    * One request, from the worker. Every command is committed to the journal
    * before the answer is returned; a read answers from the replayed view.
    */
@@ -1530,10 +1555,15 @@ export async function createRouter(options) {
       let body = result.body
       if (result.status >= 200 && result.status < 300) {
         const rebuilt = await settle()
-        // A rebuilt mirror means another tab committed between this tab's
-        // replay and this commit: the body computed before it describes a
-        // history that is no longer the whole one. Answer from the new one.
-        if (rebuilt && typeof result.render === 'function') body = result.render()
+        // A read that was built before the commit cannot be trusted after it:
+        // the commit may have replayed another tab's interleaved writes, and a
+        // rebuilt mirror means another tab committed between this tab's replay
+        // and this commit. A handler that read the log says how to read it
+        // again; otherwise re-render only when the mirror was rebuilt, since a
+        // payload computed before that rebuild describes a history that is no
+        // longer the whole one.
+        if (typeof result.afterSettle === 'function') body = result.afterSettle()
+        else if (rebuilt && typeof result.render === 'function') body = result.render()
       } else if (state && hasPendingRows()) {
         // A command that wrote rows into the mirror and then refused (or
         // answered 500 after the write) must not leave those `seq IS NULL`

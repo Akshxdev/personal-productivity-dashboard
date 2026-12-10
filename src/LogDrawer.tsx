@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import type { FormEvent } from 'react';
 import {
   DayRequestError,
   annotateEvent,
   fetchDayLog,
   type DayLogPayload,
+  type EngineWorkerPort,
   type LogEntry,
 } from './api';
 import { readLogSnapshot, writeLogSnapshot } from './cache';
@@ -14,8 +15,11 @@ import {
   MAX_ANNOTATION_LENGTH,
   filterLog,
   hourGroups,
+  newAnnotationId,
   type LogFilter,
 } from './log';
+import { dayOf } from '../service/day.mjs';
+import { validateAnnotation } from '../service/annotation.mjs';
 
 /**
  * The Log drawer: the day's events grouped by the hour they happened in, newest
@@ -26,10 +30,18 @@ import {
  * drawer adopts the whole log the service answers with, so the row the note is
  * about is exactly the row the service recorded and still holds.
  *
+ * It opens on the day the page is showing and the header carries a day
+ * control, because a sealed day's log is still the record of that day: the
+ * ticket asks for it to open, and a drawer hardwired to today could not.
+ *
+ * The drawer follows the record while it is open: every local commit and every
+ * other tab's committed write makes it read the day again, so "the log fills as
+ * you work" is true rather than a promise.
+ *
  * Every state is written: reading, a day with no events, a filter that hides
- * every row, offline with and without a cached read, an unreadable answer, a
- * refused annotation, and the full list. It opens with the service down: the
- * last read renders from localStorage and the mark says the read is stale.
+ * every row, the data store unreadable with and without a cached read, a
+ * refused annotation, and the full list. It opens with the store down: the last
+ * read renders from localStorage and the mark says the read is stale.
  */
 
 type LogStatus = 'loading' | 'ok' | 'offline' | 'bad-answer';
@@ -39,30 +51,42 @@ const STATUS_MARK: Record<Exclude<LogStatus, 'loading' | 'ok'>, string> = {
   'bad-answer': 'bad answer · showing the last read',
 };
 
-function isRefused(error: unknown): boolean {
-  return (
-    error instanceof DayRequestError &&
-    error.status !== null &&
-    error.status >= 400 &&
-    error.status < 500
-  );
-}
-
-function failureDetail(error: unknown, fallback: string): string {
-  if (error instanceof DayRequestError && error.detail) return error.detail;
-  return fallback;
+/** The day the app itself is on: the 05:00 boundary, not the calendar's. */
+function todayKey(): string {
+  return dayOf(new Date());
 }
 
 /**
- * A 4xx is a refusal; any other answer from the service is a bad answer; only
- * a failed fetch is offline. The three are different facts and read
- * differently, exactly as on the day.
+ * A `DayRequestError` with a status is an answer the page could not use; one
+ * without a status is a transport that never answered — the data worker, or the
+ * local service on a page that has no worker. The two are different facts and
+ * read differently: "could not be read" is not "was unreadable".
  */
 function failureStatus(error: unknown): LogStatus {
-  if (isRefused(error)) return 'bad-answer';
-  if (error instanceof DayRequestError) return 'bad-answer';
+  if (error instanceof DayRequestError && error.status !== null) return 'bad-answer';
   return 'offline';
 }
+
+/**
+ * What the failure itself said, if it said anything. A refusal carries the
+ * service's own detail; a transport failure carries its message. Neither is
+ * dropped on the floor: the drawer shows it under the mark.
+ */
+function failureDetail(error: unknown): string | null {
+  if (error instanceof DayRequestError) {
+    const detail = error.detail;
+    if (typeof detail === 'string' && detail.trim().length > 0) return detail;
+    return error.message.length > 0 ? error.message : null;
+  }
+  if (error instanceof Error) return error.message.length > 0 ? error.message : null;
+  if (typeof error === 'string' && error.length > 0) return error;
+  return null;
+}
+
+/** The service's own validation answer, typed for the drawer. */
+type CheckedAnnotation =
+  | { ok: true; value: string; annotationId: string | null }
+  | { ok: false; error: string; detail: string };
 
 function kindLabel(entry: LogEntry): string {
   return entry.kind === 'annotation' ? 'Your note: ' : 'System event: ';
@@ -73,17 +97,20 @@ function glyphFor(entry: LogEntry): string {
 }
 
 export interface LogDrawerProps {
-  /** The day whose log is open. */
+  /** The day the page is showing. The drawer starts here and can move. */
   day: string;
   onClose: () => void;
 }
 
 export function LogDrawer({ day, onClose }: LogDrawerProps) {
+  const today = todayKey();
+  const [openDay, setOpenDay] = useState(day);
   const [payload, setPayload] = useState<DayLogPayload | null>(() => {
     const cached = readLogSnapshot();
     return cached && cached.payload.date === day ? cached.payload : null;
   });
   const [status, setStatus] = useState<LogStatus>('loading');
+  const [failure, setFailure] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [filter, setFilter] = useState<LogFilter>('all');
 
@@ -96,9 +123,15 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   const annotateRefs = useRef(new Map<string, HTMLButtonElement>());
   const noteRefs = useRef(new Map<string, HTMLParagraphElement>());
   // Every accepted annotation bumps this. A read that started before it is
-  // older than what the page holds, so its answer is dropped rather than
-  // overwriting the annotation's whole-log answer.
+  // older than what the page holds, so its answer — or its failure — is
+  // dropped rather than overwriting the annotation's whole-log answer.
   const writeSeq = useRef(0);
+  // The caller's own name for one annotation write, kept across a retry of the
+  // same text so a timeout that still committed cannot become a second row.
+  const annotationKeys = useRef(new Map<string, string>());
+  // Mirrors of state that the read effect needs without depending on it.
+  const payloadRef = useRef<DayLogPayload | null>(payload);
+  payloadRef.current = payload;
 
   // The drawer was opened by a person, so taking focus is expected. The close
   // button is the way out; the rows are next in the tab order.
@@ -106,27 +139,104 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
     closeRef.current?.focus();
   }, []);
 
+  /**
+   * Move to another day's log. The plan on screen is untouched: the drawer is
+   * a view of the record, and a sealed day still has one. A row's annotation
+   * form belongs to the day it was opened on, so it is dropped here.
+   */
+  const selectDay = useCallback((next: string) => {
+    setOpenDay(next);
+    setFilter('all');
+    setAnnotatingId(null);
+    setDraft('');
+    setError(null);
+    annotationKeys.current.clear();
+    const cached = readLogSnapshot();
+    setPayload(cached && cached.payload.date === next ? cached.payload : null);
+  }, []);
+
+  // The page can move the drawer's day (a day rollover, the plan's own day).
+  const propDay = useRef(day);
+  useEffect(() => {
+    if (propDay.current === day) return;
+    propDay.current = day;
+    selectDay(day);
+  }, [day, selectDay]);
+
   useEffect(() => {
     let active = true;
     const seq = writeSeq.current;
-    setStatus('loading');
+    // A refresh keeps the rows that are already on screen; only a day with
+    // nothing to show reads as loading.
+    if (payloadRef.current === null) setStatus('loading');
 
-    fetchDayLog(day)
+    fetchDayLog(openDay)
       .then((next) => {
         if (!active || writeSeq.current !== seq) return;
         setPayload(next);
         writeLogSnapshot(next);
         setStatus('ok');
+        setFailure(null);
       })
-      .catch((failure: unknown) => {
-        if (!active) return;
-        setStatus(failureStatus(failure));
+      .catch((nextFailure: unknown) => {
+        // A failed read that started before the newest write is older than
+        // what the page holds: it must not overwrite a newer status.
+        if (!active || writeSeq.current !== seq) return;
+        setStatus(failureStatus(nextFailure));
+        setFailure(failureDetail(nextFailure));
       });
 
     return () => {
       active = false;
     };
-  }, [day, reload]);
+  }, [openDay, reload]);
+
+  // Commits arrive from two places while the drawer is open: this tab's worker
+  // and another tab's `ppd` channel. One read per burst is enough, and the day
+  // is read again rather than patched, because the whole day is what is drawn.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    let timer: number | null = null;
+    const refresh = (): void => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        setReload((count) => count + 1);
+      }, 50);
+    };
+    const onMessage = (event: MessageEvent): void => {
+      const message = event.data as { type?: unknown } | null;
+      if (message?.type === 'events-appended') refresh();
+    };
+
+    const worker = window.__ppdWorker as
+      | (EngineWorkerPort & {
+          removeEventListener?: (
+            type: 'message',
+            listener: (event: MessageEvent) => void,
+          ) => void;
+        })
+      | undefined;
+    worker?.addEventListener('message', onMessage);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('ppd');
+        channel.addEventListener('message', onMessage);
+      } catch {
+        channel = null;
+      }
+    }
+
+    return () => {
+      worker?.removeEventListener?.('message', onMessage);
+      channel?.removeEventListener('message', onMessage);
+      channel?.close();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
 
   const retry = useCallback(() => {
     setReload((count) => count + 1);
@@ -149,51 +259,23 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
       setAnnotatingId(null);
       setDraft('');
       setError(null);
+      annotationKeys.current.delete(id);
       focusAnnotate(id);
     },
     [focusAnnotate],
   );
 
-  const save = useCallback(
-    async (event: FormEvent<HTMLFormElement>, entry: LogEntry) => {
-      event.preventDefault();
-      if (saving) return;
-      const text = draft.trim();
-      if (text.length === 0) {
-        setError({ id: entry.id, message: 'An annotation needs a line of text.' });
-        return;
-      }
-
-      setSaving(true);
-      setError(null);
-      try {
-        const next = await annotateEvent(entry.id, text);
-        writeSeq.current += 1;
-        setPayload(next);
-        writeLogSnapshot(next);
-        setStatus('ok');
-        setAnnotatingId(null);
-        setDraft('');
-        // The row now shows its note and the add control is gone, so the note
-        // itself takes focus rather than dropping it on the page.
-        requestAnimationFrame(() => noteRefs.current.get(entry.id)?.focus());
-      } catch (failure) {
-        setError({
-          id: entry.id,
-          message: failureDetail(
-            failure,
-            'The service is not answering, so the annotation was not saved.',
-          ),
-        });
-      } finally {
-        setSaving(false);
-      }
-    },
-    [draft, saving],
-  );
-
-  const onKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>) => {
+  /**
+   * Escape is the drawer's way out wherever focus is. The handler is on the
+   * window, not on the panel: a person who has tabbed past the last row is
+   * still in the drawer, and `aria-keyshortcuts` would otherwise be a promise
+   * the drawer keeps only while focus happens to be inside it.
+   */
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return undefined;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
@@ -202,8 +284,55 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
         return;
       }
       onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [annotatingId, cancelAnnotating, onClose]);
+
+  const save = useCallback(
+    async (event: FormEvent<HTMLFormElement>, entry: LogEntry) => {
+      event.preventDefault();
+      if (saving) return;
+
+      // The service's own rule, not a copy of it: the same collapse, the same
+      // cap, the same sentence when the line is empty.
+      const checked = validateAnnotation({ text: draft }) as CheckedAnnotation;
+      if (!checked.ok) {
+        setError({ id: entry.id, message: checked.detail });
+        return;
+      }
+
+      const annotationId = annotationKeys.current.get(entry.id) ?? newAnnotationId();
+      annotationKeys.current.set(entry.id, annotationId);
+
+      setSaving(true);
+      setError(null);
+      try {
+        const next = await annotateEvent(entry.id, checked.value, { annotationId });
+        writeSeq.current += 1;
+        annotationKeys.current.delete(entry.id);
+        setPayload(next);
+        writeLogSnapshot(next);
+        setStatus('ok');
+        setFailure(null);
+        setAnnotatingId(null);
+        setDraft('');
+        // The row now shows its note and the add control is gone, so the note
+        // itself takes focus rather than dropping it on the page.
+        requestAnimationFrame(() => noteRefs.current.get(entry.id)?.focus());
+      } catch (nextFailure: unknown) {
+        const detail = failureDetail(nextFailure);
+        setError({
+          id: entry.id,
+          message:
+            detail ??
+            'No answer from the data store, so the note may not be saved. Save again: the same line is not written twice.',
+        });
+      } finally {
+        setSaving(false);
+      }
     },
-    [annotatingId, cancelAnnotating, onClose],
+    [draft, saving],
   );
 
   const entries = payload?.entries ?? [];
@@ -212,14 +341,15 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   const { visible, hidden } = filterLog(entries, filter);
   const groups = hourGroups(visible);
   const filterLabel = LOG_FILTERS.find((option) => option.id === filter)?.label ?? 'All';
+  const marked = status === 'offline' || status === 'bad-answer';
   const mark =
-    status === 'offline' || status === 'bad-answer'
-      ? payload === null
+    marked && payload !== null
+      ? STATUS_MARK[status]
+      : marked
         ? status === 'offline'
           ? 'offline · nothing cached'
           : 'bad answer · nothing cached'
-        : STATUS_MARK[status]
-      : null;
+        : null;
 
   return (
     <aside
@@ -227,14 +357,14 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
       className="log-drawer"
       aria-labelledby="log-heading"
       data-status={status}
-      onKeyDown={onKeyDown}
+      data-day={openDay}
     >
       <header className="log-head">
         <div className="log-head-text">
           <h2 className="log-title" id="log-heading">
             Log
           </h2>
-          <p className="log-day">{formatNoteDay(day)}</p>
+          <p className="log-day">{formatNoteDay(openDay)}</p>
         </div>
         <button
           type="button"
@@ -247,6 +377,30 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
           ×
         </button>
       </header>
+
+      {/* A sealed or past day's log is still the record of that day, so the
+          drawer can open one. The plan on screen does not move with it. */}
+      <div className="log-daybar">
+        <label className="log-day-label mono" htmlFor="log-day">
+          Day
+        </label>
+        <input
+          id="log-day"
+          className="log-day-input mono"
+          type="date"
+          value={openDay}
+          max={today}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(next)) selectDay(next);
+          }}
+        />
+        {openDay === today ? null : (
+          <button type="button" className="log-today mono" onClick={() => selectDay(today)}>
+            Today
+          </button>
+        )}
+      </div>
 
       {payload?.sealed ? (
         <p className="log-sealed" role="status">
@@ -262,27 +416,31 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
         </p>
       ) : null}
 
-      {status === 'offline' || status === 'bad-answer' ? (
+      {marked ? (
         <button type="button" className="panel-button log-retry" onClick={retry}>
           Try again
         </button>
       ) : null}
 
+      {marked && failure !== null ? <p className="log-failure">{failure}</p> : null}
+
       {payload === null ? (
         <p className="log-empty">
-          {status === 'offline'
-            ? 'The service is not answering. The log will appear here when it does.'
-            : status === 'bad-answer'
-              ? 'The service answered with something the page cannot read. The log will appear after a good read.'
-              : 'Reading the log…'}
+          {status === 'loading' || status === 'ok'
+            ? 'Reading the log…'
+            : status === 'offline'
+              ? 'The data store is not answering, and no earlier read was kept for this day. Nothing is lost: try again when it answers.'
+              : 'The data store answered with something the page cannot read, and no earlier read was kept for this day.'}
         </p>
       ) : entries.length === 0 ? (
         <p className="log-empty">
           {status === 'offline'
-            ? 'The service is not answering, and the last read had nothing to show.'
+            ? 'The data store is not answering, and the last read had nothing to show.'
             : status === 'bad-answer'
               ? 'The newest answer was unreadable, and the last read had nothing to show.'
-              : 'Nothing yet today. The log fills as you work.'}
+              : openDay === today
+                ? 'Nothing yet today. The log fills as you work.'
+                : 'Nothing was recorded on this day.'}
         </p>
       ) : (
         <>
@@ -294,7 +452,16 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
                 className="log-filter"
                 data-filter={option.id}
                 aria-pressed={filter === option.id}
-                onClick={() => setFilter(option.id)}
+                onClick={() => {
+                  setFilter(option.id);
+                  // A filter that hides the row being annotated would leave a
+                  // form nobody can see, and an Escape that cancels nothing
+                  // visible instead of closing the drawer.
+                  setAnnotatingId(null);
+                  setDraft('');
+                  setError(null);
+                  annotationKeys.current.clear();
+                }}
               >
                 {option.label}
               </button>
@@ -410,7 +577,12 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
                                     aria-describedby={
                                       rowError === null ? hintId : `${hintId} ${errorId}`
                                     }
-                                    onChange={(event) => setDraft(event.target.value)}
+                                    onChange={(event) => {
+                                      setDraft(event.target.value);
+                                      // New text is a new write; a retry of the
+                                      // old text keeps its own key.
+                                      annotationKeys.current.delete(entry.id);
+                                    }}
                                   />
                                   <p className="log-annotate-hint" id={hintId}>
                                     One line, up to {MAX_ANNOTATION_LENGTH} characters.
@@ -440,7 +612,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
                                     if (node) annotateRefs.current.set(entry.id, node);
                                     else annotateRefs.current.delete(entry.id);
                                   }}
-                                  aria-label={`Add note for ${entry.timeLabel}`}
+                                  aria-label={`Add note for ${entry.timeLabel}, ${entry.sentence}`}
                                   onClick={() => startAnnotating(entry)}
                                 >
                                   Add note

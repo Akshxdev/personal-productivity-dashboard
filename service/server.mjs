@@ -571,7 +571,9 @@ async function handleAnnotateEvent(req, res, db, id, now) {
     return;
   }
 
-  sendJson(res, 201, readDayLog(db, written.day, now));
+  // A retried write answers 200 with the row it already has; a new one is a
+  // 201. The body is the same whole day log either way.
+  sendJson(res, written.repeated === true ? 200 : 201, readDayLog(db, written.day, now));
 }
 
 /**

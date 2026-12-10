@@ -465,6 +465,174 @@ describe('the router: the log as rows, and wiping it', () => {
   })
 })
 
+describe('the router: an event is immutable and an annotation is a new event', () => {
+  /** Create one block and return the id of the event the command recorded. */
+  async function seedBlock(router: RouterLike): Promise<{ blockId: string; eventId: string }> {
+    const created = await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Annotate me',
+    })
+    expect(created.status).toBe(201)
+
+    const listed = await request(router, 'GET', '/api/events')
+    const event = listed.body.events.find(
+      (row: { kind: string }) => row.kind === 'block.created',
+    )
+    expect(event).toBeDefined()
+    // The journal lists the engine's Event; the annotation route names the v1
+    // row id, which the payload carries.
+    const v1Id = JSON.parse(event.payload).v1Id as string
+    expect(typeof v1Id).toBe('string')
+    return { blockId: created.body.id as string, eventId: v1Id }
+  }
+
+  it('refuses PATCH and DELETE of an event, and appends nothing', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+    const { eventId } = await seedBlock(router)
+
+    const before = await request(router, 'GET', '/api/events')
+    const rows = store.bySeq.size
+
+    for (const method of ['PATCH', 'DELETE', 'PUT']) {
+      const reply = await request(router, method, `/api/events/${eventId}`, { text: 'edited' })
+      expect(reply.status, `${method} must be refused`).toBe(405)
+      expect(reply.body).toEqual({
+        error: 'method_not_allowed',
+        detail: 'An event is immutable. Annotate it instead of editing or removing it.',
+      })
+    }
+
+    // The refusal is a fact about the wire, not a silent write: the record has
+    // exactly the rows it had, and the event reads the same.
+    expect(store.bySeq.size).toBe(rows)
+    const after = await request(router, 'GET', '/api/events')
+    expect(after.body).toEqual(before.body)
+  })
+
+  it('appends an annotation, leaves the target alone, and keeps it across a reload', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+    const { eventId } = await seedBlock(router)
+
+    const before = await request(router, 'GET', '/api/events')
+    const target = before.body.events.find(
+      (row: { payload: string }) => JSON.parse(row.payload).v1Id === eventId,
+    )
+
+    const annotated = await request(router, 'POST', `/api/events/${eventId}/annotation`, {
+      text: '  The hard part  ',
+    })
+    expect(annotated.status).toBe(201)
+    expect(annotated.body.date).toBe(DAY)
+
+    const rows = annotated.body.entries as Array<Record<string, any>>
+    const original = rows.find((row) => row.id === eventId)
+    const note = rows.find((row) => row.kind === 'annotation')
+    expect(original?.annotation).toMatchObject({ text: 'The hard part' })
+    expect(note).toMatchObject({
+      type: 'event_annotated',
+      sentence: 'The hard part',
+      target: { id: eventId },
+    })
+
+    // The event the note is about is byte-for-byte the row it was.
+    const listed = await request(router, 'GET', '/api/events')
+    expect(
+      listed.body.events.find(
+        (row: { payload: string }) => JSON.parse(row.payload).v1Id === eventId,
+      ),
+    ).toEqual(target)
+
+    // A reload: a new engine over the same store, a new router over that.
+    // The annotation is in the journal, so it is in the rebuilt log.
+    const reopened = await bootEngine(store)
+    const reloaded = await createRouter({ engine: reopened, now: NOW })
+    const log = await request(reloaded, 'GET', `/api/day/${DAY}/log`)
+    expect(log.status).toBe(200)
+    expect(
+      (log.body.entries as Array<Record<string, any>>).filter(
+        (row) => row.kind === 'annotation',
+      ),
+    ).toHaveLength(1)
+    expect(
+      (log.body.entries as Array<Record<string, any>>).find((row) => row.id === eventId)
+        ?.annotation,
+    ).toMatchObject({ text: 'The hard part' })
+  })
+
+  it('answers a retried annotation with the row it already wrote', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+    const { eventId } = await seedBlock(router)
+
+    const first = await request(router, 'POST', `/api/events/${eventId}/annotation`, {
+      text: 'once',
+      annotationId: 'page-write-1',
+    })
+    expect(first.status).toBe(201)
+
+    const retried = await request(router, 'POST', `/api/events/${eventId}/annotation`, {
+      text: 'once',
+      annotationId: 'page-write-1',
+    })
+    expect(retried.status).toBe(200)
+
+    const listed = await request(router, 'GET', '/api/events')
+    const notes = (listed.body.events as Array<{ kind: string }>).filter(
+      (row) => row.kind === 'event.annotated',
+    )
+    expect(notes).toHaveLength(1)
+    // One annotation row plus the block's own row: the timeout did not commit
+    // the same line twice.
+    expect(store.bySeq.size).toBe(2)
+  })
+
+  it('answers concurrent writes one at a time, so no row is committed twice', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+    const { eventId } = await seedBlock(router)
+
+    // Three requests in flight at once, the way a page sends them: a log read
+    // while two annotations are being written. Interleaved handlers would let
+    // one read the other's uncommitted rows and commit them again.
+    const [first, second, read] = await Promise.all([
+      request(router, 'POST', `/api/events/${eventId}/annotation`, { text: 'first' }),
+      request(router, 'POST', `/api/events/${eventId}/annotation`, { text: 'second' }),
+      request(router, 'GET', `/api/day/${DAY}/log`),
+    ])
+
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(201)
+    expect(read.status).toBe(200)
+
+    const listed = await request(router, 'GET', '/api/events')
+    expect(listed.body.count).toBe(3)
+    expect(listed.body.lastSeq).toBe(3)
+    expect(store.bySeq.size).toBe(3)
+
+    const log = await request(router, 'GET', `/api/day/${DAY}/log`)
+    const notes = (log.body.entries as Array<Record<string, any>>).filter(
+      (row) => row.kind === 'annotation',
+    )
+    expect(notes.map((row) => row.sentence).sort()).toEqual(['first', 'second'])
+
+    // Whatever the concurrent read answered, it answered from committed rows:
+    // no row it showed can be one the journal does not have.
+    const shown = (read.body.entries as Array<Record<string, any>>).filter(
+      (row) => row.kind === 'annotation',
+    )
+    const committed = notes.map((row) => row.id)
+    for (const row of shown) expect(committed).toContain(row.id)
+  })
+})
+
 describe('the router: the wire, not a second service', () => {
   it('answers 404 for an unknown path and 405 for a known path with the wrong method', async () => {
     const store = createStore()

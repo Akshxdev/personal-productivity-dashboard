@@ -3,11 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DayLogPayload } from './api';
 import { LogDrawer } from './LogDrawer';
 import { LOG_SNAPSHOT_KEY } from './cache';
+import { dayOf } from '../service/day.mjs';
 
 /**
  * A render smoke test for the drawer's shell and its rows. Effects do not run
- * in static markup, so the snapshot is the first paint: the service is down,
+ * in static markup, so the snapshot is the first paint: the data store is down,
  * the last confirmed read is on screen, and no spinner is needed.
+ *
+ * This file can only prove the first paint. Everything a person does — moving
+ * the day, filtering, opening and saving a note, Escape — is proven in a real
+ * browser by `tests/e2e/log.spec.ts`; the pure rules behind those rows are in
+ * `log.test.ts`.
  *
  * The annotation is proven to be a new event at three levels: the service
  * suite shows that `POST /api/events/:id/annotation` appends a row and leaves
@@ -16,28 +22,41 @@ import { LOG_SNAPSHOT_KEY } from './cache';
  * delete control offered.
  */
 
+/** The day the app is on, so "today" means what the drawer means by it. */
+const DAY = dayOf(new Date());
+
+/** An instant on the app's day, on this machine's clock. */
+function at(hours: number, minutes = 0, dayOffset = 0): string {
+  const [year, month, day] = DAY.split('-').map(Number);
+  return new Date(year!, month! - 1, day! + dayOffset, hours, minutes, 0, 0).toISOString();
+}
+
+function clock(hours: number, minutes = 0): string {
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
 const base: DayLogPayload = {
-  date: '2026-12-04',
-  dayStart: '2026-12-04T00:00:00.000Z',
-  dayEnd: '2026-12-05T00:00:00.000Z',
+  date: DAY,
+  dayStart: new Date(at(0, 0)).toISOString(),
+  dayEnd: new Date(at(0, 0, 1)).toISOString(),
   sealed: false,
   entries: [
     {
       id: 'event-1',
-      at: '2026-12-04T09:00:00.000Z',
-      day: '2026-12-04',
+      at: at(9, 0),
+      day: DAY,
       type: 'block_created',
       kind: 'system',
-      timeLabel: '09:00',
+      timeLabel: clock(9, 0),
       afterMidnight: false,
       outOfDay: false,
       sentence: 'Created "Deep work", 09:00–10:00',
       subject: { kind: 'block', label: 'Deep work' },
       annotation: {
         id: 'event-2',
-        at: '2026-12-04T09:05:00.000Z',
+        at: at(9, 5),
         text: 'The hard part',
-        timeLabel: '09:05',
+        timeLabel: clock(9, 5),
         afterMidnight: false,
         outOfDay: false,
       },
@@ -45,11 +64,11 @@ const base: DayLogPayload = {
     },
     {
       id: 'event-2',
-      at: '2026-12-04T09:05:00.000Z',
-      day: '2026-12-04',
+      at: at(9, 5),
+      day: DAY,
       type: 'event_annotated',
       kind: 'annotation',
-      timeLabel: '09:05',
+      timeLabel: clock(9, 5),
       afterMidnight: false,
       outOfDay: false,
       sentence: 'The hard part',
@@ -57,17 +76,17 @@ const base: DayLogPayload = {
       annotation: null,
       target: {
         id: 'event-1',
-        timeLabel: '09:00',
+        timeLabel: clock(9, 0),
         sentence: 'Created "Deep work", 09:00–10:00',
       },
     },
     {
       id: 'event-3',
-      at: '2026-12-04T11:20:00.000Z',
-      day: '2026-12-04',
+      at: at(11, 20),
+      day: DAY,
       type: 'habit_ticked',
       kind: 'system',
-      timeLabel: '11:20',
+      timeLabel: clock(11, 20),
       afterMidnight: false,
       outOfDay: false,
       sentence: 'Ticked "Read 20 pages"',
@@ -77,11 +96,11 @@ const base: DayLogPayload = {
     },
     {
       id: 'event-4',
-      at: '2026-12-05T00:12:00.000Z',
-      day: '2026-12-04',
+      at: at(0, 12, 1),
+      day: DAY,
       type: 'session_stopped',
       kind: 'system',
-      timeLabel: '00:12',
+      timeLabel: clock(0, 12),
       afterMidnight: true,
       outOfDay: false,
       sentence: 'Stopped "Deep work" after 22m',
@@ -90,7 +109,7 @@ const base: DayLogPayload = {
       target: null,
     },
   ],
-  generatedAt: '2026-12-04T20:00:00.000Z',
+  generatedAt: at(20, 0),
 };
 
 function fakeStorage(initial: Record<string, string> = {}): Storage {
@@ -116,13 +135,13 @@ function fakeStorage(initial: Record<string, string> = {}): Storage {
 function mountLog(payload: DayLogPayload): void {
   vi.stubGlobal('window', {
     localStorage: fakeStorage({
-      [LOG_SNAPSHOT_KEY]: JSON.stringify({ payload, fetchedAt: '2026-12-04T20:00:00.000Z' }),
+      [LOG_SNAPSHOT_KEY]: JSON.stringify({ payload, fetchedAt: at(20, 0) }),
     }),
   });
 }
 
-function render(): string {
-  return renderToStaticMarkup(<LogDrawer day="2026-12-04" onClose={() => undefined} />);
+function render(day: string = DAY): string {
+  return renderToStaticMarkup(<LogDrawer day={day} onClose={() => undefined} />);
 }
 
 afterEach(() => {
@@ -181,15 +200,18 @@ describe('LogDrawer', () => {
     expect(html).not.toContain('log-delete');
   });
 
-  it('offers a one-line note only where no note exists', () => {
+  it('offers a one-line note only where no note exists, named by the event', () => {
     mountLog(base);
     const html = render();
 
-    // event-1 is already annotated; event-2 and event-4 are not.
-    expect(html).not.toContain('Add note for 09:00');
-    expect(html).toContain('Add note for 09:05');
-    expect(html).toContain('Add note for 00:12');
-    expect(html).toContain('Add note');
+    // event-1 is already annotated; event-2 and event-4 are not. The button's
+    // accessible name carries the row's sentence, so two facts in the same
+    // minute are two different controls to a screen reader.
+    expect(html).not.toContain('Add note for 09:00,');
+    expect(html).toContain('aria-label="Add note for 09:05, The hard part"');
+    expect(html).toContain(
+      'aria-label="Add note for 00:12, Stopped &quot;Deep work&quot; after 22m"',
+    );
   });
 
   it('reads a sealed day, marks it, and still accepts notes', () => {
@@ -203,6 +225,20 @@ describe('LogDrawer', () => {
     // Sealing freezes the facts, not the person's one-line note.
     expect(html).toContain('Add note for 00:12');
     expect(html).not.toContain('disabled');
+  });
+
+  it('carries a day control, so a day other than today can be opened', () => {
+    mountLog(base);
+    const html = render();
+
+    // The day control is what makes a sealed or past day reachable: the drawer
+    // starts on the page's day and can be moved without moving the plan.
+    expect(html).toContain('for="log-day"');
+    expect(html).toContain('type="date"');
+    expect(html).toContain(`value="${DAY}"`);
+    expect(html).toContain('data-day="' + DAY + '"');
+    // No `Today` button while the drawer is already on today.
+    expect(html).not.toContain('>Today<');
   });
 
   it('offers the four filters and says how many rows are hidden', () => {
@@ -239,6 +275,15 @@ describe('LogDrawer', () => {
     expect(html).not.toContain('log-filters');
   });
 
+  it('says a past day recorded nothing, rather than calling it today', () => {
+    const past = '2020-01-02';
+    mountLog({ ...base, date: past, entries: [] });
+    const html = render(past);
+
+    expect(html).toContain('Nothing was recorded on this day.');
+    expect(html).not.toContain('Nothing yet today');
+  });
+
   it('opens on "Reading the log" with no cached read', () => {
     vi.stubGlobal('window', { localStorage: fakeStorage() });
     const html = render();
@@ -248,7 +293,7 @@ describe('LogDrawer', () => {
   });
 
   it('does not render another day from the one-day cache', () => {
-    mountLog({ ...base, date: '2026-12-03' });
+    mountLog({ ...base, date: '2020-01-02' });
     const html = render();
 
     expect(html).toContain('Reading the log…');

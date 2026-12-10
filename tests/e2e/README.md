@@ -14,6 +14,21 @@ the built page:
 4. **Export → wipe → import** — a Block and a Habit are exported, the record is
    wiped, and the archive restores both.
 
+`log.spec.ts` holds the Log drawer's own gates (#26), which a static render
+cannot prove:
+
+5. **The drawer follows the record** — a Block written while the drawer is open
+   appears without reopening it; the filters hide rows and count them; a note
+   is saved as its own row and the row it explains is unchanged; the controls
+   measure at least 24×24; Escape closes the drawer and gives focus back to the
+   button that opened it.
+6. **A sealed past day opens** — the day control moves the drawer off today to
+   a day that has been sealed, the sealed mark and its rows render, and a note
+   can still be added to that day.
+7. **The data store cannot be read** — a page that cannot start its data worker
+   and has no local service says the log could not be read, offers Try again,
+   and still closes on Escape.
+
 ## Run it
 
 ```sh

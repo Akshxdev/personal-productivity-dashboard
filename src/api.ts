@@ -2391,18 +2391,30 @@ export async function fetchDayLog(
 /**
  * Attach one line to an event. The service appends an `event_annotated` event
  * and answers with the whole day log; it never edits the event named here.
+ *
+ * `annotationId` is the caller's own name for this write. A retry after a
+ * timeout sends the same one, and the service answers with the row it already
+ * wrote instead of appending the line twice.
  */
+export interface AnnotateOptions extends FetchDayOptions {
+  annotationId?: string;
+}
+
 export async function annotateEvent(
   eventId: string,
   text: string,
-  options: FetchDayOptions = {},
+  options: AnnotateOptions = {},
 ): Promise<DayLogPayload> {
+  const body = {
+    text,
+    ...(options.annotationId === undefined ? {} : { annotationId: options.annotationId }),
+  };
   const response = await call(
     `${SERVICE_BASE}/api/events/${encodeURIComponent(eventId)}/annotation`,
     {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(body),
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },

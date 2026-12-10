@@ -1,13 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import type { LogEntry } from './api';
-import { MAX_ANNOTATION_LENGTH, filterLog, hourGroups } from './log';
+import { MAX_ANNOTATION_LENGTH, filterLog, filterGroupOf, hourGroups, newAnnotationId } from './log';
+import { MAX_ANNOTATION_LENGTH as SERVICE_MAX_ANNOTATION_LENGTH } from '../service/log.mjs';
 
 /**
  * The Log's reading rules, without a DOM: grouping by the hour a fact happened
  * in, and the three filters. The drawer is a view over these answers.
+ *
+ * Every instant here is built on the machine's own clock (`local`), because the
+ * service labels a row with the wall time of the machine that wrote it; an
+ * ISO string with a `Z` would make these assertions depend on the time zone the
+ * suite happens to run in.
  */
 
-function entry(overrides: Partial<LogEntry> & Pick<LogEntry, 'id' | 'at' | 'type' | 'timeLabel' | 'sentence'>): LogEntry {
+/** The instant `hours:minutes` on 4 December 2026, on this machine's clock. */
+function local(hours: number, minutes = 0, dayOffset = 0): string {
+  return new Date(2026, 11, 4 + dayOffset, hours, minutes, 0, 0).toISOString();
+}
+
+/** The wall-clock label the service would print for that instant. */
+function clock(hours: number, minutes = 0): string {
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
+
+function entry(
+  overrides: Partial<LogEntry> & Pick<LogEntry, 'id' | 'at' | 'type' | 'timeLabel' | 'sentence'>,
+): LogEntry {
   return {
     day: '2026-12-04',
     kind: overrides.type === 'event_annotated' ? 'annotation' : 'system',
@@ -27,64 +45,64 @@ const habitSubject = { kind: 'habit' as const, label: 'Read 20 pages' };
 const day: LogEntry[] = [
   entry({
     id: 'b1',
-    at: '2026-12-04T09:00:00.000Z',
+    at: local(9, 0),
     type: 'block_created',
-    timeLabel: '09:00',
+    timeLabel: clock(9, 0),
     sentence: 'Created "Deep work", 09:00–10:00',
     subject: blockSubject,
   }),
   entry({
     id: 's1',
-    at: '2026-12-04T09:20:00.000Z',
+    at: local(9, 20),
     type: 'session_started',
-    timeLabel: '09:20',
+    timeLabel: clock(9, 20),
     sentence: 'Started "Deep work"',
     subject: blockSubject,
   }),
   entry({
     id: 's2',
-    at: '2026-12-04T09:35:00.000Z',
+    at: local(9, 35),
     type: 'session_stopped',
-    timeLabel: '09:35',
+    timeLabel: clock(9, 35),
     sentence: 'Stopped "Deep work" after 15m',
     subject: blockSubject,
   }),
   entry({
     id: 'h1',
-    at: '2026-12-04T10:15:00.000Z',
+    at: local(10, 15),
     type: 'habit_ticked',
-    timeLabel: '10:15',
+    timeLabel: clock(10, 15),
     sentence: 'Ticked "Read 20 pages"',
     subject: habitSubject,
   }),
   entry({
     id: 'n1',
-    at: '2026-12-04T10:40:00.000Z',
+    at: local(10, 40),
     type: 'note_written',
-    timeLabel: '10:40',
+    timeLabel: clock(10, 40),
     sentence: "Wrote the day's note (12 words)",
   }),
   entry({
     id: 'a1',
-    at: '2026-12-04T10:45:00.000Z',
+    at: local(10, 45),
     type: 'event_annotated',
-    timeLabel: '10:45',
+    timeLabel: clock(10, 45),
     sentence: 'The loop was tight',
-    target: { id: 's1', timeLabel: '09:20', sentence: 'Started "Deep work"' },
+    target: { id: 's1', timeLabel: clock(9, 20), sentence: 'Started "Deep work"' },
   }),
   entry({
     id: 'a2',
-    at: '2026-12-04T10:50:00.000Z',
+    at: local(10, 50),
     type: 'event_annotated',
-    timeLabel: '10:50',
+    timeLabel: clock(10, 50),
     sentence: 'Note to self',
-    target: { id: 'n1', timeLabel: '10:40', sentence: "Wrote the day's note (12 words)" },
+    target: { id: 'n1', timeLabel: clock(10, 40), sentence: "Wrote the day's note (12 words)" },
   }),
   entry({
     id: 'i1',
-    at: '2026-12-04T11:00:00.000Z',
+    at: local(11, 0),
     type: 'idea_created',
-    timeLabel: '11:00',
+    timeLabel: clock(11, 0),
     sentence: 'Added the idea "Ship it"',
   }),
 ];
@@ -105,19 +123,34 @@ describe('hourGroups', () => {
   });
 
   it('keeps the later write first when two facts share an instant', () => {
-    const at = '2026-12-04T12:00:00.000Z';
+    const at = local(12, 0);
     const first = entry({ id: 'x1', at, type: 'block_created', timeLabel: '12:00', sentence: 'First' });
     const second = entry({ id: 'x2', at, type: 'block_created', timeLabel: '12:00', sentence: 'Second' });
 
     expect(hourGroups([first, second])[0]!.entries.map((row) => row.id)).toEqual(['x2', 'x1']);
   });
 
+  it('takes the hour from the instant, not from the label the service printed', () => {
+    // The label is display text. A group built by parsing it would believe a
+    // row that reads `09:00` happened in that hour even when it did not.
+    const misleading = entry({
+      id: 'x1',
+      at: local(9, 40),
+      type: 'session_started',
+      timeLabel: '09:05',
+      sentence: 'Started "Deep work"',
+      subject: blockSubject,
+    });
+
+    expect(hourGroups([misleading]).map((group) => group.label)).toEqual(['09:00']);
+  });
+
   it("keeps an after-midnight row in the hour the day's clock gives it", () => {
     const afterMidnight = entry({
       id: 'x1',
-      at: '2026-12-05T00:12:00.000Z',
+      at: local(0, 12, 1),
       type: 'session_stopped',
-      timeLabel: '00:12',
+      timeLabel: clock(0, 12),
       afterMidnight: true,
       sentence: 'Stopped "Deep work" after 22m',
       subject: blockSubject,
@@ -137,17 +170,53 @@ describe('hourGroups', () => {
   it('keeps a row written on another day under its own dated label', () => {
     const writtenLater = entry({
       id: 'x1',
-      at: '2026-12-06T20:00:00.000Z',
+      at: local(20, 0, 2),
       type: 'event_annotated',
       timeLabel: '6 Dec 20:00',
       outOfDay: true,
       sentence: 'Worth repeating',
-      target: { id: 'b1', timeLabel: '09:00', sentence: 'Created "Deep work"' },
+      target: { id: 'b1', timeLabel: clock(9, 0), sentence: 'Created "Deep work"' },
     });
 
     const groups = hourGroups([...day, writtenLater]);
     expect(groups[0]!.label).toBe('6 Dec 20:00');
     expect(groups[0]!.entries.map((row) => row.id)).toEqual(['x1']);
+  });
+
+  it('keeps two out-of-day rows in the same hour in one group', () => {
+    // Two notes written on the same later evening: they are one hour of that
+    // date, not one group per minute.
+    const first = entry({
+      id: 'x1',
+      at: local(20, 0, 2),
+      type: 'event_annotated',
+      timeLabel: '6 Dec 20:00',
+      outOfDay: true,
+      sentence: 'First thought',
+      target: { id: 'b1', timeLabel: clock(9, 0), sentence: 'Created "Deep work"' },
+    });
+    const second = entry({
+      id: 'x2',
+      at: local(20, 5, 2),
+      type: 'event_annotated',
+      timeLabel: '6 Dec 20:05',
+      outOfDay: true,
+      sentence: 'Second thought',
+      target: { id: 'b1', timeLabel: clock(9, 0), sentence: 'Created "Deep work"' },
+    });
+    const otherDay = entry({
+      id: 'x3',
+      at: local(20, 5, 3),
+      type: 'event_annotated',
+      timeLabel: '7 Dec 20:05',
+      outOfDay: true,
+      sentence: 'Days later',
+      target: { id: 'b1', timeLabel: clock(9, 0), sentence: 'Created "Deep work"' },
+    });
+
+    const groups = hourGroups([first, second, otherDay]);
+    expect(groups.map((group) => group.label)).toEqual(['7 Dec 20:00', '6 Dec 20:00']);
+    expect(groups[1]!.entries.map((row) => row.id)).toEqual(['x2', 'x1']);
   });
 
   it('reads an empty day as no groups rather than an error', () => {
@@ -156,8 +225,18 @@ describe('hourGroups', () => {
 });
 
 describe('the annotation line', () => {
-  it('is one line of at most 280 characters, the same cap the service enforces', () => {
-    expect(MAX_ANNOTATION_LENGTH).toBe(280);
+  it('is capped by the service’s own constant, not a copy of the number', () => {
+    // The drawer's input and the service's validator must not drift apart: the
+    // constant is imported from `service/log.mjs`, so this compares the two
+    // modules rather than restating 280 here.
+    expect(MAX_ANNOTATION_LENGTH).toBe(SERVICE_MAX_ANNOTATION_LENGTH);
+  });
+
+  it('names a write uniquely, so a retry is the same write and two are not', () => {
+    const first = newAnnotationId();
+    const second = newAnnotationId();
+    expect(first).not.toBe(second);
+    expect(first.length).toBeGreaterThan(8);
   });
 });
 
@@ -188,6 +267,18 @@ describe('filterLog', () => {
     expect(hidden).toBe(7);
   });
 
+  it('reads a picked idea as a Block, because picking one puts a Block in the day', () => {
+    const picked = entry({
+      id: 'p1',
+      at: local(12, 0),
+      type: 'idea_picked',
+      timeLabel: clock(12, 0),
+      sentence: 'Picked the idea "Ship it" into 12:00–12:30',
+      subject: { kind: 'block', label: 'Ship it' },
+    });
+    expect(filterLog([picked], 'blocks').visible.map((row) => row.id)).toEqual(['p1']);
+  });
+
   it('hides a row that belongs to none of the three under each named filter', () => {
     // The note, the annotation about the note, the idea: no Block or Habit.
     for (const filter of ['sessions', 'blocks', 'habits'] as const) {
@@ -203,5 +294,41 @@ describe('filterLog', () => {
       const { visible, hidden } = filterLog(day, filter);
       expect(visible.length + hidden).toBe(day.length);
     }
+  });
+
+  it('survives annotations that name each other in a cycle', () => {
+    // A corrupt snapshot can name a target that leads back to the row being
+    // read. Following it must stop, not recurse until the stack dies.
+    const first = entry({
+      id: 'c1',
+      at: local(10, 0),
+      type: 'event_annotated',
+      timeLabel: clock(10, 0),
+      sentence: 'One',
+      target: { id: 'c2', timeLabel: clock(10, 1), sentence: 'Two' },
+    });
+    const second = entry({
+      id: 'c2',
+      at: local(10, 1),
+      type: 'event_annotated',
+      timeLabel: clock(10, 1),
+      sentence: 'Two',
+      target: { id: 'c1', timeLabel: clock(10, 0), sentence: 'One' },
+    });
+    const byId = new Map([first, second].map((row) => [row.id, row]));
+
+    expect(filterLog([first, second], 'sessions').visible).toEqual([]);
+    expect(filterGroupOf('event_annotated', null, first.target, byId)).toBeNull();
+  });
+
+  it('answers for a fact this build has no prefix for from the subject it carries', () => {
+    // The service writes the subject, so a newer build's event type still
+    // lands in the right filter.
+    expect(
+      filterGroupOf('task_moved', { kind: 'habit', label: 'Read' }, null, new Map()),
+    ).toBe('habits');
+    expect(filterGroupOf('task_moved', { kind: 'block', label: 'Work' }, null, new Map())).toBe(
+      'blocks',
+    );
   });
 });

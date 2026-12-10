@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBlock } from './blocks.mjs';
+import { addBacklogItem, writeBacklogNote } from './backlog.mjs';
 import { appendEvent } from './events.mjs';
 import { createHabit, writeHabitTick } from './habits.mjs';
+import { createIdea, pickIdea } from './ideas.mjs';
 import { annotateEvent, describeEvent, readDayLog } from './log.mjs';
 import { writeNote } from './notes.mjs';
 import { startSession, stopSession } from './sessions.mjs';
@@ -221,6 +223,110 @@ describe('GET /api/day/:date/log', () => {
     expect(byType.get('note_written')?.subject).toBeNull();
   });
 
+  it('names a backlog item from the projection, never from the note it holds', async () => {
+    const server = await boot();
+    const missed = createBlock(
+      server.db,
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Ship the draft' },
+      new Date(2026, 11, 3, 9, 0, 0, 0),
+    );
+    expect(missed.ok).toBe(true);
+
+    const queued = addBacklogItem(
+      server.db,
+      { blockId: missed.block.id, cause: 'missed' },
+      new Date(2026, 11, 3, 20, 0, 0, 0),
+    );
+    expect(queued.ok).toBe(true);
+
+    const noted = writeBacklogNote(
+      server.db,
+      queued.item.id,
+      { note: 'Ran over into the next block' },
+      new Date(2026, 11, 4, 20, 0, 0, 0),
+    );
+    expect(noted?.ok).toBe(true);
+
+    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    const row = log.entries.find((entry) => entry.type === 'backlog_note_written');
+    expect(row?.subject).toEqual({ kind: 'block', label: 'Ship the draft' });
+    // The note is the sentence's tail, not the item's name.
+    expect(row?.sentence).toBe(
+      'Noted the backlog item "Ship the draft": Ran over into the next block',
+    );
+  });
+
+  it('does not print a backlog note as the Block name when the item is unknown', async () => {
+    const server = await boot();
+    // A corrupt or vanished projection: the fact names an item the queue no
+    // longer knows. The note's text is prose, so the row has no subject rather
+    // than passing the note off as a Block called "Ran over".
+    appendEvent(server.db, {
+      at: NOW.toISOString(),
+      day: '2026-12-04',
+      type: 'backlog_note_written',
+      payload: { backlogId: 'gone', blockId: 'gone-block', from: '', to: 'Ran over' },
+    });
+
+    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    const row = log.entries.find((entry) => entry.type === 'backlog_note_written');
+    expect(row?.sentence).toBe('Noted the backlog item a backlog item: Ran over');
+    expect(row?.subject).toBeNull();
+  });
+
+  it('looks up both ids a resolved backlog item carries', async () => {
+    const server = await boot();
+    const missed = createBlock(
+      server.db,
+      { day: '2026-12-03', startMin: 540, endMin: 600, title: 'Ship the draft' },
+      new Date(2026, 11, 3, 9, 0, 0, 0),
+    );
+    expect(missed.ok).toBe(true);
+    const queued = addBacklogItem(
+      server.db,
+      { blockId: missed.block.id, cause: 'missed' },
+      new Date(2026, 11, 3, 20, 0, 0, 0),
+    );
+    expect(queued.ok).toBe(true);
+
+    // The block id on the item no longer resolves — the item was rescheduled,
+    // so the payload carries an id the day's projection has never seen. The
+    // item's own id still names the title, so the subject must come from it.
+    appendEvent(server.db, {
+      at: NOW.toISOString(),
+      day: '2026-12-04',
+      type: 'block_completed',
+      payload: { backlogId: queued.item.id, blockId: 'block-that-is-gone', late: true },
+    });
+
+    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    const row = log.entries.find((entry) => entry.type === 'block_completed');
+    expect(row?.subject).toEqual({ kind: 'block', label: 'Ship the draft' });
+  });
+
+  it('names the Block a picked idea put in the day', async () => {
+    const server = await boot();
+    const idea = createIdea(
+      server.db,
+      { title: 'Ship it' },
+      new Date(2026, 11, 4, 8, 0, 0, 0),
+    );
+    expect(idea.ok).toBe(true);
+
+    const picked = pickIdea(
+      server.db,
+      idea.idea.id,
+      { day: '2026-12-04', startMin: 540 },
+      new Date(2026, 11, 4, 9, 0, 0, 0),
+    );
+    expect(picked?.ok).toBe(true);
+
+    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    const row = log.entries.find((entry) => entry.type === 'idea_picked');
+    expect(row?.sentence).toBe('Picked the idea "Ship it" into 09:00–09:30');
+    expect(row?.subject).toEqual({ kind: 'block', label: 'Ship it' });
+  });
+
   it('rejects a malformed date and a method the path does not take', async () => {
     const server = await boot();
 
@@ -422,6 +528,71 @@ describe('POST /api/events/:id/annotation', () => {
     expect(response.status).toBe(201);
     const log = await response.json();
     expect(log.entries[0].annotation?.text).toBe('one two three');
+  });
+
+  it('answers a retried write with the row it already wrote, so a timeout is not a duplicate', async () => {
+    const server = await boot();
+    createBlock(
+      server.db,
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
+      new Date(2026, 11, 4, 10, 0, 0, 0),
+    );
+    const target = blockCreatedEvent(server, 'Deep work');
+
+    const first = await annotate(server, target.id, {
+      text: 'The hard part',
+      annotationId: 'page-write-1',
+    });
+    expect(first.status).toBe(201);
+
+    // The page timed out and asked again with the same key: the same fact, not
+    // a second one.
+    const retried = await annotate(server, target.id, {
+      text: 'The hard part',
+      annotationId: 'page-write-1',
+    });
+    expect(retried.status).toBe(200);
+    const log = await retried.json();
+    expect(log.entries.filter((entry) => entry.kind === 'annotation')).toHaveLength(1);
+
+    const rows = eventRows(server).filter((row) => row.type === 'event_annotated');
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].payload)).toEqual({
+      eventId: target.id,
+      text: 'The hard part',
+      annotationId: 'page-write-1',
+    });
+
+    // A second line written under its own key is a second fact.
+    const another = await annotate(server, target.id, {
+      text: 'The hard part',
+      annotationId: 'page-write-2',
+    });
+    expect(another.status).toBe(201);
+    expect(
+      eventRows(server).filter((row) => row.type === 'event_annotated'),
+    ).toHaveLength(2);
+  });
+
+  it('refuses an annotationId that is not a short non-empty string', async () => {
+    const server = await boot();
+    createBlock(
+      server.db,
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
+      new Date(2026, 11, 4, 10, 0, 0, 0),
+    );
+    const target = blockCreatedEvent(server, 'Deep work');
+    const before = eventRows(server);
+
+    for (const annotationId of ['', '   ', 42, 'x'.repeat(200)]) {
+      const response = await annotate(server, target.id, {
+        text: 'a line',
+        annotationId,
+      });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: 'invalid_annotation' });
+    }
+    expect(eventRows(server)).toEqual(before);
   });
 
   it('answers 404 for an unknown event and appends nothing', async () => {

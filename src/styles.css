@@ -12,6 +12,7 @@
   --hairline: var(--ui-hairline);
   --quiet-ink: var(--ui-quiet-ink);
   --planned-bar: var(--ui-planned);
+  --line-strong: var(--ui-line-strong);
   --ink: var(--ui-ink);
   --muted: var(--ui-muted);
   --accent: var(--ui-accent);
@@ -1561,6 +1562,8 @@ body {
 }
 
 .log-close {
+  min-width: 24px;
+  min-height: 24px;
   margin-left: auto;
   padding: 0 4px;
   border: 0;
@@ -1580,6 +1583,77 @@ body {
 .log-close:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The day control. The drawer can leave today, because a sealed day's log is
+   still a log; the plan on the page does not move with it. */
+.log-daybar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+.log-day-label {
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.log-day-input {
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  color-scheme: dark;
+}
+
+.log-day-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.log-today {
+  min-height: 24px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    color 140ms ease-out,
+    border-color 140ms ease-out;
+}
+
+.log-today:hover {
+  color: var(--ink);
+}
+
+.log-today:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* What the read itself said, when it said anything. The mark is the state; this
+   is the reason, so a failure is not swallowed behind it. */
+.log-failure {
+  margin: 4px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--muted);
 }
 
 /* Sealing freezes the plan and its facts; a note about a fact is allowed. The
@@ -1620,8 +1694,9 @@ body {
 }
 
 .log-filter {
-  padding: 3px 8px;
-  border: 1px solid var(--hairline);
+  min-height: 24px;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
   border-radius: 2px;
   background: transparent;
   color: var(--muted);
@@ -1843,8 +1918,9 @@ body {
 }
 
 .log-annotate {
-  margin-top: 5px;
-  padding: 0;
+  min-height: 24px;
+  margin-top: 2px;
+  padding: 4px 2px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -1889,7 +1965,7 @@ body {
   flex: 1 1 100%;
   min-width: 0;
   padding: 5px 8px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: var(--ground);
   color: var(--ink);
@@ -1899,8 +1975,9 @@ body {
 
 .log-annotate-save,
 .log-annotate-cancel {
-  padding: 2px 8px;
-  border: 1px solid var(--hairline);
+  min-height: 24px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
   background: transparent;
   color: var(--muted);

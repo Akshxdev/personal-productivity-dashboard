@@ -25,6 +25,10 @@
      and the planned twin bars. */
   --ui-quiet-ink: #878d87;
   --ui-planned: #8a9087;
+  /* A control's own line. A border is non-text content: at 3:1 against both
+     the panel and the ground it is visible, which the hairline (a divider
+     between surfaces) is not. */
+  --ui-line-strong: #6b7069;
   --ui-ink: #e3e3de;
   --ui-muted: #9aa09a;
   --ui-accent: #d8a657;

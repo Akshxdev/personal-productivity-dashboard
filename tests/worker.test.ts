@@ -97,15 +97,34 @@ function fakeTransaction(): FakeTransaction {
   return transaction
 }
 
+
+/**
+ * The worker boots asynchronously and the suite runs beside other files, so a
+ * fixed sleep is a coin flip under load. Wait for the response, not for 20 ms.
+ */
+async function waitForResponse(
+  responses: EngineResponse[],
+  predicate: (response: EngineResponse) => boolean,
+  label: string,
+): Promise<EngineResponse> {
+  const deadline = Date.now() + 5_000
+  while (Date.now() < deadline) {
+    const found = responses.find(predicate)
+    if (found) return found
+    await sleep(20)
+  }
+  throw new Error(`no ${label} response within 5 s`)
+}
+
 describe('worker: a failed boot still answers every request', () => {
   it('answers queued and later requests when boot fails', async () => {
     const { scope, responses, send } = fakePort()
     startWorker(scope, () => Promise.reject(new Error('IndexedDB is not available')))
 
     send({ type: 'count', requestId: 'queued-1' })
-    await waitFor(() => responses.length > 0)
-
-    expect(responses[0]).toMatchObject({ type: 'fatal' })
+    expect(await waitForResponse(responses, (row) => row.type === 'fatal', 'fatal')).toMatchObject({
+      type: 'fatal',
+    })
     expect(responses).toContainEqual(
       expect.objectContaining({ type: 'error', requestId: 'queued-1' }),
     )
@@ -135,16 +154,18 @@ describe('worker: a failed boot still answers every request', () => {
       return engine
     })
 
-    await waitForAnswer(responses)
-    expect(responses[0]).toMatchObject({ type: 'ready' })
+    expect(await waitForResponse(responses, (row) => row.type === 'ready', 'ready')).toMatchObject(
+      { type: 'ready' },
+    )
 
     send({ type: 'nonsense', requestId: 'unknown-1' })
-    await waitFor(() =>
-      responses.some((response) => 'requestId' in response && response.requestId === 'unknown-1'),
-    )
-    expect(responses).toContainEqual(
-      expect.objectContaining({ type: 'error', requestId: 'unknown-1' }),
-    )
+    expect(
+      await waitForResponse(
+        responses,
+        (row) => 'requestId' in row && row.requestId === 'unknown-1',
+        'unknown request',
+      ),
+    ).toMatchObject({ type: 'error', requestId: 'unknown-1' })
   })
 })
 

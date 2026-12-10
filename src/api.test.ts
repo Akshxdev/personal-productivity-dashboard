@@ -886,6 +886,19 @@ describe('annotateEvent', () => {
     expect(JSON.parse(String(init.body))).toEqual({ text: 'The hard part' });
   });
 
+  it('names the write when the drawer retries one, so a timeout cannot duplicate it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(logPayload, 201));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await annotateEvent('event-1', 'The hard part', { annotationId: 'page-write-1' });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'The hard part',
+      annotationId: 'page-write-1',
+    });
+  });
+
   it('carries the 404 for an event that does not exist', async () => {
     vi.stubGlobal(
       'fetch',

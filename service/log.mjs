@@ -1,6 +1,12 @@
+import { MAX_ANNOTATION_LENGTH, collapse, validateAnnotation } from './annotation.mjs';
 import { DAY_START_HOUR, dayBounds, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed } from './seal.mjs';
+
+// The annotation line's rule lives in its own module so the page can enforce
+// the same cap and the same sentence without loading the Log's reading code.
+// A service caller keeps this one import for the whole Log.
+export { MAX_ANNOTATION_LENGTH, validateAnnotation };
 
 /**
  * The Log: the day's events in time order, each read as a sentence, with one
@@ -17,7 +23,6 @@ import { isDaySealed } from './seal.mjs';
  */
 
 export const ANNOTATION_EVENT = 'event_annotated';
-export const MAX_ANNOTATION_LENGTH = 280;
 
 const MONTHS = [
   'Jan',
@@ -64,21 +69,6 @@ function whole(value) {
 
 function pad2(value) {
   return String(value).padStart(2, '0');
-}
-
-/**
- * Collapse one line's worth of text: control characters become spaces, runs of
- * whitespace become one space, and the edges are trimmed. This is what makes an
- * annotation one line even when the caller sent a newline.
- *
- * @param {string} text
- * @returns {string}
- */
-function collapse(text) {
-  return text
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 /**
@@ -199,11 +189,15 @@ function fallbackSentence(type) {
 
 /**
  * The Block or the Habit a fact belongs to, named as the row's own sentence
- * names it. A fact may carry the id (a session names its block, a tick names
- * its habit) or the title (a block creation, a queued urgent block); whichever
- * it has, the row can say what it is about. A fact that belongs to neither — a
- * note, a seal, an idea — has no subject, and says so with null rather than
- * inventing one.
+ * names it. A fact may carry an id (a session names its block, a tick names its
+ * habit, a resolved backlog item names both its item and its block) or the
+ * title it was written with (a block creation, a queued urgent block). Every id
+ * it carries is looked up before any written text is trusted.
+ *
+ * Written text is a name only where the payload holds one. A note's body is
+ * prose, not a name: a `backlog_note_written` whose item is not in the
+ * projection has no subject, and says so with null rather than printing the
+ * note as if it were the item's title.
  *
  * @param {string} type
  * @param {Record<string, unknown>} facts
@@ -212,28 +206,57 @@ function fallbackSentence(type) {
  */
 function subjectOf(type, facts, lookups) {
   /**
-   * @param {unknown} id
-   * @param {unknown} title
+   * The name a Block carries now, from the first id that resolves. The backlog
+   * projection keeps an item's title across days and under both of its ids, so
+   * a fact written on a later day still names the block it is about.
+   *
+   * @param {unknown[]} ids
+   * @param {unknown} [title] The name this fact was written with, when it has one.
    * @returns {string | null}
    */
-  const blockName = (id, title) => {
-    const key = str(id);
-    const known = key === null ? null : lookups.blocks.get(key) ?? lookups.backlog.get(key) ?? null;
-    return str(known) ?? str(title);
+  const blockName = (ids, title) => {
+    for (const id of ids) {
+      const key = str(id);
+      if (key === null) continue;
+      const known = str(
+        lookups.blocks.get(key) ??
+          lookups.backlog.get(key) ??
+          lookups.ideas?.get(key) ??
+          null,
+      );
+      if (known !== null) return known;
+    }
+    return str(title);
   };
 
   /**
-   * @param {unknown} id
-   * @param {unknown} title
+   * @param {unknown[]} ids
+   * @param {unknown} [title]
    * @returns {string | null}
    */
-  const habitName = (id, title) => {
-    const key = str(id);
-    const known = key === null ? null : lookups.habits.get(key) ?? null;
-    return str(known) ?? str(title);
+  const habitName = (ids, title) => {
+    for (const id of ids) {
+      const key = str(id);
+      if (key === null) continue;
+      const known = str(lookups.habits.get(key) ?? null);
+      if (known !== null) return known;
+    }
+    return str(title);
   };
 
+  /**
+   * @param {string | null} label
+   * @returns {{ kind: 'block' | 'habit', label: string } | null}
+   */
+  const block = (label) => (label === null ? null : { kind: /** @type {const} */ ('block'), label });
+  /**
+   * @param {string | null} label
+   * @returns {{ kind: 'block' | 'habit', label: string } | null}
+   */
+  const habit = (label) => (label === null ? null : { kind: /** @type {const} */ ('habit'), label });
+
   switch (type) {
+    // A block's own facts carry the title they were written with.
     case 'block_created':
     case 'block_moved':
     case 'block_resized':
@@ -241,29 +264,33 @@ function subjectOf(type, facts, lookups) {
     case 'block_missed':
     case 'block_interrupted':
     case 'block_rescheduled':
+    case 'urgent_queued':
+    case 'urgent_started':
+      return block(blockName([facts.blockId, facts.backlogId], facts.title ?? facts.to));
+
+    // A resolved or annotated backlog item carries no title of its own: the
+    // queue's projection is the only source of its name.
+    case 'backlog_note_written':
     case 'block_completed':
     case 'block_dropped':
-    case 'backlog_note_written':
-    case 'urgent_queued':
-    case 'urgent_started': {
-      const label = blockName(facts.blockId ?? facts.backlogId, facts.title ?? facts.to);
-      return label === null ? null : { kind: 'block', label };
-    }
+      return block(blockName([facts.blockId, facts.backlogId], null));
 
     case 'session_started':
-    case 'session_stopped': {
-      const label = blockName(facts.blockId, facts.title);
-      return label === null ? null : { kind: 'block', label };
-    }
+    case 'session_stopped':
+      return block(blockName([facts.blockId], null));
+
+    // Picking an idea puts a Block in the day, named after the idea it came
+    // from. The block is looked up first; the pick carries the idea's title as
+    // the name the fact itself was written with.
+    case 'idea_picked':
+      return block(blockName([facts.blockId, facts.ideaId], facts.title));
 
     case 'habit_created':
     case 'habit_renamed':
     case 'habit_retired':
     case 'habit_ticked':
-    case 'habit_unticked': {
-      const label = habitName(facts.habitId, facts.title ?? facts.to);
-      return label === null ? null : { kind: 'habit', label };
-    }
+    case 'habit_unticked':
+      return habit(habitName([facts.habitId], facts.title ?? facts.to));
 
     default:
       return null;
@@ -776,32 +803,25 @@ function invalid(error, detail) {
 }
 
 /**
- * The body of `POST /api/events/:id/annotation`: one line, no JSON, no
- * newlines. A caller that sends whitespace or a second paragraph is refused
- * with the rule, not silently trimmed into something they did not write.
+ * The annotation a caller's own key already wrote, if it wrote one. The log is
+ * scanned rather than indexed: an annotation row is rare and a day's events are
+ * small, and a JSON column index would be a second schema to keep.
  *
- * @param {unknown} input
- * @returns {{ ok: true, value: string } | { ok: false, error: string, detail: string }}
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} annotationId
+ * @returns {{ id: string, day: string } | null}
  */
-export function validateAnnotation(input) {
-  if (!isRecord(input)) {
-    return invalid('invalid_body', 'Expected a JSON object.');
+function findAnnotation(db, annotationId) {
+  const rows = db
+    .prepare(`SELECT id, day, payload FROM events WHERE type = ?`)
+    .all(ANNOTATION_EVENT);
+  for (const row of rows) {
+    const facts = parsePayload(row.payload);
+    if (isRecord(facts) && facts.annotationId === annotationId) {
+      return { id: String(row.id), day: String(row.day) };
+    }
   }
-  if (typeof input.text !== 'string') {
-    return invalid('invalid_annotation', 'text must be a string.');
-  }
-
-  const text = collapse(input.text);
-  if (text.length === 0) {
-    return invalid('invalid_annotation', 'An annotation needs a line of text.');
-  }
-  if (text.length > MAX_ANNOTATION_LENGTH) {
-    return invalid(
-      'invalid_annotation',
-      `An annotation must be at most ${MAX_ANNOTATION_LENGTH} characters.`,
-    );
-  }
-  return { ok: true, value: text };
+  return null;
 }
 
 /**
@@ -810,11 +830,16 @@ export function validateAnnotation(input) {
  * The annotation's `day` is the target event's day, so an annotation written
  * later still belongs to the day whose record it explains.
  *
+ * A caller that sends an `annotationId` gets the same answer twice: the second
+ * ask finds the row the first one wrote. A timeout is not a failed write.
+ *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} eventId
  * @param {unknown} input
  * @param {Date} [now]
- * @returns {null | { ok: true, day: string, id: string } | { ok: false, error: string, detail: string }}
+ * @returns {null | {
+ *   ok: true, day: string, id: string, repeated?: boolean,
+ * } | { ok: false, error: string, detail: string }}
  */
 export function annotateEvent(db, eventId, input, now = new Date()) {
   const target = db
@@ -830,13 +855,24 @@ export function annotateEvent(db, eventId, input, now = new Date()) {
     return invalid('invalid_day', 'The event does not carry a readable day.');
   }
 
+  if (validated.annotationId !== null) {
+    const earlier = findAnnotation(db, validated.annotationId);
+    if (earlier !== null) {
+      return { ok: /** @type {true} */ (true), day: earlier.day, id: earlier.id, repeated: true };
+    }
+  }
+
   const at = now.toISOString();
   const id = transact(db, () =>
     appendEvent(db, {
       at,
       day,
       type: ANNOTATION_EVENT,
-      payload: { eventId: String(target.id), text: validated.value },
+      payload: {
+        eventId: String(target.id),
+        text: validated.value,
+        ...(validated.annotationId === null ? {} : { annotationId: validated.annotationId }),
+      },
     }),
   );
 

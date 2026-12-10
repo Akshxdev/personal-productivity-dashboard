@@ -322,6 +322,7 @@ function RightRail({ ws }: { ws: Workspace }) {
         </p>
         <button
           type="button"
+          ref={ws.logToggleRef}
           className="shell-link"
           aria-keyshortcuts="l"
           aria-expanded={ws.logOpen}

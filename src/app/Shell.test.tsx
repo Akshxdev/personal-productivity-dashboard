@@ -293,4 +293,48 @@ describe('the token file is the only place a colour is written', () => {
       expect(tokens.toLowerCase()).toContain(colour.toLowerCase());
     }
   });
+
+  it('keeps a control border at 3:1 against the surfaces a control sits on', () => {
+    // WCAG 2.2 SC 1.4.11: the line around an input or a toggle is non-text
+    // content, so it must be distinguishable from what it sits on. The hairline
+    // is a divider between surfaces and is not strong enough for that job; the
+    // log's controls use the stronger token, and this is the number behind it.
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const hexOf = (name: string): string | undefined =>
+      new RegExp(`--ui-${name}:\\s*(#[0-9a-fA-F]{6})`).exec(tokens)?.[1];
+
+    const luminanceOf = (hex: string): number => {
+      const [r, g, b] = [1, 3, 5].map(
+        (start) => parseInt(hex.slice(start, start + 2), 16) / 255,
+      );
+      const channel = (value: number): number =>
+        value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      return 0.2126 * channel(r!) + 0.7152 * channel(g!) + 0.0722 * channel(b!);
+    };
+    const ratio = (first: number, second: number): number =>
+      (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+
+    const line = hexOf('line-strong');
+    expect(line, 'tokens.css declares --ui-line-strong').toBeDefined();
+
+    // The two surfaces a control in the log sits on: the drawer's panel and
+    // the ground the text input is drawn in.
+    for (const surface of ['panel', 'ground']) {
+      const colour = hexOf(surface);
+      expect(colour, `tokens.css declares --ui-${surface}`).toBeDefined();
+      expect(
+        ratio(luminanceOf(line!), luminanceOf(colour!)),
+        `--ui-line-strong against --ui-${surface}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+
+    // The log's input and filter borders read the strong token, not the
+    // hairline; a rule that drifted back would make the number moot.
+    const styles = shellSources['../styles.css'] ?? '';
+    for (const selector of ['.log-filter', '.log-annotate-input', '.log-day-input']) {
+      const rule = new RegExp(`\\${selector} \\{[^}]*\\}`).exec(styles)?.[0] ?? '';
+      expect(rule, `${selector} has a rule`).not.toBe('');
+      expect(rule, `${selector} uses the control line`).toContain('var(--line-strong)');
+    }
+  });
 });

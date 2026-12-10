@@ -1,4 +1,5 @@
 import type { LogEntry } from './api';
+import { MAX_ANNOTATION_LENGTH } from '../service/annotation.mjs';
 
 /**
  * The Log's own reading rules: which filter an event answers to, and how the
@@ -7,6 +8,9 @@ import type { LogEntry } from './api';
  *
  * Nothing here edits a fact. An event is put in a group and hidden or shown by
  * a filter; the row itself is never rewritten.
+ *
+ * The cap on an annotation line is the service's own constant, imported rather
+ * than restated: one rule, one number, one error message.
  */
 
 /** The four filters the drawer offers. `all` is the day as recorded. */
@@ -22,11 +26,26 @@ export const LOG_FILTERS: ReadonlyArray<{ id: LogFilter; label: string }> = [
   { id: 'habits', label: 'Habits' },
 ];
 
+/** One line, the same cap the service enforces on the same text. */
+export { MAX_ANNOTATION_LENGTH };
+
 /**
- * One line, so the input and the service agree on what "one line" means. The
- * service enforces the same cap; this is the control's own limit.
+ * The caller's own name for one annotation write. A retry of the same line
+ * sends the same name, so a write that timed out on the page but committed in
+ * the store answers with the row it already has instead of appending a second.
  */
-export const MAX_ANNOTATION_LENGTH = 280;
+export function newAnnotationId(): string {
+  const cryptoApi = globalThis.crypto as Crypto | undefined;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    try {
+      return cryptoApi.randomUUID();
+    } catch {
+      // `randomUUID` needs a secure context; the fallback is still unique
+      // enough to name one page's write, and costs no dependency.
+    }
+  }
+  return `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /**
  * The kind of fact an event answers to, or null when it answers to none of the
@@ -40,17 +59,23 @@ export const MAX_ANNOTATION_LENGTH = 280;
  * @param subject The Block or Habit the fact belongs to, when it belongs to one.
  * @param target The event an annotation names, when it is an annotation.
  * @param byId Every row in the day, for resolving a target.
+ * @param seen The annotations already followed, so a corrupt snapshot that
+ *   names its target in a cycle cannot recurse forever.
  */
 export function filterGroupOf(
   type: string,
   subject: LogEntry['subject'],
   target: LogEntry['target'],
   byId: ReadonlyMap<string, LogEntry>,
+  seen: ReadonlySet<string> = new Set<string>(),
 ): LogKindFilter | null {
   if (type === 'event_annotated') {
-    const explained = target === null ? undefined : byId.get(target.id);
+    if (target === null || seen.has(target.id)) return null;
+    const explained = byId.get(target.id);
     if (!explained) return null;
-    return filterGroupOf(explained.type, explained.subject, explained.target, byId);
+    const next = new Set(seen);
+    next.add(target.id);
+    return filterGroupOf(explained.type, explained.subject, explained.target, byId, next);
   }
 
   if (type.startsWith('session_')) return 'sessions';
@@ -58,6 +83,8 @@ export function filterGroupOf(
   if (type.startsWith('block_')) return 'blocks';
   if (type.startsWith('backlog_')) return 'blocks';
   if (type.startsWith('urgent_')) return 'blocks';
+  // Picking an idea puts a Block in the day, so the fact is a Block's fact.
+  if (type === 'idea_picked') return 'blocks';
 
   // A fact this build has no prefix for still says what it belongs to, and
   // that is the best answer available: the subject is written by the service.
@@ -94,14 +121,45 @@ export interface LogHourGroup {
   entries: LogEntry[];
 }
 
+/** The service prints a dated label with the same three-letter months. */
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
 /**
- * The hour a row belongs to, taken from the row's own clock. The service stamps
- * the day label on the row, so the group can never disagree with the row about
- * when it happened, and a row written on another day keeps its date.
+ * The hour a row belongs to, taken from the instant the service stamped on the
+ * row rather than from the label it printed. `timeLabel` is a display string:
+ * an out-of-day row carries a date in it, and a row after midnight carries the
+ * day's first hour, so parsing the label would split one hour into two groups
+ * and sort an after-midnight row above the evening it followed.
+ *
+ * A row written on another date is not part of this day's clock, so its group
+ * keeps the date the row reads with (`6 Dec 20:00`), and two such rows in the
+ * same hour stay in one group.
  */
 function hourOf(entry: LogEntry): string {
-  const match = /^(\d{2}):\d{2}$/.exec(entry.timeLabel);
-  return match === null ? entry.timeLabel : `${match[1]}:00`;
+  const at = new Date(entry.at);
+  if (Number.isNaN(at.getTime())) return entry.timeLabel;
+
+  const hour = `${pad2(at.getHours())}:00`;
+  if (!entry.outOfDay) return hour;
+  const month = MONTH_LABELS[at.getMonth()];
+  return month === undefined ? hour : `${at.getDate()} ${month} ${hour}`;
 }
 
 /**
@@ -114,7 +172,8 @@ function hourOf(entry: LogEntry): string {
  * stamped after midnight still reads in the `00:00` hour, where the log's own
  * clock puts it, rather than jumping above the day's evening. A row written on
  * another date (an annotation written days later) is not part of this day's
- * clock, so it sits above the day it explains.
+ * clock, so it sits above the day it explains, grouped by its own date and
+ * hour.
  *
  * Two facts in the same millisecond keep the order they were written in,
  * reversed with the rest: the later write is the newer fact.
