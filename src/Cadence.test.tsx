@@ -72,6 +72,11 @@ function render(
   ideasStatus: 'ok' | 'offline' | 'loading' = 'ok',
   initialFilter: 'all' | 'notes' | 'ideas' = 'all',
   unsavedIds?: ReadonlySet<string>,
+  ranges: {
+    notes?: 'today' | 'week' | 'all';
+    ideas?: 'today' | 'week' | 'all';
+    today?: string;
+  } = {},
 ): string {
   return renderToStaticMarkup(
     <CadenceView
@@ -84,6 +89,9 @@ function render(
       onRetryIdeas={() => undefined}
       onReloadNotes={() => undefined}
       initialFilter={initialFilter}
+      initialNotesRange={ranges.notes}
+      initialIdeasRange={ranges.ideas}
+      today={ranges.today}
     />,
   );
 }
@@ -144,12 +152,20 @@ describe('the archive page', () => {
 
   it('numbers ideas by their real queue position while reading newest first', () => {
     const html = render();
-    const newest = html.indexOf('Q1 · 2026-06-04');
-    const older = html.indexOf('Q2 · 2026-06-03');
+    const newest = html.indexOf('>Q1<');
+    const older = html.indexOf('>Q2<');
 
     expect(newest).toBeGreaterThan(-1);
     expect(older).toBeGreaterThan(-1);
     expect(newest).toBeLessThan(older);
+    // Grouped by day like the notes, the day heading carries the date the
+    // card used to repeat: Thursday 4 June before Wednesday 3 June.
+    const june4 = html.indexOf('Thursday, 4 June 2026');
+    const june3 = html.indexOf('Wednesday, 3 June 2026');
+    expect(june4).toBeGreaterThan(-1);
+    expect(june4).toBeLessThan(june3);
+    expect(html).toContain('cadence-idea-day-head');
+    expect(html).toContain('1 idea');
     // The tag bar and the cards read from the same tags.
     expect(html).toContain('aria-label="Filter ideas by tag"');
     expect(html).toContain('>research<');
@@ -165,6 +181,177 @@ describe('the archive page', () => {
     expect(counts).toHaveLength(3);
     expect(full).toContain('>4<');
     expect(full).toContain('>2<');
+  });
+});
+
+describe('the range in each column', () => {
+  // Today is Tuesday 2026-06-02; its week runs Monday 1 to Sunday 7 June.
+  const today = '2026-06-02';
+  const ranged = (kind: 'note' | 'idea', id: string, day: string, title: string, queue?: number): CadenceEntry => ({
+    kind,
+    id,
+    day,
+    at: `${day}T09:00:00.000Z`,
+    title,
+    text: title,
+    status: kind === 'idea' ? 'Open' : null,
+    ...(queue === undefined ? {} : { queue }),
+  });
+  const RANGE_ENTRIES: readonly CadenceEntry[] = [
+    ranged('note', '2026-05-31', '2026-05-31', 'Previous Sunday note'),
+    ranged('note', '2026-06-01', '2026-06-01', 'Monday note'),
+    ranged('note', '2026-06-02', '2026-06-02', 'Today note'),
+    ranged('idea', 'idea-prev', '2026-05-31', 'Previous Sunday idea', 4),
+    ranged('idea', 'idea-mon-1', '2026-06-01', 'Monday idea one', 2),
+    ranged('idea', 'idea-mon-2', '2026-06-01', 'Monday idea two', 3),
+    ranged('idea', 'idea-today', '2026-06-02', 'Today idea', 1),
+    ranged('idea', 'idea-next', '2026-06-08', 'Next Monday idea', 5),
+  ];
+
+  const ideasHalf = (html: string): string => html.slice(html.indexOf('id="cadence-ideas-title"'));
+
+  it('puts a range control on each column, opening on all', () => {
+    const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, { today });
+
+    expect(html).toContain('aria-label="Notes range"');
+    expect(html).toContain('aria-label="Ideas range"');
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(2);
+    expect(html.match(/data-checked=""/g)).toHaveLength(2);
+    const notesHalf = html.slice(html.indexOf('Notes range'), html.indexOf('Ideas range'));
+    expect(notesHalf).toContain('data-checked="">All<');
+    expect(ideasHalf(html)).toContain('data-checked="">All<');
+    // The capture rows sit under the controls, in this range and every other.
+    expect(html).toContain('id="cadence-note-text"');
+    expect(html).toContain('id="cadence-idea-text"');
+  });
+
+  it('today keeps only today in either column, capture still there', () => {
+    const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
+      notes: 'today',
+      ideas: 'today',
+      today,
+    });
+
+    expect(html).toContain('Today note');
+    expect(html).toContain('Today idea');
+    expect(html).not.toContain('Monday note');
+    expect(html).not.toContain('Monday idea one');
+    expect(html).not.toContain('Previous Sunday');
+    expect(html).not.toContain('Next Monday idea');
+    expect(html).toContain('1 note');
+    expect(html).toContain('1 idea');
+    expect(html).toContain('id="cadence-note-text"');
+    expect(html).toContain('id="cadence-idea-text"');
+    expect(html).toContain('data-checked="">Today<');
+  });
+
+  it('week keeps Monday to Sunday, grouped by day with a count, newest first', () => {
+    const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
+      notes: 'week',
+      ideas: 'week',
+      today,
+    });
+
+    expect(html).toContain('Monday note');
+    expect(html).toContain('Today note');
+    expect(html).not.toContain('Previous Sunday');
+    expect(html).not.toContain('Next Monday idea');
+    const ideas = ideasHalf(html);
+    expect(ideas).toContain('Monday idea one');
+    expect(ideas).toContain('Monday idea two');
+    expect(ideas).toContain('2 ideas');
+    const tuesday = ideas.indexOf('Tuesday, 2 June 2026');
+    const monday = ideas.indexOf('Monday, 1 June 2026');
+    expect(tuesday).toBeGreaterThan(-1);
+    expect(monday).toBeGreaterThan(tuesday);
+    expect(ideas.indexOf('Today idea')).toBeLessThan(ideas.indexOf('Monday idea'));
+    expect(html).toContain('data-checked="">Week<');
+  });
+
+  it('all keeps every day in either column', () => {
+    const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
+      notes: 'all',
+      ideas: 'all',
+      today,
+    });
+    for (const title of [
+      'Previous Sunday note',
+      'Monday note',
+      'Today note',
+      'Previous Sunday idea',
+      'Monday idea one',
+      'Next Monday idea',
+    ]) {
+      expect(html).toContain(title);
+    }
+  });
+
+  it('ranges are per column: today for notes, all for ideas', () => {
+    const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
+      notes: 'today',
+      ideas: 'all',
+      today,
+    });
+
+    expect(html).toContain('Today note');
+    expect(html).not.toContain('Monday note');
+    expect(html).toContain('Previous Sunday idea');
+    expect(html).toContain('Next Monday idea');
+    const notesHalf = html.slice(html.indexOf('Notes range'), html.indexOf('Ideas range'));
+    expect(notesHalf).toContain('data-checked="">Today<');
+    expect(ideasHalf(html)).toContain('data-checked="">All<');
+  });
+
+  it('a range with nothing in it is not an empty archive, and offers the way back', () => {
+    const outside = RANGE_ENTRIES.filter(
+      (entry) => entry.day === '2026-05-31',
+    );
+    const html = render(outside, 'ready', 'ok', 'all', undefined, {
+      notes: 'today',
+      ideas: 'today',
+      today,
+    });
+
+    expect(html).toContain('No notes today.');
+    expect(html).toContain('No ideas today.');
+    expect(html).not.toContain('No notes yet.');
+    expect(html).not.toContain('No ideas yet.');
+    expect(html).not.toContain('No notes match');
+    expect(html).toContain('Show all notes');
+    expect(html).toContain('Show all ideas');
+    expect(html).toContain('id="cadence-note-text"');
+    expect(html).toContain('id="cadence-idea-text"');
+
+    const empty = render([], 'ready', 'ok', 'all', undefined, {
+      notes: 'week',
+      ideas: 'week',
+      today,
+    });
+    expect(empty).toContain('No notes yet.');
+    expect(empty).toContain('No ideas yet.');
+    expect(empty).not.toContain('Show all notes');
+    expect(empty).not.toContain('Show all ideas');
+  });
+
+  it('keeps the capture and the reading state whatever the range', () => {
+    const loading = render([], 'loading', 'ok', 'all', undefined, {
+      notes: 'today',
+      ideas: 'week',
+      today,
+    });
+    expect(loading).toContain('Reading the notes…');
+    expect(loading).toContain('aria-label="Notes range"');
+    expect(loading).toContain('id="cadence-note-text"');
+
+    const unread = render(RANGE_ENTRIES, 'unread', 'ok', 'all', undefined, {
+      notes: 'week',
+      ideas: 'all',
+      today,
+    });
+    expect(unread).toContain('The notes cannot be read here; this is the last read.');
+    expect(unread).toContain('Monday note');
+    expect(unread).not.toContain('Previous Sunday note');
+    expect(unread).toContain('id="cadence-note-text"');
   });
 });
 
@@ -269,6 +456,58 @@ describe('a column that cannot be read', () => {
     expect(
       ideaColumnState({ status: 'ok', held: 2, shown: 0, query: '', tag: 'infra' }).message,
     ).toBe('No ideas tagged “infra”.');
+  });
+
+  it('tells a range with nothing apart from a search and from an empty archive', () => {
+    expect(
+      noteColumnState({ status: 'ready', held: 2, shown: 0, query: '', range: 'today' }).message,
+    ).toBe('No notes today.');
+    expect(
+      noteColumnState({ status: 'ready', held: 2, shown: 0, query: '', range: 'week' }).message,
+    ).toBe('No notes this week.');
+    expect(
+      noteColumnState({ status: 'ready', held: 0, shown: 0, query: '', range: 'today' }).message,
+    ).toBe('No notes yet.');
+    expect(
+      noteColumnState({
+        status: 'ready',
+        held: 2,
+        shown: 0,
+        query: 'harbour',
+        range: 'week',
+      }).message,
+    ).toBe('No notes match “harbour” this week.');
+
+    expect(
+      ideaColumnState({
+        status: 'ok',
+        held: 2,
+        shown: 0,
+        query: '',
+        tag: null,
+        range: 'today',
+      }).message,
+    ).toBe('No ideas today.');
+    expect(
+      ideaColumnState({
+        status: 'ok',
+        held: 2,
+        shown: 0,
+        query: '',
+        tag: 'infra',
+        range: 'week',
+      }).message,
+    ).toBe('No ideas tagged “infra” this week.');
+    expect(
+      ideaColumnState({
+        status: 'ok',
+        held: 2,
+        shown: 0,
+        query: 'harbour',
+        tag: null,
+        range: 'today',
+      }).message,
+    ).toBe('No ideas match “harbour” today.');
   });
 });
 

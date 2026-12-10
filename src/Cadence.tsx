@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { fetchNote, fetchNotes, saveNote, type Idea } from './api';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control';
 import type { IdeasStatus } from './IdeasPanel';
 import {
   CADENCE_FILTERS,
+  CADENCE_RANGES,
+  DEFAULT_CADENCE_RANGE,
   cadenceDays,
   captureIdea,
   captureNoteLine,
   countKind,
   entryTags,
-  filterByTag,
   ideaEntries,
   ideaExcerpt,
   noteEntries,
@@ -16,6 +21,7 @@ import {
   sortEntries,
   type CadenceEntry,
   type CadenceFilter,
+  type CadenceRange,
 } from './cadence';
 import { dayOf } from '../service/day.mjs';
 import { MAX_TAG_LENGTH } from '../service/ideas.mjs';
@@ -27,10 +33,13 @@ import type { IdeaWriteResult } from './ideas';
  * Two parallel columns, notes on the left and ideas on the right, divided like
  * the rest of the product: each half keeps its own header, its own capture line
  * and its own empty, reading and error state, because the two halves fail
- * separately. Notes are grouped by the day they are about, newest first. Ideas
- * keep the queue's numbering (Q1 is the first slot) while the archive reads
- * them newest first, so the number on an idea here is the number the Ideas
- * panel shows for it.
+ * separately. Notes and ideas are each grouped by the day they belong to,
+ * newest first, with a count on the day. Ideas keep the queue's numbering
+ * (Q1 is the first slot) while the archive reads them newest first, so the
+ * number on an idea here is the number the Ideas panel shows for it. Each
+ * column carries its own Today / Week / All range, so the notes can open on
+ * today while the ideas still read as the whole queue; a range narrows the
+ * list under it and never the capture line above it.
  *
  * `CadenceView` is the page and holds only what a page owns - the query, the
  * filter, the tag and the capture fields - so it renders from a list it is
@@ -75,6 +84,16 @@ export interface CadenceViewProps {
   onReloadNotes: () => void;
   /** Which slice opens; the page defaults to the whole archive. */
   initialFilter?: CadenceFilter;
+  /** The range the notes column opens on; the archive opens on all of it. */
+  initialNotesRange?: CadenceRange | undefined;
+  /** The range the ideas column opens on; the archive opens on all of it. */
+  initialIdeasRange?: CadenceRange | undefined;
+  /**
+   * The day-key today and this week are counted from. Defaults to the local
+   * today, read again on every render so a page left open across midnight
+   * names the new day. A test pins it so a range is a known window.
+   */
+  today?: string | undefined;
   /**
    * The search box, registered by whoever owns the `c` shortcut. It is
    * focused only by that shortcut - never by tab activation, so arrowing
@@ -106,6 +125,53 @@ function entriesWord(count: number): string {
 
 function noteWord(count: number): string {
   return count === 1 ? 'note' : 'notes';
+}
+
+function ideaWord(count: number): string {
+  return count === 1 ? 'idea' : 'ideas';
+}
+
+/** How a range is named inside a sentence: today, this week, or not at all. */
+function rangeSuffix(range: CadenceRange): string {
+  if (range === 'today') return ' today';
+  if (range === 'week') return ' this week';
+  return '';
+}
+
+/**
+ * One column's range, as the segmented control the UI SDK ships: a radio
+ * group with one tab stop and arrow-key movement, styled from its checked
+ * item. The control names its column, so two of them never read as one.
+ */
+function RangeControl({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: CadenceRange;
+  onChange: (range: CadenceRange) => void;
+}) {
+  return (
+    <SegmentedControl
+      aria-label={label}
+      className="cadence-range"
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      {CADENCE_RANGES.map((option) => (
+        <SegmentedControlItem
+          key={option.value}
+          value={option.value}
+          className="cadence-range-item"
+        >
+          {option.label}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  );
 }
 
 /** True when the ideas half of the archive is a list this page can trust. */
@@ -160,12 +226,16 @@ export function noteColumnState(args: {
   status: NotesStatus;
   /** Note entries in hand, from this read or the last one. */
   held: number;
-  /** Notes the query leaves. */
+  /** Notes the query and the range leave. */
   shown: number;
   query: string;
+  /** The column's range; the whole archive when not said. */
+  range?: CadenceRange;
 }): ColumnRead {
   const query = args.query.trim();
   const searching = query.length > 0;
+  const range = args.range ?? DEFAULT_CADENCE_RANGE;
+  const suffix = rangeSuffix(range);
   const reading = args.status === 'loading' && args.held === 0;
   const warning =
     args.status === 'unread' && args.held > 0
@@ -176,7 +246,15 @@ export function noteColumnState(args: {
   else if (args.status === 'unread' && args.held === 0) {
     message = 'The notes cannot be read here.';
   } else if (args.shown === 0) {
-    message = searching ? `No notes match “${query}”.` : 'No notes yet.';
+    // A search with no match, a range with nothing in it and an archive with
+    // nothing at all are three different facts and say so in three ways.
+    message = searching
+      ? `No notes match “${query}”${suffix}.`
+      : args.held === 0
+        ? 'No notes yet.'
+        : range !== 'all'
+          ? `No notes${suffix}.`
+          : 'No notes yet.';
   }
   return { reading, message, warning };
 }
@@ -188,9 +266,13 @@ export function ideaColumnState(args: {
   shown: number;
   query: string;
   tag: string | null;
+  /** The column's range; the whole archive when not said. */
+  range?: CadenceRange;
 }): ColumnRead {
   const query = args.query.trim();
   const searching = query.length > 0;
+  const range = args.range ?? DEFAULT_CADENCE_RANGE;
+  const suffix = rangeSuffix(range);
   const readable = ideasReadable(args.status);
   const reading = args.status === 'loading' && args.held === 0;
   const warning =
@@ -202,10 +284,14 @@ export function ideaColumnState(args: {
   else if (!readable && args.held === 0) message = 'The ideas cannot be read here.';
   else if (args.shown === 0) {
     message = searching
-      ? `No ideas match “${query}”.`
+      ? `No ideas match “${query}”${suffix}.`
       : args.tag !== null
-        ? `No ideas tagged “${args.tag}”.`
-        : 'No ideas yet.';
+        ? `No ideas tagged “${args.tag}”${suffix}.`
+        : args.held === 0
+          ? 'No ideas yet.'
+          : range !== 'all'
+            ? `No ideas${suffix}.`
+            : 'No ideas yet.';
   }
   return { reading, message, warning };
 }
@@ -220,11 +306,17 @@ export function CadenceView({
   onRetryIdeas,
   onReloadNotes,
   initialFilter = 'all',
+  initialNotesRange = DEFAULT_CADENCE_RANGE,
+  initialIdeasRange = DEFAULT_CADENCE_RANGE,
+  today: todayProp,
   searchRef: sharedSearchRef,
   sectionRef,
 }: CadenceViewProps) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CadenceFilter>(initialFilter);
+  const [notesRange, setNotesRange] = useState<CadenceRange>(initialNotesRange);
+  const [ideasRange, setIdeasRange] = useState<CadenceRange>(initialIdeasRange);
+  const today = todayProp ?? todayKey();
   const [tag, setTag] = useState<string | null>(null);
   const ownSearchRef = useRef<HTMLInputElement | null>(null);
   const searchRef = sharedSearchRef ?? ownSearchRef;
@@ -240,21 +332,24 @@ export function CadenceView({
   const [ideaNotice, setIdeaNotice] = useState<Notice | null>(null);
 
   const noteDays = useMemo(
-    () => cadenceDays(entries, { filter: 'notes', query }),
-    [entries, query],
+    () => cadenceDays(entries, { filter: 'notes', query, range: notesRange, today }),
+    [entries, query, notesRange, today],
   );
   const ideaDays = useMemo(
-    () => cadenceDays(entries, { filter: 'ideas', query }),
-    [entries, query],
-  );
-  const ideaList = useMemo(
-    () => filterByTag(ideaDays.flatMap((day) => day.entries), tag),
-    [ideaDays, tag],
+    () =>
+      cadenceDays(entries, {
+        filter: 'ideas',
+        query,
+        range: ideasRange,
+        today,
+        tag,
+      }),
+    [entries, query, ideasRange, today, tag],
   );
   const ideaTags = useMemo(() => entryTags(entries), [entries]);
 
   const notesShown = noteDays.reduce((total, day) => total + day.count, 0);
-  const ideasShown = ideaList.length;
+  const ideasShown = ideaDays.reduce((total, day) => total + day.count, 0);
   const notesTotal = countKind(entries, 'note');
   const ideasTotal = countKind(entries, 'idea');
   const total = entries.length;
@@ -270,6 +365,7 @@ export function CadenceView({
     held: notesTotal,
     shown: notesShown,
     query,
+    range: notesRange,
   });
   const ideasRead = ideaColumnState({
     status: ideasStatus,
@@ -277,6 +373,7 @@ export function CadenceView({
     shown: ideasShown,
     query,
     tag,
+    range: ideasRange,
   });
 
   // A tag filter that outlives its last idea would hide the whole column with
@@ -427,6 +524,12 @@ export function CadenceView({
               <span className="cadence-column-meta">attached to a day</span>
             </header>
 
+            <RangeControl
+              label="Notes range"
+              value={notesRange}
+              onChange={setNotesRange}
+            />
+
             <form className="cadence-capture" onSubmit={addNote}>
               <label className="visually-hidden" htmlFor="cadence-note-text">
                 Note text
@@ -489,7 +592,15 @@ export function CadenceView({
                   <button type="button" className="cadence-pane-action" onClick={onReloadNotes}>
                     Try again
                   </button>
-                ) : searching ? null : (
+                ) : searching ? null : notesRange !== 'all' && notesTotal > 0 ? (
+                  <button
+                    type="button"
+                    className="cadence-pane-action"
+                    onClick={() => setNotesRange('all')}
+                  >
+                    Show all notes
+                  </button>
+                ) : (
                   <p className="cadence-pane-hint">
                     Write one above and it lands under its day.
                   </p>
@@ -559,6 +670,12 @@ export function CadenceView({
               ) : null}
               <span className="cadence-column-meta">the Q queue</span>
             </header>
+
+            <RangeControl
+              label="Ideas range"
+              value={ideasRange}
+              onChange={setIdeasRange}
+            />
 
             {ideaTags.length > 0 ? (
               <div className="cadence-tags" role="group" aria-label="Filter ideas by tag">
@@ -660,56 +777,88 @@ export function CadenceView({
                   <button type="button" className="cadence-pane-action" onClick={onRetryIdeas}>
                     Try again
                   </button>
-                ) : searching || tag !== null ? null : (
+                ) : searching ? null : tag !== null ? (
+                  <button
+                    type="button"
+                    className="cadence-pane-action"
+                    onClick={() => {
+                      setTag(null);
+                      setIdeasRange('all');
+                    }}
+                  >
+                    Show all ideas
+                  </button>
+                ) : ideasRange !== 'all' && ideasTotal > 0 ? (
+                  <button
+                    type="button"
+                    className="cadence-pane-action"
+                    onClick={() => setIdeasRange('all')}
+                  >
+                    Show all ideas
+                  </button>
+                ) : (
                   <p className="cadence-pane-hint">
                     Queue one above; an idea needs no time until it is picked.
                   </p>
                 )}
               </div>
             ) : (
-              <ol className="cadence-idea-list">
-                {ideaList.map((entry) => {
-                  const excerpt = ideaExcerpt(entry.text);
-                  // A refused write keeps its value on the card; the mark is
-                  // what stops that value from reading as saved.
-                  const unsaved = unsavedIds?.has(entry.id) ?? false;
-                  return (
-                    <li className="cadence-idea" key={entry.id}>
-                      <article
-                        className="cadence-idea-card"
-                        data-unsaved={unsaved ? 'true' : undefined}
-                      >
-                        <p className="cadence-idea-title">{entry.title}</p>
-                        {excerpt.length > 0 ? (
-                          <p className="cadence-idea-text">{excerpt}</p>
-                        ) : null}
-                        <footer className="cadence-idea-meta">
-                          <span className="cadence-idea-q">
-                            {entry.queue ? `Q${entry.queue} · ` : ''}
-                            {entry.day}
-                          </span>
-                          {entry.status && entry.status !== 'Open' ? (
-                            <span className="cadence-idea-status">{entry.status}</span>
-                          ) : null}
-                          <span className="cadence-idea-tags">
-                            {(entry.tags ?? []).map((ideaTagName) => (
-                              <span
-                                className="cadence-idea-tag"
-                                data-unsaved={unsaved ? 'true' : undefined}
-                                key={ideaTagName}
-                              >
-                                {ideaTagName}
-                              </span>
-                            ))}
-                            {unsaved ? (
-                              <span className="cadence-idea-unsaved">not saved</span>
-                            ) : null}
-                          </span>
-                        </footer>
-                      </article>
-                    </li>
-                  );
-                })}
+              <ol className="cadence-idea-days">
+                {ideaDays.map((day) => (
+                  <li className="cadence-idea-day" key={day.day}>
+                    <div className="cadence-idea-day-head">
+                      <h4 className="cadence-idea-day-label">
+                        <time dateTime={day.day}>{day.label}</time>
+                      </h4>
+                      <span className="cadence-idea-day-count">
+                        {day.count} {ideaWord(day.count)}
+                      </span>
+                    </div>
+                    <ol className="cadence-idea-list">
+                      {day.entries.map((entry) => {
+                        const excerpt = ideaExcerpt(entry.text);
+                        // A refused write keeps its value on the card; the mark is
+                        // what stops that value from reading as saved.
+                        const unsaved = unsavedIds?.has(entry.id) ?? false;
+                        return (
+                          <li className="cadence-idea" key={entry.id}>
+                            <article
+                              className="cadence-idea-card"
+                              data-unsaved={unsaved ? 'true' : undefined}
+                            >
+                              <p className="cadence-idea-title">{entry.title}</p>
+                              {excerpt.length > 0 ? (
+                                <p className="cadence-idea-text">{excerpt}</p>
+                              ) : null}
+                              <footer className="cadence-idea-meta">
+                                {entry.queue ? (
+                                  <span className="cadence-idea-q">Q{entry.queue}</span>
+                                ) : null}
+                                {entry.status && entry.status !== 'Open' ? (
+                                  <span className="cadence-idea-status">{entry.status}</span>
+                                ) : null}
+                                <span className="cadence-idea-tags">
+                                  {(entry.tags ?? []).map((ideaTagName) => (
+                                    <span
+                                      className="cadence-idea-tag"
+                                      data-unsaved={unsaved ? 'true' : undefined}
+                                      key={ideaTagName}
+                                    >
+                                      {ideaTagName}
+                                    </span>
+                                  ))}
+                                  {unsaved ? (
+                                    <span className="cadence-idea-unsaved">not saved</span>
+                                  ) : null}
+                                </span>
+                              </footer>
+                            </article>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </li>
+                ))}
               </ol>
             )}
           </section>
