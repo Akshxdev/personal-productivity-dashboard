@@ -49,6 +49,7 @@ export interface BootReport {
 
 export type EngineNotice =
   | { readonly type: 'events-appended'; readonly lastSeq: number }
+  | { readonly type: 'replaced'; readonly lastSeq: number }
   | { readonly type: 'read-only'; readonly reason: string }
   | { readonly type: 'wiped' }
   | { readonly type: 'warning'; readonly message: string }
@@ -475,7 +476,13 @@ export class Engine {
         if (this.readOnlyFlag) {
           throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
         }
-        await this.journal.replaceAll(rows, 'relaxed')
+        // Strict, deliberately: this one swap is acknowledged to the person
+        // as their imported record (and then the page reloads onto it). A
+        // relaxed commit can be lost in an OS crash after that
+        // acknowledgement, which would resurrect the replaced generation.
+        // Relaxed is only for the batched appendBulk path, which is never
+        // acknowledged row-by-row and can be re-run whole after a crash.
+        await this.journal.replaceAll(rows, 'strict')
         this.lastLocalSeq = rows[rows.length - 1]!.seq
         this.logGenerationValue += 1
         this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
@@ -499,7 +506,12 @@ export class Engine {
       }
     }
 
-    this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
+    // A distinct notice, not `events-appended`: an import swaps the whole
+    // generation, so another tab must reload rather than replay a tail onto
+    // its old view. The engine posts this at commit time, before any reply
+    // reaches the importing tab's main thread — a tab that closes in between
+    // therefore cannot strand the others on the replaced record.
+    this.post({ type: 'replaced', lastSeq: this.lastLocalSeq })
     return { seqs: rows.map((row) => row.seq), lastSeq: this.lastLocalSeq }
   }
 
@@ -517,6 +529,38 @@ export class Engine {
       await this.catchUp()
     })
     return this.lastLocalSeq
+  }
+
+  /**
+   * The events and the checkpoint bytes from one committed snapshot. The read
+   * takes the write lock, so no write and no midnight sweep can land between
+   * the two halves: `events.jsonl` and `state.sqlite` always describe the same
+   * generation, and a second tab's committed rows are included.
+   */
+  async snapshot(): Promise<{
+    events: readonly EventRow[]
+    bytes: Uint8Array
+    lastSeq: number
+  }> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+    let events: readonly EventRow[] = []
+    let bytes: Uint8Array = new Uint8Array(0)
+    let lastSeq = 0
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
+      if (this.readOnlyFlag) {
+        throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+      }
+      await this.catchUp()
+      if (this.closed) throw new EngineError('engine is closed')
+      events = this.viewEvents(0)
+      bytes = this.exportBytes()
+      lastSeq = this.lastLocalSeq
+    })
+    return { events, bytes, lastSeq }
   }
 
   /**
@@ -733,6 +777,16 @@ export class Engine {
     if (lastSeq > 0 && this.lastLocalSeq > 0) {
       const journalFirst = await this.journal.idAt(1)
       if (journalFirst !== this.view.idAt(1)) {
+        await this.recoverReplacedLog('the journal was replaced by another tab')
+        return
+      }
+      // A forked archive can share seq 1 (an older backup of this same log)
+      // while differing from there on, with a lastSeq at or past this view's.
+      // Checking only where the two histories meet — this view's last seq —
+      // catches that splice; the tail beyond it is then replayed from the
+      // rebuilt view, never absorbed onto the old one.
+      const journalTail = await this.journal.idAt(this.lastLocalSeq)
+      if (journalTail !== this.view.idAt(this.lastLocalSeq)) {
         await this.recoverReplacedLog('the journal was replaced by another tab')
         return
       }

@@ -546,7 +546,7 @@ export function Shell() {
               <RailDrawer
                 side="end"
                 title="Storage"
-                triggerLabel={`Open storage. Last export: ${storage.lastExportLabel}`}
+                triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
                 triggerText={
                   <>
                     Storage

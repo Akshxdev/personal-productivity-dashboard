@@ -179,7 +179,7 @@ describe('refusing an archive that cannot be trusted', () => {
 
   it('refuses a log with a gap in its seq order', async () => {
     const file = await archiveOf([event(1), event(3)]);
-    await expect(readArchive(file)).rejects.toThrow(/jumps from seq 1 to 3/i);
+    await expect(readArchive(file)).rejects.toThrow(/has seq 3 where 2 was expected/i);
   });
 
   it('refuses a checkpoint that is not a SQLite database', async () => {
@@ -200,6 +200,13 @@ describe('refusing an archive that cannot be trusted', () => {
       new TextEncoder().encode(JSON.stringify(manifest)),
     );
     await expect(readArchive(newer)).rejects.toThrow(/Update the page before importing/i);
+  });
+
+  it('refuses a row the journal would not accept, through the same rule', async () => {
+    // `buildArchive` writes whatever it is given; the reader is the gate. A
+    // schema of 0 passed the old hand-written field checks and must not now.
+    const file = await archiveOf([{ ...event(1), schema: 0 }]);
+    await expect(readArchive(file)).rejects.toThrow(/not an event this build reads/i);
   });
 
   it('refuses a manifest that is not JSON', async () => {

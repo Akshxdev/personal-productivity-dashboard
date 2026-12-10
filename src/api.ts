@@ -3,6 +3,7 @@
  * over HTTP otherwise. No hosting, no account, no telemetry.
  */
 
+import { assertEventRow } from '../core/events';
 import type { EventRow } from '../core/events';
 import { buildArchive, readArchive } from './storage/archive';
 
@@ -2714,28 +2715,27 @@ export interface ImportResult {
 }
 
 /**
- * Replace the record with a checkpoint's Events. The engine wipes, commits the
- * rows in bulk and checkpoints; a file that cannot be replayed is refused
- * before anything is replaced.
+ * Replace the record with a checkpoint's Events, through the data worker
+ * only. The router proves the bytes replay before the engine swaps the whole
+ * generation in one committed step; a file that cannot be replayed is refused
+ * before anything is replaced. There is no HTTP fallback: the local service
+ * has no `/api/import` route, so fetching one could only ever 404.
  */
 export async function importState(
   bytes: Uint8Array,
   options: FetchDayOptions = {},
 ): Promise<ImportResult> {
   const port = workerPort();
-  const response = port
-    ? await askWorker(port, '/api/import', {
-        method: 'POST',
-        body: bytes as unknown as BodyInit,
-        signal: signalFor(options, 'write'),
-      })
-    : await fetch(`${SERVICE_BASE}/api/import`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes as unknown as BodyInit,
-        cache: 'no-store',
-        signal: signalFor(options, 'write'),
-      });
+  if (!port) {
+    throw new DayRequestError(
+      'Import requires the data worker, which is not running in this page.',
+    );
+  }
+  const response = await askWorker(port, '/api/import', {
+    method: 'POST',
+    body: bytes as unknown as BodyInit,
+    signal: signalFor(options, 'write'),
+  });
 
   if (!response.ok) {
     throw new DayRequestError(
@@ -2809,6 +2809,42 @@ export async function fetchNotes(options: FetchDayOptions = {}): Promise<ListedN
 }
 
 /**
+ * Read an event log answer. Every row is proved with the journal's own rule:
+ * a malformed row from either transport is a bad answer, never a row the page
+ * half-believes.
+ */
+function parseEventLog(body: unknown): EventRow[] {
+  if (!isRecord(body) || !Array.isArray(body.events)) {
+    throw new DayRequestError('Service answered with a malformed event log');
+  }
+  const events: EventRow[] = [];
+  for (const entry of body.events) {
+    if (!isRecord(entry)) {
+      throw new DayRequestError('Service answered with a malformed event log');
+    }
+    const { seq, id, ts, kind, payload, schema } = entry;
+    if (
+      typeof seq !== 'number' ||
+      typeof id !== 'string' ||
+      typeof ts !== 'string' ||
+      typeof kind !== 'string' ||
+      typeof payload !== 'string' ||
+      typeof schema !== 'number'
+    ) {
+      throw new DayRequestError('Service answered with a malformed event log');
+    }
+    const row: EventRow = { seq, id, ts, kind, payload, schema };
+    try {
+      assertEventRow(row);
+    } catch {
+      throw new DayRequestError('Service answered with a malformed event log');
+    }
+    events.push(row);
+  }
+  return events;
+}
+
+/**
  * The log as rows. `events.jsonl` is written from this, and the Storage panel
  * reads it to say how much record exists and which dates it covers. It answers
  * from the worker's view; the HTTP service this build still falls back to has
@@ -2834,39 +2870,42 @@ export async function exportEvents(options: FetchDayOptions = {}): Promise<Event
     );
   }
 
-  const body = await readServiceJson(response, 'event log');
-  if (!isRecord(body) || !Array.isArray(body.events)) {
-    throw new DayRequestError('Service answered with a malformed event log');
-  }
-
-  const events: EventRow[] = [];
-  for (const entry of body.events) {
-    if (!isRecord(entry)) {
-      throw new DayRequestError('Service answered with a malformed event log');
-    }
-    const { seq, id, ts, kind, payload, schema } = entry;
-    if (
-      !isFiniteNumber(seq) ||
-      typeof id !== 'string' ||
-      typeof ts !== 'string' ||
-      typeof kind !== 'string' ||
-      typeof payload !== 'string' ||
-      !isFiniteNumber(schema)
-    ) {
-      throw new DayRequestError('Service answered with a malformed event log');
-    }
-    events.push({ seq, id, ts, kind, payload, schema });
-  }
-  return events;
+  return parseEventLog(await readServiceJson(response, 'event log'));
 }
 
 /**
- * Export is the record: one `.zip` holding `events.jsonl`, this same checkpoint
- * as `state.sqlite`, and a `manifest.json` with the counts and the SHA-256 of
- * both. The manifest is written from what is actually on disk in the zip, so a
- * reader can refuse a file that was changed after it was written.
+ * Export is the record: one `.zip` holding `events.jsonl`, the checkpoint that
+ * replayed it as `state.sqlite`, and a `manifest.json` with the counts and the
+ * SHA-256 of both.
+ *
+ * Over the worker the two halves come from one `/api/snapshot` answer, taken
+ * under the engine's write lock: another tab's committed rows are included and
+ * the log cannot be spliced onto a checkpoint from a different instant. The
+ * HTTP fallback keeps the service's two routes.
  */
 export async function exportArchive(options: FetchDayOptions = {}): Promise<Blob> {
+  const port = workerPort();
+  if (port) {
+    const answer = await askWorker(port, '/api/snapshot', {
+      method: 'GET',
+      signal: signalFor(options),
+    });
+    if (!answer.ok) {
+      throw new DayRequestError(
+        `The data worker answered ${answer.status}`,
+        answer.status,
+        await readErrorDetail(answer),
+      );
+    }
+    const body = await readServiceJson(answer, 'snapshot');
+    if (!isRecord(body) || !(body.bytes instanceof Uint8Array)) {
+      throw new DayRequestError('The data worker answered with a malformed snapshot');
+    }
+    const events = parseEventLog(body);
+    const bytes = await buildArchive({ events, stateBytes: body.bytes });
+    return new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+  }
+
   const [events, stateBytes] = await Promise.all([
     exportEvents(options),
     exportState(options),
@@ -2877,9 +2916,10 @@ export async function exportArchive(options: FetchDayOptions = {}): Promise<Blob
 
 /**
  * Replace everything with an archive. The archive is verified first — hashes,
- * counts, seq order, the SQLite magic — and only then is its checkpoint handed
- * to the engine, which validates every Event before it wipes anything. A file
- * that fails either check changes nothing.
+ * counts, seq order, the SQLite magic — and only then are its own
+ * `events.jsonl` and `state.sqlite` handed to the engine, which proves the two
+ * agree and swaps the record in one committed step. A file that fails either
+ * check changes nothing.
  */
 export async function importArchive(
   bytes: Uint8Array | ArrayBuffer | Blob,
@@ -2892,7 +2932,43 @@ export async function importArchive(
         ? new Uint8Array(bytes)
         : bytes;
   const archive = await readArchive(file);
-  return importState(archive.stateBytes, options);
+
+  const port = workerPort();
+  if (!port) {
+    // No HTTP fallback: the local service has no `/api/import` route, so
+    // posting the checkpoint there could only ever 404.
+    throw new DayRequestError(
+      'Import requires the data worker, which is not running in this page.',
+    );
+  }
+
+  const response = await askWorker(port, '/api/import', {
+    method: 'POST',
+    body: {
+      events: archive.eventsBytes,
+      state: archive.stateBytes,
+    } as unknown as BodyInit,
+    // A write, like importState and wipeAll: no read deadline. Abandoning a
+    // write at 800 ms does not cancel it in the worker, so a slow commit
+    // would land while the caller was told it had aborted.
+    signal: signalFor(options, 'write'),
+  });
+  if (!response.ok) {
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      await readErrorDetail(response),
+    );
+  }
+  const body = await readServiceJson(response, 'import result');
+  if (
+    !isRecord(body) ||
+    !isFiniteNumber(body.imported) ||
+    !isFiniteNumber(body.lastSeq)
+  ) {
+    throw new DayRequestError('Service answered with a malformed import result');
+  }
+  return { imported: body.imported, lastSeq: body.lastSeq };
 }
 
 /**

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
-import { autoExportDue } from './useStorage';
+import {
+  afterRecordReplaced,
+  autoExportDue,
+  folderAfterCancel,
+  importOutcomeAfterAbort,
+  isAbortFailure,
+  watchForReload,
+  writePreferences,
+} from './useStorage';
+import type { EventRow } from '../../core/events';
 
 /**
  * The daily backup's due rule, without a browser: once per local day, and then
@@ -36,5 +45,144 @@ describe('when the automatic export runs', () => {
   it('treats an unreadable timestamp as due rather than as done', () => {
     const broken = { ...EMPTY_PREFERENCES, lastAutoExportAt: 'rubbish' };
     expect(autoExportDue(broken, NOW, false)).toBe(true);
+  });
+});
+
+describe('a cancelled folder picker', () => {
+  it('leaves a granted folder granted', () => {
+    // Cancelling says nothing about the permission that was already granted.
+    expect(folderAfterCancel('granted', true)).toBe('granted');
+    expect(folderAfterCancel('granted', false)).toBe('granted');
+  });
+
+  it('restores the state the panel was in before it asked', () => {
+    expect(folderAfterCancel('none', false)).toBe('none');
+    expect(folderAfterCancel('needs-permission', true)).toBe('needs-permission');
+    expect(folderAfterCancel('denied', true)).toBe('denied');
+  });
+
+  it('agrees with what the handle says when the ask interrupted a state', () => {
+    expect(folderAfterCancel('asking', true)).toBe('needs-permission');
+    expect(folderAfterCancel('asking', false)).toBe('none');
+  });
+});
+
+describe('another tab replacing the record', () => {
+  it('reloads at once when the channel says so, with no delay window', () => {
+    const channels: Array<{ onmessage: ((event: MessageEvent) => void) | null; closed: boolean }> = [];
+    class FakeChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(_name: string) {
+        channels.push(this);
+      }
+      postMessage() {
+        // The sender never receives its own message.
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    const reload = { called: 0 };
+    const previous = globalThis.BroadcastChannel;
+    const previousLocation = globalThis.location;
+    (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = FakeChannel;
+    (globalThis as { location?: unknown }).location = {
+      reload: () => {
+        reload.called += 1;
+      },
+    };
+    try {
+      const stop = watchForReload();
+      expect(channels).toHaveLength(1);
+      // Synchronously: another tab must not be able to write against the
+      // replaced record while this one waits out a delay.
+      channels[0]!.onmessage?.({} as MessageEvent);
+      expect(reload.called).toBe(1);
+      stop();
+      expect(channels[0]!.closed).toBe(true);
+    } finally {
+      (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = previous;
+      (globalThis as { location?: unknown }).location = previousLocation;
+    }
+  });
+});
+
+describe('a preference write', () => {
+  it('is claimed only when setItem returned', () => {
+    const refused = {
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+    expect(writePreferences(refused, EMPTY_PREFERENCES)).toBe(false);
+
+    const written: string[] = [];
+    const accepted = {
+      setItem: (_key: string, value: string) => {
+        written.push(value);
+      },
+    } as unknown as Storage;
+    expect(writePreferences(accepted, EMPTY_PREFERENCES)).toBe(true);
+    expect(written).toHaveLength(1);
+
+    // No storage at all is a refusal, not a silent success.
+    expect(writePreferences(null, EMPTY_PREFERENCES)).toBe(false);
+  });
+});
+
+describe('an import whose answer was lost', () => {
+  const archiveRow: EventRow = {
+    seq: 1,
+    id: '018f0000-0000-7000-8000-000000000001',
+    ts: '2026-12-04T09:00:00.000Z',
+    kind: 'block.created',
+    payload: '{"dayKey":"2026-12-04"}',
+    schema: 1,
+  };
+  const previousRow: EventRow = { ...archiveRow, id: '018f0000-0000-7000-8000-000000000009', kind: 'note.written' };
+
+  it('recognises the abort a timed-out write answers with', () => {
+    expect(isAbortFailure(new DOMException('timed out', 'TimeoutError'))).toBe(true);
+    expect(isAbortFailure(new DOMException('aborted', 'AbortError'))).toBe(true);
+    expect(isAbortFailure(new Error('state.sqlite does not match'))).toBe(false);
+    expect(isAbortFailure(null)).toBe(false);
+  });
+
+  it('re-reads and reports replaced when the archive landed before the abort', async () => {
+    // Abort-after-commit: the worker committed the swap, then the answer was
+    // lost (the old 800 ms read deadline on importArchive). The panel must
+    // discover this by re-reading, not claim "Nothing was replaced."
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => [{ ...archiveRow }]),
+    ).resolves.toBe('replaced');
+  });
+
+  it('reports unchanged only when the re-read still shows the previous record', async () => {
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => [{ ...previousRow }]),
+    ).resolves.toBe('unchanged');
+  });
+
+  it('reports unknown, never unchanged, when the re-read itself fails', async () => {
+    await expect(
+      importOutcomeAfterAbort([archiveRow], async () => {
+        throw new Error('data worker unavailable');
+      }),
+    ).resolves.toBe('unknown');
+  });
+});
+
+describe('after the record is replaced', () => {
+  it('clears the snapshots before it tells the other tabs and reloads this one', () => {
+    // The order is the fix: a snapshot left in place would be rendered — and
+    // re-cached — against the replaced record until the new worker answers.
+    const order: string[] = [];
+    afterRecordReplaced(
+      () => order.push('clear'),
+      () => order.push('announce'),
+      () => order.push('reload'),
+    );
+    expect(order).toEqual(['clear', 'announce', 'reload']);
   });
 });

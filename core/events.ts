@@ -166,3 +166,83 @@ export function eventRow(
   assertEventRow(row)
   return row
 }
+
+/**
+ * One `events.jsonl` parser, used by the archive reader and by the import
+ * router alike: an archive is untrusted input, and two parsers that diverge
+ * on an edge case (a schema that is not a number, a log that starts past
+ * seq 1) would let one reader accept a generation the other refuses. Rows
+ * must be contiguous from seq 1, each must pass `assertEventRow`, and a row
+ * written by a newer build is refused here — before the schema comparison,
+ * which only ever sees a number.
+ */
+export function parseEventsJsonl(bytes: Uint8Array): EventRow[] {
+  let text: string
+  try {
+    text = new TextDecoder().decode(bytes)
+  } catch (error) {
+    fail(
+      `events.jsonl could not be decoded: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    )
+  }
+  const rows: EventRow[] = []
+  const lines = text.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!
+    if (line === '') continue
+    const number = index + 1
+    let value: unknown
+    try {
+      value = JSON.parse(line)
+    } catch {
+      fail(`events.jsonl line ${number} is not JSON.`)
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      fail(`events.jsonl line ${number} is not an event.`)
+    }
+    const record = value as Record<string, unknown>
+    const { seq, id, ts, kind, payload, schema } = record
+    if (
+      typeof seq !== 'number' ||
+      typeof id !== 'string' ||
+      typeof ts !== 'string' ||
+      typeof kind !== 'string' ||
+      typeof payload !== 'string' ||
+      typeof schema !== 'number'
+    ) {
+      fail(`events.jsonl line ${number} is not an event this build reads.`)
+    }
+    // Narrowed by the check above.
+    const row: EventRow = {
+      seq: seq as number,
+      id: id as string,
+      ts: ts as string,
+      kind: kind as string,
+      payload: payload as string,
+      schema: schema as number,
+    }
+    try {
+      assertEventRow(row)
+    } catch (error) {
+      fail(
+        `events.jsonl line ${number} is not an event this build reads: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      )
+    }
+    if (row.schema > SUPPORTED_SCHEMA) {
+      fail(
+        `events.jsonl line ${number} uses schema ${row.schema}; this build reads schema ${SUPPORTED_SCHEMA}. Update the page before importing it.`,
+      )
+    }
+    if (row.seq !== rows.length + 1) {
+      fail(
+        `events.jsonl has seq ${row.seq} where ${rows.length + 1} was expected; a complete log starts at 1 with no gaps.`,
+      )
+    }
+    rows.push(row)
+  }
+  return rows
+}

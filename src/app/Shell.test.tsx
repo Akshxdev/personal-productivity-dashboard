@@ -141,7 +141,9 @@ describe('Shell at the three widths', () => {
   it('carries the storage entry, with the age of the last export on its face', () => {
     const fresh = renderShell(1280, SEEN);
     expect(fresh).toContain('shell-storage-trigger');
-    expect(fresh).toContain('aria-label="Open storage. Last export: never"');
+    // The accessible name contains the visible words, so voice control can say
+    // what the button says (WCAG 2.5.3).
+    expect(fresh).toContain('aria-label="Storage, last export never"');
     expect(fresh).toContain('last export never');
 
     // A stored export time is read on the first paint: the one number this
@@ -151,7 +153,7 @@ describe('Shell at the three widths', () => {
       ...SEEN,
       'ppd.storage': JSON.stringify({ lastExportAt: threeDaysAgo, firstSeenAt: threeDaysAgo }),
     });
-    expect(stored).toContain('aria-label="Open storage. Last export: 3 days ago"');
+    expect(stored).toContain('aria-label="Storage, last export 3 days ago"');
     expect(stored).toContain('last export 3 days ago');
   });
 
@@ -258,6 +260,33 @@ const uiSources = import.meta.glob('../ui/**/*.{ts,tsx,css}', {
   eager: true,
 }) as Record<string, string>;
 
+/** The value of one colour token, as written in tokens.css. */
+function tokenColour(tokens: string, name: string): string {
+  const match = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(tokens);
+  if (!match) throw new Error(`the token file has no ${name}`);
+  return match[1]!;
+}
+
+/** WCAG relative luminance. */
+function luminance(hex: string): number {
+  const channels = hex
+    .replace('#', '')
+    .match(/[0-9a-f]{2}/gi)!
+    .map((pair) => parseInt(pair, 16) / 255)
+    .map((value) =>
+      value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4),
+    );
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+function contrast(one: string, other: string): number {
+  const first = luminance(one);
+  const second = luminance(other);
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 describe('the token file is the only place a colour is written', () => {
   it('has no hex literal in the shell or the surfaces it mounts', () => {
     const offenders: string[] = [];
@@ -274,6 +303,16 @@ describe('the token file is the only place a colour is written', () => {
     }
 
     expect(offenders).toEqual([]);
+  });
+
+  it('outlines a quiet control at the 3:1 non-text minimum', () => {
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const edge = tokenColour(tokens, '--ui-line-strong');
+    // The input and the quiet button sit on either surface; both edges are a
+    // control, not a divider (WCAG 1.4.11).
+    for (const surface of ['--ui-panel', '--ui-raised']) {
+      expect(contrast(edge, tokenColour(tokens, surface))).toBeGreaterThanOrEqual(3);
+    }
   });
 
   it('holds the palette measured from the Stitch design', () => {

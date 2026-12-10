@@ -12,7 +12,7 @@
  * decision, not an error, and the panel says nothing about it.
  */
 
-import { backupsToDelete } from './preferences';
+import { BACKUP_NAME, backupsToDelete } from './preferences';
 
 export type Permission = 'granted' | 'denied' | 'prompt';
 
@@ -46,23 +46,43 @@ function picker(): DirectoryPicker | undefined {
 
 /**
  * Ask for a folder. `null` means the person cancelled, or this browser has no
- * picker: both are answered by leaving the panel as it was.
+ * picker: both are answered by leaving the panel as it was. A picker that
+ * fails for any other reason is a failure to report, not a cancel.
+ *
+ * `remembered` says whether the handle was committed to IndexedDB. A browser
+ * with no IndexedDB can still use the folder for this session, but it cannot
+ * promise to find it again, and the panel must not claim otherwise.
  */
-export async function chooseBackupFolder(): Promise<BackupDirectoryHandle | null> {
+export interface ChosenFolder {
+  readonly handle: BackupDirectoryHandle;
+  readonly remembered: boolean;
+}
+
+export async function chooseBackupFolder(): Promise<ChosenFolder | null> {
   const choose = picker();
   if (!choose) return null;
+  let handle: BackupDirectoryHandle;
   try {
-    const handle = (await choose({
+    handle = (await choose({
       id: 'ppd-backup',
       mode: 'readwrite',
     })) as BackupDirectoryHandle;
-    await saveFolderHandle(handle);
-    return handle;
-  } catch {
+  } catch (error) {
     // A cancelled picker throws AbortError, and that is not a failure to
-    // report: the person chose not to pick a folder.
-    return null;
+    // report: the person chose not to pick a folder. Everything else is.
+    if (isAbort(error)) return null;
+    throw error;
   }
+  const remembered = await saveFolderHandle(handle);
+  return { handle, remembered };
+}
+
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -77,20 +97,64 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/**
+ * One IndexedDB transaction, resolved only when the transaction commits. A
+ * request's `onsuccess` says the request ran; it does not say the transaction
+ * landed, and a page that reports a folder as remembered on it would be
+ * claiming a write that can still abort.
+ */
 function transact<T>(
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T | null> {
+): Promise<T> {
   return openDb().then(
     (db) =>
-      new Promise<T | null>((resolve, reject) => {
-        const transaction = db.transaction(STORE, mode);
-        const request = run(transaction.objectStore(STORE));
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error ?? new Error('IndexedDB write failed'));
-        transaction.oncomplete = () => db.close();
+      new Promise<T>((resolve, reject) => {
+        let transaction: IDBTransaction;
+        try {
+          transaction = db.transaction(STORE, mode);
+        } catch (error) {
+          db.close();
+          reject(error);
+          return;
+        }
+
+        let result: T;
+        let requestError: unknown = null;
+        transaction.oncomplete = () => {
+          db.close();
+          resolve(result);
+        };
+        transaction.onabort = () => {
+          db.close();
+          reject(
+            transaction.error ??
+              requestError ??
+              new Error('IndexedDB transaction aborted'),
+          );
+        };
+        // The error event is followed by an abort; `onabort` is the one that
+        // rejects, so a failure is reported once and after the transaction died.
+        transaction.onerror = () => undefined;
+
+        try {
+          const request = run(transaction.objectStore(STORE));
+          request.onsuccess = () => {
+            result = request.result;
+          };
+          request.onerror = () => {
+            requestError = request.error ?? new Error('IndexedDB request failed');
+          };
+        } catch (error) {
+          requestError = error;
+          try {
+            transaction.abort();
+          } catch {
+            // Already finished; the thrown error is the useful one.
+          }
+        }
       }),
-  ).catch(() => null);
+  );
 }
 
 /** The folder this browser remembers, or `null`. */
@@ -103,13 +167,8 @@ export async function loadFolderHandle(): Promise<BackupDirectoryHandle | null> 
 
 export async function saveFolderHandle(handle: BackupDirectoryHandle): Promise<boolean> {
   if (typeof indexedDB === 'undefined') return false;
-  const written = await transact('readwrite', (store) => store.put(handle, FOLDER_KEY));
-  return written !== null;
-}
-
-export async function forgetFolderHandle(): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
-  await transact('readwrite', (store) => store.delete(FOLDER_KEY));
+  await transact('readwrite', (store) => store.put(handle, FOLDER_KEY));
+  return true;
 }
 
 /** What the browser currently allows without asking again. */
@@ -160,7 +219,7 @@ export async function listBackups(
     for await (const entry of directory.values()) names.push(entry.name);
   }
   return names
-    .filter((name) => name.startsWith('backup-') && name.endsWith('.zip'))
+    .filter((name) => BACKUP_NAME.test(name))
     .sort();
 }
 

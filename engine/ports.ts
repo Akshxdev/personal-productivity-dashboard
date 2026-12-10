@@ -12,9 +12,11 @@ export interface Checkpoint {
 }
 
 /**
- * `strict` is used for one user action: the write is acknowledged only after
- * IndexedDB has committed it. `relaxed` is used only by bulk import, where a
- * crash re-runs the whole import rather than showing half of it.
+ * `strict` is used for one user action and for a whole-record replacement:
+ * the write is acknowledged only after IndexedDB has committed it, so an
+ * acknowledged import cannot be lost in an OS crash. `relaxed` is used only
+ * by the batched bulk-append path, where a crash re-runs the whole import
+ * rather than showing half of it.
  */
 export type Durability = 'strict' | 'relaxed'
 
@@ -25,6 +27,12 @@ export type Durability = 'strict' | 'relaxed'
  */
 export interface Journal {
   append(rows: readonly EventRow[], durability: Durability): Promise<void>
+  /**
+   * Replace the whole journal in one committed step: clear the events and the
+   * checkpoint, then add `rows`. A failure leaves the previous record intact;
+   * a reader sees either the old generation or the new one, never a mix.
+   */
+  replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void>
   readAfter(seq: number): Promise<EventRow[]>
   lastSeq(): Promise<number>
   count(): Promise<number>
@@ -38,13 +46,6 @@ export interface Journal {
   loadCheckpoint(): Promise<Checkpoint | null>
   saveCheckpoint(checkpoint: Checkpoint): Promise<void>
   deleteCheckpoint(): Promise<void>
-  /**
-   * Replace the whole record — every event and the checkpoint — with `rows`, in
-   * one atomic step. Import uses this instead of `wipe()` followed by
-   * `append()`: two commits are two chances to leave the record empty or half
-   * replaced, and an import that fails must leave what it was replacing.
-   */
-  replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void>
   wipe(): Promise<void>
   close(): void
 }

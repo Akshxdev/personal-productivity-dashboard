@@ -20,6 +20,7 @@
  * hashes the contents.
  */
 
+import { parseEventsJsonl } from '../../core/events';
 import type { EventRow } from '../../core/events';
 import { createZip, findEntry, readZip, ZipError } from './zip';
 import type { ZipEntry } from './zip';
@@ -64,6 +65,8 @@ export interface ArchiveManifest {
 export interface ArchiveContents {
   readonly manifest: ArchiveManifest;
   readonly events: readonly EventRow[];
+  /** The raw `events.jsonl` bytes, so an importer proves the same text again. */
+  readonly eventsBytes: Uint8Array;
   readonly stateBytes: Uint8Array;
 }
 
@@ -234,31 +237,6 @@ function parseManifest(text: string): ArchiveManifest {
   };
 }
 
-function parseEventLine(line: string, number: number): EventRow {
-  let value: unknown;
-  try {
-    value = JSON.parse(line);
-  } catch {
-    throw new ArchiveError(`events.jsonl line ${number} is not JSON.`);
-  }
-  if (!isRecord(value)) {
-    throw new ArchiveError(`events.jsonl line ${number} is not an event.`);
-  }
-  const { seq, id, ts, kind, payload, schema } = value;
-  if (
-    !isCount(seq) ||
-    seq < 1 ||
-    typeof id !== 'string' ||
-    typeof ts !== 'string' ||
-    typeof kind !== 'string' ||
-    typeof payload !== 'string' ||
-    !isCount(schema)
-  ) {
-    throw new ArchiveError(`events.jsonl line ${number} is not an event this build reads.`);
-  }
-  return { seq, id, ts, kind, payload, schema };
-}
-
 /**
  * Read and prove an archive. Every check happens here, before a caller can act
  * on the result: the zip's own CRC, the manifest's shape, the two SHA-256
@@ -303,20 +281,14 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
   const eventsBytes = findEntry(entries, EVENTS_FILE)!;
   const stateBytes = findEntry(entries, STATE_FILE)!;
 
-  const text = new TextDecoder().decode(eventsBytes);
-  const events: EventRow[] = [];
-  const lines = text.split('\n');
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]!;
-    if (line === '') continue;
-    const event = parseEventLine(line, index + 1);
-    const previous = events[events.length - 1];
-    if (previous && event.seq !== previous.seq + 1) {
-      throw new ArchiveError(
-        `events.jsonl jumps from seq ${previous.seq} to ${event.seq}; an import cannot fill a gap.`,
-      );
-    }
-    events.push(event);
+  // The one parser every reader shares: the archive and the import router
+  // must not disagree about which rows a log holds.
+  let events: EventRow[];
+  try {
+    events = parseEventsJsonl(eventsBytes);
+  } catch (error) {
+    if (error instanceof ArchiveError) throw error;
+    throw new ArchiveError(error instanceof Error ? error.message : String(error));
   }
 
   if (manifest.eventCount !== events.length) {
@@ -330,11 +302,6 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
       `The manifest ends the log at seq ${manifest.lastSeq}, but events.jsonl ends at ${lastSeq}.`,
     );
   }
-  if (events.length > 0 && events[0]!.seq !== 1) {
-    throw new ArchiveError(
-      `events.jsonl starts at seq ${events[0]!.seq}; a complete log starts at 1.`,
-    );
-  }
 
   if (stateBytes.length < SQLITE_MAGIC.length) {
     throw new ArchiveError('state.sqlite is too short to be a database.');
@@ -345,5 +312,5 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
     }
   }
 
-  return { manifest, events, stateBytes };
+  return { manifest, events, eventsBytes, stateBytes };
 }

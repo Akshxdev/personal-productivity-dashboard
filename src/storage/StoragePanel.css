@@ -148,7 +148,7 @@
 }
 
 .storage-action-quiet {
-  border-color: var(--ui-hairline);
+  border-color: var(--ui-line-strong);
 }
 
 .storage-action-danger {
@@ -171,12 +171,17 @@
 .storage-file input {
   min-inline-size: 0;
   padding: var(--ui-space-1);
-  border: 1px solid var(--ui-hairline);
+  border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
   color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-text-xs);
+}
+
+.storage-file input:disabled {
+  color: var(--ui-muted);
+  cursor: not-allowed;
 }
 
 .storage-confirm input {

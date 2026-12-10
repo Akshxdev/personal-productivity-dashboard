@@ -16,8 +16,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EventRow } from '../../core/events';
+import { clearSnapshots } from '../cache';
 import { exportArchive, exportEvents, importArchive, wipeAll } from '../api';
-import { archiveFilename, readArchive } from './archive';
+import { readArchive } from './archive';
 import { autoExport, downloadBytes, exportNow } from './exportFlow';
 import {
   chooseBackupFolder,
@@ -35,6 +36,7 @@ import {
   daysSince,
   EMPTY_PREFERENCES,
   nudgeDue,
+  nudgeElapsed,
   parsePreferences,
   serializePreferences,
   setBackupFolder,
@@ -91,6 +93,8 @@ export interface StorageEngine {
   readonly exportNote: string | null;
   readonly runExport: () => void;
   readonly importBusy: boolean;
+  /** What the import is actually doing, so the copy can say which one. */
+  readonly importStage: 'reading' | 'replacing' | null;
   readonly importError: string | null;
   readonly importNote: string | null;
   readonly importPreview: ImportPreview | null;
@@ -109,6 +113,8 @@ export interface StorageEngine {
   readonly reauthorise: () => void;
   readonly autoExportNote: string | null;
   readonly nudge: boolean;
+  /** The nudge's own elapsed days, from the same clock `nudgeDue` reads. */
+  readonly nudgeDays: number | null;
   readonly snooze: () => void;
   readonly backupsKept: number;
   readonly supportsFolder: boolean;
@@ -118,15 +124,25 @@ export interface StorageEngine {
 /** The word a person has to type. Not a checkbox: a decision costs a sentence. */
 export const WIPE_WORD = 'wipe';
 
-/** A dialog that only offers options where the browser has them. */
-const RELOAD_DELAY_MS = 600;
-
 /**
  * The channel that tells every other open tab to reload. An import or a wipe
  * replaces the record under them; a tab that kept drawing the old one would be
  * showing a state that no longer exists.
  */
 const RELOAD_CHANNEL = 'ppd.storage.reload';
+
+/**
+ * What confirming an import (or a wipe) does to this tab once the record has
+ * been replaced: drop every cached read of the old record, tell the other
+ * tabs, then reload. The order is the point — a snapshot left behind would
+ * be rendered, and re-cached, against the replaced record until the worker
+ * answers. Extracted so a test can prove the order without a DOM.
+ */
+export function afterRecordReplaced(clear: () => void, tellTabs: () => void, reload: () => void): void {
+  clear();
+  tellTabs();
+  reload();
+}
 
 function announceReload(): void {
   try {
@@ -139,7 +155,8 @@ function announceReload(): void {
   }
 }
 
-function watchForReload(): () => void {
+/** Exported so a test can prove the reload is immediate, not on a timer. */
+export function watchForReload(): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => undefined;
   let channel: BroadcastChannel;
   try {
@@ -149,7 +166,9 @@ function watchForReload(): () => void {
   }
   channel.onmessage = () => {
     // Only a message from another tab arrives here; the sender does not get it.
-    globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+    // The import or wipe has already committed, so reloading at once leaves no
+    // window in which this tab can draw or commit against the replaced record.
+    globalThis.location?.reload();
   };
   return () => channel.close();
 }
@@ -163,6 +182,57 @@ function reasonOf(error: unknown): string {
   return String(error);
 }
 
+/**
+ * Whether a failure is a lost answer rather than a refusal: the caller's
+ * signal aborted, or a deadline fired (`AbortSignal.timeout` answers with a
+ * `TimeoutError`). Abandoning the promise does not cancel the request in the
+ * worker, so the commit may already have landed when this arrives — which is
+ * why an abort must never be reported the way a refusal is. Exported for the
+ * same reason as `afterRecordReplaced`: the rule can be proved without a DOM.
+ */
+export function isAbortFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return name === 'AbortError' || name === 'TimeoutError';
+}
+
+export type ImportOutcomeAfterAbort = 'replaced' | 'unchanged' | 'unknown';
+
+function sameEvent(a: EventRow, b: EventRow): boolean {
+  return (
+    a.seq === b.seq &&
+    a.id === b.id &&
+    a.ts === b.ts &&
+    a.kind === b.kind &&
+    a.payload === b.payload &&
+    a.schema === b.schema
+  );
+}
+
+/**
+ * What an aborted import actually did, settled by re-reading the record
+ * instead of assuming. `replaced` only when the re-read log is exactly the
+ * archive's events; `unchanged` only when the re-read succeeded and shows
+ * something else; `unknown` when the re-read itself failed. A caller may
+ * claim "was replaced" only in the first case and "nothing was
+ * replaced" only in the second — never from the abort alone.
+ */
+export async function importOutcomeAfterAbort(
+  archiveEvents: readonly EventRow[],
+  readCurrent: () => Promise<readonly EventRow[]>,
+): Promise<ImportOutcomeAfterAbort> {
+  let current: readonly EventRow[];
+  try {
+    current = await readCurrent();
+  } catch {
+    return 'unknown';
+  }
+  if (current.length !== archiveEvents.length) return 'unchanged';
+  return current.every((row, index) => sameEvent(row, archiveEvents[index]!))
+    ? 'replaced'
+    : 'unchanged';
+}
+
 function storageOf(): Storage | null {
   try {
     if (typeof window === 'undefined') return null;
@@ -170,6 +240,25 @@ function storageOf(): Storage | null {
   } catch {
     // Private mode, a blocked profile, a page with no origin.
     return null;
+  }
+}
+
+/**
+ * Write the device state, and say whether it landed. Nothing in the hook may
+ * update `preferences` on anything but a successful `setItem`: a full or
+ * blocked profile still opens the page, but the panel must not claim the
+ * preference was remembered.
+ */
+export function writePreferences(
+  store: Storage | null,
+  next: StoragePreferences,
+): boolean {
+  if (store === null) return false;
+  try {
+    store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(next));
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -222,6 +311,16 @@ export interface UseStorageOptions {
 }
 
 /**
+ * Where the folder state goes back to when the picker is cancelled, or when a
+ * handle cannot be remembered. A cancel is not a downgrade: a granted folder
+ * stays granted, because nothing about its permission changed.
+ */
+export function folderAfterCancel(before: FolderState, hasHandle: boolean): FolderState {
+  if (before !== 'asking') return before;
+  return hasHandle ? 'needs-permission' : 'none';
+}
+
+/**
  * The auto-export's due rule: once per local day, and only when the day is
  * sealed or a day has passed since the last automatic copy. A page opens for
  * seconds at a time, so "on the first day.sealed" can only be observed at the
@@ -246,7 +345,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const [initial] = useState(loadPreferences);
 
   const [preferences, setPreferences] = useState<StoragePreferences>(initial.preferences);
-  const [preferencesWritable] = useState(initial.writable);
+  const [preferencesWritable, setPreferencesWritable] = useState(initial.writable);
 
   const [facts, setFacts] = useState<StorageFacts | null>(null);
   const [factsState, setFactsState] = useState<StorageEngine['factsState']>('idle');
@@ -261,6 +360,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const [exportNote, setExportNote] = useState<string | null>(null);
 
   const [importBusy, setImportBusy] = useState(false);
+  const [importStage, setImportStage] = useState<'reading' | 'replacing' | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<ImportPreview | null>(null);
@@ -287,17 +387,9 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     typeof navigator.storage?.persist === 'function';
 
   const persistPreferences = useCallback((next: StoragePreferences) => {
-    setPreferences(next);
-    const store = storageOf();
-    if (!store) return;
-    try {
-      // The record and the device state share one JSON object, and this is the
-      // only writer: a half-written preference is read back as "nothing known".
-      store.setItem(STORAGE_PREFERENCES_KEY, serializePreferences(next));
-    } catch {
-      // A full or blocked profile still opens the page; only the memory of the
-      // last export is lost, and the panel keeps saying "never".
-    }
+    const written = writePreferences(storageOf(), next);
+    setPreferencesWritable(written);
+    if (written) setPreferences(next);
   }, []);
 
   /* ------------------------------ persist ----------------------------- */
@@ -412,6 +504,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     setImportNote(null);
     setImportPreview(null);
     setImportBusy(true);
+    setImportStage('reading');
     pendingArchive.current = null;
     file
       .arrayBuffer()
@@ -438,21 +531,27 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         setImportError(reasonOf(error));
       })
       .finally(() => {
-        if (mounted.current) setImportBusy(false);
+        if (!mounted.current) return;
+        setImportStage(null);
+        setImportBusy(false);
       });
   }, []);
 
   const cancelImport = useCallback(() => {
+    // While the record is being replaced there is nothing left to cancel: the
+    // button is disabled, and this guard keeps a stale click from hiding it.
+    if (importStage === 'replacing') return;
     pendingArchive.current = null;
     setImportPreview(null);
     setImportError(null);
     setImportNote(null);
-  }, []);
+  }, [importStage]);
 
   const confirmImport = useCallback(() => {
     const pending = pendingArchive.current;
     if (!pending || importBusy) return;
     setImportBusy(true);
+    setImportStage('replacing');
     setImportError(null);
     importArchive(pending.bytes)
       .then((result) => {
@@ -462,23 +561,68 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         );
         setImportPreview(null);
         pendingArchive.current = null;
-        announceReload();
-        globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+        // The replaced record's cached reads go with it, before the reload:
+        // until the worker answers (or if it never starts), this page would
+        // otherwise render — and re-cache — the record this import replaced.
+        afterRecordReplaced(clearSnapshots, announceReload, () => globalThis.location?.reload());
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (!mounted.current) return;
-        // The engine validates every Event before it wipes, so a refusal here
-        // means the record is untouched; the sentence says so.
+        if (isAbortFailure(error)) {
+          // A lost answer is not a refusal: abandoning the promise does not
+          // cancel the worker, so the swap may have committed after the abort
+          // (the old 800 ms read deadline made exactly that window). Re-read
+          // the record and say only what the re-read proves.
+          let archiveEvents: readonly EventRow[] | null = null;
+          let outcome: ImportOutcomeAfterAbort = 'unknown';
+          try {
+            archiveEvents = (await readArchive(pending.bytes)).events;
+            outcome = await importOutcomeAfterAbort(archiveEvents, () =>
+              exportEvents(),
+            );
+          } catch {
+            outcome = 'unknown';
+          }
+          if (!mounted.current) return;
+          if (outcome === 'replaced' && archiveEvents !== null) {
+            const lastSeq = archiveEvents.reduce(
+              (max, event) => (event.seq > max ? event.seq : max),
+              0,
+            );
+            setImportNote(
+              `Imported ${archiveEvents.length} events · last seq ${lastSeq}. The import answer was lost, but a re-read shows the archive landed. Reloading the page.`,
+            );
+            setImportPreview(null);
+            pendingArchive.current = null;
+            afterRecordReplaced(clearSnapshots, announceReload, () =>
+              globalThis.location?.reload(),
+            );
+            return;
+          }
+          if (outcome === 'unchanged') {
+            setImportError(`${reasonOf(error)} Nothing was replaced.`);
+            return;
+          }
+          setImportError(
+            `${reasonOf(error)} The outcome is unknown: the record may have been replaced. Reload the page to check.`,
+          );
+          return;
+        }
+        // The engine proved the whole generation before its single committed
+        // swap, so a refusal here means the record is untouched; the sentence
+        // says so. (An abort is not a refusal and never reaches this line.)
         setImportError(`${reasonOf(error)} Nothing was replaced.`);
       })
       .finally(() => {
-        if (mounted.current) setImportBusy(false);
+        if (!mounted.current) return;
+        setImportStage(null);
+        setImportBusy(false);
       });
   }, [importBusy]);
 
   /* -------------------------------- wipe ------------------------------ */
 
-  const wipeReady = wipeTyped.trim().toLowerCase() === WIPE_WORD;
+  const wipeReady = wipeTyped === WIPE_WORD;
 
   const wipe = useCallback(() => {
     if (!wipeReady || wipeBusy) return;
@@ -489,8 +633,11 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         if (!mounted.current) return;
         setFacts({ eventCount: 0, lastSeq: 0, firstDay: null, lastDay: null });
         setWipeTyped('');
+        // The record is gone, so every cached read of it goes too. Without
+        // this, a slow or absent data worker would draw the deleted data again.
+        clearSnapshots();
         announceReload();
-        globalThis.setTimeout(() => globalThis.location?.reload(), RELOAD_DELAY_MS);
+        globalThis.location?.reload();
       })
       .catch((error: unknown) => {
         if (!mounted.current) return;
@@ -563,29 +710,42 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   }, [supportsFolder]);
 
   const chooseFolder = useCallback(() => {
+    const before = folder;
     setFolder('asking');
     chooseBackupFolder()
-      .then((picked) => {
+      .then((chosen) => {
         if (!mounted.current) return;
-        if (!picked) {
-          // A cancelled picker is not an error, and it is not a grant either:
-          // the panel goes back to asking for permission, or to no folder.
-          setFolder(handle.current ? 'needs-permission' : 'none');
+        if (!chosen) {
+          // A cancelled picker is not an error and not a new grant: the panel
+          // goes back to exactly where it was, so cancelling cannot downgrade a
+          // granted folder into a permission prompt.
+          setFolder(folderAfterCancel(before, handle.current !== null));
           return;
         }
-        handle.current = picked;
-        setFolderName(picked.name);
+        if (!chosen.remembered) {
+          // The folder works for this session, but no text may claim it was
+          // kept when the handle did not commit.
+          setFolder(folderAfterCancel(before, handle.current !== null));
+          setAutoExportNote(
+            'This browser could not remember the folder, so it will have to be chosen again next time.',
+          );
+          return;
+        }
+        handle.current = chosen.handle;
+        setFolderName(chosen.handle.name);
         setFolder('granted');
-        persistPreferences(setBackupFolder(preferences, picked.name));
+        persistPreferences(setBackupFolder(preferences, chosen.handle.name));
         if (!autoRan.current) {
           autoRan.current = true;
-          runAutoExport(picked);
+          runAutoExport(chosen.handle);
         }
       })
-      .catch(() => {
-        if (mounted.current) setFolder('none');
+      .catch((error: unknown) => {
+        if (!mounted.current) return;
+        setFolder(folderAfterCancel(before, handle.current !== null));
+        setAutoExportNote(`The folder could not be used: ${reasonOf(error)}`);
       });
-  }, [persistPreferences, preferences, runAutoExport]);
+  }, [folder, persistPreferences, preferences, runAutoExport]);
 
   const reauthorise = useCallback(() => {
     const stored = handle.current;
@@ -633,6 +793,9 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   // Only where a folder is impossible: on Chromium the folder is the answer,
   // and a second reminder on top of it would be noise.
   const nudge = !supportsFolder && nudgeDue(preferences, now);
+  // The sentence beside the nudge reads the same clock the rule does, so it
+  // cannot say "0+ days" for a person who has never exported.
+  const nudgeDays = nudge ? nudgeElapsed(preferences, now) : null;
 
   const snooze = useCallback(() => {
     persistPreferences(snoozeNudge(preferences, new Date()));
@@ -655,6 +818,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     exportNote,
     runExport,
     importBusy,
+    importStage,
     importError,
     importNote,
     importPreview,
@@ -673,6 +837,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     reauthorise,
     autoExportNote,
     nudge,
+    nudgeDays,
     snooze,
     backupsKept: BACKUPS_KEPT,
     supportsFolder,
@@ -687,9 +852,4 @@ export function formatBytes(bytes: number | null): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-}
-
-/** The export filename this moment would produce, for the panel's hint. */
-export function nextBackupName(now: Date = new Date()): string {
-  return archiveFilename(now);
 }

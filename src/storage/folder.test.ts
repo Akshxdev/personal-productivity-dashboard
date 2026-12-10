@@ -4,6 +4,7 @@ import {
   folderPermission,
   listBackups,
   requestFolderPermission,
+  saveFolderHandle,
   supportsBackupFolder,
   writeBackup,
 } from './folder';
@@ -29,6 +30,80 @@ function stubPicker(impl: () => Promise<unknown>): void {
   vi.stubGlobal('showDirectoryPicker', vi.fn(impl));
 }
 
+/**
+ * A controllable IndexedDB: `open` succeeds, and each transaction waits for the
+ * test to call `complete()` or `abort()`. That is the point of the test — a
+ * write must not be reported as committed until `oncomplete`, so the test has
+ * to be able to hold the transaction open.
+ */
+interface TransactionControl {
+  complete(): void;
+  abort(error: Error): void;
+}
+
+function stubIndexedDb(): { factory: IDBFactory; pending: TransactionControl[] } {
+  const store = new Map<string, unknown>();
+  const pending: TransactionControl[] = [];
+
+  const database = {
+    transaction() {
+      const transaction: Record<string, any> = { error: null };
+      let value: unknown = undefined;
+      let key: string | undefined;
+      let request: Record<string, any> | null = null;
+
+      transaction.objectStore = () => ({
+        put(nextValue: unknown, nextKey: string) {
+          value = nextValue;
+          key = nextKey;
+          request = { result: nextKey, error: null };
+          return request;
+        },
+        get(nextKey: string) {
+          key = nextKey;
+          request = { result: store.get(nextKey), error: null };
+          return request;
+        },
+        delete(nextKey: string) {
+          key = nextKey;
+          request = { result: undefined, error: null };
+          return request;
+        },
+      });
+
+      pending.push({
+        complete() {
+          if (key !== undefined && value !== undefined) store.set(key, value);
+          request?.onsuccess?.();
+          transaction.oncomplete?.();
+        },
+        abort(error: Error) {
+          transaction.error = error;
+          request?.onerror?.();
+          transaction.onabort?.();
+        },
+      });
+      return transaction;
+    },
+    close() {},
+  };
+
+  const factory = {
+    open() {
+      const request: Record<string, any> = { result: database, error: null };
+      queueMicrotask(() => request.onsuccess?.());
+      return request;
+    },
+  } as unknown as IDBFactory;
+
+  return { factory, pending };
+}
+
+/** Let `openDb`, the transaction and its handlers run. */
+async function tick(): Promise<void> {
+  for (let index = 0; index < 5; index += 1) await Promise.resolve();
+}
+
 describe('whether the browser has a folder to offer', () => {
   it('is unsupported with no picker on the global, and supported with one', () => {
     vi.stubGlobal('showDirectoryPicker', undefined);
@@ -37,13 +112,27 @@ describe('whether the browser has a folder to offer', () => {
     expect(supportsBackupFolder()).toBe(true);
   });
 
-  it('asks for read-write and returns the folder the person chose', async () => {
+  it('asks for read-write, and returns the folder with whether it was remembered', async () => {
     const handle = { name: 'Backups' };
     const picker = vi.fn(async () => handle);
     vi.stubGlobal('showDirectoryPicker', picker);
-
-    await expect(chooseBackupFolder()).resolves.toBe(handle);
+    // No IndexedDB on the global: the handle works now but cannot be kept.
+    await expect(chooseBackupFolder()).resolves.toEqual({ handle, remembered: false });
     expect(picker).toHaveBeenCalledWith({ id: 'ppd-backup', mode: 'readwrite' });
+  });
+
+  it('reports the handle as remembered only when the handle transaction commits', async () => {
+    const handle = { name: 'Backups' };
+    stubPicker(async () => handle);
+    const indexed = stubIndexedDb();
+    vi.stubGlobal('indexedDB', indexed.factory);
+
+    const choosing = chooseBackupFolder();
+    await tick();
+    expect(indexed.pending).toHaveLength(1);
+    indexed.pending[0]!.complete();
+
+    await expect(choosing).resolves.toEqual({ handle, remembered: true });
   });
 
   it('answers a cancelled picker with null, not an error', async () => {
@@ -53,9 +142,45 @@ describe('whether the browser has a folder to offer', () => {
     await expect(chooseBackupFolder()).resolves.toBeNull();
   });
 
+  it('propagates a picker failure that is not a cancel', async () => {
+    stubPicker(async () => {
+      throw new DOMException('The request is not allowed.', 'SecurityError');
+    });
+    await expect(chooseBackupFolder()).rejects.toThrow(/not allowed/);
+  });
+
   it('answers a browser without a picker with null', async () => {
     vi.stubGlobal('showDirectoryPicker', undefined);
     await expect(chooseBackupFolder()).resolves.toBeNull();
+  });
+});
+
+describe('remembering the folder handle', () => {
+  it('resolves true only after the transaction commits', async () => {
+    const indexed = stubIndexedDb();
+    vi.stubGlobal('indexedDB', indexed.factory);
+
+    let settled: boolean | null = null;
+    const saving = saveFolderHandle({ name: 'Backups' } as never).then((ok) => {
+      settled = ok;
+      return ok;
+    });
+    await tick();
+    // The request succeeded, but the transaction has not committed: a page that
+    // reported success here would be claiming a write that can still abort.
+    expect(settled).toBeNull();
+    indexed.pending[0]!.complete();
+    await expect(saving).resolves.toBe(true);
+  });
+
+  it('rejects with the transaction error instead of reporting a quiet failure', async () => {
+    const indexed = stubIndexedDb();
+    vi.stubGlobal('indexedDB', indexed.factory);
+
+    const saving = saveFolderHandle({ name: 'Backups' } as never);
+    await tick();
+    indexed.pending[0]!.abort(new Error('the disk is full'));
+    await expect(saving).rejects.toThrow(/disk is full/);
   });
 });
 
@@ -92,14 +217,19 @@ describe('permission', () => {
 });
 
 describe('writing a backup', () => {
-  it('writes the bytes, then removes only this page’s oldest files', async () => {
+  it('writes the bytes, closes the file, and prunes to the fourteen newest backups', async () => {
     const removed: string[] = [];
     const written: number[] = [];
+    let closed = 0;
+    // Seventeen matching files, including the one about to be written; the two
+    // decoys must survive the prune.
     const names = [
       'notes.txt',
-      'backup-2026-11-01.zip',
-      'backup-2026-11-02.zip',
-      'backup-2026-11-03.zip',
+      'backup-2026-11-02 (copy).zip',
+      ...Array.from(
+        { length: 17 },
+        (_unused, index) => `backup-2026-11-${String(index + 1).padStart(2, '0')}.zip`,
+      ),
     ];
     const handle = {
       async getFileHandle(name: string) {
@@ -111,7 +241,7 @@ describe('writing a backup', () => {
                 written.push(bytes.length);
               },
               async close() {
-                // Closed after the write, exactly once.
+                closed += 1;
               },
             };
           },
@@ -132,8 +262,15 @@ describe('writing a backup', () => {
     );
 
     expect(written).toEqual([12]);
-    // Three real backups plus the new one is four; fourteen are kept.
-    expect(removed).toEqual([]);
+    expect(closed).toBe(1);
+    // Seventeen real backups; the oldest three go, and nothing else is named.
+    expect(removed).toEqual([
+      'backup-2026-11-01.zip',
+      'backup-2026-11-02.zip',
+      'backup-2026-11-03.zip',
+    ]);
+    expect(removed).not.toContain('notes.txt');
+    expect(removed).not.toContain('backup-2026-11-02 (copy).zip');
   });
 
   it('keeps a file it cannot remove, and carries on', async () => {
@@ -164,11 +301,12 @@ describe('writing a backup', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('lists the backups it can see, oldest first', async () => {
+  it('lists only the files this page wrote, oldest first', async () => {
     const handle = {
       async *keys() {
         yield 'backup-2026-11-03.zip';
         yield 'photo.jpg';
+        yield 'backup-2026-11-02 (copy).zip';
         yield 'backup-2026-11-01.zip';
         yield 'backup-2026-11-02.zip';
       },

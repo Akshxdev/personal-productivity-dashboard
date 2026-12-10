@@ -6,6 +6,7 @@ import {
   createIdea,
   exportArchive,
   exportState,
+  exportEvents,
   fetchDay,
   fetchDayLog,
   fetchIdeas,
@@ -1315,9 +1316,9 @@ describe('the worker transport', () => {
 });
 
 /**
- * The archive over the worker: one `.zip` built from the log the worker lists
- * and the checkpoint it exports, and an import that is proved before a single
- * byte is sent. The endpoints are the router's `/api/events`, `/api/export`,
+ * The archive over the worker: one `.zip` built from a single `/api/snapshot`
+ * answer, and an import that is proved before a byte is sent and then sends
+ * both halves of the archive. The endpoints are the router's `/api/snapshot`,
  * `/api/import` and `/api/wipe`.
  */
 describe('the archive over the worker transport', () => {
@@ -1358,13 +1359,19 @@ describe('the archive over the worker transport', () => {
         const answer =
           request.path === '/api/events'
             ? { type: 'result', status: 200, body: { events: rows, count: rows.length, lastSeq: 1 } }
-            : request.path === '/api/export'
-              ? { type: 'result', status: 200, body: stateBytes() }
-              : request.method === 'POST' && request.path === '/api/import'
-                ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
-                : request.path === '/api/wipe'
-                  ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
-                  : { type: 'result', status: 404, body: { error: 'not_found' } };
+            : request.path === '/api/snapshot'
+              ? {
+                  type: 'result',
+                  status: 200,
+                  body: { events: rows, count: rows.length, lastSeq: 1, bytes: stateBytes() },
+                }
+              : request.path === '/api/export'
+                ? { type: 'result', status: 200, body: stateBytes() }
+                : request.method === 'POST' && request.path === '/api/import'
+                  ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
+                  : request.path === '/api/wipe'
+                    ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
+                    : { type: 'result', status: 404, body: { error: 'not_found' } };
         queueMicrotask(() => {
           for (const listener of listeners.get('message') ?? []) {
             listener({ data: { ...answer, requestId: request.requestId } });
@@ -1380,7 +1387,7 @@ describe('the archive over the worker transport', () => {
     return { worker, posted };
   }
 
-  it('builds one archive from the log and the checkpoint', async () => {
+  it('builds one archive from one serialized snapshot', async () => {
     const { worker, posted } = port();
     vi.stubGlobal('window', { __ppdWorker: worker });
     vi.stubGlobal('fetch', vi.fn());
@@ -1388,7 +1395,8 @@ describe('the archive over the worker transport', () => {
     const blob = await exportArchive();
     expect(blob.type).toBe('application/zip');
     expect(blob.size).toBeGreaterThan(0);
-    expect(posted.map((entry) => entry.path).sort()).toEqual(['/api/events', '/api/export']);
+    // One request: events and checkpoint bytes cannot come from two moments.
+    expect(posted.map((entry) => entry.path)).toEqual(['/api/snapshot']);
 
     const { readArchive } = await import('./storage/archive');
     const archive = await readArchive(new Uint8Array(await blob.arrayBuffer()));
@@ -1409,7 +1417,7 @@ describe('the archive over the worker transport', () => {
     expect(posted).toEqual([]);
   });
 
-  it('imports a verified archive by sending its checkpoint bytes', async () => {
+  it('imports a verified archive by sending both halves of it', async () => {
     const { worker, posted } = port();
     vi.stubGlobal('window', { __ppdWorker: worker });
     vi.stubGlobal('fetch', vi.fn());
@@ -1421,9 +1429,81 @@ describe('the archive over the worker transport', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]!.path).toBe('/api/import');
     expect(posted[0]!.method).toBe('POST');
-    const sent = posted[0]!.body as Uint8Array;
-    expect(sent).toBeInstanceOf(Uint8Array);
-    expect([...sent.subarray(0, 16)]).toEqual([...MAGIC]);
+    const sent = posted[0]!.body as { events: Uint8Array; state: Uint8Array };
+    // The log and the checkpoint travel together: the worker proves they agree
+    // before it replaces anything.
+    expect(sent.events).toBeInstanceOf(Uint8Array);
+    expect(sent.state).toBeInstanceOf(Uint8Array);
+    expect([...sent.state.subarray(0, 16)]).toEqual([...MAGIC]);
+    const jsonl = new TextDecoder().decode(sent.events);
+    expect(JSON.parse(jsonl.trim())).toMatchObject({ seq: 1, kind: 'block.created' });
+  });
+
+  it('refuses a log row the journal would not accept', async () => {
+    const listeners: Array<(event: MessageEvent) => void> = [];
+    const worker = {
+      postMessage(message: unknown) {
+        const request = message as { requestId: string; path: string };
+        const body =
+          request.path === '/api/events'
+            ? { events: [{ ...rows[0], schema: 0 }], count: 1, lastSeq: 1 }
+            : { error: 'not_found' };
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener({
+              data: { type: 'result', requestId: request.requestId, status: 200, body },
+            } as MessageEvent);
+          }
+        });
+      },
+      addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+        listeners.push(listener);
+      },
+    };
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    // The page proves a row with the same rule the journal uses, not a second
+    // field check that accepts a schema the engine would refuse.
+    await expect(exportEvents()).rejects.toThrow(/malformed event log/);
+  });
+
+  it('gives an archive import no read deadline, so a slow commit is not reported as an abort', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { worker } = port();
+      vi.stubGlobal('window', { __ppdWorker: worker });
+      vi.stubGlobal('fetch', vi.fn());
+
+      const bytes = new Uint8Array(await (await exportArchive()).arrayBuffer());
+      timeout.mockClear();
+
+      await expect(importArchive(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
+      // A write gets no 800 ms deadline (signalFor 'write', as importState and
+      // wipeAll already do): the commit can land long after a read would have
+      // given up, and an abort in that window used to reach the panel as
+      // "Nothing was replaced." for a record that had been replaced.
+      expect(timeout).not.toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('refuses an archive import with no data worker instead of fetching a route the service does not have', async () => {
+    const { worker } = port();
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+    const bytes = new Uint8Array(await (await exportArchive()).arrayBuffer());
+
+    vi.stubGlobal('window', {});
+    const fetchMock = vi.fn(async () => response({ imported: 1, lastSeq: 1 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(importArchive(bytes)).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: expect.stringMatching(/data worker/),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('wipes through the worker and reports the empty seq', async () => {
@@ -1561,20 +1641,20 @@ describe('exportState and importState', () => {
     });
   });
 
-  it('imports over HTTP with the SQLite content type when there is no worker', async () => {
+  it('refuses an import with no data worker instead of fetching a route the service does not have', async () => {
+    // service/server.mjs has no /api/import route (fallthrough 404), so the
+    // old HTTP fallback could only ever fail — after the caller was told it
+    // was importing. With no worker there is nothing to import into, and the
+    // refusal must say so without touching the network.
     const fetchMock = vi.fn(async () => response({ imported: 1, lastSeq: 1 }));
     vi.stubGlobal('window', {});
     vi.stubGlobal('fetch', fetchMock);
 
     const bytes = new Uint8Array([1, 2, 3]);
-    await expect(importState(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:4317/api/import',
-      expect.objectContaining({
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: bytes,
-      }),
-    );
+    await expect(importState(bytes)).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: expect.stringMatching(/data worker/),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

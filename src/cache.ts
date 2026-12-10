@@ -55,6 +55,32 @@ export const WEEK_SNAPSHOT_KEY = 'ppd.week';
  */
 export const MONTH_SNAPSHOT_KEY = 'ppd.month';
 
+/** Every cached surface key, in one place: a wipe clears all of them. */
+export const SNAPSHOT_KEYS: readonly string[] = [
+  SNAPSHOT_KEY,
+  IDEAS_SNAPSHOT_KEY,
+  BACKLOG_SNAPSHOT_KEY,
+  HABITS_SNAPSHOT_KEY,
+  LOG_SNAPSHOT_KEY,
+  WEEK_SNAPSHOT_KEY,
+  MONTH_SNAPSHOT_KEY,
+];
+
+/**
+ * Forget every cached read. A wipe deletes the record, and a snapshot left
+ * behind would draw the deleted data again on the next open if the data worker
+ * is slow or unavailable. Quiet on failure: there is nothing to report to a
+ * person who is deleting their data anyway.
+ */
+export function clearSnapshots(): void {
+  try {
+    if (typeof window === 'undefined') return;
+    for (const key of SNAPSHOT_KEYS) window.localStorage.removeItem(key);
+  } catch {
+    // A profile that refuses storage has no snapshot to clear.
+  }
+}
+
 export interface Snapshot {
   payload: DayPayload;
   fetchedAt: string;

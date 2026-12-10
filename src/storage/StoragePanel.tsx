@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { WIPE_WORD } from './useStorage';
 import type { StorageEngine } from './useStorage';
 import { formatBytes } from './useStorage';
@@ -70,6 +71,20 @@ export interface StoragePanelProps {
 
 export function StoragePanel({ storage }: StoragePanelProps) {
   const facts = storage.facts;
+  const persistStatusRef = useRef<HTMLParagraphElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const exportNowRef = useRef<HTMLButtonElement>(null);
+
+  // A control that unmounts on activation must hand focus somewhere, or a
+  // keyboard user is dropped back at the top of the page (WCAG 2.4.3).
+  useEffect(() => {
+    if (storage.persist === 'asking') persistStatusRef.current?.focus();
+  }, [storage.persist]);
+
+  useEffect(() => {
+    if (storage.importPreview !== null) previewRef.current?.focus();
+  }, [storage.importPreview]);
   const countSentence =
     storage.factsState === 'reading'
       ? 'Reading the record…'
@@ -128,7 +143,12 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         <h3 className="storage-title" id="storage-keep">
           Kept on this device
         </h3>
-        <p className="storage-body" data-persist={storage.persist}>
+        <p
+          className="storage-body"
+          data-persist={storage.persist}
+          ref={persistStatusRef}
+          tabIndex={-1}
+        >
           {PERSIST_SENTENCE[storage.persist]}
         </p>
         {storage.persist === 'best-effort' && storage.supportsPersist ? (
@@ -149,7 +169,7 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         <p className="storage-body">
           One <code>.zip</code>: <code>events.jsonl</code>, <code>state.sqlite</code>,
           and a <code>manifest.json</code> with the counts and a SHA-256 of each file.
-          The page reads the archive back before it says it was written.
+          The page checks the archive&rsquo;s own bytes before it hands you the file.
         </p>
 
         <p className="storage-last">
@@ -165,6 +185,7 @@ export function StoragePanel({ storage }: StoragePanelProps) {
             className="storage-action"
             onClick={storage.runExport}
             disabled={storage.exportBusy}
+            ref={exportNowRef}
           >
             {storage.exportBusy ? 'Exporting…' : 'Export now'}
           </button>
@@ -197,9 +218,9 @@ export function StoragePanel({ storage }: StoragePanelProps) {
               </p>
             )}
             <p className="storage-hint">
-              Once a day, on the first open after the day is sealed, into{' '}
-              <code>backup-YYYY-MM-DD.zip</code>. The last {storage.backupsKept} are
-              kept.
+              Once a day, on the first open of the day, whenever the record is not
+              empty, into <code>backup-YYYY-MM-DD.zip</code>. The last{' '}
+              {storage.backupsKept} are kept.
             </p>
             <div className="storage-actions">
               {storage.folder === 'none' || storage.folder === 'unsupported' ? null : (
@@ -230,9 +251,9 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         ) : storage.nudge ? (
           <div className="storage-nudge" role="note">
             <p className="storage-body">
-              It has been {storage.daysSinceExport ?? 0}+ days. A backup is the only
-              copy that survives a cleared browser; this one cannot write to a folder
-              by itself.
+              {storage.nudgeDays === null
+                ? 'A backup is the only copy that survives a cleared browser; this one cannot write to a folder by itself.'
+                : `It has been ${storage.nudgeDays} days. A backup is the only copy that survives a cleared browser; this one cannot write to a folder by itself.`}
             </p>
             <div className="storage-actions">
               <button type="button" className="storage-action" onClick={storage.runExport}>
@@ -241,7 +262,10 @@ export function StoragePanel({ storage }: StoragePanelProps) {
               <button
                 type="button"
                 className="storage-action storage-action-quiet"
-                onClick={storage.snooze}
+                onClick={() => {
+                  storage.snooze();
+                  exportNowRef.current?.focus();
+                }}
               >
                 Not for two weeks
               </button>
@@ -266,18 +290,22 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           <input
             type="file"
             accept=".zip,application/zip"
+            ref={fileInputRef}
+            disabled={storage.importBusy}
             onChange={(event) => storage.proposeImport(event.target.files?.[0] ?? null)}
           />
         </label>
 
         {storage.importBusy ? (
           <p className="storage-note" role="status">
-            Reading and checking the archive…
+            {storage.importStage === 'replacing'
+              ? 'Replacing the record…'
+              : 'Reading and checking the archive…'}
           </p>
         ) : null}
 
         {storage.importPreview === null ? null : (
-          <div className="storage-preview">
+          <div className="storage-preview" ref={previewRef} tabIndex={-1}>
             <p className="storage-fact-line">
               Incoming: <strong>{storage.importPreview.eventCount} events</strong>, to
               seq {storage.importPreview.lastSeq} ·{' '}
@@ -303,7 +331,11 @@ export function StoragePanel({ storage }: StoragePanelProps) {
               <button
                 type="button"
                 className="storage-action storage-action-quiet"
-                onClick={storage.cancelImport}
+                onClick={() => {
+                  storage.cancelImport();
+                  fileInputRef.current?.focus();
+                }}
+                disabled={storage.importStage === 'replacing'}
               >
                 Cancel
               </button>
@@ -357,7 +389,8 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           />
         </label>
         <p className="storage-hint" id="storage-wipe-hint">
-          The button stays disabled until the word matches exactly.
+          The button stays disabled until the word matches exactly: lower case, no
+          spaces.
         </p>
 
         <div className="storage-actions">
@@ -382,6 +415,16 @@ export function StoragePanel({ storage }: StoragePanelProps) {
 }
 
 /**
+ * Move focus to the drawer's trigger when a banner button removes the banner
+ * it sat in. The trigger is the stable control the banner belongs to, so a
+ * keyboard user is not dropped at the top of the document.
+ */
+function focusTrigger(): void {
+  if (typeof document === 'undefined') return;
+  document.querySelector<HTMLElement>('.shell-storage-trigger')?.focus();
+}
+
+/**
  * The two things the shell has to say outside the panel: the backup folder
  * needs permission again, or it has been two weeks and there is no folder to
  * write to on this browser. Both are one line and one button, and neither
@@ -391,24 +434,30 @@ export function StorageBanners({ storage }: StoragePanelProps) {
   if (storage.supportsFolder) {
     if (storage.folder !== 'needs-permission' && storage.folder !== 'denied') return null;
     return (
-      <div className="storage-banner" role="status">
-        <span className="storage-banner-text">
+      <div className="storage-banner">
+        <span className="storage-banner-text" role="status">
           {storage.folder === 'denied'
-            ? 'The backup folder refused permission, so today’s backup was not written.'
-            : `The browser has forgotten permission for “${storage.folderName ?? 'the backup folder'}”, so today’s backup was not written.`}
+            ? 'The backup folder refused permission, so automatic backups are paused.'
+            : `The browser has forgotten permission for “${storage.folderName ?? 'the backup folder'}”, so automatic backups are paused.`}
         </span>
         <span className="storage-banner-actions">
           <button
             type="button"
             className="storage-action"
-            onClick={storage.reauthorise}
+            onClick={() => {
+              storage.reauthorise();
+              focusTrigger();
+            }}
           >
             Re-authorise backup folder
           </button>
           <button
             type="button"
             className="storage-action storage-action-quiet"
-            onClick={storage.chooseFolder}
+            onClick={() => {
+              storage.chooseFolder();
+              focusTrigger();
+            }}
           >
             Choose another folder
           </button>
@@ -419,8 +468,8 @@ export function StorageBanners({ storage }: StoragePanelProps) {
 
   if (!storage.nudge) return null;
   return (
-    <div className="storage-banner" role="status">
-      <span className="storage-banner-text">
+    <div className="storage-banner">
+      <span className="storage-banner-text" role="status">
         {storage.lastExportLabel === 'never'
           ? 'No export yet. A cleared browser takes every event with it.'
           : `Last export ${storage.lastExportLabel}. A cleared browser takes every event with it.`}
@@ -432,7 +481,10 @@ export function StorageBanners({ storage }: StoragePanelProps) {
         <button
           type="button"
           className="storage-action storage-action-quiet"
-          onClick={storage.snooze}
+          onClick={() => {
+            storage.snooze();
+            focusTrigger();
+          }}
         >
           Not for two weeks
         </button>

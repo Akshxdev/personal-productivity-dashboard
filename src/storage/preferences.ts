@@ -115,6 +115,16 @@ export function daysSince(iso: string | null, now: Date): number | null {
 }
 
 /**
+ * How many whole days the nudge's clock has run: since the last export, or
+ * since this page was first seen when nothing was ever exported. The nudge and
+ * the sentence that explains it read the same number, so the panel cannot say
+ * "0+ days" for a person who has never exported.
+ */
+export function nudgeElapsed(preferences: StoragePreferences, now: Date): number | null {
+  return daysSince(preferences.lastExportAt ?? preferences.firstSeenAt, now);
+}
+
+/**
  * The nudge appears when nothing has been exported for fourteen days. With no
  * export at all the clock starts at the first run, so a person who never
  * exports is told once the habit has had two weeks to form, not on day one.
@@ -124,10 +134,7 @@ export function nudgeDue(preferences: StoragePreferences, now: Date): boolean {
     const until = Date.parse(preferences.nudgeSnoozedUntil);
     if (!Number.isNaN(until) && now.getTime() < until) return false;
   }
-  const since = daysSince(
-    preferences.lastExportAt ?? preferences.firstSeenAt,
-    now,
-  );
+  const since = nudgeElapsed(preferences, now);
   if (since === null) return false;
   return since >= NUDGE_AFTER_DAYS;
 }
@@ -156,7 +163,12 @@ export function autoExportedToday(
   );
 }
 
-const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}\.zip$/;
+/**
+ * The one pattern this page owns inside a folder the person chose. Exported so
+ * the writer (which prunes) and the reader (which lists) cannot disagree about
+ * which files are ours; `backup-2026-11-02 (copy).zip` is not.
+ */
+export const BACKUP_NAME = /^backup-\d{4}-\d{2}-\d{2}\.zip$/;
 
 /**
  * Which daily backups to delete so that at most `keep` remain. Only files this
