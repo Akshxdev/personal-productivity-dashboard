@@ -141,7 +141,9 @@ describe('Shell at the three widths', () => {
   it('carries the storage entry, with the age of the last export on its face', () => {
     const fresh = renderShell(1280, SEEN);
     expect(fresh).toContain('shell-storage-trigger');
-    expect(fresh).toContain('aria-label="Open storage. Last export: never"');
+    // The accessible name contains the visible words, so voice control can say
+    // what the button says (WCAG 2.5.3).
+    expect(fresh).toContain('aria-label="Storage, last export never"');
     expect(fresh).toContain('last export never');
 
     // A stored export time is read on the first paint: the one number this
@@ -151,7 +153,7 @@ describe('Shell at the three widths', () => {
       ...SEEN,
       'ppd.storage': JSON.stringify({ lastExportAt: threeDaysAgo, firstSeenAt: threeDaysAgo }),
     });
-    expect(stored).toContain('aria-label="Open storage. Last export: 3 days ago"');
+    expect(stored).toContain('aria-label="Storage, last export 3 days ago"');
     expect(stored).toContain('last export 3 days ago');
   });
 

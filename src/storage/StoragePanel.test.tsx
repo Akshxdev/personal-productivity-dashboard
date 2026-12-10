@@ -31,6 +31,7 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
     exportNote: null,
     runExport: () => undefined,
     importBusy: false,
+    importStage: null,
     importError: null,
     importNote: null,
     importPreview: null,
@@ -49,6 +50,7 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
     reauthorise: () => undefined,
     autoExportNote: null,
     nudge: false,
+    nudgeDays: null,
     snooze: () => undefined,
     backupsKept: 14,
     supportsFolder: false,
@@ -174,6 +176,17 @@ describe('elsewhere, the nudge', () => {
       'Not for two weeks',
     );
   });
+
+  it('counts the days it has actually been, not a never-exported zero', () => {
+    const html = render({
+      nudge: true,
+      supportsFolder: false,
+      daysSinceExport: null,
+      nudgeDays: 16,
+    });
+    expect(html).toContain('It has been 16 days.');
+    expect(html).not.toContain('0+ days');
+  });
 });
 
 describe('import', () => {
@@ -204,7 +217,34 @@ describe('import', () => {
   });
 
   it('is busy while it reads, and cannot be confirmed twice', () => {
-    expect(render({ importBusy: true })).toContain('Reading and checking the archive');
+    const preview = {
+      filename: 'backup-2026-12-01.zip',
+      eventCount: 41,
+      lastSeq: 41,
+      exportedAt: '2026-12-01T18:00:00.000Z',
+      firstTs: '2026-11-02T08:00:00.000Z',
+      lastTs: '2026-12-01T17:00:00.000Z',
+    };
+    const reading = render({
+      importBusy: true,
+      importStage: 'reading',
+      importPreview: preview,
+    });
+    expect(reading).toContain('Reading and checking the archive');
+    expect(reading).toMatch(
+      /<button[^>]*disabled=""[^>]*>Replace everything · 41 events<\/button>/,
+    );
+
+    // During the swap the copy must say what is happening, and Cancel must not
+    // offer to stop something the page can no longer stop.
+    const replacing = render({
+      importBusy: true,
+      importStage: 'replacing',
+      importPreview: preview,
+    });
+    expect(replacing).toContain('Replacing the record');
+    expect(replacing).toMatch(/<button[^>]*disabled=""[^>]*>Cancel<\/button>/);
+    expect(replacing).toMatch(/<input[^>]*type="file"[^>]*disabled=""/);
   });
 });
 
@@ -253,6 +293,10 @@ describe('the shell banners', () => {
     expect(html).toContain('storage-banner');
     expect(html).toContain('has forgotten permission for “Backups”');
     expect(html).toContain('Re-authorise backup folder');
+    // A live region must not contain the buttons it announces; the status is
+    // the sentence, and the actions sit beside it.
+    expect(html).toContain('<span class="storage-banner-text" role="status">');
+    expect(html).not.toContain('<div class="storage-banner" role="status">');
   });
 
   it('says nothing while the folder works', () => {

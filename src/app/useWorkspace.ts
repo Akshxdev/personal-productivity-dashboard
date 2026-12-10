@@ -1075,6 +1075,10 @@ export function useWorkspace() {
         const tag = target.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         if (target.isContentEditable) return;
+        // A sheet (Storage, the manual, a rail drawer) owns the keyboard while
+        // it is open: a single-key view shortcut behind an open dialog would
+        // move the page the person cannot see.
+        if (target.closest('[role="dialog"]') !== null) return;
       }
 
       if (event.key === '/') {
