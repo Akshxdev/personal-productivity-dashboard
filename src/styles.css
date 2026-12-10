@@ -1762,6 +1762,11 @@ body {
 }
 
 .log-retry {
+  /* WCAG 2.2 SC 2.5.8: the shared panel button sits under 24px tall, so the
+     log's own retry meets the minimum target and reads the control line. */
+  min-height: 24px;
+  padding: 4px 9px;
+  border-color: var(--line-strong);
   margin-top: 8px;
 }
 
