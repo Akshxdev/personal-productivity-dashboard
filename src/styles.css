@@ -55,6 +55,12 @@ html {
   background: var(--ground);
 }
 
+/* No surface may create horizontal scroll at any width. Clip, never hidden. */
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   margin: 0;
   background: var(--ground);

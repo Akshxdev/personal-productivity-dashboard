@@ -15,8 +15,8 @@ import {
  * run here: the manual is the same page whether or not anything is stored, so
  * the markup is the first paint.
  *
- * A static render cannot fire a click, so the Skip path is tested through
- * `completeManual`, the function the button calls: the key is written, then the
+ * A static render cannot fire a click, so both ways forward are tested through
+ * `completeManual`, the function the buttons call: the key is written, then the
  * shell is told to close.
  */
 
@@ -38,31 +38,35 @@ function render(store: ManualStorage | null): string {
 }
 
 describe('the first-run rule', () => {
-  it('shows Skip when the key is absent', () => {
+  it('offers one primary action and keeps Skip visible', () => {
     const { store } = memoryStore();
     const html = render(store);
 
+    expect(html).toContain('class="manual-start"');
+    expect(html).toContain('>Start using the page<');
     expect(html).toContain('class="manual-skip"');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('class="manual-close"');
     expect(html).toContain('aria-labelledby="manual-title"');
   });
 
-  it('shows Close, not Skip, once the key exists', () => {
+  it('keeps Skip visible and closes on a reopen', () => {
     const { store, items } = memoryStore();
     items.set(MANUAL_SEEN_KEY, '2026-12-10T09:00:00.000Z');
 
     const html = render(store);
 
-    expect(html).toContain('class="manual-close"');
-    expect(html).not.toContain('class="manual-skip"');
-    expect(html).not.toContain('>Skip<');
+    expect(html).toContain('class="manual-skip"');
+    expect(html).toContain('>Skip<');
+    expect(html).toContain('class="manual-start"');
+    expect(html).toContain('>Close the manual<');
     expect(hasSeenManual(store)).toBe(true);
   });
 
-  it('shows Skip when storage is unavailable, so the page is never stuck', () => {
+  it('still offers both ways forward when storage is unavailable', () => {
     const html = render(null);
 
+    expect(html).toContain('>Start using the page<');
     expect(html).toContain('>Skip<');
     expect(hasSeenManual(null)).toBe(false);
     expect(markManualSeen(null)).toBe(false);
@@ -76,18 +80,19 @@ describe('the first-run rule', () => {
     expect(hasSeenManual(store)).toBe(true);
   });
 
-  it('hides Skip when the manual is reopened from the ? button', () => {
+  it('hides the first-run label when the manual is reopened from the ? button', () => {
     const { store } = memoryStore();
     const html = renderToStaticMarkup(
       <Manual onDone={() => {}} store={store} reopened />,
     );
 
-    expect(html).not.toContain('>Skip<');
-    expect(html).toContain('class="manual-close"');
+    expect(html).not.toContain('>Start using the page<');
+    expect(html).toContain('>Close the manual<');
+    expect(html).toContain('>Skip<');
   });
 });
 
-describe('Skip', () => {
+describe('the two ways forward', () => {
   it('writes ppd.seenManual and calls onDone', () => {
     const { store, items } = memoryStore();
     const onDone = vi.fn();
@@ -131,14 +136,35 @@ describe('the page', () => {
     expect(html).toContain('Keyboard shortcuts');
   });
 
-  it('states the four Storage facts, in the Storage panel order', () => {
+  it('opens with a headline, one sentence and the primary action', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).toContain('<h1 id="manual-title" class="manual-title">');
+    expect(html).toContain('A plan, a backlog, notes and a log of what happened here.');
+    expect(html.indexOf('manual-title')).toBeLessThan(html.indexOf('manual-lead'));
+    expect(html.indexOf('manual-lead')).toBeLessThan(html.indexOf('manual-start'));
+  });
+
+  it('states the Storage facts in the Storage panel order, once', () => {
     const { store } = memoryStore();
     const html = render(store);
 
     expect(html).toContain('Where it lives');
-    expect(html).toContain('What deletes it');
-    expect(html).toContain('persist() status');
+    expect(html).toContain('Kept on this device');
     expect(html).toContain('Last export');
+    // The old duplicate heading and the old tracked-caps label are gone.
+    expect(html).not.toContain('persist() status');
+    expect(html.match(/What deletes it/g)).toHaveLength(1);
+  });
+
+  it('matches the Storage panel on auto-export and import checks', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).toContain('on the first open of the day');
+    expect(html).toContain('whenever the record is not empty');
+    expect(html).toContain('seq order and the database header');
   });
 
   it('says the iPhone Safari seven-day deletion plainly', () => {
@@ -160,13 +186,24 @@ describe('the page', () => {
     expect(html).toContain('15 minutes');
   });
 
-  it('has no external link, image or script', () => {
+  it('has no canvas, external link, image or script', () => {
     const { store } = memoryStore();
     const html = render(store);
 
+    expect(html).not.toContain('<canvas');
+    expect(html).not.toContain('manual-canvas');
     expect(html).not.toContain('<a ');
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<script');
+  });
+
+  it('does not number its sections', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+
+    expect(html).not.toContain('manual-index');
+    expect(html).not.toContain('>01<');
+    expect(html).not.toContain('>02<');
   });
 });
 
@@ -232,5 +269,92 @@ describe('the manual is a dialog', () => {
 
     expect(html).not.toContain('on the first write');
     expect(html).toContain('does not ask the browser to keep this storage on its own');
+  });
+});
+
+/**
+ * Contrast is measured, not guessed: the ratios below are computed from the
+ * token values with WCAG relative luminance, the same way a browser computes
+ * them. Every text pair the manual paints clears 4.5:1; control edges clear
+ * 3:1 (WCAG 1.4.11).
+ */
+const rawSources = import.meta.glob('../**/*.{css,ts,tsx}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+const tokens = rawSources['../ui/tokens.css'] ?? '';
+
+function tokenColour(name: string): string {
+  const match = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{6})`).exec(tokens);
+  if (!match) throw new Error(`the token file has no ${name}`);
+  return match[1]!;
+}
+
+/** WCAG relative luminance. */
+function luminance(hex: string): number {
+  const channels = hex
+    .replace('#', '')
+    .match(/[0-9a-f]{2}/gi)!
+    .map((pair) => parseInt(pair, 16) / 255)
+    .map((value) =>
+      value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4),
+    );
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+function contrast(one: string, other: string): number {
+  const first = luminance(one);
+  const second = luminance(other);
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+describe('contrast measured from the tokens', () => {
+  it('clears 4.5:1 for every text pair the manual paints', () => {
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ['--ui-ink', '--ui-ground'],
+      ['--ui-muted', '--ui-ground'],
+      ['--ui-ink', '--ui-panel'],
+      ['--ui-muted', '--ui-panel'],
+      ['--ui-ground', '--ui-action'],
+    ];
+    for (const [text, surface] of pairs) {
+      const ratio = contrast(tokenColour(text), tokenColour(surface));
+      expect(ratio, `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('clears 3:1 for the control edges', () => {
+    const edge = tokenColour('--ui-line-strong');
+    for (const surface of ['--ui-ground', '--ui-panel']) {
+      expect(contrast(edge, tokenColour(surface))).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe('the stylesheet keeps to the locked system', () => {
+  const css = rawSources['./Manual.css'] ?? '';
+
+  it('declares no colour of its own', () => {
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('uses no tracked capitals and no literal font family', () => {
+    expect(css).not.toMatch(/text-transform:\s*uppercase/);
+    const families = css.match(/font-family:[^;]+;/g) ?? [];
+    expect(families.length).toBeGreaterThan(0);
+    for (const family of families) {
+      expect(family, family).toMatch(/^font-family: ?var\(/);
+    }
+  });
+
+  it('gives every control an instant focus ring and a reduced-motion fallback', () => {
+    expect(css).toContain('.manual-skip:focus-visible');
+    expect(css).toContain('.manual-start:focus-visible');
+    expect(css).toContain('.manual-open:focus-visible');
+    expect(css).toContain('prefers-reduced-motion: reduce');
   });
 });
