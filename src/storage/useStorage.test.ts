@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
-import { autoExportDue } from './useStorage';
+import { autoExportDue, folderAfterCancel, watchForReload } from './useStorage';
 
 /**
  * The daily backup's due rule, without a browser: once per local day, and then
@@ -36,5 +36,65 @@ describe('when the automatic export runs', () => {
   it('treats an unreadable timestamp as due rather than as done', () => {
     const broken = { ...EMPTY_PREFERENCES, lastAutoExportAt: 'rubbish' };
     expect(autoExportDue(broken, NOW, false)).toBe(true);
+  });
+});
+
+describe('a cancelled folder picker', () => {
+  it('leaves a granted folder granted', () => {
+    // Cancelling says nothing about the permission that was already granted.
+    expect(folderAfterCancel('granted', true)).toBe('granted');
+    expect(folderAfterCancel('granted', false)).toBe('granted');
+  });
+
+  it('restores the state the panel was in before it asked', () => {
+    expect(folderAfterCancel('none', false)).toBe('none');
+    expect(folderAfterCancel('needs-permission', true)).toBe('needs-permission');
+    expect(folderAfterCancel('denied', true)).toBe('denied');
+  });
+
+  it('agrees with what the handle says when the ask interrupted a state', () => {
+    expect(folderAfterCancel('asking', true)).toBe('needs-permission');
+    expect(folderAfterCancel('asking', false)).toBe('none');
+  });
+});
+
+describe('another tab replacing the record', () => {
+  it('reloads at once when the channel says so, with no delay window', () => {
+    const channels: Array<{ onmessage: ((event: MessageEvent) => void) | null; closed: boolean }> = [];
+    class FakeChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      closed = false;
+      constructor(_name: string) {
+        channels.push(this);
+      }
+      postMessage() {
+        // The sender never receives its own message.
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+    const reload = { called: 0 };
+    const previous = globalThis.BroadcastChannel;
+    const previousLocation = globalThis.location;
+    (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = FakeChannel;
+    (globalThis as { location?: unknown }).location = {
+      reload: () => {
+        reload.called += 1;
+      },
+    };
+    try {
+      const stop = watchForReload();
+      expect(channels).toHaveLength(1);
+      // Synchronously: another tab must not be able to write against the
+      // replaced record while this one waits out a delay.
+      channels[0]!.onmessage?.({} as MessageEvent);
+      expect(reload.called).toBe(1);
+      stop();
+      expect(channels[0]!.closed).toBe(true);
+    } finally {
+      (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = previous;
+      (globalThis as { location?: unknown }).location = previousLocation;
+    }
   });
 });

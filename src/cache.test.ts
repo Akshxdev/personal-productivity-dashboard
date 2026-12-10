@@ -10,7 +10,9 @@ import {
   IDEAS_SNAPSHOT_KEY,
   LOG_SNAPSHOT_KEY,
   SNAPSHOT_KEY,
+  SNAPSHOT_KEYS,
   WEEK_SNAPSHOT_KEY,
+  clearSnapshots,
   readBacklogSnapshot,
   readIdeasSnapshot,
   readLogSnapshot,
@@ -417,5 +419,32 @@ describe('week snapshot', () => {
     expect(writeWeekSnapshot(weekPayload)).toBe(false);
     // The read still works: nothing was written, so nothing is claimed.
     expect(readWeekSnapshot()).toBeNull();
+  });
+});
+
+describe('clearing every cached read', () => {
+  it('removes all seven surfaces and nothing else', () => {
+    const { storage, data } = fakeStorage();
+    mount(storage);
+    for (const key of SNAPSHOT_KEYS) storage.setItem(key, '{"stale":true}');
+    storage.setItem('ppd.storage', '{"lastExportAt":null}');
+
+    clearSnapshots();
+
+    // A wipe deleted the record; a cached read left behind would draw it again.
+    for (const key of SNAPSHOT_KEYS) expect(data.has(key)).toBe(false);
+    // Device state is not the record: the wipe does not forget the last export.
+    expect(data.has('ppd.storage')).toBe(true);
+  });
+
+  it('is quiet when storage is unavailable', () => {
+    vi.stubGlobal('window', {
+      localStorage: {
+        removeItem: () => {
+          throw new Error('denied');
+        },
+      },
+    });
+    expect(() => clearSnapshots()).not.toThrow();
   });
 });
