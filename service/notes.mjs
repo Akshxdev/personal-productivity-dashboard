@@ -137,15 +137,21 @@ export function listNotes(db) {
   const rows = db
     .prepare(
       `SELECT day, markdown, updated_at FROM notes
-        WHERE trim(markdown) <> ''
         ORDER BY day DESC`,
     )
     .all();
-  return rows.map((row) => ({
-    date: String(row.day),
-    markdown: String(row.markdown),
-    updatedAt: String(row.updated_at),
-  }));
+  return rows
+    .map((row) => ({
+      date: String(row.day),
+      markdown: String(row.markdown),
+      updatedAt: String(row.updated_at),
+    }))
+    // Blank means what JavaScript calls blank. SQLite's `trim()` removes only
+    // the space character, so a note of tabs, newlines or non-breaking spaces
+    // would survive the SQL filter while every reader in the page — which
+    // tests `.trim().length` — calls it empty. Filter here, with the same
+    // `.trim()` the readers use, so the archive and the drawer agree.
+    .filter((note) => note.markdown.trim().length > 0);
 }
 
 /**

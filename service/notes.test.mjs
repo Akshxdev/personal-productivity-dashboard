@@ -122,12 +122,19 @@ describe('GET /api/notes', () => {
     await writeNote(server, 'june words', '2026-06-01');
     await writeNote(server, 'december words', '2026-12-04');
     await writeNote(server, '   ', '2026-09-09');
+    // Tabs, newlines, a non-breaking space and an em space: JavaScript's
+    // `.trim()` calls this blank, SQLite's `trim()` (spaces only) does not.
+    // The projection must agree with the readers, so it is excluded too.
+    await writeNote(server, '\t\n' + String.fromCharCode(160, 8195), '2026-09-10');
+    await writeNote(server, '  padded words  ', '2026-06-02');
 
     const response = await fetch(`${server.url}/api/notes`);
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.notes.map((note) => note.date)).toEqual(['2026-12-04', '2026-06-01']);
+    expect(body.notes.map((note) => note.date)).toEqual(['2026-12-04', '2026-06-02', '2026-06-01']);
     expect(body.notes[0]).toMatchObject({ markdown: 'december words' });
+    // Padding around real words is not blank, and is kept verbatim.
+    expect(body.notes[1]).toMatchObject({ markdown: '  padded words  ' });
     expect(typeof body.notes[0].updatedAt).toBe('string');
   });
 

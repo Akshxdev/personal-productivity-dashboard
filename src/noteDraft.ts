@@ -46,29 +46,84 @@ let memoTab: string | null = null;
 
 /**
  * This browser tab's identity. `sessionStorage` is the one store scoped to a
- * tab and kept across its reloads, so a reload reads the draft it wrote.
+ * tab and kept across its reloads, so a reload reads the draft it wrote. When
+ * the browser refuses it — private mode, a parked tab — the identity is
+ * reported as refused rather than minted fresh each call: a new id per call
+ * would scatter one tab's drafts across keys nobody can read back, which
+ * reads as "kept" while losing every word.
  */
-export function draftTabId(): string {
-  if (memoTab !== null) return memoTab;
+export type DraftTabId = { status: 'kept'; tab: string } | { status: 'refused' };
+
+export function draftTabId(): DraftTabId {
+  if (memoTab !== null) return { status: 'kept', tab: memoTab };
   try {
     const existing = window.sessionStorage.getItem(TAB_KEY);
     if (typeof existing === 'string' && existing.length > 0) {
       memoTab = existing;
-      return existing;
+      return { status: 'kept', tab: existing };
     }
     const created = newTabId();
     window.sessionStorage.setItem(TAB_KEY, created);
     memoTab = created;
-    return created;
+    return { status: 'kept', tab: created };
   } catch {
     memoTab = newTabId();
-    return memoTab;
+    return { status: 'refused' };
   }
 }
 
 /** The localStorage key a date's draft lives under, for one tab. */
-export function draftKey(day: string, tab: string = draftTabId()): string {
+export function draftKey(day: string, tab: string): string {
   return `ppd.note.draft.${day}.${tab}`;
+}
+
+/**
+ * Every draft still in the store for a date, across the tabs that typed them.
+ * A tab that closed never got to write its draft again, and its words are
+ * still here: when its own tab is gone the draft is the only copy left, so a
+ * reopening tab adopts it rather than losing unsent words to a closed window.
+ * Prefixed keys only; a value this module cannot read is skipped, never
+ * deleted — guessing at it could replace a real note.
+ */
+export type DraftsRead =
+  | { status: 'found'; drafts: DraftRecord[]; refused: boolean }
+  | { status: 'none'; refused: boolean }
+  | { status: 'refused' };
+
+export function readDrafts(day: string): DraftsRead {
+  const store = storage();
+  if (store === null) return { status: 'refused' };
+
+  let keys: string[];
+  try {
+    keys = [];
+    for (let index = 0; index < store.length; index += 1) {
+      const key = store.key(index);
+      if (key !== null) keys.push(key);
+    }
+  } catch {
+    return { status: 'refused' };
+  }
+
+  const prefix = `ppd.note.draft.${day}.`;
+  const drafts: DraftRecord[] = [];
+  let refused = false;
+  for (const key of keys) {
+    if (!key.startsWith(prefix)) continue;
+    let raw: string | null;
+    try {
+      raw = store.getItem(key);
+    } catch {
+      refused = true;
+      continue;
+    }
+    if (raw === null) continue;
+    const draft = parseRecord(raw);
+    if (draft !== null) drafts.push(draft);
+  }
+  return drafts.length > 0
+    ? { status: 'found', drafts, refused }
+    : { status: 'none', refused };
 }
 
 /**
@@ -100,7 +155,7 @@ function parseRecord(raw: string): DraftRecord | null {
   }
 }
 
-export function readDraft(day: string, tab: string = draftTabId()): DraftRead {
+export function readDraft(day: string, tab: string): DraftRead {
   const store = storage();
   if (store === null) return { status: 'refused' };
 
@@ -123,7 +178,7 @@ export function writeDraft(
   day: string,
   text: string,
   base: string | null,
-  tab: string = draftTabId(),
+  tab: string,
 ): DraftWrite {
   const store = storage();
   if (store === null) return 'refused';
@@ -139,7 +194,7 @@ export function writeDraft(
  * Remove this tab's draft for a date. Another tab's draft is under another key,
  * so a commit here cannot wipe words somebody else is still typing.
  */
-export function clearDraft(day: string, tab: string = draftTabId()): DraftClear {
+export function clearDraft(day: string, tab: string): DraftClear {
   const store = storage();
   if (store === null) return 'refused';
   try {

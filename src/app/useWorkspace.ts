@@ -314,6 +314,11 @@ export function useWorkspace() {
   // `ownLastSeq` is already on screen, and one above it is a fact from another
   // tab that this tab's view has not replayed yet.
   const ownLastSeq = useRef(0);
+  // The newest seq a broadcast has named. The read below closes over the
+  // first notice of a burst, so without this the timer judges a later,
+  // higher seq by an earlier one's number — and if that later write is this
+  // tab's own, it would be mistaken for another tab's.
+  const remoteLastSeq = useRef(0);
   const remoteReadTimer = useRef<number | null>(null);
   // Bumped whenever the record grows, by this tab or another one. Surfaces that
   // read the log (the archive, an open note) follow it instead of polling.
@@ -741,12 +746,16 @@ export function useWorkspace() {
       const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
       if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
       const lastSeq = message.lastSeq;
+      if (lastSeq > remoteLastSeq.current) remoteLastSeq.current = lastSeq;
       if (remoteReadTimer.current !== null) return;
       remoteReadTimer.current = window.setTimeout(() => {
         remoteReadTimer.current = null;
-        // The direct worker notice may have arrived first; then this was this
-        // tab's own write and the screen already has it.
-        if (lastSeq <= ownLastSeq.current) return;
+        // Judge the newest seq the burst named, not the first: a write this
+        // tab made inside the window advances `ownLastSeq` past the first
+        // notice, and only the latest number says whether anything here is
+        // another tab's. The direct worker notice may have arrived first;
+        // then this was this tab's own write and the screen already has it.
+        if (remoteLastSeq.current <= ownLastSeq.current) return;
         setLogRevision((revision) => revision + 1);
         reload();
       }, 50);

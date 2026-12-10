@@ -5,6 +5,7 @@ import {
   clearDraft,
   draftTabId,
   readDraft,
+  readDrafts,
   writeDraft,
   type DraftRead,
 } from './noteDraft';
@@ -68,8 +69,12 @@ export interface NoteSessionDeps {
   write: (markdown: string) => Promise<DayNote>;
   /** The settle window for typing. Defaults to `SAVE_DEBOUNCE_MS`. */
   debounceMs?: number;
-  /** This tab's draft identity. Defaults to the page's; a test makes two. */
-  tab?: string;
+  /**
+   * This tab's draft identity. Defaults to the page's; a test makes two.
+   * `refused` when the browser will not keep one — drafts then claim
+   * nothing, and `draftKept` says so.
+   */
+  tab?: string | null;
 }
 
 const EMPTY_CHECK_HOLD: Readonly<Record<string, boolean>> = {};
@@ -88,7 +93,8 @@ function initialView(): NoteSessionView {
 export class NoteSession {
   private readonly deps: NoteSessionDeps;
   private readonly debounceMs: number;
-  private readonly tab: string;
+  private readonly tab: string | null;
+  private readonly tabKept: boolean;
   private readonly listeners = new Set<() => void>();
 
   private view: NoteSessionView = initialView();
@@ -103,14 +109,25 @@ export class NoteSession {
   private confirmed = '';
   private writeId = 0;
   private started = false;
+  private startSettled = false;
   private disposed = false;
   /** Keys whose tick write is in flight, and the value the record has for them. */
-  private readonly tickHold = new Map<string, { count: number; value: boolean }>();
+  private readonly tickHold = new Map<
+    string,
+    { count: number; value: boolean; failed: boolean }
+  >();
 
   constructor(deps: NoteSessionDeps) {
     this.deps = deps;
     this.debounceMs = deps.debounceMs ?? SAVE_DEBOUNCE_MS;
-    this.tab = deps.tab ?? draftTabId();
+    if (deps.tab !== undefined) {
+      this.tab = deps.tab;
+      this.tabKept = deps.tab !== null;
+    } else {
+      const identity = draftTabId();
+      this.tabKept = identity.status === 'kept';
+      this.tab = identity.status === 'kept' ? identity.tab : null;
+    }
   }
 
   readonly getSnapshot = (): NoteSessionView => this.view;
@@ -134,13 +151,48 @@ export class NoteSession {
     return held;
   }
 
+  private savedDrafts(): { status: DraftRead['status']; text: string | null } {
+    if (!this.tabKept || this.tab === null) return { status: 'refused', text: null };
+    const own = readDraft(this.deps.day, this.tab);
+    if (own.status === 'found') return { status: 'found', text: own.draft.text };
+    if (own.status === 'refused') return { status: 'refused', text: null };
+    // This tab kept nothing. A draft from a tab that has since closed is the
+    // only copy of those words left, so adopt the newest one for this record
+    // state rather than letting a closed window take them with it.
+    const all = readDrafts(this.deps.day);
+    if (all.status === 'refused') return { status: 'refused', text: null };
+    if (all.status !== 'found') return { status: 'none', text: null };
+    const restorableDrafts = all.drafts.filter((draft) => draft.tab !== this.tab);
+    return restorableDrafts.length > 0
+      ? { status: 'found', text: restorableDrafts[restorableDrafts.length - 1]?.text ?? null }
+      : { status: 'none', text: null };
+  }
+
+  private rememberDraft(text: string, base: string | null): void {
+    if (!this.tabKept || this.tab === null) {
+      this.set({ draftKept: false });
+      return;
+    }
+    const result = writeDraft(this.deps.day, text, base, this.tab);
+    this.set({ draftKept: result === 'kept' });
+  }
+
+  private forgetDraft(): void {
+    if (!this.tabKept || this.tab === null) return;
+    clearDraft(this.deps.day, this.tab);
+  }
+
   /** Read the record and settle the opening state. */
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
 
-    const stored = readDraft(this.deps.day, this.tab);
-    this.set({ load: 'loading', save: 'clean', draftKept: stored.status !== 'refused' });
+    const stored = this.savedDrafts();
+    this.set({
+      load: 'loading',
+      save: 'clean',
+      draftKept: this.tabKept && stored.status !== 'refused',
+    });
 
     try {
       const payload = await this.deps.read();
@@ -153,7 +205,7 @@ export class NoteSession {
       // usable from the first paint). Their words win over the record's, and
       // the debounce is armed so they are written.
       const typed = this.view.text;
-      const restored = restorable(stored, payload, folded);
+      const restored = restorable(stored, folded);
       const text = typed.length > 0 ? typed : (restored ?? folded);
 
       this.set({
@@ -166,21 +218,24 @@ export class NoteSession {
       if (text === folded) {
         // A draft whose words are the record is not a draft any more; nothing
         // unsent is lost by removing it, whoever typed it.
-        if (stored.status === 'found' && stored.draft.text === folded) {
-          clearDraft(this.deps.day, this.tab);
+        if (stored.status === 'found' && stored.text === folded) {
+          this.forgetDraft();
         }
+        this.startSettled = true;
         return;
       }
       // The draft is the newer thing to show, so keep it, now against this
       // record state.
-      this.remember(text, payload.updatedAt);
+      this.rememberDraft(text, payload.updatedAt);
       if (typed.length > 0) this.arm();
+      this.startSettled = true;
     } catch {
       if (this.disposed) return;
       // The page still opens. A reload's draft is handed back, the editor stays
       // usable, and the first save says what happened instead of pretending.
-      const draft = stored.status === 'found' ? stored.draft.text : '';
+      const draft = stored.status === 'found' ? (stored.text ?? '') : '';
       const text = this.view.text.length > 0 ? this.view.text : draft;
+      this.startSettled = true;
       this.set({ load: 'unread', save: 'offline', text, note: null });
     }
   }
@@ -189,7 +244,7 @@ export class NoteSession {
   adopt(text: string): void {
     if (this.disposed || text === this.view.text) return;
     this.set({ text, save: this.stateForEdit(text) });
-    this.remember(text, this.view.note?.updatedAt ?? null);
+    this.rememberDraft(text, this.view.note?.updatedAt ?? null);
     this.arm();
   }
 
@@ -200,17 +255,32 @@ export class NoteSession {
    */
   tick(key: string, checked: boolean): void {
     if (this.disposed) return;
+    // A tick for this box is already on its way. A second click is not a
+    // second opinion: it would queue the same flip again and could land
+    // after a newer edit, so it is ignored until the write settles.
+    const existing = this.tickHold.get(key);
+    if (existing && !existing.failed) return;
+
     const current = this.view.text;
     const next = setCheckboxInText(current, key, checked);
-    if (next === current) return;
-
-    const confirmedState = checkStateInText(this.confirmed, key);
-    if (confirmedState !== null) {
-      this.tickHold.set(key, { count: 0, value: confirmedState });
+    if (next === current) {
+      // The text already carries the flip — the retry after a refusal. The
+      // box is held unticked, so clicking it asks for the tick again; send
+      // the text as it stands instead of pretending nothing changed.
+      if (existing?.failed && checked !== existing.value) {
+        this.rememberDraft(current, this.view.note?.updatedAt ?? null);
+        void this.persist(current, key);
+      }
+      return;
     }
 
+    // Hold the box at the value the record has — `false` when the record has
+    // no such box yet — so an uncommitted tick never draws as ticked.
+    const confirmedState = checkStateInText(this.confirmed, key);
+    this.tickHold.set(key, { count: 0, value: confirmedState ?? false, failed: false });
+
     this.set({ text: next, save: this.stateForEdit(next), pendingChecks: this.holdsChecks() });
-    this.remember(next, this.view.note?.updatedAt ?? null);
+    this.rememberDraft(next, this.view.note?.updatedAt ?? null);
     this.clearTimer();
     void this.persist(next, key);
   }
@@ -235,7 +305,10 @@ export class NoteSession {
    * screen and are queued for a write.
    */
   async refresh(): Promise<void> {
-    if (this.disposed || this.writes > 0) return;
+    // A refresh races the opening read: start() is still deciding what the
+    // note is, and its answer must not be overwritten by a second read
+    // landing on top of it. The caller waits for start() to settle.
+    if (this.disposed || !this.startSettled || this.writes > 0) return;
 
     try {
       const before = this.confirmed;
@@ -257,7 +330,7 @@ export class NoteSession {
 
       this.set({ load: 'ready', note: payload, text: folded, save: 'clean' });
       // This tab's draft was the old text; the record has moved on.
-      clearDraft(this.deps.day, this.tab);
+      this.forgetDraft();
     } catch {
       // The note on screen stays; the next write says what happened.
     }
@@ -282,11 +355,6 @@ export class NoteSession {
     return text === this.confirmed ? 'clean' : 'dirty';
   }
 
-  private remember(text: string, base: string | null): void {
-    const result = writeDraft(this.deps.day, text, base, this.tab);
-    this.set({ draftKept: result === 'kept' });
-  }
-
   private arm(): void {
     this.clearTimer();
     if (this.view.text === this.confirmed && this.writes === 0) return;
@@ -305,8 +373,25 @@ export class NoteSession {
 
   private holdTick(key: string): void {
     const hold = this.tickHold.get(key);
-    if (hold) hold.count += 1;
+    if (hold) {
+      hold.count += 1;
+      // A retry clears the mark a refusal left: the box is held again until
+      // this write lands.
+      hold.failed = false;
+    }
     if (this.tickHold.size > 0) this.set({ pendingChecks: this.holdsChecks() });
+  }
+
+  /**
+   * A tick write failed. Keep the hold, at the record's value, and mark it
+   * failed, so the box waits for an explicit retry instead of snapping to
+   * whatever text the failed write left behind.
+   */
+  private failTick(key: string): void {
+    const hold = this.tickHold.get(key);
+    if (!hold) return;
+    hold.failed = true;
+    this.set({ pendingChecks: this.holdsChecks() });
   }
 
   private releaseTick(key: string): void {
@@ -337,7 +422,7 @@ export class NoteSession {
 
         if (this.disposed) {
           // The drawer is gone but the write landed; its draft is the record.
-          if (this.view.text === saved.markdown) clearDraft(this.deps.day, this.tab);
+          if (this.view.text === saved.markdown) this.forgetDraft();
           return;
         }
 
@@ -350,22 +435,27 @@ export class NoteSession {
         }
         if (this.view.text === saved.markdown) {
           this.set({ save: 'clean' });
-          clearDraft(this.deps.day, this.tab);
+          this.forgetDraft();
         } else {
           // The person kept typing while this write was in flight.
           this.set({ save: 'dirty' });
-          this.remember(this.view.text, saved.updatedAt);
+          this.rememberDraft(this.view.text, saved.updatedAt);
         }
       } catch (error) {
         if (this.disposed) return;
+        if (tickKey !== undefined) this.failTick(tickKey);
         if (this.writeId === id) {
           this.set({ save: isRefused(error) ? 'refused' : 'offline' });
-          this.remember(this.view.text, this.view.note?.updatedAt ?? null);
+          this.rememberDraft(this.view.text, this.view.note?.updatedAt ?? null);
         }
       } finally {
         this.writes -= 1;
         if (this.queued === text) this.queued = null;
-        if (tickKey !== undefined && !this.disposed) this.releaseTick(tickKey);
+        // A failed tick keeps its hold until a retry settles it; a landed one
+        // releases it, because the text now agrees with the record.
+        if (tickKey !== undefined && !this.disposed && !this.tickHold.get(tickKey)?.failed) {
+          this.releaseTick(tickKey);
+        }
       }
     });
 
@@ -374,11 +464,8 @@ export class NoteSession {
   }
 }
 
-/** The draft's text, when it is this record's draft and says something else. */
-function restorable(stored: DraftRead, payload: DayNote, folded: string): string | null {
-  if (stored.status !== 'found') return null;
-  // A draft typed against another version of the record is stale: the record
-  // that answered is newer and wins. The draft is left in place, never deleted.
-  if (stored.draft.base !== payload.updatedAt) return null;
-  return stored.draft.text === folded ? null : stored.draft.text;
+/** A saved draft's text, when it says something the record does not. */
+function restorable(stored: { status: DraftRead['status']; text: string | null }, folded: string): string | null {
+  if (stored.status !== 'found' || stored.text === null) return null;
+  return stored.text === folded ? null : stored.text;
 }
