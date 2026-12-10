@@ -193,24 +193,28 @@ export function MonthBoard({
     <section className="month-board" ref={boardRef} tabIndex={-1} aria-label="Month">
       <div className="month-toolbar">
         <div className="month-nav" role="group" aria-label="Choose the month">
-          <button type="button" className="panel-button" onClick={onPrevMonth}>
-            ‹ Previous
-          </button>
-          <h2 className="month-range">{monthLabel(month.month)}</h2>
-          <button type="button" className="panel-button" onClick={onNextMonth}>
-            Next ›
-          </button>
-          <button type="button" className="panel-link" onClick={onThisMonth}>
-            This month
-          </button>
-          <button
-            type="button"
-            className="panel-link month-back"
-            onClick={onBackToDay}
-            title="Back to the day (d)"
-          >
-            Back to the day
-          </button>
+          <div className="month-nav-main">
+            <button type="button" className="panel-button" onClick={onPrevMonth}>
+              ‹ Previous
+            </button>
+            <h2 className="month-range">{monthLabel(month.month)}</h2>
+            <button type="button" className="panel-button" onClick={onNextMonth}>
+              Next ›
+            </button>
+          </div>
+          <div className="month-nav-actions">
+            <button type="button" className="panel-link" onClick={onThisMonth}>
+              This month
+            </button>
+            <button
+              type="button"
+              className="panel-link month-back"
+              onClick={onBackToDay}
+              title="Back to the day (d)"
+            >
+              Back to the day
+            </button>
+          </div>
         </div>
 
         <p className="month-total mono" data-known={hasRead ? 'true' : 'false'}>

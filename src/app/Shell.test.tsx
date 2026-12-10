@@ -287,6 +287,84 @@ function contrast(one: string, other: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+describe("the day view's present panel, rail and drawers", () => {
+  const css =
+    Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
+
+  function ownRule(selector: string): string {
+    const start = css.indexOf(`${selector} {`);
+    expect(start, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+    const end = css.indexOf('}', start);
+    return css.slice(start, end + 1);
+  }
+
+  it('groups the strip and the quick-start in one present panel, outside the timeline', () => {
+    const html = renderShell(1280, SEEN);
+    expect(html).toContain('shell-present');
+    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
+    expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
+    // The timeline keeps the only mark of the present minute.
+    expect(html).toContain('now-line');
+  });
+
+  it('reads the note and log previews in the rail before either is opened', () => {
+    const html = renderShell(1280, SEEN);
+    expect(html).toContain('shell-rail-preview');
+    expect(html).toContain('Reading the note…');
+    expect(html).toContain('events…');
+    expect(html).toContain('Open the note for');
+    expect(html).toContain('Open the log');
+  });
+
+  it('puts the snapshot note and the planned/worked labels in measured ink', () => {
+    expect(ownRule('.shell-export-note')).toContain('var(--ui-ink)');
+    expect(ownRule('.shell-export-note')).toContain('var(--ui-text-sm)');
+    expect(ownRule('.shell-stat-label')).toContain('var(--ui-ink)');
+    // Measured, not guessed: ink on the panel the header sits on clears 7:1,
+    // where the muted it replaces sat well below it at the same size.
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const inkOnPanel = contrast(
+      tokenColour(tokens, '--ui-ink'),
+      tokenColour(tokens, '--ui-panel'),
+    );
+    const mutedOnPanel = contrast(
+      tokenColour(tokens, '--ui-muted'),
+      tokenColour(tokens, '--ui-panel'),
+    );
+    expect(inkOnPanel).toBeGreaterThanOrEqual(7);
+    expect(inkOnPanel).toBeGreaterThan(mutedOnPanel);
+  });
+
+  it('gives the rail month header its own tracks, so the title never meets a control', () => {
+    const main = ownRule('.shell-panel-month .month-nav-main');
+    expect(main).toContain('grid-template-areas');
+    expect(main).toContain("'title title'");
+    expect(ownRule('.shell-panel-month .month-range')).toContain('grid-area: title');
+  });
+
+  it('sizes the new-habit field and its button as one equal-height group', () => {
+    expect(css).toContain('.shell-rail .habits-rail .habits-new button');
+    expect(css).toContain('inline-size: auto');
+    const habitsCss = shellSources['../HabitsPanel.css'] ?? '';
+    const fieldAt = habitsCss.indexOf('.habits-input {');
+    const field = habitsCss.slice(fieldAt, habitsCss.indexOf('}', fieldAt));
+    const buttonAt = habitsCss.indexOf('.habits-new .panel-button {');
+    const button = habitsCss.slice(buttonAt, habitsCss.indexOf('}', buttonAt));
+    expect(field).toContain('min-block-size: calc(var(--ui-space-6)');
+    expect(button).toContain('min-block-size: calc(var(--ui-space-6)');
+  });
+
+  it('fixes the note and log drawers to the shell end, scrolling only themselves', () => {
+    for (const selector of ['.shell .note-drawer', '.shell .log-drawer']) {
+      const rule = ownRule(selector);
+      expect(rule).toContain('position: fixed');
+      expect(rule).toContain('inset-inline-end: 0');
+      expect(rule).toContain('overscroll-behavior: contain');
+      expect(rule).toContain('overflow-y: auto');
+    }
+  });
+});
+
 describe('the token file is the only place a colour is written', () => {
   it('has no hex literal in the shell or the surfaces it mounts', () => {
     const offenders: string[] = [];

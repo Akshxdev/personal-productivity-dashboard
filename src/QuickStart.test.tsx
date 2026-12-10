@@ -61,7 +61,8 @@ describe('reading the quick-start line', () => {
 describe('the quick-start line in markup', () => {
   it('names the input with a label and an explicit name, not its placeholder', () => {
     const html = render();
-    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
+    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
+    expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
     expect(html).toMatch(/<input[^>]*id="quick-start-input"/);
     expect(html).toContain('aria-label="Task to start now"');
 

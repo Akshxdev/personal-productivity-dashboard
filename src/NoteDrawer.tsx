@@ -115,13 +115,13 @@ function trapTab(event: ReactKeyboardEvent<HTMLElement>, container: HTMLElement)
   if (event.shiftKey) {
     if (active === first || !container.contains(active)) {
       event.preventDefault();
-      last.focus();
+      last.focus({ preventScroll: true });
     }
     return;
   }
   if (active === last || !container.contains(active)) {
     event.preventDefault();
-    first.focus();
+    first.focus({ preventScroll: true });
   }
 }
 
@@ -169,7 +169,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     }
     return () => {
       const opener = openerRef.current;
-      if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -184,9 +184,10 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
   }, [session]);
 
   // The drawer was opened by a person, so taking focus is expected; the editor
-  // is the thing they came to type in.
+  // is the thing they came to type in. Taking it must not scroll the page
+  // under the drawer: the drawer scrolls itself, the page stays where it was.
   useEffect(() => {
-    textareaRef.current?.focus();
+    textareaRef.current?.focus({ preventScroll: true });
   }, [day]);
 
   useEffect(() => {
@@ -220,7 +221,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     if (count === 0) return;
     const wrapped = ((index % count) + count) % count;
     setStripIndex(wrapped);
-    buttons?.[wrapped]?.focus();
+    buttons?.[wrapped]?.focus({ preventScroll: true });
   }, []);
 
   const onStripKeyDown = useCallback(
@@ -260,7 +261,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
         format,
       );
       session.adopt(result.text);
-      element.focus();
+      element.focus({ preventScroll: true });
       // React writes the new value on the next render; select after that paint.
       requestAnimationFrame(() => {
         element.setSelectionRange(result.start, result.end);

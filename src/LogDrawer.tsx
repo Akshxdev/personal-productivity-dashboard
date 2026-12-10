@@ -136,7 +136,7 @@ export function LogDrawer({ day, onClose }: LogDrawerProps) {
   // The drawer was opened by a person, so taking focus is expected. The close
   // button is the way out; the rows are next in the tab order.
   useEffect(() => {
-    closeRef.current?.focus();
+    closeRef.current?.focus({ preventScroll: true });
   }, []);
 
   /**

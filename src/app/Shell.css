@@ -84,6 +84,8 @@
 }
 
 .shell-stat-label {
+  color: var(--ui-ink);
+  font-size: var(--ui-text-sm);
   text-transform: lowercase;
 }
 
@@ -633,6 +635,62 @@
   overscroll-behavior: contain;
 }
 
+/* The present moment, pinned above the timeline as one panel: what is
+   current, and the line that starts something now. Neither claims a place
+   on the timeline; the now line inside the grid is that mark. The mounted
+   strip and line were written for the full-width v1 page, so their page
+   margins and rules come off here and the panel carries the edges. */
+.shell-present {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-raised);
+}
+
+.shell-present .current-strip {
+  margin: 0;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 0;
+  border-block-end: 1px solid var(--ui-hairline);
+  background: transparent;
+}
+
+.shell-present .quick-start {
+  margin: 0;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 0;
+  background: transparent;
+}
+
+.shell-present .quick-start-label {
+  color: var(--ui-ink);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.shell-present .quick-start-input {
+  flex-basis: 160px;
+  min-block-size: var(--ui-space-6);
+  border-color: var(--ui-line-strong);
+  background: var(--ui-ground);
+  font-size: var(--ui-text-sm);
+}
+
+.shell-present .quick-start-go {
+  min-block-size: var(--ui-space-6);
+  padding-inline: var(--ui-space-3);
+  border-color: var(--ui-line-strong);
+  background: var(--ui-panel);
+  font-size: var(--ui-text-sm);
+}
+
 /* ---------- alerts and the snapshot ---------- */
 
 .shell-tools {
@@ -652,10 +710,9 @@
 }
 
 .shell-export-note {
-  color: var(--ui-muted);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
-  line-height: 1;
+  color: var(--ui-ink);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-tight);
   white-space: nowrap;
 }
 
@@ -906,9 +963,8 @@
 }
 
 .shell-tool-note {
-  color: var(--ui-muted);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-text-xs);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-sm);
 }
 
 .shell-panel {
@@ -990,6 +1046,62 @@
   inline-size: 100%;
 }
 
+/* What a rail entry holds, read in place: the note's first line or the log's
+   latest event, in its own inset surface so the preview reads as content
+   rather than as a caption. Every state is ink on the ground token. */
+.shell-rail-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.shell-rail-preview p {
+  margin: 0;
+}
+
+.shell-rail-preview[data-state='loading'] p,
+.shell-rail-preview[data-state='offline'] p,
+.shell-rail-preview[data-state='bad-answer'] p {
+  color: var(--ui-ink);
+}
+
+.shell-rail-preview[data-state='offline'],
+.shell-rail-preview[data-state='bad-answer'] {
+  border-color: var(--ui-warn);
+}
+
+.shell-rail-preview-text {
+  color: var(--ui-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.shell-rail-preview-meta {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-rail-preview-time {
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-rail-preview-retry {
+  align-self: flex-start;
+}
+
 /* ---------- the streak ---------- */
 
 .shell-streak-line {
@@ -1032,14 +1144,50 @@
 }
 
 .shell-panel-month .month-nav {
+  display: grid;
+  grid-template-areas: 'main' 'actions';
   inline-size: 100%;
-  justify-content: space-between;
   gap: var(--ui-space-1);
 }
 
-.shell-panel-month .month-range {
+/* The rail's month header is a grid, not a squeezed flex row: the title
+   takes the whole first line and Previous/Next share the second, so at
+   every rail width the controls sit in their own tracks and the month's
+   name can never run under a button. */
+.shell-panel-month .month-nav-main {
+  grid-area: main;
+  display: grid;
+  grid-template-areas:
+    'title title'
+    'prev next';
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-1) var(--ui-space-2);
   min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.shell-panel-month .month-nav-main .panel-button:first-child {
+  grid-area: prev;
+}
+
+.shell-panel-month .month-range {
+  grid-area: title;
+  min-inline-size: 0;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
   font-size: var(--ui-text-sm);
+}
+
+.shell-panel-month .month-nav-main .panel-button:last-child {
+  grid-area: next;
+  justify-self: end;
+}
+
+.shell-panel-month .month-nav-actions {
+  grid-area: actions;
+  justify-content: center;
 }
 
 .shell-panel-month .month-total,
@@ -1171,6 +1319,20 @@
   min-block-size: 24px;
 }
 
+/* The tick cells are full-width; the new-habit row is one control group, so
+   its button sizes to its words at the field's height instead of taking the
+   row and squeezing the field beside it. */
+.shell-rail .habits-rail .habits-new,
+.shell-sheet-body .habits-rail .habits-new {
+  align-items: stretch;
+}
+
+.shell-rail .habits-rail .habits-new button,
+.shell-sheet-body .habits-rail .habits-new button {
+  inline-size: auto;
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+}
+
 .shell-rail .habits-rail .habits-day-head,
 .shell-sheet-body .habits-rail .habits-day-head {
   overflow: hidden;
@@ -1199,6 +1361,50 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------- the note and log drawers, inside the shell ---------- */
+
+/*
+ * Mounted surfaces written for the v1 flex page, where a drawer took its own
+ * column beside the day. Inside the shell's fixed-height frame they are end
+ * panels instead: out of the document flow, one viewport tall, scrolling
+ * only themselves. Opening one therefore moves neither the page nor the day
+ * scroll port behind it, at any width.
+ */
+.shell .note-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 30;
+  inline-size: min(380px, 92vw);
+  max-inline-size: none;
+  block-size: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-inline-start: 1px solid var(--ui-hairline);
+  box-shadow: var(--ui-shadow);
+}
+
+.shell .log-drawer {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: 31;
+  inline-size: min(400px, 92vw);
+  max-inline-size: none;
+  block-size: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-inline-start: 1px solid var(--ui-hairline);
+  box-shadow: var(--ui-shadow);
+}
+
+@media (max-width: 767px) {
+  .shell .note-drawer {
+    inset-inline: 0;
+    inline-size: 100%;
+  }
 }
 
 /* ---------- the radio slot ---------- */

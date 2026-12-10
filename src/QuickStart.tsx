@@ -100,8 +100,8 @@ export function QuickStart({
 
   return (
     <form className="quick-start" onSubmit={submit} aria-label="Start a task now">
-      <label className="quick-start-label mono" htmlFor="quick-start-input">
-        now
+      <label className="quick-start-label" htmlFor="quick-start-input">
+        Quick start
       </label>
       <input
         id="quick-start-input"

@@ -8,7 +8,19 @@ import type { NoteSessionView } from './noteSession';
  * exactly what `renderToStaticMarkup` produces, and it is what the person sees
  * while the note is being read. The write itself is `noteSession.test.ts`.
  */
+const noteDrawerSources = import.meta.glob('./NoteDrawer.tsx', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
 describe('NoteDrawer', () => {
+  it('takes focus without scrolling the page under the drawer', () => {
+    const source = Object.values(noteDrawerSources).join('\n');
+    expect(source).toContain('textareaRef.current?.focus({ preventScroll: true })');
+    expect(source).toContain('opener.focus({ preventScroll: true })');
+  });
+
   it('opens on its date in the reading state, with the strip and the editor', () => {
     const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
 

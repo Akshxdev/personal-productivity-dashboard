@@ -115,8 +115,11 @@ export function HabitsPanel({
         : STATUS_MARK[status];
 
   const hasUnsavedTicks = unsavedDays.size > 0;
+  // With no standing habit there is no streak to read and no verdict to
+  // legend: the empty state is one line and the add action below it.
+  const showStreakFacts = habits.length > 0;
   const zeroReason =
-    payload !== null && payload.streak.current === 0
+    showStreakFacts && payload !== null && payload.streak.current === 0
       ? streakZeroReason(payload.lastJudgedDay)
       : null;
 
@@ -187,17 +190,19 @@ export function HabitsPanel({
         <h2 id="habits-heading" className="habits-heading">
           Habits
         </h2>
-        <p className="habits-streak mono" title="Clean days in a row">
-          <span className="habits-streak-value" data-zero={payload?.streak.current === 0}>
-            {payload ? payload.streak.current : '—'}
-          </span>
-          <span className="habits-streak-unit">
-            {payload ? streakUnit(payload.streak.current) : 'not read yet'}
-          </span>
-        </p>
+        {showStreakFacts && payload ? (
+          <p className="habits-streak mono" title="Clean days in a row">
+            <span className="habits-streak-value" data-zero={payload.streak.current === 0}>
+              {payload.streak.current}
+            </span>
+            <span className="habits-streak-unit">
+              {streakUnit(payload.streak.current)}
+            </span>
+          </p>
+        ) : null}
       </header>
 
-      {payload ? (
+      {showStreakFacts && payload ? (
         <p className="habits-best mono">{streakNote(payload.streak.best)}</p>
       ) : null}
 
@@ -379,7 +384,7 @@ export function HabitsPanel({
         </button>
       </form>
 
-      {payload ? (
+      {showStreakFacts && payload ? (
         <>
           <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
             <span className="status-dot" aria-hidden="true" />
