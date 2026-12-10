@@ -195,6 +195,7 @@ export interface DayGridProps {
   onBacklogDropTargetChange?: ((active: boolean) => void) | undefined;
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
+  sealedNoteId?: string | undefined;
 }
 
 /**
@@ -225,6 +226,7 @@ export function DayGrid({
   onSendToBacklog,
   onBacklogDropTargetChange,
   children,
+  sealedNoteId = SEALED_NOTE_ID,
 }: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1329,7 +1331,7 @@ export function DayGrid({
       style={{ height: GRID_HEIGHT }}
       role="group"
       aria-label="Day schedule"
-      aria-describedby={sealed ? SEALED_NOTE_ID : undefined}
+      aria-describedby={sealed ? sealedNoteId : undefined}
       data-sealed={sealed ? 'true' : undefined}
       data-day={day}
       data-hour-height={HOUR_HEIGHT}
@@ -1847,13 +1849,13 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <p className="grid-empty" id={sealed ? SEALED_NOTE_ID : undefined}>
+          <p className="grid-empty" id={sealed ? sealedNoteId : undefined}>
             {sealed
               ? 'This day is sealed. Its plan cannot change.'
               : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
           </p>
         ) : sealed ? (
-          <p className="grid-sealed" id={SEALED_NOTE_ID} role="status">
+          <p className="grid-sealed" id={sealedNoteId} role="status">
             Sealed · this plan cannot change
           </p>
         ) : null}

@@ -1,25 +1,24 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Ref } from 'react';
 import './Manual.css';
-
-/**
- * The manual: what this dashboard is, how a day works, and the plain truth about
- * where the data lives and what deletes it.
- *
- * It fills the screen and scrolls, it has no spinner and no network read, and
- * it is readable with storage unavailable. The shell mounts it on the first
- * visit and again from the `?` button.
- *
- * It is a modal dialog, not a second screen: `role="dialog"` with
- * `aria-modal`, the shell behind it marked `inert` by the shell, focus placed
- * inside it on open (on the dialog itself, which is `tabIndex={-1}`, so the
- * words are read before the controls), and focus given back to the `?` button
- * by the shell when it closes. Tab therefore walks the manual and nothing else.
- */
+import { DayGrid } from '../DayGrid';
+import { NowLine } from '../NowLine';
+import { CurrentStrip } from '../CurrentStrip';
+import { QuickStart } from '../QuickStart';
+import { BacklogPanel } from '../BacklogPanel';
+import { IdeasPanel } from '../IdeasPanel';
+import { HabitsPanel } from '../HabitsPanel';
+import { RadioView } from '../radio/RadioPlayer';
+import { STATIONS } from '../radio/radio';
+import { LogRailPreview, NoteRailPreview } from '../app/RailPreviews';
+import type { BacklogItem, DayBlock, HabitsPayload, Idea } from '../api';
+import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
+import type { BacklogWriteResult } from '../backlog';
+import type { HabitWriteResult } from '../habits';
+import { addDays } from '../../service/day.mjs';
 
 export const MANUAL_SEEN_KEY = 'ppd.seenManual';
 
-/** The slice of Storage this module uses, so a test can pass a plain object. */
 export interface ManualStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -30,13 +29,10 @@ function defaultStore(): ManualStorage | null {
     if (typeof window === 'undefined') return null;
     return window.localStorage ?? null;
   } catch {
-    // Storage can be unavailable (private mode, file://, a blocked profile).
-    // The manual still opens; only the "seen once" rule is lost.
     return null;
   }
 }
 
-/** True once the manual has been read or skipped. */
 export function hasSeenManual(store: ManualStorage | null = defaultStore()): boolean {
   if (!store) return false;
   try {
@@ -47,10 +43,6 @@ export function hasSeenManual(store: ManualStorage | null = defaultStore()): boo
   }
 }
 
-/**
- * @returns true when the key reached storage. A false return means the manual
- * will open again next time; that is a quiet failure, never an error screen.
- */
 export function markManualSeen(store: ManualStorage | null = defaultStore()): boolean {
   if (!store) return false;
   try {
@@ -61,33 +53,277 @@ export function markManualSeen(store: ManualStorage | null = defaultStore()): bo
   }
 }
 
-/**
- * What both ways forward do on a first run: write the key, then leave. Escape
- * closes without writing, so a person who only wanted to look around still
- * meets the manual next time.
- */
 export function completeManual(onDone: () => void, store: ManualStorage | null = defaultStore()): void {
   markManualSeen(store);
   onDone();
 }
 
+const PREVIEW_START_MINUTES = 612;
+const PREVIEW_LOOP_SECONDS = 96;
+
+function dayKeyOf(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+}
+
+function previewBlock(
+  id: string,
+  day: string,
+  startMin: number,
+  endMin: number,
+  title: string,
+  outcome: DayBlock['outcome'],
+  coverage: number | null,
+  workedMinutes: number,
+): DayBlock {
+  return {
+    id,
+    taskId: null,
+    ideaId: null,
+    day,
+    startMin,
+    endMin,
+    title,
+    conflict: false,
+    plannedMinutes: endMin - startMin,
+    workedMinutes,
+    coverage,
+    outcome,
+  };
+}
+
+function previewBlocks(day: string, prefix: string): DayBlock[] {
+  return [
+    previewBlock(prefix + '-done', day, 540, 600, 'Read and plan', 'done', 1, 60),
+    previewBlock(prefix + '-current', day, 600, 660, 'Write the week notes', null, 0.2, 12),
+    previewBlock(prefix + '-next', day, 675, 720, 'Walk and reset', null, null, 0),
+  ];
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function formatElapsed(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return pad2(hours) + ':' + pad2(minutes) + ':' + pad2(seconds);
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+const previewRefused = async (): Promise<{ ok: false; detail: string }> => ({
+  ok: false,
+  detail: 'This preview writes nothing.',
+});
+
+function LandingPreview() {
+  const today = useMemo(() => dayKeyOf(new Date()), []);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const id = window.setInterval(() => {
+      setTick((value) => {
+        const next = value + 1;
+        return next > PREVIEW_LOOP_SECONDS ? 0 : next;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const previewMinutes = PREVIEW_START_MINUTES + Math.floor(tick / 2);
+  const elapsed = formatElapsed(754 + tick);
+  const offsetTop = Math.round(150 - PREVIEW_START_MINUTES * 0.9);
+  const now = useMemo(() => new Date(), []);
+  const enteredAt = useMemo(
+    () => new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+    [],
+  );
+
+  const backlogItems: BacklogItem[] = [
+    {
+      id: 'manual-preview-backlog-1',
+      blockId: 'manual-preview-old-block',
+      cause: 'missed',
+      note: 'Reschedule for a quieter morning.',
+      status: 'open',
+      day: today,
+      startMin: 540,
+      endMin: 600,
+      title: 'Reply to the invoices',
+      enteredAt,
+      updatedAt: enteredAt,
+      resolvedAt: null,
+      rescheduledBlockId: null,
+      rescheduledDay: null,
+      late: false,
+      dropReason: null,
+    },
+  ];
+
+  const ideas: Idea[] = [
+    {
+      id: 'manual-preview-idea-1',
+      title: 'A slower Sunday plan',
+      body: '',
+      status: 'open',
+      actionTaken: '',
+      qOrder: 0,
+      tags: ['weekend'],
+      dropReason: null,
+      createdAt: enteredAt,
+      updatedAt: enteredAt,
+      droppedAt: null,
+      picks: [],
+    },
+  ];
+
+  const refuseBacklog = async (): Promise<BacklogWriteResult> => previewRefused();
+  const refuseIdea = async (): Promise<IdeaWriteResult> => previewRefused();
+  const refuseReorder = async (): Promise<IdeaListWriteResult> => previewRefused();
+
+  return (
+    <div
+      className="manual-preview"
+      aria-label="Example dashboard. A running block on the day timeline, with the backlog and an idea beside it. Nothing in this preview writes to your record."
+    >
+      <div className="manual-preview-head">
+        <p className="manual-preview-title">Example day</p>
+        <p className="manual-preview-note">This preview writes nothing.</p>
+      </div>
+      <div inert>
+        <CurrentStrip
+          state="current"
+          loading={false}
+          title="Write the week notes"
+          windowLabel="10:00 – 11:00"
+          note={null}
+          queued={null}
+          elapsed={elapsed}
+          busy={null}
+          error={null}
+          canStart={true}
+          onStart={() => undefined}
+          onStop={() => undefined}
+        />
+        <div className="manual-preview-grid">
+          <div className="manual-preview-timeline-clip">
+            <div className="manual-preview-timeline-offset" style={{ marginTop: offsetTop }}>
+              <DayGrid
+                day={today}
+                blocks={previewBlocks(today, 'manual-preview')}
+                nowMinutes={previewMinutes}
+                unsavedIds={new Set<string>()}
+                runningId="manual-preview-current"
+                elapsed={elapsed}
+                sealed={true}
+                sealedNoteId="manual-preview-sealed"
+                onToggleSession={() => undefined}
+                onCreate={() => Promise.resolve(null)}
+                onPatch={() => Promise.resolve(false)}
+              >
+                <NowLine minutes={previewMinutes} />
+              </DayGrid>
+            </div>
+          </div>
+          <div className="manual-preview-rails">
+            <BacklogPanel
+              items={backlogItems}
+              status="ok"
+              now={now}
+              today={today}
+              open={true}
+              onToggle={() => undefined}
+              onNote={refuseBacklog}
+              onReschedule={refuseBacklog}
+              onDrop={refuseBacklog}
+              onRetry={() => undefined}
+            />
+            <IdeasPanel
+              day={today}
+              sealed={false}
+              ideas={ideas}
+              status="ok"
+              unsavedIds={new Set<string>()}
+              onCreate={refuseIdea}
+              onPatch={refuseIdea}
+              onPick={refuseIdea}
+              onReorder={refuseReorder}
+              onRetry={() => undefined}
+              onClose={() => undefined}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WalkQuickStart() {
+  const [title, setTitle] = useState('');
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  return (
+    <QuickStart
+      title={title}
+      busy={false}
+      error={null}
+      running={{ title: 'Write the week notes' }}
+      inputRef={inputRef}
+      inputId="manual-quick-start-input"
+      onTitleChange={setTitle}
+      onStart={() => undefined}
+    />
+  );
+}
+
+function previewHabitsPayload(today: string): HabitsPayload {
+  const habitId = 'manual-preview-habit-read';
+  const days = Array.from({ length: 7 }, (_, index) => {
+    const day = addDays(today, index - 6);
+    const ticked = index >= 5;
+    return {
+      day,
+      scheduled: true,
+      sealed: index < 6,
+      clean: index === 4 || index === 5,
+      judged: index < 6,
+      misses: 0,
+      ticks: ticked ? { [habitId]: true } : {},
+    };
+  });
+  return {
+    today,
+    window: { from: days[0]!.day, to: today },
+    habits: [{ id: habitId, title: 'Read', order: 0, retiredAt: null, ticks: [days[5]!.day, today] }],
+    days,
+    streak: { current: 2, best: 2 },
+    lastJudgedDay: days[5]!.day,
+    generatedAt: new Date().toISOString(),
+  };
+}
+
 export interface ManualProps {
-  /** The shell unmounts the manual here. */
   onDone: () => void;
-  /** True when opened from the `?` button: the manual is already seen. */
   reopened?: boolean | undefined;
-  /** Test seam. In the dashboard this is `window.localStorage`. */
   store?: ManualStorage | null | undefined;
 }
 
 export function Manual({ onDone, reopened = false, store }: ManualProps) {
   const resolvedStore = store === undefined ? defaultStore() : store;
-  const firstRun = !hasSeenManual(resolvedStore) && !reopened;
   const dialogRef = useRef<HTMLElement | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const leaveTimer = useRef<number | null>(null);
+  const today = useMemo(() => dayKeyOf(new Date()), []);
+  const walkOffsetTop = Math.round(120 - PREVIEW_START_MINUTES * 0.9);
 
-  // The dialog takes focus when it opens. It is `tabIndex={-1}`, so the first
-  // thing a screen reader reads is the title and the lead paragraph, and Tab
-  // then reaches the two buttons rather than the controls behind the overlay.
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
@@ -96,16 +332,33 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
+      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
       onDone();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onDone]);
 
-  // The primary action and Skip both commit the first run. On a reopen the
-  // key is already written, so the primary action only closes; Skip stays in
-  // the same place in the bar and still closes.
+  useEffect(() => {
+    return () => {
+      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
+    };
+  }, []);
+
   const finish = (): void => completeManual(onDone, resolvedStore);
+
+  const goToDashboard = (): void => {
+    if (leaving) return;
+    if (prefersReducedMotion()) {
+      finish();
+      return;
+    }
+    setLeaving(true);
+    leaveTimer.current = window.setTimeout(finish, 360);
+  };
+
+  const refuseHabit = async (): Promise<HabitWriteResult> => previewRefused();
+  const refuseRadio = (): void => undefined;
 
   return (
     <section
@@ -115,33 +368,169 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
       aria-modal="true"
       aria-labelledby="manual-title"
       tabIndex={-1}
+      data-leaving={leaving ? 'true' : undefined}
+      data-reopened={reopened ? 'true' : undefined}
     >
       <div className="manual-bar">
         <p className="manual-mark">Manual</p>
-        <button type="button" className="manual-skip" onClick={finish}>
-          Skip
-        </button>
+        <div className="manual-bar-actions">
+          <button type="button" className="manual-skip" onClick={finish}>
+            Skip
+          </button>
+          <button type="button" className="manual-go" onClick={goToDashboard}>
+            Go to dashboard
+          </button>
+        </div>
       </div>
 
       <div className="manual-scroll">
         <div className="manual-page">
           <header className="manual-hero">
-            <h1 id="manual-title" className="manual-title">
-              How this dashboard works
-            </h1>
-            <p className="manual-lead">
-              A plan, a backlog, notes and a log of what happened here.
-            </p>
-            <div className="manual-actions">
-              <button
-                type="button"
-                className="manual-start"
-                onClick={firstRun ? finish : onDone}
-              >
-                {firstRun ? 'Start using the dashboard' : 'Close the manual'}
-              </button>
+            <div className="manual-hero-copy">
+              <h1 id="manual-title" className="manual-title">
+                Your day, on one timeline.
+              </h1>
+              <p className="manual-lead">
+                A plan, a backlog, notes and a log of what happened here.
+              </p>
+              <p className="manual-hero-note">Scroll down to meet each part of the dashboard.</p>
             </div>
+            <LandingPreview />
           </header>
+
+          <div className="manual-walk">
+            <section className="manual-walk-item" aria-labelledby="manual-walk-timeline">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-timeline">Timeline</h2>
+                <p>A day runs from 00:00 to 24:00, and the line marks where now sits in it.</p>
+              </div>
+              <div className="manual-walk-preview" inert>
+                <div className="manual-walk-timeline-clip">
+                  <div style={{ marginTop: walkOffsetTop }}>
+                    <DayGrid
+                      day={today}
+                      blocks={previewBlocks(today, 'manual-walk')}
+                      nowMinutes={PREVIEW_START_MINUTES}
+                      unsavedIds={new Set<string>()}
+                      runningId="manual-walk-current"
+                      elapsed="00:12:34"
+                      sealed={false}
+                      onToggleSession={() => undefined}
+                      onCreate={() => Promise.resolve(null)}
+                      onPatch={() => Promise.resolve(false)}
+                    >
+                      <NowLine minutes={PREVIEW_START_MINUTES} />
+                    </DayGrid>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-quickstart">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-quickstart">Quick start</h2>
+                <p>Type a task and press Enter to start it now.</p>
+              </div>
+              <div className="manual-walk-preview" inert>
+                <WalkQuickStart />
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-backlog">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-backlog">Backlog</h2>
+                <p>What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.</p>
+              </div>
+              <div className="manual-walk-preview manual-walk-preview-note">
+                <p>The example day above shows the backlog open, with one missed block waiting.</p>
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-habits">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-habits">Habits</h2>
+                <p>A habit is ticked by the day, never by adding a zero-length block.</p>
+              </div>
+              <div className="manual-walk-preview" inert>
+                <HabitsPanel
+                  payload={previewHabitsPayload(today)}
+                  status="ok"
+                  unsavedDays={new Set<string>()}
+                  busy={false}
+                  onTick={() => undefined}
+                  onCreate={refuseHabit}
+                  onRetire={refuseHabit}
+                  onRetry={() => undefined}
+                />
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-notes">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-notes">Notes</h2>
+                <p>Each day has one note, so the day&rsquo;s words stay with the day.</p>
+              </div>
+              <div className="manual-walk-preview">
+                <NoteRailPreview day={today} revision={0} />
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-ideas">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-ideas">Ideas</h2>
+                <p>Ideas wait in a queue, in order, until you pick one into the day.</p>
+              </div>
+              <div className="manual-walk-preview manual-walk-preview-note">
+                <p>The example day above shows an idea in the queue, ready to pick.</p>
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-log">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-log">Log</h2>
+                <p>Every action is written down as it happens, in order, and nothing is edited after.</p>
+              </div>
+              <div className="manual-walk-preview">
+                <LogRailPreview day={today} revision={0} />
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-radio">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-radio">Radio</h2>
+                <p>One station plays only when you press Play; nothing streams on load.</p>
+              </div>
+              <div className="manual-walk-preview" inert>
+                <RadioView
+                  state={{ station: STATIONS[0]!.id, volume: 0.65, status: 'off', online: true }}
+                  onPlay={refuseRadio}
+                  onPause={refuseRadio}
+                  onRetry={refuseRadio}
+                  onStation={() => undefined}
+                  onVolume={() => undefined}
+                />
+              </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-storage">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-storage">Storage</h2>
+                <p>Everything lives in this browser, on this device, with no account, no server and no sync.</p>
+              </div>
+              <div className="manual-walk-preview">
+                <dl className="manual-facts manual-walk-storage-facts">
+                  <div className="manual-fact">
+                    <dt>Where it lives</dt>
+                    <dd>IndexedDB in this browser, on this device. The events are the record.</dd>
+                  </div>
+                  <div className="manual-fact">
+                    <dt>Last export</dt>
+                    <dd>Shown in the app shell and in the Storage panel, with the time since it happened.</dd>
+                  </div>
+                </dl>
+              </div>
+            </section>
+          </div>
 
           <div className="manual-body">
             <section aria-labelledby="manual-what">
@@ -334,137 +723,83 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </p>
               <dl className="manual-keys">
                 <div className="manual-key">
-                  <dt>
-                    <kbd>W</kbd>
-                  </dt>
+                  <dt><kbd>W</kbd></dt>
                   <dd>Day and week.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>M</kbd>
-                  </dt>
+                  <dt><kbd>M</kbd></dt>
                   <dd>Month.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>C</kbd>
-                  </dt>
+                  <dt><kbd>C</kbd></dt>
                   <dd>Cadence: every note and every idea, searchable.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>B</kbd>
-                  </dt>
-                  <dd>
-                    Backlog. On a focused block, send that block to the backlog
-                    instead.
-                  </dd>
+                  <dt><kbd>B</kbd></dt>
+                  <dd>Backlog. On a focused block, send that block to the backlog instead.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>H</kbd>
-                  </dt>
+                  <dt><kbd>H</kbd></dt>
                   <dd>Habits.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>L</kbd>
-                  </dt>
+                  <dt><kbd>L</kbd></dt>
                   <dd>The day&rsquo;s event log.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>S</kbd>
-                  </dt>
+                  <dt><kbd>S</kbd></dt>
                   <dd>Start or stop a session on the current block.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>E</kbd>
-                  </dt>
+                  <dt><kbd>E</kbd></dt>
                   <dd>On a focused block: edit its title and time, in place.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>D</kbd>
-                  </dt>
+                  <dt><kbd>D</kbd></dt>
                   <dd>On a focused block: duplicate it. Elsewhere D opens the Day.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>R</kbd>
-                  </dt>
+                  <dt><kbd>R</kbd></dt>
                   <dd>On a focused block: move it to the next free slot on the day.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Delete</kbd>
-                  </dt>
-                  <dd>
-                    On a focused block: remove it. The removal is recorded in the log,
-                    and can be undone. A running block is refused until its session
-                    stops.
-                  </dd>
+                  <dt><kbd>Delete</kbd></dt>
+                  <dd>On a focused block: remove it. The removal is recorded in the log, and can be undone. A running block is refused until its session stops.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Ctrl</kbd> + <kbd>Z</kbd>
-                  </dt>
+                  <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt>
                   <dd>Undo the last block removal.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>/</kbd>
-                  </dt>
+                  <dt><kbd>/</kbd></dt>
                   <dd>The note for the day on screen.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Enter</kbd>
-                  </dt>
-                  <dd>
-                    On the grid: a new block at the next quarter hour. On a block: edit
-                    its title and time.
-                  </dd>
+                  <dt><kbd>Enter</kbd></dt>
+                  <dd>On the grid: a new block at the next quarter hour. On a block: edit its title and time.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>&larr;</kbd> <kbd>&rarr;</kbd>
-                  </dt>
+                  <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt>
                   <dd>Move between blocks.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>&uarr;</kbd> <kbd>&darr;</kbd>
-                  </dt>
+                  <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt>
                   <dd>Move the focused block by 15 minutes.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Alt</kbd> + <kbd>&uarr;</kbd> <kbd>&darr;</kbd>
-                  </dt>
-                  <dd>
-                    Resize the focused block by 15 minutes; hold Shift to move its
-                    top edge. While dragging, hold Shift for exact minutes &mdash; the
-                    record keeps quarter hours, so the release returns to the grid.
-                  </dd>
+                  <dt><kbd>Alt</kbd> + <kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt>
+                  <dd>Resize the focused block by 15 minutes; hold Shift to move its top edge. While dragging, hold Shift for exact minutes &mdash; the record keeps quarter hours, so the release returns to the grid.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Alt</kbd> + <kbd>&larr;</kbd> <kbd>&rarr;</kbd>
-                  </dt>
+                  <dt><kbd>Alt</kbd> + <kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt>
                   <dd>In the week, move the focused block to the previous or next day.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Escape</kbd>
-                  </dt>
+                  <dt><kbd>Escape</kbd></dt>
                   <dd>Close the open panel, drawer or manual, or cancel an edit.</dd>
                 </div>
                 <div className="manual-key">
-                  <dt>
-                    <kbd>Ctrl</kbd> / <kbd>&#8984;</kbd> + <kbd>Enter</kbd>
-                  </dt>
+                  <dt><kbd>Ctrl</kbd> / <kbd>&#8984;</kbd> + <kbd>Enter</kbd></dt>
                   <dd>Save the note. Ctrl on Windows and Linux, Command on macOS.</dd>
                 </div>
               </dl>
@@ -485,14 +820,9 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
 
 export interface ManualButtonProps {
   onOpen: () => void;
-  /** The button itself, so the shell can give focus back after a close. */
   buttonRef?: Ref<HTMLButtonElement> | undefined;
 }
 
-/**
- * The `?` that reopens the manual from anywhere in the shell. It is a plain
- * button: the shell renders it in the header next to the other views.
- */
 export function ManualButton({ onOpen, buttonRef }: ManualButtonProps) {
   return (
     <button

@@ -36,6 +36,10 @@
 /* A full page, not a drawer: it owns the screen while it is open and scrolls
    inside itself, so the shell behind it never moves. */
 .manual {
+  overflow-x: clip;
+  transition:
+    opacity calc(var(--ui-motion-slow) * 2) var(--ui-ease-out),
+    transform calc(var(--ui-motion-slow) * 2) var(--ui-ease-out);
   position: fixed;
   inset: 0;
   z-index: 60;
@@ -81,7 +85,7 @@
 }
 
 .manual-skip,
-.manual-start,
+.manual-go,
 .manual-open {
   display: inline-flex;
   align-items: center;
@@ -104,7 +108,7 @@
 }
 
 /* One primary style: it commits the first run and closes the manual. */
-.manual-start {
+.manual-go {
   border-color: var(--ui-action);
   background: var(--ui-action);
   color: var(--ui-ground);
@@ -120,21 +124,21 @@
   }
 }
 
-.manual-start:hover {
+.manual-go:hover {
   background: var(--ui-ink);
   border-color: var(--ui-ink);
   color: var(--ui-ground);
 }
 
 .manual-skip:active,
-.manual-start:active,
+.manual-go:active,
 .manual-open:active {
   transform: scale(0.97);
 }
 
 /* Focus is instant: no transition touches outline or outline-color. */
 .manual-skip:focus-visible,
-.manual-start:focus-visible,
+.manual-go:focus-visible,
 .manual-open:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
@@ -165,7 +169,7 @@
 /* One column for the hero and for the body — no wide banner over a narrow
    document. The cap is a token and the gutters grow with the viewport. */
 .manual-page {
-  width: min(100%, var(--ui-column));
+  width: min(100%, 1180px);
   margin-inline: auto;
   padding: var(--ui-space-7) var(--ui-space-5);
 }
@@ -411,8 +415,258 @@
    Reduced motion removes it; every word is already visible with no script. */
 @media (prefers-reduced-motion: reduce) {
   .manual-skip,
-  .manual-start,
+  .manual-go,
   .manual-open {
     transition: none;
   }
+}
+
+/* The landing hero and walkthrough. Colours, fonts, sizes and durations come
+   from tokens.css; the only literals are layout measures already used in
+   this file (the page cap above, the 360ms leave matching Manual.tsx). */
+
+.manual-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+@keyframes manual-leave {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+
+.manual[data-leaving='true'] {
+  animation: manual-leave calc(var(--ui-motion-slow) * 2) var(--ui-ease-out) both;
+}
+
+.manual-hero {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  gap: var(--ui-space-6);
+  align-items: start;
+  margin: 0 0 var(--ui-space-7);
+}
+
+.manual-hero-note {
+  margin: var(--ui-space-4) 0 0;
+  font-size: var(--ui-text-base);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
+}
+
+.manual-preview {
+  min-width: 0;
+  padding: var(--ui-edge-panel);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+}
+
+.manual-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-1) var(--ui-space-3);
+  margin-bottom: var(--ui-space-3);
+}
+
+.manual-preview-title {
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  color: var(--ui-ink);
+}
+
+.manual-preview-note {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
+}
+
+.manual-preview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 284px);
+  gap: var(--ui-space-4);
+  align-items: start;
+  min-width: 0;
+}
+
+.manual-preview-timeline-clip,
+.manual-walk-timeline-clip {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
+}
+
+.manual-preview-timeline-clip {
+  block-size: calc(var(--ui-space-7) * 7);
+  padding: var(--ui-space-3) var(--ui-space-3) 0 0;
+}
+
+.manual-preview-rails {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+.manual-walk {
+  margin-bottom: var(--ui-space-7);
+}
+
+.manual-walk-item {
+  display: grid;
+  grid-template-columns: minmax(220px, 340px) minmax(0, 1fr);
+  gap: var(--ui-space-5);
+  align-items: start;
+  padding: var(--ui-space-6) 0;
+  border-top: 1px solid var(--ui-hairline);
+}
+
+.manual-walk-copy h2 {
+  margin: 0 0 var(--ui-space-2);
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.manual-walk-copy p {
+  margin: 0;
+  max-width: var(--ui-measure);
+  overflow-wrap: break-word;
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
+}
+
+.manual-walk-preview {
+  min-width: 0;
+  padding: var(--ui-edge-panel);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+}
+
+.manual-walk-preview-note p {
+  margin: 0;
+  font-size: var(--ui-text-md);
+  line-height: var(--ui-leading-reading);
+  color: var(--ui-muted);
+}
+
+.manual-walk-timeline-clip {
+  block-size: calc(var(--ui-space-7) * 5);
+  padding: var(--ui-space-3) var(--ui-space-3) 0 0;
+}
+
+.manual-walk-storage-facts {
+  margin: 0;
+}
+
+@keyframes manual-walk-in {
+  from {
+    opacity: 0.3;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@supports (animation-timeline: view()) {
+  .manual-walk-item {
+    animation: manual-walk-in linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 45%;
+  }
+}
+
+@media (max-width: 900px) {
+  .manual-hero,
+  .manual-walk-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .manual-preview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .manual-bar {
+    gap: var(--ui-space-2);
+  }
+
+  .manual-bar-actions {
+    gap: var(--ui-space-2);
+  }
+
+  .manual-mark {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .manual {
+    transition: none;
+  }
+
+  .manual[data-leaving='true'] {
+    animation: none;
+  }
+
+  .manual-walk-item {
+    animation: none;
+  }
+}
+/* Showcase containment: in the dashboard the backlog is pinned and the
+   ideas rail is a fixed-width column. Inside the preview both sit in flow
+   in the rail column instead, at the column's own width. */
+.manual-preview .backlog {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  max-width: none;
+}
+
+.manual-preview .backlog-panel {
+  width: 100%;
+  max-height: calc(var(--ui-space-7) * 6);
+}
+
+.manual-preview .ideas-rail {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 100%;
+  max-height: calc(var(--ui-space-7) * 9);
+  padding: var(--ui-edge-panel);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+}
+.manual-preview .idea-action,
+.manual-preview .idea-card-foot,
+.manual-preview .idea-keys {
+  display: none;
+}
+.manual-preview .current-strip {
+  flex-wrap: wrap;
+  margin: 0 0 var(--ui-space-3);
 }

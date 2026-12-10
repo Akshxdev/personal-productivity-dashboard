@@ -38,10 +38,14 @@
         font-size: 28px;
         line-height: 1.2;
       }
-      .noscript-manual p {
+      .noscript-manual p,
+      .noscript-manual li {
         font-size: 16px;
         line-height: 1.65;
         color: var(--ui-muted);
+      }
+      .noscript-manual strong {
+        color: var(--ui-ink);
       }
     </style>
   </head>
@@ -49,7 +53,7 @@
     <div id="root"></div>
     <noscript>
       <main class="noscript-manual">
-        <h1>How this dashboard works</h1>
+        <h1>Your day, on one timeline.</h1>
         <p>
           A plan, a backlog, notes and a log of what happened, all in this browser.
         </p>
@@ -58,6 +62,18 @@
           no server and no sync. An export is the only copy that survives a cleared
           browser.
         </p>
+        <h2>A tour of the dashboard</h2>
+        <ul>
+          <li><strong>Timeline.</strong> A day runs from 00:00 to 24:00, and the line marks where now sits in it.</li>
+          <li><strong>Quick start.</strong> Type a task and press Enter to start it now.</li>
+          <li><strong>Backlog.</strong> What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.</li>
+          <li><strong>Habits.</strong> A habit is ticked by the day, never by adding a zero-length block.</li>
+          <li><strong>Notes.</strong> Each day has one note, so the day&rsquo;s words stay with the day.</li>
+          <li><strong>Ideas.</strong> Ideas wait in a queue, in order, until you pick one into the day.</li>
+          <li><strong>Log.</strong> Every action is written down as it happens, in order, and nothing is edited after.</li>
+          <li><strong>Radio.</strong> One station plays only when you press Play; nothing streams on load.</li>
+          <li><strong>Storage.</strong> Everything lives in this browser, on this device, with no account, no server and no sync.</li>
+        </ul>
         <p>This dashboard needs scripting to open. Enable JavaScript and reload it.</p>
       </main>
     </noscript>

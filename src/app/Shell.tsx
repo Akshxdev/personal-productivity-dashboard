@@ -507,6 +507,18 @@ export function Shell() {
   // the focus call has to wait a frame, because the shell is `inert` until
   // this render commits, and an inert subtree refuses focus.
   const manualButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [manualArriving, setManualArriving] = useState(false);
+  const wasManualOpenRef = useRef(manualOpen);
+  useEffect(() => {
+    const wasOpen = wasManualOpenRef.current;
+    wasManualOpenRef.current = manualOpen;
+    if (wasOpen && !manualOpen) {
+      setManualArriving(true);
+      const timer = window.setTimeout(() => setManualArriving(false), 400);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [manualOpen]);
   const closeManual = () => {
     setManualOpen(false);
     requestAnimationFrame(() => manualButtonRef.current?.focus());
@@ -588,6 +600,7 @@ export function Shell() {
         data-viewport={viewport}
         data-view={ws.view}
         inert={manualOpen ? true : undefined}
+        data-arriving={manualArriving ? 'true' : undefined}
       >
         <Tabs
           className="shell-frame"
