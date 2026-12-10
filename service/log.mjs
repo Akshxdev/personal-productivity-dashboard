@@ -198,6 +198,79 @@ function fallbackSentence(type) {
 }
 
 /**
+ * The Block or the Habit a fact belongs to, named as the row's own sentence
+ * names it. A fact may carry the id (a session names its block, a tick names
+ * its habit) or the title (a block creation, a queued urgent block); whichever
+ * it has, the row can say what it is about. A fact that belongs to neither — a
+ * note, a seal, an idea — has no subject, and says so with null rather than
+ * inventing one.
+ *
+ * @param {string} type
+ * @param {Record<string, unknown>} facts
+ * @param {Lookups} lookups
+ * @returns {{ kind: 'block' | 'habit', label: string } | null}
+ */
+function subjectOf(type, facts, lookups) {
+  /**
+   * @param {unknown} id
+   * @param {unknown} title
+   * @returns {string | null}
+   */
+  const blockName = (id, title) => {
+    const key = str(id);
+    const known = key === null ? null : lookups.blocks.get(key) ?? lookups.backlog.get(key) ?? null;
+    return str(known) ?? str(title);
+  };
+
+  /**
+   * @param {unknown} id
+   * @param {unknown} title
+   * @returns {string | null}
+   */
+  const habitName = (id, title) => {
+    const key = str(id);
+    const known = key === null ? null : lookups.habits.get(key) ?? null;
+    return str(known) ?? str(title);
+  };
+
+  switch (type) {
+    case 'block_created':
+    case 'block_moved':
+    case 'block_resized':
+    case 'block_renamed':
+    case 'block_missed':
+    case 'block_interrupted':
+    case 'block_rescheduled':
+    case 'block_completed':
+    case 'block_dropped':
+    case 'backlog_note_written':
+    case 'urgent_queued':
+    case 'urgent_started': {
+      const label = blockName(facts.blockId ?? facts.backlogId, facts.title ?? facts.to);
+      return label === null ? null : { kind: 'block', label };
+    }
+
+    case 'session_started':
+    case 'session_stopped': {
+      const label = blockName(facts.blockId, facts.title);
+      return label === null ? null : { kind: 'block', label };
+    }
+
+    case 'habit_created':
+    case 'habit_renamed':
+    case 'habit_retired':
+    case 'habit_ticked':
+    case 'habit_unticked': {
+      const label = habitName(facts.habitId, facts.title ?? facts.to);
+      return label === null ? null : { kind: 'habit', label };
+    }
+
+    default:
+      return null;
+  }
+}
+
+/**
  * @typedef {{
  *   blocks: Map<string, string>,
  *   ideas: Map<string, string>,
@@ -562,6 +635,7 @@ function parsePayload(value) {
  *     afterMidnight: boolean,
  *     outOfDay: boolean,
  *     sentence: string,
+ *     subject: { kind: 'block' | 'habit', label: string } | null,
  *     annotation: { id: string, at: string, text: string, timeLabel: string, afterMidnight: boolean, outOfDay: boolean } | null,
  *     target: { id: string, timeLabel: string, sentence: string } | null,
  *   }>,
@@ -641,6 +715,9 @@ export function readDayLog(db, dayKey, now = new Date()) {
       afterMidnight: info.afterMidnight,
       outOfDay: info.outOfDay,
       sentence: describeEvent(type, payload, lookups, String(row.day)),
+      // The Block or Habit the fact belongs to, when it belongs to one: the
+      // log row says what it is about, not only what was done.
+      subject: subjectOf(type, facts, lookups),
       annotation: null,
       // Only an annotation names another event; a system fact names a block,
       // a session or an idea, not a log row.

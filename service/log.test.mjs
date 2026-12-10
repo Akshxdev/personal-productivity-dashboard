@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBlock } from './blocks.mjs';
 import { appendEvent } from './events.mjs';
+import { createHabit, writeHabitTick } from './habits.mjs';
 import { annotateEvent, describeEvent, readDayLog } from './log.mjs';
+import { writeNote } from './notes.mjs';
 import { startSession, stopSession } from './sessions.mjs';
 import { startServer } from './server.mjs';
 
@@ -170,6 +172,53 @@ describe('GET /api/day/:date/log', () => {
     await create(server);
     const log = await readLog(server);
     expect(log.entries[0].annotation).toBeNull();
+  });
+
+  it('names the Block or Habit each fact belongs to, and null where it belongs to neither', async () => {
+    const server = await boot();
+    const block = createBlock(
+      server.db,
+      { day: '2026-12-04', startMin: 540, endMin: 600, title: 'Deep work' },
+      new Date(2026, 11, 4, 9, 0, 0, 0),
+    );
+    expect(block.ok).toBe(true);
+
+    startSession(server.db, block.block.id, new Date(2026, 11, 4, 9, 5, 0, 0));
+    stopSession(server.db, block.block.id, new Date(2026, 11, 4, 9, 35, 0, 0));
+
+    const habit = createHabit(
+      server.db,
+      { title: 'Read 20 pages' },
+      new Date(2026, 11, 4, 11, 0, 0, 0),
+    );
+    expect(habit.ok).toBe(true);
+    writeHabitTick(
+      server.db,
+      { habitId: habit.habit.id, day: '2026-12-04', ticked: true },
+      new Date(2026, 11, 4, 11, 1, 0, 0),
+    );
+
+    writeNote(
+      server.db,
+      '2026-12-04',
+      { markdown: 'one two' },
+      new Date(2026, 11, 4, 12, 0, 0, 0),
+    );
+
+    const log = await readDayLog(server.db, '2026-12-04', NOW);
+    const byType = new Map(log.entries.map((entry) => [entry.type, entry]));
+
+    // A Block's facts name the Block, each session names the Block it ran in,
+    // and a Habit's facts name the Habit. The row can say what it is about.
+    for (const type of ['block_created', 'session_started', 'session_stopped']) {
+      expect(byType.get(type)?.subject).toEqual({ kind: 'block', label: 'Deep work' });
+    }
+    for (const type of ['habit_created', 'habit_ticked']) {
+      expect(byType.get(type)?.subject).toEqual({ kind: 'habit', label: 'Read 20 pages' });
+    }
+
+    // A note belongs to neither, and says so instead of inventing a subject.
+    expect(byType.get('note_written')?.subject).toBeNull();
   });
 
   it('rejects a malformed date and a method the path does not take', async () => {
