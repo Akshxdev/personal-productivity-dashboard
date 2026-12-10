@@ -207,7 +207,7 @@ function RailMonth({ ws }: { ws: Workspace }) {
         hasRead={ws.readMonth !== null}
         status={ws.monthStatus}
         today={ws.today}
-        currentWeekStart={ws.currentWeekStart}
+        selectedDay={ws.displayedDay}
         onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
         onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
         onThisMonth={() => ws.setMonthAnchor(ws.today)}
@@ -679,7 +679,7 @@ export function Shell() {
                   hasRead={ws.readMonth !== null}
                   status={ws.monthStatus}
                   today={ws.today}
-                  currentWeekStart={ws.currentWeekStart}
+                  selectedDay={ws.displayedDay}
                   onPrevMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, -1))}
                   onNextMonth={() => ws.setMonthAnchor((anchor) => shiftMonth(anchor, 1))}
                   onThisMonth={() => ws.setMonthAnchor(ws.today)}

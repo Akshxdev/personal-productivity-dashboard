@@ -3824,7 +3824,8 @@ body {
 /* ---------- the month ---------- */
 
 /* Whole Monday-to-Sunday weeks around a month. Every cell is one 05:00 day
-   drawn as a twin bar, so a month of honesty is scannable without opening it.
+   with its marks (see the mark table in MonthBoard.tsx), so a month of
+   honesty is scannable without opening it.
    Nothing animates on arrival: the grid is a read, not a change a person made.
    Only hover and focus move, on the fast token, and reduced motion turns even
    those off. */
@@ -4000,67 +4001,98 @@ body {
     background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-/* A cell in the current week says so, so the place is never lost. The raised
-   ground is one step above a panel: visible beside its quiet neighbours without
-   competing with the accent that marks today. */
-.month-cell[data-current-week='true'] {
-  background: var(--raised);
-}
+/* One mark per fact (see MonthBoard.tsx). The marks, in the order a cell
+   shows them: a solid fill for the selected day, a hollow ring round the
+   number for today, one filled dot for a day with entries, a hollow bar
+   for planned and a solid bar for worked. Sealed adds no glyph: it only
+   mutes. A day outside this month or before the record is dimmed, carries
+   no marks and is not a button. */
 
 /* A neighbouring month's day is readable but quiet: the month on screen is
    the subject, and its padding is not. Quiet is a colour, never an opacity:
-   dimming the whole cell put the day number at 3.75:1 and the "sealed" mark at
-   2.33:1, both under the 4.5:1 a label needs. The cell drops to the ground
-   colour instead and keeps its text on `--muted`, measured 6.9:1 on the
-   ground (6.42:1 on panel, 5.79:1 on a current week's raised row), and the
-   sealed word takes the same colour, so it clears 4.5:1 on every ground the
-   cell can sit on. */
-.month-cell[data-in-month='false'] {
+   dimming the whole cell put the day number at 3.75:1, under the 4.5:1 a
+   label needs. The cell drops to the ground colour instead and keeps its
+   text on `--muted`, measured 6.9:1 on the ground. A day before the first
+   recorded day takes the same dimming: it has no fact to draw, so it gets
+   no bars and no button either. */
+.month-cell[data-in-month='false'],
+.month-cell[data-before='true'] {
   background: var(--ground);
 }
 
 .month-cell[data-in-month='false'] .month-cell-day,
-.month-cell[data-in-month='false'] .month-cell-sealed,
-.month-cell[data-in-month='false'] .month-cell-button {
+.month-cell[data-before='true'] .month-cell-day,
+.month-cell[data-in-month='false'] .month-cell-static,
+.month-cell[data-before='true'] .month-cell-static {
   color: var(--muted);
 }
 
-/* Today is outlined, and only today. */
-.month-cell[data-today='true'] {
-  border-color: var(--accent);
+/* The selected day: the whole cell filled solid, ink on the dark ground.
+   It is the one clear selected state, and it is not today: today is only
+   the hollow ring round its number, drawn over this fill when the selected
+   day is today. Text and marks on the fill take the ground colour so they
+   stay legible and keep their shapes. */
+.month-cell[data-selected='true'] {
+  background: var(--ink);
 }
 
-.month-cell[data-slip='true'] {
-  border-color: var(--hairline);
+.month-cell[data-selected='true'] .month-cell-day {
+  color: var(--ground);
 }
 
+.month-cell[data-selected='true'] .month-entries-dot {
+  background: var(--ground);
+}
+
+.month-cell[data-selected='true'] .month-bar-planned {
+  box-shadow: inset 0 0 0 1px var(--ground);
+}
+
+.month-cell[data-selected='true'] .month-bar-planned > span {
+  background: var(--ground);
+}
+
+.month-cell[data-selected='true'] .month-bar-worked > span {
+  background: var(--ground);
+}
+
+/* The one hover state, on ordinary and selected cells alike. Today adds
+   nothing to it: its ring is round the number, not the cell. */
 @media (hover: hover) and (pointer: fine) {
   .month-cell:hover {
     border-color: var(--muted);
   }
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .month-cell[data-today='true']:hover {
-    border-color: var(--accent);
-  }
-}
-
-.month-cell-button {
+/* The shared cell layout, button or static. Only the button is a control:
+   it adds the pointer, the press transition and the focus ring. A dimmed
+   cell (outside the month, before the record) is the static span: same
+   height every other cell has, so the rows stay aligned, but nothing to
+   press, land on or open. */
+.month-cell-button,
+.month-cell-static {
   display: flex;
   flex-direction: column;
   gap: 5px;
   width: 100%;
   min-height: 52px;
   padding: 5px 6px 6px;
-  border: 0;
   border-radius: 3px;
-  background: transparent;
-  color: var(--ink);
   font: inherit;
   text-align: left;
+}
+
+.month-cell-button {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
   cursor: pointer;
   transition: transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.month-cell-static {
+  color: var(--muted);
+  cursor: default;
 }
 
 .month-cell-button:focus-visible {
@@ -4071,54 +4103,82 @@ body {
 .month-cell-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
 }
 
+/*
+ * The day number carries today's one mark: a hollow ring round the number
+ * itself. Every number reserves the same ring box with a transparent
+ * border, so today gains the ring without shifting any cell, and the
+ * number's own colour never changes for today. On the selected fill the
+ * ring takes the ground colour, so the same hollow circle still reads.
+ */
 .month-cell-day {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 3px;
+  border: 2px solid transparent;
+  border-radius: 50%;
   font-size: 11px;
   color: var(--ink);
 }
 
 .month-cell[data-today='true'] .month-cell-day {
-  color: var(--accent);
+  border-color: var(--accent);
 }
 
-/* A day before the record begins has no bar at all: an empty bar would claim it
-   planned nothing. `monthCells` marks it `data-before`. */
-.month-cell[data-before='true'] .month-cell-day {
-  color: var(--muted);
+.month-cell[data-selected='true'][data-today='true'] .month-cell-day {
+  border-color: var(--ground);
 }
 
-/* The slip dot: one filled dot when any block that day ran short or not at
-   all. It is a fact from the day's own outcomes, never a count the page made. */
-.month-slip-dot {
+/*
+ * The entries dot: one small filled circle when a day has any entries at
+ * all — planned or worked minutes, a slip, or a note. It is one mark for
+ * that one fact, at one fixed place in the head row, however many kinds
+ * the day holds. A filled circle reads apart from every other mark here
+ * (the hollow ring, the hollow and solid bars, the filled cell) in
+ * greyscale as well as in colour. The kinds themselves are spoken in the
+ * cell label, not drawn again.
+ */
+.month-entries-dot {
   width: 5px;
   height: 5px;
+  margin-left: auto;
   border-radius: 50%;
-  background: var(--warning);
+  background: var(--ink);
 }
 
-.month-cell-sealed,
-.month-cell-note {
-  font-family: var(--mono);
-  font-size: 8px;
-  letter-spacing: 0.05em;
+/*
+ * Sealed: no word, no glyph, no legend entry. The text and every fill in
+ * the cell — the dot, the planned outline and its fill, the worked fill —
+ * simply take the muted colour. The shapes are untouched, so a sealed day
+ * still shows how much was planned and worked; it only stops competing
+ * with the days that can still change. `--muted` on panel measures 6.42:1,
+ * so the muted number stays readable text. On a selected cell the ground-
+ * coloured rules above win, so the number on the fill stays legible.
+ */
+.month-cell[data-sealed='true'] .month-cell-day {
   color: var(--muted);
 }
 
-.month-cell-sealed {
-  text-transform: uppercase;
+.month-cell[data-sealed='true'] .month-entries-dot {
+  background: var(--muted);
 }
 
-/* A day with a note carries a dot, not a word: the grid is scanned, and a dot
-   is the smallest mark that survives a month. The cell label says it in words. */
-.month-cell-note {
-  width: 4px;
-  height: 4px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: var(--sage);
+.month-cell[data-sealed='true'] .month-bar-planned {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+.month-cell[data-sealed='true'] .month-bar-planned > span {
+  background: var(--muted);
+}
+
+.month-cell[data-sealed='true'] .month-bar-worked > span {
+  background: var(--muted);
 }
 
 /* Planned is the outline, worked is the fill. One scale for the whole month. */
@@ -4187,34 +4247,49 @@ body {
   background: var(--line-strong);
 }
 
+/*
+ * The legend samples, in grid order: selected, today, has entries,
+ * planned, worked — exactly the marks that exist in a cell. Each sample
+ * is the same shape as its mark, not a colour swatch: a filled rectangle,
+ * a hollow ring, a filled dot, a hollow bar and a solid bar. No two agree
+ * in greyscale, so the legend reads without colour. Sealed is not listed:
+ * it has no glyph, only muted text and fill.
+ */
+.month-key[data-kind='selected'] {
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+
+.month-key[data-kind='today'] {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: transparent;
+  border: 2px solid var(--accent);
+}
+
+.month-key[data-kind='entries'] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
 .month-key[data-kind='planned'] {
-  background: var(--planned-bar);
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: transparent;
+  border: 1px solid var(--planned-bar);
 }
 
 .month-key[data-kind='worked'] {
-  background: var(--sage);
-}
-
-.month-key[data-kind='slip'] {
-  width: 5px;
+  width: 14px;
   height: 5px;
-  border-radius: 50%;
-  background: var(--warning);
-}
-
-.month-key[data-kind='note'] {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+  border-radius: 2px;
   background: var(--sage);
-}
-
-.month-key[data-kind='sealed'] {
-  width: 8px;
-  height: 8px;
-  border-radius: 1px;
-  background: transparent;
-  border: 1px solid var(--line-strong);
 }
 
 @media (max-width: 720px) {
@@ -4228,7 +4303,8 @@ body {
 
   /* Seven columns at a phone width: the cell keeps its day, its dot and its two
      bars, and gives up the padding instead. */
-  .month-cell-button {
+  .month-cell-button,
+  .month-cell-static {
     min-height: 44px;
     padding: 4px 4px 5px;
   }

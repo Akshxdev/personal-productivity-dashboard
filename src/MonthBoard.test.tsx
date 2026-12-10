@@ -5,6 +5,7 @@ import {
   MONTH_CELL_CLASS,
   MonthBoard,
   cellDateLabel,
+  cellHasEntries,
   cellLabel,
   type MonthBoardProps,
 } from './MonthBoard';
@@ -19,10 +20,7 @@ import { monthCells, unknownMonthDay } from './month';
  */
 
 const DECEMBER = '2026-12';
-const MONDAY = '2026-11-30';
 const TODAY = '2026-12-04';
-/** The Monday of the week containing 2026-12-04. */
-const CURRENT_WEEK = MONDAY;
 
 function cell(overrides: Partial<MonthDay> & { day: string }): MonthDay {
   return {
@@ -53,7 +51,7 @@ function props(overrides: Partial<MonthBoardProps> = {}): MonthBoardProps {
     hasRead: true,
     status: 'ok',
     today: TODAY,
-    currentWeekStart: CURRENT_WEEK,
+    selectedDay: null,
     onPrevMonth: () => undefined,
     onNextMonth: () => undefined,
     onThisMonth: () => undefined,
@@ -68,6 +66,15 @@ function render(overrides: Partial<MonthBoardProps> = {}): string {
   return renderToStaticMarkup(<MonthBoard {...props(overrides)} />);
 }
 
+/** The days that are buttons, in grid order. Dimmed cells are not buttons. */
+function buttonDays(html: string): string[] {
+  return [...html.matchAll(/class="month-cell-button" data-day="([^"]+)"/g)].map(
+    (match) => match[1] as string,
+  );
+}
+
+const ENTRY_DOT = 'class="month-entries-dot"';
+
 describe('the month grid', () => {
   it('draws whole Monday-to-Sunday weeks around the month', () => {
     const html = render();
@@ -76,7 +83,12 @@ describe('the month grid', () => {
     for (const label of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
       expect(html).toContain(`>${label}</th>`);
     }
-    expect(html.match(/month-cell-button/g)).toHaveLength(monthCells(DECEMBER).length);
+    expect(html.match(/<td class="month-cell" data-day=/g)).toHaveLength(
+      monthCells(DECEMBER).length,
+    );
+    // Only this month's own days are buttons; the neighbouring days the
+    // grid borrows to keep whole weeks are dimmed and not interactive.
+    expect(buttonDays(html)).toHaveLength(31);
     // The grid reaches back to 30 November and forward into January, so a
     // month's own first and last day are always whole cells.
     expect(html).toContain('data-day="2026-11-30"');
@@ -91,12 +103,14 @@ describe('the month grid', () => {
     expect(html).toContain('1–31');
   });
 
-  it('marks today and the current week, and nothing else', () => {
+  it('marks today with its ring, and the current week not at all', () => {
     const html = render();
     expect(html.match(/data-today="true"/g)).toHaveLength(1);
-    // The week of 30 November is the current week: seven cells.
-    expect(html.match(/data-current-week="true"/g)).toHaveLength(7);
     expect(html).toContain('today');
+    // The raised current-week row is gone: it was a second vocabulary for
+    // place, and it blurred into the selected fill.
+    expect(html).not.toContain('data-current-week');
+    expect(html).not.toContain('this week');
   });
 
   it('draws a planned day as a full twin bar with no fill', () => {
@@ -113,26 +127,37 @@ describe('the month grid', () => {
     // the worked fill is empty: the cell says planned-but-not-worked honestly.
     expect(html).toContain('width:100%');
     expect(html).toContain('2h planned, 0m worked, none worked yet');
+    // A planned day has entries, so it carries the one entries dot.
+    expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(1);
   });
 
-  it('marks a sealed cell and a cell with a note', () => {
+  it('mutes a sealed cell with no word and no glyph, and gives a noted day the entries dot', () => {
     const html = render({
       month: month({
         days: monthCells(DECEMBER).map((day) => {
-          if (day === '2026-12-02') return cell({ day, sealed: true });
+          if (day === '2026-12-02')
+            return cell({ day, sealed: true, stats: { plannedMinutes: 60, workedMinutes: 30 } });
           if (day === '2026-12-03') return cell({ day, hasNote: true });
           return cell({ day });
         }),
       }),
     });
     expect(html.match(/data-sealed="true"/g)).toHaveLength(1);
-    expect(html.match(/data-note="true"/g)).toHaveLength(1);
-    expect(html).toContain('sealed, this week, open the day and its note');
+    // No drawn word and no drawn glyph for sealed: the muting in the
+    // stylesheet is its only mark (read in the stylesheet describe below).
+    expect(html).not.toContain('month-cell-sealed');
+    expect(html).not.toContain('>sealed</span>');
+    expect(html).not.toContain('data-kind="sealed"');
+    // The word survives only where a reader hears it: the cell label.
+    expect(html).toContain('sealed, open the day and its note');
+    // A noted day has entries: the one filled dot, and no note vocabulary.
     expect(html).toContain('has a note');
-    // The note mark is a dot, not a word: one drawn mark, no text beside it.
-    expect(html).toContain('class="month-cell-note"');
-    expect(html).toContain('data-note-dot="true"');
-    expect(html).not.toContain('>·</span>');
+    expect(html).not.toContain('month-cell-note');
+    expect(html).not.toContain('data-note');
+    expect(html).not.toContain('data-note-dot');
+    // Sealed-with-entries and noted-without-minutes: two days, two dots —
+    // one per day, never two on one day.
+    expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(2);
   });
 
   it('mutes the days a neighbouring month lends to the grid', () => {
@@ -148,18 +173,25 @@ describe('the month grid', () => {
     ]);
     expect(html.match(/data-in-month="false"/g)).toHaveLength(neighbours.length);
     for (const cell of neighbours) {
-      // The muted cell is still a day: it keeps its button and its own label.
-      expect(html).toContain(`data-day="${cell}"`);
+      // A neighbouring day is dimmed and not interactive: a static cell,
+      // no button, carrying its spoken label but opening nothing.
+      expect(buttonDays(html)).not.toContain(cell);
+      expect(html).toContain('month-cell-static');
       expect(html).toContain(cellDateLabel(cell));
     }
+    expect(html).toContain('outside this month');
+    // The spoken label of a dimmed cell never promises to open it: only
+    // the 31 button labels do.
+    expect(html.match(/open the day and its note/g)).toHaveLength(31);
   });
 
-  it('keeps the cells in grid order, so arrow keys have one path to follow', () => {
+  it('keeps the interactive cells in grid order, so arrow keys have one path to follow', () => {
     const html = render();
-    const days = [...html.matchAll(/class="month-cell-button" data-day="([^"]+)"/g)].map(
-      (match) => match[1],
+    // The buttons, in document order, are this month's own days in order.
+    // The dimmed neighbours are not buttons and are never landed on.
+    expect(buttonDays(html)).toEqual(
+      monthCells(DECEMBER).filter((cell) => cell.startsWith(DECEMBER)),
     );
-    expect(days).toEqual(monthCells(DECEMBER));
   });
 
   it('draws 28, 30 and 31-day months as whole Monday-first weeks', () => {
@@ -175,9 +207,10 @@ describe('the month grid', () => {
           days: cells.map((day) => cell({ day })),
         }),
         today: `${key}-10`,
-        currentWeekStart: cells[0] ?? `${key}-01`,
+        selectedDay: null,
       });
-      expect(html.match(/month-cell-button/g)).toHaveLength(cells.length);
+      expect(html.match(/<td class="month-cell" data-day=/g)).toHaveLength(cells.length);
+      expect(buttonDays(html)).toHaveLength(length);
       expect(html.match(/data-in-month="true"/g)).toHaveLength(length);
       // The first column is always Monday: every seventh cell is a Monday.
       for (let index = 0; index < cells.length; index += 7) {
@@ -187,7 +220,7 @@ describe('the month grid', () => {
     }
   });
 
-  it('marks a day with a slip, once, however many blocks slipped', () => {
+  it('gives a slipped day the entries dot, once, however many blocks slipped', () => {
     const html = render({
       month: month({
         days: monthCells(DECEMBER).map((day) =>
@@ -195,12 +228,15 @@ describe('the month grid', () => {
         ),
       }),
     });
-    expect(html.match(/class="month-slip-dot"/g)).toHaveLength(1);
+    // The slip has no mark of its own any more: the day's entries dot is
+    // the one mark, and the count is spoken in the label.
+    expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(1);
     expect(html).toContain('3 slips');
-    expect(html).toContain('data-slip="true"');
+    expect(html).not.toContain('month-slip-dot');
+    expect(html).not.toContain('data-slip');
   });
 
-  it('draws the weeks before the first recorded day as empty cells, not false zeros', () => {
+  it('draws the days before the first recorded day dimmed and not interactive, not false zeros', () => {
     const html = render({
       month: month({
         firstRecordedDay: '2026-12-10',
@@ -211,10 +247,18 @@ describe('the month grid', () => {
         ),
       }),
     });
-    // The days before the record are marked as such and carry no bar track.
-    expect(html).toContain('data-before="true"');
+    // 30 November plus 1–9 December precede the record: dimmed cells with
+    // no button, no bars and no dot, saying only that the record had not
+    // begun. The first button in the grid is the first recorded day, so
+    // Home and the arrows land there, never on a dimmed cell.
+    expect(html.match(/data-before="true"/g)).toHaveLength(10);
     expect(html).toContain('before the record begins');
-    expect(html).not.toContain('0m planned, 0m worked, before the record');  });
+    expect(html).not.toContain('0m planned, 0m worked, before the record');
+    expect(buttonDays(html)).not.toContain('2026-12-05');
+    expect(buttonDays(html)[0]).toBe('2026-12-10');
+    expect(buttonDays(html)).toHaveLength(22);
+    expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(1);
+  });
 });
 
 describe('the month grid before anything is read', () => {
@@ -235,6 +279,8 @@ describe('the month grid before anything is read', () => {
     // No total is claimed, and no cell pretends to be a zero.
     expect(html).toContain('—');
     expect(html.match(/month-bar[^"]*" data-known="false"/g)?.length ?? 0).toBeGreaterThan(0);
+    // An unread day has no fact to claim: no entries dot anywhere.
+    expect(html).not.toContain(ENTRY_DOT);
   });
 
   it('says what offline means with and without a cached month', () => {
@@ -264,13 +310,16 @@ describe('the month grid before anything is read', () => {
 });
 
 describe('a cell is reachable and openable', () => {
-  it('makes every cell a button, so the grid is walkable by keyboard', () => {
+  it('makes every interactive cell a button, so the grid is walkable by keyboard', () => {
     const html = render();
     // The class is one constant: the arrow-key handler finds the focused cell by
     // exactly this name, so the markup and the selector cannot drift apart.
+    // Dimmed cells (neighbouring months, before the record) are not buttons
+    // and cannot be landed on.
     expect(
       html.match(new RegExp(`<button type="button" class="${MONTH_CELL_CLASS}"`, 'g')),
-    ).toHaveLength(monthCells(DECEMBER).length);
+    ).toHaveLength(31);
+    expect(html.match(/month-cell-static/g)).toHaveLength(4);
     // Each button carries the day it opens.
     expect(html).toContain('data-day="2026-12-04"');
   });
@@ -319,7 +368,6 @@ describe('the cell helpers', () => {
         today: false,
         inMonth: true,
         before: false,
-        inCurrentWeek: false,
       }),
     ).toContain('not read');
 
@@ -328,9 +376,27 @@ describe('the cell helpers', () => {
         today: false,
         inMonth: true,
         before: false,
-        inCurrentWeek: false,
       }),
     ).toContain('0m planned, 0m worked');
+  });
+
+  it('says selected, and says nothing opens on a dimmed cell', () => {
+    const selected = cellLabel(cell({ day: '2026-12-03' }), {
+      today: false,
+      inMonth: true,
+      before: false,
+      selected: true,
+    });
+    expect(selected).toContain('selected, open the day and its note');
+
+    const dimmed = cellLabel(cell({ day: '2026-11-30' }), {
+      today: false,
+      inMonth: false,
+      before: false,
+      interactive: false,
+    });
+    expect(dimmed).toContain('outside this month');
+    expect(dimmed).not.toContain('open the day');
   });
 
   it('says a neighbouring month is outside this month', () => {
@@ -338,9 +404,197 @@ describe('the cell helpers', () => {
       today: false,
       inMonth: false,
       before: false,
-      inCurrentWeek: false,
     });
     expect(label).toContain('outside this month');
+  });
+
+  it('finds entries in any one kind, and in no kind on an unread day', () => {
+    const day = '2026-12-04';
+    expect(cellHasEntries(cell({ day }))).toBe(false);
+    expect(cellHasEntries(cell({ day, stats: { plannedMinutes: 1, workedMinutes: 0 } }))).toBe(true);
+    expect(cellHasEntries(cell({ day, stats: { plannedMinutes: 0, workedMinutes: 1 } }))).toBe(true);
+    expect(cellHasEntries(cell({ day, slips: 1 }))).toBe(true);
+    expect(cellHasEntries(cell({ day, hasNote: true }))).toBe(true);
+    // Sealed alone is not an entry, and an unread day claims nothing even
+    // when a stale figure rides along.
+    expect(cellHasEntries(cell({ day, sealed: true }))).toBe(false);
+    expect(
+      cellHasEntries(
+        cell({ day, known: false, hasNote: true, stats: { plannedMinutes: 60, workedMinutes: 60 } }),
+      ),
+    ).toBe(false);
+  });
+});
+
+/**
+ * One mark per fact, proved fact by fact. Each test names the fact it
+ * proves and reads either the static markup (the mark that exists) or the
+ * stylesheet text (the shape and colour that make it read in greyscale).
+ */
+describe('one mark per fact', () => {
+  it('entries: one filled dot on a day with entries, of any kind, and none without', () => {
+    const withDay = (overrides: Partial<MonthDay>) =>
+      render({
+        month: month({
+          days: monthCells(DECEMBER).map((day) =>
+            day === '2026-12-02' ? cell({ day, ...overrides }) : cell({ day }),
+          ),
+        }),
+      });
+    const dots = (html: string) => html.match(new RegExp(ENTRY_DOT, 'g'))?.length ?? 0;
+
+    expect(dots(withDay({ stats: { plannedMinutes: 30, workedMinutes: 0 } }))).toBe(1);
+    expect(dots(withDay({ stats: { plannedMinutes: 0, workedMinutes: 30 } }))).toBe(1);
+    expect(dots(withDay({ slips: 2 }))).toBe(1);
+    expect(dots(withDay({ hasNote: true }))).toBe(1);
+    // Every kind at once is still one day with entries: one dot, never two.
+    expect(
+      dots(
+        withDay({
+          slips: 2,
+          hasNote: true,
+          sealed: true,
+          stats: { plannedMinutes: 30, workedMinutes: 10 },
+        }),
+      ),
+    ).toBe(1);
+    expect(dots(withDay({}))).toBe(0);
+    expect(dots(withDay({ sealed: true }))).toBe(0);
+  });
+
+  it('today: a hollow ring round the number, and no outline round the cell', () => {
+    const html = render();
+    expect(html.match(/data-today="true"/g)).toHaveLength(1);
+    // The ring's shape lives on the number's own box, reserved transparent
+    // on every cell so today never shifts the grid.
+    const numberBox = rule(styleSource, '\n.month-cell-day');
+    expect(numberBox).toContain('border-radius: 50%');
+    expect(numberBox).toContain('border: 2px solid transparent');
+    const ring = rule(styleSource, ".month-cell[data-today='true'] .month-cell-day");
+    expect(ring).toContain('border-color: var(--accent)');
+    expect(ring).not.toContain('\n  color:');
+    // No rule outlines the whole cell for today any more.
+    expect(styleSource).not.toMatch(/\.month-cell\[data-today='true'\]\s*\{/);
+  });
+
+  it('selected: one solid fill, distinct from today\u2019s ring, even on today itself', () => {
+    const html = render({ selectedDay: '2026-12-03' });
+    expect(html.match(/data-selected="true"/g)).toHaveLength(1);
+    expect(html).toContain('selected, open the day and its note');
+    expect(rule(styleSource, ".month-cell[data-selected='true']")).toContain(
+      'background: var(--ink)',
+    );
+    expect(
+      rule(styleSource, ".month-cell[data-selected='true'] .month-cell-day"),
+    ).toContain('color: var(--ground)');
+    // When today is the selected day both facts show, in their two shapes:
+    // the filled cell and the hollow ring, the ring redrawn in the ground
+    // colour so it still reads on the fill.
+    const both = render({ selectedDay: TODAY });
+    expect(both.match(/data-selected="true"/g)).toHaveLength(1);
+    expect(both.match(/data-today="true"/g)).toHaveLength(1);
+    expect(
+      rule(styleSource, ".month-cell[data-selected='true'][data-today='true'] .month-cell-day"),
+    ).toContain('border-color: var(--ground)');
+  });
+
+  it('sealed: text and fill muted, no word, no glyph, still a button with its bars', () => {
+    const html = render({
+      month: month({
+        days: monthCells(DECEMBER).map((day) =>
+          day === '2026-12-02'
+            ? cell({ day, sealed: true, hasNote: true, stats: { plannedMinutes: 60, workedMinutes: 20 } })
+            : cell({ day }),
+        ),
+      }),
+    });
+    expect(buttonDays(html)).toContain('2026-12-02');
+    for (const selector of [
+      ".month-cell[data-sealed='true'] .month-cell-day",
+      ".month-cell[data-sealed='true'] .month-entries-dot",
+      ".month-cell[data-sealed='true'] .month-bar-planned",
+      ".month-cell[data-sealed='true'] .month-bar-planned > span",
+      ".month-cell[data-sealed='true'] .month-bar-worked > span",
+    ]) {
+      expect(rule(styleSource, selector), selector).toContain('var(--muted)');
+    }
+    // Muted text still passes AA on the panel it sits on.
+    expect(
+      contrast(token(tokenSource, 'ui-muted'), token(tokenSource, 'ui-panel')),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('before the record: dimmed by colour on the ground, never by opacity', () => {
+    expect(rule(styleSource, ".month-cell[data-before='true']")).toContain(
+      'background: var(--ground)',
+    );
+    expect(rule(styleSource, ".month-cell[data-before='true']")).not.toContain('opacity');
+    expect(rule(styleSource, ".month-cell[data-before='true'] .month-cell-day")).toContain(
+      'color: var(--muted)',
+    );
+  });
+
+  it('neighbouring months: dimmed, not interactive, and no marks whatever the payload says', () => {
+    const neighbours = new Set(['2026-11-30', '2027-01-01', '2027-01-02', '2027-01-03']);
+    const html = render({
+      today: '2026-11-30',
+      selectedDay: '2026-11-30',
+      month: month({
+        days: monthCells(DECEMBER).map((day) =>
+          neighbours.has(day)
+            ? cell({
+                day,
+                sealed: true,
+                hasNote: true,
+                slips: 1,
+                stats: { plannedMinutes: 60, workedMinutes: 60 },
+              })
+            : cell({ day }),
+        ),
+      }),
+    });
+    // No dot, no ring, no fill, no sealed muting on a borrowed day.
+    expect(html).not.toContain(ENTRY_DOT);
+    expect(html).not.toContain('data-today');
+    expect(html).not.toContain('data-selected');
+    expect(html).not.toContain('data-sealed');
+    expect(html.match(/month-cell-static/g)).toHaveLength(4);
+  });
+
+  it('legend: exactly the marks that exist, in grid order, each drawn in its own shape', () => {
+    const html = render();
+    const kinds = [...html.matchAll(/data-kind="([^"]+)"/g)].map((match) => match[1]);
+    expect(kinds).toEqual(['selected', 'today', 'entries', 'planned', 'worked']);
+    for (const label of ['selected', 'today', 'has entries', 'planned', 'worked']) {
+      expect(html).toContain(`data-kind=`);
+      expect(html).toContain(label);
+    }
+    expect(html).not.toContain('data-kind="sealed"');
+    expect(html).not.toContain('data-kind="slip"');
+    expect(html).not.toContain('data-kind="note"');
+    // Shape, not colour alone: filled square, hollow ring, filled dot,
+    // hollow bar, solid bar — no two agree in greyscale.
+    expect(rule(styleSource, ".month-key[data-kind='selected']")).toContain(
+      'background: var(--ink)',
+    );
+    const todayKey = rule(styleSource, ".month-key[data-kind='today']");
+    expect(todayKey).toContain('border-radius: 50%');
+    expect(todayKey).toContain('background: transparent');
+    const entriesKey = rule(styleSource, ".month-key[data-kind='entries']");
+    expect(entriesKey).toContain('border-radius: 50%');
+    expect(entriesKey).toContain('background: var(--ink)');
+    const plannedKey = rule(styleSource, ".month-key[data-kind='planned']");
+    expect(plannedKey).toContain('background: transparent');
+    expect(plannedKey).toContain('border: 1px solid var(--planned-bar)');
+    const workedKey = rule(styleSource, ".month-key[data-kind='worked']");
+    expect(workedKey).toContain('background: var(--sage)');
+    expect(workedKey).not.toContain('border:');
+    // And the marks themselves keep those shapes in the cells.
+    expect(rule(styleSource, '\n.month-entries-dot')).toContain('border-radius: 50%');
+    expect(rule(styleSource, '\n.month-bar-planned')).toContain('box-shadow: inset');
+    expect(rule(styleSource, '\n.month-bar-worked > span')).toContain(
+      'background: var(--sage)',
+    );
   });
 });
 
