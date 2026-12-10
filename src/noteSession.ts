@@ -36,8 +36,11 @@ import {
  * - `saving`: a write is queued or in flight.
  * - `refused`: the record answered a 4xx; the change will not land.
  * - `offline`: the record could not be reached.
+ * - `conflict`: the record moved under this tab's edits (another tab
+ *   committed from the same base), so this tab's text was not written over
+ *   it. The words stay on screen and in the draft; nothing was overwritten.
  */
-export type SaveState = 'clean' | 'dirty' | 'saving' | 'refused' | 'offline';
+export type SaveState = 'clean' | 'dirty' | 'saving' | 'refused' | 'offline' | 'conflict';
 
 export type LoadState = 'loading' | 'ready' | 'unread';
 
@@ -107,6 +110,12 @@ export class NoteSession {
   private queued: string | null = null;
   /** The record's text as last acknowledged. */
   private confirmed = '';
+  /**
+   * The record moved away from `confirmed` while this tab held uncommitted
+   * text against it. While set, no write is sent: sending it would overwrite
+   * the other tab's commit with the whole note.
+   */
+  private conflicted = false;
   private writeId = 0;
   private started = false;
   private startSettled = false;
@@ -295,6 +304,13 @@ export class NoteSession {
     if (this.disposed) return;
     this.clearTimer();
     const text = this.view.text;
+    // A conflicted edit is refused, not written: the record holds another
+    // tab's commit from this tab's base, and overwriting it with the whole
+    // note would lose that commit silently.
+    if (this.conflicted && text !== this.confirmed) {
+      this.set({ save: 'conflict' });
+      return;
+    }
     // Nothing is owed: the record already has this text and no write can still
     // change it.
     if (text === this.confirmed && this.writes === 0) return;
@@ -325,6 +341,23 @@ export class NoteSession {
       // stay; the record becomes the base they belong to, and the debounce is
       // armed so they are written.
       const typed = this.view.text !== before && this.view.text !== folded;
+      // Base-version check: this tab typed against `before`. If the record
+      // has moved away from that base (another tab committed from it) and
+      // this tab had actually loaded a base to type against, the typed
+      // words and the record are two commits from one ancestor. Adopting
+      // the record as the new base and arming the debounce would overwrite
+      // the other tab's commit with this whole note, so refuse: keep the
+      // words on screen and in the draft, say conflict, and write nothing.
+      // A tab that never loaded a base (the note was unreadable at open)
+      // has no ancestor to protect, and its typed words keep the old path.
+      const diverged = this.view.note !== null && folded !== before;
+      if (typed && diverged) {
+        this.conflicted = true;
+        this.set({ load: 'ready', save: 'conflict' });
+        this.rememberDraft(this.view.text, this.view.note?.updatedAt ?? null);
+        return;
+      }
+      this.conflicted = false;
       this.confirmed = folded;
 
       if (typed) {
@@ -357,7 +390,13 @@ export class NoteSession {
     // A write on its way can still change the record, so nothing on screen is
     // `clean` until it lands and no later edit is waiting.
     if (this.writes > 0) return 'saving';
-    return text === this.confirmed ? 'clean' : 'dirty';
+    if (text === this.confirmed) {
+      // Reverting to the record's own text ends the conflict with it: there
+      // is nothing left here that would overwrite the other commit.
+      this.conflicted = false;
+      return 'clean';
+    }
+    return this.conflicted ? 'conflict' : 'dirty';
   }
 
   private arm(): void {
@@ -417,13 +456,50 @@ export class NoteSession {
     const id = this.writeId + 1;
     this.writeId = id;
     this.writes += 1;
+    // The text this write expects the record to hold just before it lands:
+    // the newest write already queued ahead of it, or the last acknowledged
+    // record when nothing is queued. Checked again at the head of the queue,
+    // so a commit from another tab that landed while this tab typed (or
+    // while an earlier write was in flight) is refused instead of being
+    // overwritten by this whole note.
+    const expectedBase = this.queued ?? this.confirmed;
     this.queued = text;
     if (tickKey !== undefined) this.holdTick(tickKey);
     this.set({ save: 'saving' });
 
     const run = this.chain.then(async () => {
       try {
+        // Base-version check, at the head of the queue rather than at
+        // enqueue time: refresh() may have bailed while a write was in
+        // flight, and that write's own landing is what a queued write is
+        // based on. A re-read that cannot be answered skips the check and
+        // lets the write itself say what happened; a re-read that answers
+        // with anything other than the expected base is a conflict. Only a
+        // tab that has loaded a base can conflict: with no loaded note
+        // there is no ancestor text to diverge from.
+        let currentFolded: string | null = null;
+        try {
+          const current = await this.deps.read();
+          currentFolded = applyChecksToText(current.markdown, current.checks);
+        } catch {
+          currentFolded = null;
+        }
+        if (
+          currentFolded !== null &&
+          this.view.note !== null &&
+          currentFolded !== expectedBase
+        ) {
+          this.conflicted = true;
+          if (tickKey !== undefined) this.failTick(tickKey);
+          if (this.writeId === id && !this.disposed) {
+            this.set({ load: 'ready', save: 'conflict' });
+            this.rememberDraft(this.view.text, this.view.note?.updatedAt ?? null);
+          }
+          return;
+        }
+
         const saved = await this.deps.write(text);
+        this.conflicted = false;
         this.confirmed = saved.markdown;
 
         if (this.disposed) {

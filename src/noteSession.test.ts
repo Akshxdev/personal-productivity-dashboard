@@ -588,3 +588,57 @@ it('opens reading, saying nothing about a save yet', () => {
   const notes = session(record);
   expect(readOnly(notes.getSnapshot())).toBe('loading/clean/');
 });
+
+describe('two tabs editing the same day', () => {
+  it('refuses to overwrite a note committed elsewhere after this tab typed', async () => {
+    const record = new FakeRecord();
+    record.markdown = 'one';
+    record.updatedAt = T0;
+    const notes = session(record);
+    await notes.start();
+
+    // This tab types against the version it read, but has not saved yet.
+    notes.adopt('my words, typed first');
+    expect(notes.getSnapshot().save).toBe('dirty');
+
+    // The other tab commits its own note for the same day.
+    record.markdown = 'committed in the other tab';
+    record.updatedAt = '2026-12-04T11:00:00.000Z';
+
+    await notes.refresh();
+
+    const view = notes.getSnapshot();
+    expect(view.text).toBe('my words, typed first');
+    expect(view.save).toBe('conflict');
+
+    // Neither the debounce nor an explicit flush may overwrite the commit.
+    notes.flush();
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS * 2);
+    await settle();
+    expect(record.writes).toHaveLength(0);
+    expect(record.markdown).toBe('committed in the other tab');
+    expect(notes.getSnapshot().save).toBe('conflict');
+  });
+
+  it('checks the base version again before a debounced write lands', async () => {
+    const record = new FakeRecord();
+    record.markdown = 'one';
+    record.updatedAt = T0;
+    const notes = session(record);
+    await notes.start();
+
+    notes.adopt('my words');
+    // Another tab commits before this tab's debounce fires, and no refresh
+    // reaches this tab in between.
+    record.markdown = 'committed in the other tab';
+    record.updatedAt = '2026-12-04T11:00:00.000Z';
+
+    await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
+    await settle();
+
+    expect(record.writes).toHaveLength(0);
+    expect(record.markdown).toBe('committed in the other tab');
+    expect(notes.getSnapshot().text).toBe('my words');
+    expect(notes.getSnapshot().save).toBe('conflict');
+  });
+});

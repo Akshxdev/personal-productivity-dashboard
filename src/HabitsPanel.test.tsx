@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { HabitsPayload } from './api';
-import { HabitsPanel, type HabitsStatus } from './HabitsPanel';
+import { HabitsPanel, closeRetireDetails, type HabitsStatus } from './HabitsPanel';
 import type { HabitWriteResult } from './habits';
 
 /**
@@ -258,6 +258,24 @@ describe('the habits rail content', () => {
     const html = render(payload(), 'ok');
     expect(html).toContain('2026-12-09 · clean');
     expect(html).toContain('2026-12-10 · in progress');
+  });
+
+  it('returns focus to the retire summary when Keep closes the confirmation', () => {
+    // The Keep button sits inside the details it closes: removing open
+    // while it holds focus would drop focus to the body. The summary is the
+    // control that stays on screen, so it takes the focus back.
+    const calls: string[] = [];
+    const summary = {
+      focus: () => calls.push('focus summary'),
+    };
+    const details = {
+      removeAttribute: (name: string) => calls.push('remove ' + name),
+      querySelector: (selector: string) => (selector === 'summary' ? summary : null),
+    } as unknown as HTMLElement;
+
+    closeRetireDetails(details);
+
+    expect(calls).toEqual(['remove open', 'focus summary']);
   });
 
   it('waits on every cell while a write is unconfirmed', () => {

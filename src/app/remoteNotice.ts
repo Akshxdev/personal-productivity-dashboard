@@ -21,6 +21,10 @@ export interface RemoteNoticeActions {
   refreshMonth(): void;
   /** Re-read the backlog queue. */
   refreshBacklog(): void;
+  /** Re-read the habits rail: another tab ticked a habit. */
+  refreshHabits(): void;
+  /** Re-read the ideas panel: another tab edited or picked an idea. */
+  refreshIdeas(): void;
 }
 
 export interface RemoteNotice {
@@ -48,6 +52,8 @@ export function createRemoteNotice(
         actions.refreshWeek();
         actions.refreshMonth();
         actions.refreshBacklog();
+        actions.refreshHabits();
+        actions.refreshIdeas();
       }, 50);
     },
     dispose() {

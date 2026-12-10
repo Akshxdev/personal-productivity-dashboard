@@ -93,6 +93,38 @@ export function nextRowIndex(index: number, count: number, step: 1 | -1): number
   return (index + step + count) % count;
 }
 
+/**
+ * The one flush that cannot wait for React: a tab that is closing. It
+ * writes with `keepalive` so the request outlives the page, and a failure
+ * is reported through `onFailure` instead of being swallowed — the note
+ * row shows it the way any other failed save is shown.
+ */
+export async function flushNoteOnPageHide(args: {
+  id: string;
+  draft: string;
+  saved: string;
+  save: (
+    id: string,
+    note: string,
+    options: { keepalive: true },
+  ) => Promise<BacklogWriteResult>;
+  onFailure: (detail: string) => void;
+}): Promise<boolean> {
+  const next = args.draft.trim();
+  if (next === args.saved) return true;
+  try {
+    const result = await args.save(args.id, next, { keepalive: true });
+    if (!result.ok) {
+      args.onFailure(result.detail);
+      return false;
+    }
+    return true;
+  } catch {
+    args.onFailure('The note was not saved. The record did not answer.');
+    return false;
+  }
+}
+
 export interface BacklogPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   items: readonly BacklogItem[] | null;

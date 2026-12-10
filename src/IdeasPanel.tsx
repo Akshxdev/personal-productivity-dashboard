@@ -10,6 +10,7 @@ import {
   type IdeaStatus,
 } from './api';
 import { formatDayMinutes } from './DayGrid';
+import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 import {
   DEFAULT_IDEA_FILTER,
   STATUS_LABEL,
@@ -67,6 +68,44 @@ function formatStamp(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : STAMP.format(date);
 }
 
+/**
+ * Why this tag cannot be added, in the panel's words over the service's
+ * own limits: `MAX_TAG_LENGTH`/`MAX_TAGS` are imported from
+ * `service/ideas.mjs`, the module that enforces them, so the form and the
+ * record cannot drift apart on what a tag may be.
+ */
+export function ideaTagError(tag: string, tags: readonly string[]): string | null {
+  if (tag.length > MAX_TAG_LENGTH) {
+    return `A tag is at most ${MAX_TAG_LENGTH} characters.`;
+  }
+  if (tags.some((entry) => entry.toLowerCase() === tag.toLowerCase())) {
+    return 'That tag is already here.';
+  }
+  if (tags.length >= MAX_TAGS) {
+    return `An idea carries at most ${MAX_TAGS} tags.`;
+  }
+  return null;
+}
+
+/**
+ * Run an edit write and close the form only on its answer. Closing before
+ * the await reads as settled while the record may still refuse; a failed
+ * write keeps the form (and its words) open with the refusal showing.
+ */
+export async function submitIdeaEdit(args: {
+  write: () => Promise<IdeaWriteResult>;
+  onSaved: () => void;
+  onFailed: (detail: string) => void;
+}): Promise<boolean> {
+  const result = await args.write();
+  if (result.ok) {
+    args.onSaved();
+    return true;
+  }
+  args.onFailed(result.detail);
+  return false;
+}
+
 export interface IdeasPanelProps {
   /** The day a picked idea lands on. */
   day: string;
@@ -112,6 +151,7 @@ export function IdeasPanel({
   const [editTitle, setEditTitle] = useState('');
   const [editBody, setEditBody] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const [filter, setFilter] = useState<IdeaFilter>(initialFilter);
   const [pickingId, setPickingId] = useState<string | null>(null);
@@ -130,6 +170,9 @@ export function IdeasPanel({
   // Per-idea write attempts. A slower, older answer must not put its error on
   // a card that a newer attempt already answered.
   const writeTokens = useRef(new Map<string, number>());
+  // Synchronous twin of `savingEdit`: a second submit in the same tick must
+  // not send a second write before the saving state renders.
+  const editInFlight = useRef(false);
 
   const sorted = ideas ? sortIdeas(ideas) : [];
   const openCount = ideas ? ideas.filter((idea) => idea.status === 'open').length : 0;
@@ -233,15 +276,33 @@ export function IdeasPanel({
     focusEditButton(id);
   };
 
-  const saveEdit = async (event: FormEvent<HTMLFormElement>, idea: Idea) => {
-    event.preventDefault();
+  // The form stays open (in a saving state) until the write answers: only a
+  // saved edit closes it, and a refused one keeps the words with the reason.
+  const submitEdit = async (idea: Idea) => {
+    if (editInFlight.current) return;
     const title = editTitle.trim();
     if (title.length === 0) {
       setEditError('An idea needs a title.');
       return;
     }
-    stopEditing(idea.id);
-    await writeIdea(idea.id, { title, body: editBody.trim() });
+    editInFlight.current = true;
+    setSavingEdit(true);
+    setEditError(null);
+    try {
+      await submitIdeaEdit({
+        write: () => writeIdea(idea.id, { title, body: editBody.trim() }),
+        onSaved: () => stopEditing(idea.id),
+        onFailed: (detail) => setEditError(detail),
+      });
+    } finally {
+      editInFlight.current = false;
+      setSavingEdit(false);
+    }
+  };
+
+  const saveEdit = async (event: FormEvent<HTMLFormElement>, idea: Idea) => {
+    event.preventDefault();
+    await submitEdit(idea);
   };
 
   const onEditBodyKeyDown = (
@@ -250,13 +311,7 @@ export function IdeasPanel({
   ) => {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      const title = editTitle.trim();
-      if (title.length === 0) {
-        setEditError('An idea needs a title.');
-        return;
-      }
-      stopEditing(idea.id);
-      void writeIdea(idea.id, { title, body: editBody.trim() });
+      void submitEdit(idea);
     }
   };
 
@@ -518,7 +573,7 @@ export function IdeasPanel({
                         autoFocus
                         onChange={(event) => setEditTitle(event.target.value)}
                         onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
+                          if (event.key === 'Escape' && !savingEdit) {
                             event.preventDefault();
                             stopEditing(idea.id);
                           }
@@ -534,7 +589,7 @@ export function IdeasPanel({
                         rows={3}
                         onChange={(event) => setEditBody(event.target.value)}
                         onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
+                          if (event.key === 'Escape' && !savingEdit) {
                             event.preventDefault();
                             stopEditing(idea.id);
                             return;
@@ -548,12 +603,13 @@ export function IdeasPanel({
                         </p>
                       ) : null}
                       <div className="idea-edit-foot">
-                        <button type="submit" className="panel-button">
-                          Save
+                        <button type="submit" className="panel-button" disabled={savingEdit}>
+                          {savingEdit ? 'Saving…' : 'Save'}
                         </button>
                         <button
                           type="button"
                           className="panel-link"
+                          disabled={savingEdit}
                           onClick={() => stopEditing(idea.id)}
                         >
                           Cancel
@@ -728,16 +784,9 @@ function IdeaTags({
     event.preventDefault();
     const tag = draft.trim();
     if (tag.length === 0) return;
-    if (tag.length > 24) {
-      setError('A tag is at most 24 characters.');
-      return;
-    }
-    if (idea.tags.some((entry) => entry.toLowerCase() === tag.toLowerCase())) {
-      setError('That tag is already here.');
-      return;
-    }
-    if (idea.tags.length >= 8) {
-      setError('An idea carries at most 8 tags.');
+    const tagError = ideaTagError(tag, idea.tags);
+    if (tagError) {
+      setError(tagError);
       return;
     }
     setError(null);

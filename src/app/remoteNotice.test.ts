@@ -45,6 +45,8 @@ function surfaces(): { calls: string[]; actions: RemoteNoticeActions } {
       refreshWeek: () => calls.push('week'),
       refreshMonth: () => calls.push('month'),
       refreshBacklog: () => calls.push('backlog'),
+      refreshHabits: () => calls.push('habits'),
+      refreshIdeas: () => calls.push('ideas'),
     },
   };
 }
@@ -61,7 +63,7 @@ describe('the remote notice', () => {
 
     expect(clock.pending()).toBe(1);
     clock.run();
-    expect(calls).toEqual(['log', 'day', 'week', 'month', 'backlog']);
+    expect(calls).toEqual(['log', 'day', 'week', 'month', 'backlog', 'habits', 'ideas']);
   });
 
   it('a later notice with a lower seq is still a new fact', () => {
@@ -75,8 +77,8 @@ describe('the remote notice', () => {
     clock.run();
 
     expect(calls).toEqual([
-      'log', 'day', 'week', 'month', 'backlog',
-      'log', 'day', 'week', 'month', 'backlog',
+      'log', 'day', 'week', 'month', 'backlog', 'habits', 'ideas',
+      'log', 'day', 'week', 'month', 'backlog', 'habits', 'ideas',
     ]);
   });
 

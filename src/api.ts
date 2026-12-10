@@ -430,8 +430,9 @@ export interface FetchDayOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   /**
-   * Let the request outlive the page. The closing-tab flush of a note sets it
-   * so the browser finishes the write after the document is gone.
+   * Let the request outlive the page (the `pagehide` flush). The worker
+   * transport already survives navigation; this is for the fetch fallback,
+   * where `keepalive` is what keeps a closing tab's write in flight.
    */
   keepalive?: boolean;
 }

@@ -1703,3 +1703,36 @@ describe('exportState and importState', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('saveBacklogNote keepalive', () => {
+  const backlogItem = {
+    id: 'backlog-1',
+    blockId: 'block-1',
+    cause: 'missed',
+    note: 'typed while closing',
+    status: 'open',
+    day: '2026-12-08',
+    startMin: 540,
+    endMin: 600,
+    title: 'Deep work',
+    enteredAt: '2026-12-08T10:00:00.000Z',
+    updatedAt: '2026-12-08T10:00:00.000Z',
+    resolvedAt: null,
+    rescheduledBlockId: null,
+    rescheduledDay: null,
+    late: false,
+    dropReason: null,
+  };
+
+  it('passes keepalive to the fetch when the caller asks for it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(backlogItem));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await saveBacklogNote('backlog-1', 'typed while closing', { keepalive: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(init.keepalive).toBe(true);
+    expect(init.method).toBe('PATCH');
+  });
+});

@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Idea } from './api';
-import { IdeasPanel, type IdeasStatus } from './IdeasPanel';
+import { IdeasPanel, ideaTagError, submitIdeaEdit, type IdeasStatus } from './IdeasPanel';
+import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 import type { IdeaFilter, IdeaListWriteResult, IdeaWriteResult } from './ideas';
 
 /**
@@ -149,6 +150,75 @@ describe('the queue and its filters', () => {
       /aria-label="Move Rework the landing page up the queue"[^>]*disabled/,
     );
     expect(html).toMatch(/aria-label="Move Read the paper down the queue"[^>]*disabled/);
+  });
+});
+
+describe('saving an edit', () => {
+  it('keeps the form open until the write answers, then closes it', async () => {
+    let release: (result: IdeaWriteResult) => void = () => undefined;
+    const gate = new Promise<IdeaWriteResult>((resolve) => {
+      release = resolve;
+    });
+    const events: string[] = [];
+
+    const saving = submitIdeaEdit({
+      write: () => gate,
+      onSaved: () => events.push('saved'),
+      onFailed: () => events.push('failed'),
+    });
+
+    // While the answer is still out, the form must not close as if settled.
+    await Promise.resolve();
+    expect(events).toEqual([]);
+
+    release({ ok: true, value: idea({ title: 'New title' }) });
+    await expect(saving).resolves.toBe(true);
+    expect(events).toEqual(['saved']);
+  });
+
+  it('keeps the form open and shows the refusal when the write fails', async () => {
+    const events: string[] = [];
+    const failures: string[] = [];
+
+    const saved = await submitIdeaEdit({
+      write: async () => ({ ok: false, detail: 'The change was refused.' }),
+      onSaved: () => events.push('saved'),
+      onFailed: (detail) => failures.push(detail),
+    });
+
+    expect(saved).toBe(false);
+    expect(events).toEqual([]);
+    expect(failures).toEqual(['The change was refused.']);
+  });
+});
+
+describe('the tag limits are the service limits', () => {
+  it('refuses a tag longer than the service allows, in its numbers', () => {
+    expect(ideaTagError('x'.repeat(MAX_TAG_LENGTH + 1), [])).toBe(
+      `A tag is at most ${MAX_TAG_LENGTH} characters.`,
+    );
+    expect(ideaTagError('short', [])).toBeNull();
+  });
+
+  it('refuses more tags than the service allows, in its numbers', () => {
+    const full = Array.from({ length: MAX_TAGS }, (_, index) => `tag-${index}`);
+    expect(ideaTagError('one more', full)).toBe(
+      `An idea carries at most ${MAX_TAGS} tags.`,
+    );
+  });
+
+  it('imports the limits from the service module instead of copying them', async () => {
+    const panelSource =
+      (import.meta.glob('./IdeasPanel.tsx', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }) as Record<string, string>)['./IdeasPanel.tsx'] ?? '';
+    expect(panelSource).toContain("from '../service/ideas.mjs'");
+    expect(panelSource).toContain('MAX_TAG_LENGTH');
+    expect(panelSource).toContain('MAX_TAGS');
+    expect(panelSource).not.toMatch(/tag\.length > 24/);
+    expect(panelSource).not.toMatch(/tags\.length >= 8/);
   });
 });
 

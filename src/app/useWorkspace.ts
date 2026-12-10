@@ -826,6 +826,12 @@ export function useWorkspace() {
       },
       refreshMonth: () => setMonthReload((count) => count + 1),
       refreshBacklog: () => setBacklogReload((count) => count + 1),
+      // The standing rails project the same log, so they refresh on the same
+      // notice: habits (a tick elsewhere) and ideas (an edit or a pick
+      // elsewhere). Without these, another tab's tick or idea edit stayed
+      // stale here, and a write made from the stale copy could overwrite it.
+      refreshHabits: () => setHabitsReload((count) => count + 1),
+      refreshIdeas: () => setIdeasReload((count) => count + 1),
     });
 
     const onMessage = (event: MessageEvent): void => {
