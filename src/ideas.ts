@@ -100,6 +100,11 @@ export function applyIdeaPatch(idea: Idea, patch: IdeaPatch): Idea {
   return next;
 }
 
+/** The status `x` asks for: done toggles back to open; anything else is done. */
+export function toggleDoneStatus(status: IdeaStatus): IdeaStatus {
+  return status === 'done' ? 'open' : 'done';
+}
+
 /**
  * The tags that appear on at least one tagged thing, alphabetically. Takes the
  * smallest shape it reads - a tag list - so the ideas panel and the archive
