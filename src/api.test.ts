@@ -5,6 +5,7 @@ import {
   createBlock,
   createIdea,
   exportArchive,
+  exportState,
   fetchDay,
   fetchDayLog,
   fetchIdeas,
@@ -19,6 +20,7 @@ import {
   patchBlock,
   patchIdea,
   importArchive,
+  importState,
   pickIdea,
   saveNote,
   setNoteCheck,
@@ -1073,14 +1075,21 @@ describe('the worker transport', () => {
       | { type: 'result'; status: number; body: unknown }
       | { type: 'error'; error: string }
       | null,
-  ): { port: FakePort; posted: Array<{ requestId: string; method: string; path: string; body?: unknown }> } {
-    const listeners: Array<(event: MessageEvent) => void> = [];
+  ): {
+    port: FakePort;
+    posted: Array<{ requestId: string; method: string; path: string; body?: unknown }>;
+    emit: (type: string, event: unknown) => void;
+  } {
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
     const posted: Array<{
       requestId: string;
       method: string;
       path: string;
       body?: unknown;
     }> = [];
+    const emit = (type: string, event: unknown): void => {
+      for (const listener of listeners.get(type) ?? []) listener(event);
+    };
     const port: FakePort = {
       postMessage(message: unknown) {
         const request = message as {
@@ -1093,16 +1102,16 @@ describe('the worker transport', () => {
         const answer = reply(request);
         if (!answer) return;
         queueMicrotask(() => {
-          for (const listener of listeners) {
-            listener({ data: { ...answer, requestId: request.requestId } } as MessageEvent);
-          }
+          emit('message', { data: { ...answer, requestId: request.requestId } });
         });
       },
-      addEventListener(_type, listener) {
-        listeners.push(listener);
+      addEventListener(type, listener) {
+        const forType = listeners.get(type) ?? [];
+        forType.push(listener as (event: unknown) => void);
+        listeners.set(type, forType);
       },
     };
-    return { port, posted };
+    return { port, posted, emit };
   }
 
   it('asks the worker instead of the service, with the same path and method', async () => {
@@ -1185,6 +1194,91 @@ describe('the worker transport', () => {
     vi.stubGlobal('window', { __ppdWorker: port });
     return fetchDay('2026-12-04', { timeoutMs: 50 });
   }
+
+  it('fails every waiting call when the worker fails to load', async () => {
+    const { port, emit } = fakePort(() => null);
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const first = dayRequest(port);
+    const second = dayRequest(port);
+    emit('error', { type: 'error', message: 'the module could not be fetched' });
+
+    await expect(first).rejects.toMatchObject({
+      name: 'DayRequestError',
+      detail: 'The data worker could not be loaded.',
+    });
+    await expect(second).rejects.toMatchObject({ name: 'DayRequestError' });
+  });
+
+  it('fails every waiting call when the worker sends a message it cannot read', async () => {
+    const { port, emit } = fakePort(() => null);
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const waiting = dayRequest(port);
+    emit('messageerror', { type: 'messageerror' });
+
+    await expect(waiting).rejects.toMatchObject({
+      name: 'DayRequestError',
+      detail: 'The data worker sent a message this page cannot read.',
+    });
+  });
+
+  it('fails every waiting call on the worker fatal notice, which names no request', async () => {
+    const { port, emit } = fakePort(() => null);
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const waiting = dayRequest(port);
+    emit('message', { data: { type: 'fatal', error: 'IndexedDB is not available' } });
+
+    await expect(waiting).rejects.toMatchObject({
+      name: 'DayRequestError',
+      detail: 'IndexedDB is not available',
+    });
+  });
+
+  it('gives a read a deadline and a write none, so a late commit is not a failed write', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { port } = fakePort((request) =>
+        request.path.startsWith('/api/day')
+          ? { type: 'result', status: 200, body: payload }
+          : request.path === '/api/export'
+            ? { type: 'result', status: 200, body: new Uint8Array([1, 2, 3]) }
+            : request.path === '/api/import'
+              ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
+              : { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } },
+      );
+      vi.stubGlobal('window', { __ppdWorker: port });
+      vi.stubGlobal('fetch', vi.fn());
+
+      await wipeAll();
+      await importState(new Uint8Array([1, 2, 3]));
+      expect(timeout).not.toHaveBeenCalled();
+
+      await fetchDay('2026-12-04');
+      expect(timeout).toHaveBeenCalledWith(800);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('still lets the caller abort a write', async () => {
+    const { port } = fakePort(() => null);
+    vi.stubGlobal('window', { __ppdWorker: port });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const controller = new AbortController();
+    const waiting = createBlock(
+      { day: '2026-12-04', startMin: 540, endMin: 570, title: 'Abandoned' },
+      { signal: controller.signal },
+    );
+    controller.abort(new Error('the drawer closed'));
+
+    await expect(waiting).rejects.toMatchObject({ message: 'the drawer closed' });
+  });
 });
 
 /**
@@ -1217,7 +1311,7 @@ describe('the archive over the worker transport', () => {
   ];
 
   function port() {
-    const listeners: Array<(event: MessageEvent) => void> = [];
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
     const posted: Array<{ path: string; method: string; body?: unknown }> = [];
     const worker = {
       postMessage(message: unknown) {
@@ -1239,15 +1333,15 @@ describe('the archive over the worker transport', () => {
                   ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
                   : { type: 'result', status: 404, body: { error: 'not_found' } };
         queueMicrotask(() => {
-          for (const listener of listeners) {
-            listener({
-              data: { ...answer, requestId: request.requestId },
-            } as MessageEvent);
+          for (const listener of listeners.get('message') ?? []) {
+            listener({ data: { ...answer, requestId: request.requestId } });
           }
         });
       },
-      addEventListener(_type: string, listener: (event: MessageEvent) => void) {
-        listeners.push(listener);
+      addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        const forType = listeners.get(type) ?? [];
+        forType.push(listener as (event: unknown) => void);
+        listeners.set(type, forType);
       },
     };
     return { worker, posted };
@@ -1306,5 +1400,148 @@ describe('the archive over the worker transport', () => {
 
     await expect(wipeAll()).resolves.toEqual({ lastSeq: 0 });
     expect(posted).toEqual([{ path: '/api/wipe', method: 'POST', body: undefined }]);
+  });
+});
+
+/**
+ * The two halves of the archive on their own: the checkpoint bytes out and the
+ * checkpoint bytes back in. The archive tests above cover the zip around them;
+ * these cover the transport, whose failure modes are "answered with something
+ * that is not bytes" and "refused, and said why".
+ */
+describe('exportState and importState', () => {
+  interface PageWorker {
+    postMessage(message: unknown): void;
+    addEventListener(type: string, listener: (event: unknown) => void): void;
+  }
+
+  function pagePort(
+    answer: (request: { method: string; path: string; body?: unknown }) =>
+      | { type: 'result'; status: number; body: unknown }
+      | { type: 'error'; error: string },
+  ): { worker: PageWorker; posted: Array<{ method: string; path: string; body?: unknown }> } {
+    const listeners = new Map<string, Array<(event: unknown) => void>>();
+    const posted: Array<{ method: string; path: string; body?: unknown }> = [];
+    const worker: PageWorker = {
+      postMessage(message: unknown) {
+        const request = message as { requestId: string; method: string; path: string; body?: unknown };
+        posted.push({ method: request.method, path: request.path, body: request.body });
+        const reply = answer(request);
+        queueMicrotask(() => {
+          for (const listener of listeners.get('message') ?? []) {
+            listener({ data: { ...reply, requestId: request.requestId } });
+          }
+        });
+      },
+      addEventListener(type, listener) {
+        const forType = listeners.get(type) ?? [];
+        forType.push(listener);
+        listeners.set(type, forType);
+      },
+    };
+    return { worker, posted };
+  }
+
+  it('exports the worker checkpoint as bytes', async () => {
+    const bytes = new Uint8Array([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65]);
+    const { worker, posted } = pagePort(() => ({ type: 'result', status: 200, body: bytes }));
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(exportState()).resolves.toEqual(bytes);
+    expect(posted).toEqual([{ method: 'GET', path: '/api/export', body: undefined }]);
+  });
+
+  it('refuses a worker export that is not bytes', async () => {
+    const { worker } = pagePort(() => ({ type: 'result', status: 200, body: { bytes: [] } }));
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(exportState()).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: 'The data worker answered with a malformed export',
+    });
+  });
+
+  it('exports over HTTP when there is no worker', async () => {
+    const bytes = new Uint8Array([0x53, 0x51, 0x4c, 0x69, 0x74, 0x65]);
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => bytes.buffer,
+    }));
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(exportState()).resolves.toEqual(bytes);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4317/api/export',
+      expect.objectContaining({ method: 'GET' }),
+    );
+  });
+
+  it('imports through the worker and reports what was committed', async () => {
+    const { worker, posted } = pagePort(() => ({
+      type: 'result',
+      status: 200,
+      body: { imported: 2, lastSeq: 2 },
+    }));
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    const bytes = new Uint8Array([1, 2, 3]);
+    await expect(importState(bytes)).resolves.toEqual({ imported: 2, lastSeq: 2 });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.path).toBe('/api/import');
+    expect(posted[0]!.method).toBe('POST');
+    expect(posted[0]!.body).toEqual(bytes);
+  });
+
+  it('carries the refusal of an import this build cannot replay', async () => {
+    const { worker } = pagePort(() => ({
+      type: 'result',
+      status: 400,
+      body: { error: 'invalid_import', detail: 'Event x cannot be replayed.' },
+    }));
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(importState(new Uint8Array([9]))).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 400,
+      detail: 'Event x cannot be replayed.',
+    });
+  });
+
+  it('refuses a malformed import result instead of reporting zero rows', async () => {
+    const { worker } = pagePort(() => ({
+      type: 'result',
+      status: 200,
+      body: { imported: 'lots' },
+    }));
+    vi.stubGlobal('window', { __ppdWorker: worker });
+    vi.stubGlobal('fetch', vi.fn());
+
+    await expect(importState(new Uint8Array([1]))).rejects.toMatchObject({
+      name: 'DayRequestError',
+      message: 'Service answered with a malformed import result',
+    });
+  });
+
+  it('imports over HTTP with the SQLite content type when there is no worker', async () => {
+    const fetchMock = vi.fn(async () => response({ imported: 1, lastSeq: 1 }));
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('fetch', fetchMock);
+
+    const bytes = new Uint8Array([1, 2, 3]);
+    await expect(importState(bytes)).resolves.toEqual({ imported: 1, lastSeq: 1 });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4317/api/import',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+      }),
+    );
   });
 });

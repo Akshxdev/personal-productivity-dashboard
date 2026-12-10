@@ -42,6 +42,7 @@ import {
 import { annotateEvent, readDayLog } from '../service/log.mjs'
 import {
   createHabit,
+  findHabit,
   readHabitsSurface,
   rebuildHabits,
   updateHabit,
@@ -51,6 +52,7 @@ import { startUrgent } from '../service/interrupt.mjs'
 import { readQueuedUrgent, rebuildUrgentQueue } from '../service/urgent-queue.mjs'
 import { copyDayPlan, moveBlockToDay, readWeekProjection } from '../service/week.mjs'
 import { monthKeyFrom, readMonthProjection } from '../service/month.mjs'
+import { SqlJsStatements } from '../service/sqljs-statements.mjs'
 
 /**
  * The router: the v1 request surface, answered from the engine's view.
@@ -227,57 +229,15 @@ function daysOf(rows) {
 /* The service-shaped database                                         */
 /* ------------------------------------------------------------------ */
 
-/**
- * A `node:sqlite`-shaped handle over a sql.js `Database`, for the five methods
- * `service/*.mjs` use. It is `service/driver-sqljs.mjs` without the file
- * persistence and without loading a second sql.js instance: this one is handed
- * the instance the engine already loaded, which is the one whose wasm URL the
- * worker bundle can resolve.
+/*
+ * The domain database is driven through `service/sqljs-statements.mjs` — the
+ * same statement layer the service's sql.js driver builds — handed the sql.js
+ * instance the engine already loaded, which is the one whose wasm URL the
+ * worker bundle resolves. Sharing it rather than keeping a private copy is what
+ * keeps this file from leaking a WASM statement per `prepare()`: a page that
+ * answers every request with a fresh statement never frees one, and the leak is
+ * invisible until the tab has been open for a while.
  */
-function serviceHandle(database) {
-  const bindings = (args) =>
-    /** @type {any} */ (args.map((value) => (value === undefined ? null : value)))
-
-  return {
-    exec(script) {
-      database.exec(String(script))
-    },
-    prepare(sql) {
-      const statement = database.prepare(String(sql))
-      return {
-        run(...args) {
-          statement.bind(bindings(args))
-          statement.step()
-          statement.reset()
-          return { changes: database.getRowsModified() }
-        },
-        get(...args) {
-          statement.bind(bindings(args))
-          if (!statement.step()) {
-            statement.reset()
-            return undefined
-          }
-          const row = statement.getAsObject()
-          statement.reset()
-          return row
-        },
-        all(...args) {
-          const rows = []
-          statement.bind(bindings(args))
-          while (statement.step()) rows.push(statement.getAsObject())
-          statement.reset()
-          return rows
-        },
-        free() {
-          statement.free()
-        },
-      }
-    },
-    close() {
-      database.close()
-    },
-  }
-}
 
 /** The notes projection, which v1 has no rebuild for: the text is in the log. */
 function rebuildNotes(db) {
@@ -327,6 +287,16 @@ function answer(status, body) {
   return { status, body }
 }
 
+/**
+ * A success answer whose body is a read of the mirror, plus the way to read it
+ * again. `handle` uses `render` only when `settle()` had to rebuild the mirror:
+ * a payload computed before that rebuild can only describe the history this tab
+ * had replayed, which is not the record any more.
+ */
+function projected(status, body, render) {
+  return { status, body, render }
+}
+
 function failure(result) {
   return answer(typeof result.status === 'number' ? result.status : 400, {
     error: result.error,
@@ -355,6 +325,36 @@ function decode(value) {
 /* ------------------------------------------------------------------ */
 
 /**
+ * Run `work` after every earlier piece of work, one at a time.
+ *
+ * A command appends its rows to the shared mirror with `seq = NULL` and then
+ * suspends on `settle()` while the journal commits. A second request that
+ * entered `route()` in that window would read a row the record has not agreed
+ * to yet, and `settle()` in the second request would find the first request's
+ * still-unsettled rows and commit a second copy of them. Serialising the
+ * requests is what makes "one request at a time" true of the mirror as well as
+ * of the call.
+ *
+ * A failed request does not break the queue: the next one still runs, and still
+ * sees whatever state the failure left behind.
+ */
+export function serialQueue() {
+  /** @type {Promise<unknown>} */
+  let tail = Promise.resolve()
+  return /** @type {<T>(work: () => Promise<T>) => Promise<T>} */ (
+    (work) => {
+      // `then(work, work)` so a rejected predecessor does not skip this one.
+      const run = tail.then(work, work)
+      tail = run.then(
+        () => undefined,
+        () => undefined,
+      )
+      return run
+    }
+  )
+}
+
+/**
  * @param {{
  *   engine: import('./engine').Engine,
  *   now?: () => Date,
@@ -365,8 +365,21 @@ export async function createRouter(options) {
   const clock = typeof options.now === 'function' ? options.now : () => new Date()
   const SQL = await loadSqlJs()
 
-  /** @type {{ database: import('sql.js').Database, db: any, seq: number } | null} */
+  /** @type {{ db: any, seq: number, generation: number } | null} */
   let state = null
+
+  /**
+   * The log generation this mirror was built from. The engine bumps it
+   * whenever its view is rebuilt from seq 0 or swapped wholesale, so a
+   * cross-tab wipe-plus-write or import — even one landing on the same seq, or
+   * a higher one — reads here as a different history instead of passing a
+   * seq comparison and being spliced onto this mirror's prefix. `undefined`
+   * only for an engine-like double that predates the counter; then the seq
+   * comparison is all there is.
+   */
+  function engineGeneration() {
+    return typeof engine.logGeneration === 'number' ? engine.logGeneration : undefined
+  }
 
   function db() {
     if (!state) throw new Error('the router is not open')
@@ -376,23 +389,41 @@ export async function createRouter(options) {
   async function openDomain() {
     if (state) {
       try {
-        state.database.close()
+        // Through the handle, so the cached statements are freed before the
+        // database behind them goes away.
+        state.db.close()
       } catch {
         // A database that cannot close is gone anyway.
       }
     }
-    const database = new SQL.Database()
-    const handle = serviceHandle(database)
+    const handle = new SqlJsStatements(new SQL.Database())
     handle.exec('PRAGMA foreign_keys = ON;')
     handle.exec(DOMAIN_SCHEMA_SQL)
-    state = { database, db: handle, seq: 0 }
+    state = { db: handle, seq: 0, generation: engineGeneration() }
     return state
   }
 
-  /** Put every view event this database has not seen into its log. */
+  /**
+   * Put every view event this database has not seen into its log.
+   *
+   * A log whose generation differs from this mirror's was wiped or replaced:
+   * replaying nothing (or only the tail) would leave the mirror serving a
+   * history that no longer exists, or splicing a new tail onto a deleted
+   * prefix. `ensureOpen` is what rebuilds in that case, and it runs before
+   * every request and across every `settle()`, so this functions as a
+   * backstop: if a generation does slip past, replaying into such a mirror
+   * would invent facts, so it refuses rather than splices.
+   */
   function replayView() {
     const last = engine.lastSeq
     if (!state || last <= state.seq) return
+    if (
+      state.generation !== undefined &&
+      engineGeneration() !== undefined &&
+      state.generation !== engineGeneration()
+    ) {
+      throw new Error('the log was replaced under this mirror; refusing to splice it')
+    }
 
     const missing = engine.viewEvents(state.seq)
     if (missing.length === 0) {
@@ -437,7 +468,22 @@ export async function createRouter(options) {
   }
 
   async function ensureOpen() {
-    if (!state) await openDomain()
+    if (!state) {
+      await openDomain()
+    } else if (
+      engine.lastSeq < state.seq ||
+      (state.generation !== undefined &&
+        engineGeneration() !== undefined &&
+        state.generation !== engineGeneration())
+    ) {
+      // The record was wiped (here or in another tab), replaced by a shorter
+      // one, or replaced by one of the same or greater length under a new
+      // generation. This mirror is a projection of a history that no longer
+      // exists — or only of its prefix — so serving it would answer with
+      // facts the record has thrown away or never held. The note checks go
+      // with the log they were ticked against.
+      await resetDomain({ keepChecks: false })
+    }
     replayView()
     recordInstallDay(db(), clock())
   }
@@ -446,9 +492,14 @@ export async function createRouter(options) {
    * Write the rows a command appended to the journal, before the answer is
    * sent. The seqs the engine assigns are stamped back onto the rows, so the
    * next replay knows what it has already seen.
+   *
+   * Returns true when the mirror had to be rebuilt from the whole log because
+   * another tab committed between this tab's replay and this commit. The answer
+   * computed before that rebuild describes a history that is no longer the
+   * whole one, so `handle` reads its body again.
    */
   async function settle() {
-    if (!state) return
+    if (!state) return false
     const pending = db()
       .prepare(
         `SELECT rowid AS rid, id, at, day, type, payload
@@ -457,9 +508,10 @@ export async function createRouter(options) {
           ORDER BY rowid`,
       )
       .all()
-    if (pending.length === 0) return
+    if (pending.length === 0) return false
 
     const inputs = pending.map((row) => toEngineInput(row))
+    const generationBefore = engineGeneration()
     let result
     try {
       result = await engine.appendMany(inputs)
@@ -470,11 +522,19 @@ export async function createRouter(options) {
       throw error
     }
 
-    if (result.lastSeq !== state.seq + inputs.length) {
-      // Another tab wrote between this tab's replay and its commit. The log
-      // now holds three interleaved histories; rebuild rather than splice.
+    if (
+      result.lastSeq !== state.seq + inputs.length ||
+      (generationBefore !== undefined &&
+        engineGeneration() !== undefined &&
+        generationBefore !== engineGeneration())
+    ) {
+      // Another tab wrote between this tab's replay and its commit — possibly
+      // wiping or replacing the whole log and landing back on the very seq
+      // this commit would have produced. The log now holds interleaved or
+      // spliced histories; rebuild rather than stamp this seq onto a mirror
+      // of a different generation.
       await resetDomain()
-      return
+      return true
     }
 
     const update = db().prepare('UPDATE events SET seq = ? WHERE rowid = ?')
@@ -483,6 +543,20 @@ export async function createRouter(options) {
     }
     state.seq = result.lastSeq
     rebuildAll(db(), daysOf(pending))
+    return false
+  }
+
+  /**
+   * Whether the mirror holds rows no commit has claimed yet. `route()` writes
+   * new rows with `seq = NULL` and `settle()` stamps them; a row still NULL
+   * after `route()` returns is one whose command failed before its commit.
+   */
+  function hasPendingRows() {
+    if (!state) return false
+    const row = db()
+      .prepare('SELECT 1 AS one FROM events WHERE seq IS NULL LIMIT 1')
+      .get()
+    return row !== null && row !== undefined
   }
 
   /**
@@ -620,9 +694,11 @@ export async function createRouter(options) {
   function handleCreateBlock(body, now) {
     const created = createBlock(db(), body, now)
     if (!created.ok) return failure(created)
-    const written = readDayBlock(db(), created.block.day, created.block.id, now)
+    const day = created.block.day
+    const id = created.block.id
+    const written = readDayBlock(db(), day, id, now)
     if (!written) return answer(500, { error: 'internal_error' })
-    return answer(201, written)
+    return projected(201, written, () => readDayBlock(db(), day, id, now) ?? written)
   }
 
   function handleUpdateBlock(id, body, now) {
@@ -630,18 +706,22 @@ export async function createRouter(options) {
     const updated = updateBlock(db(), id, body, now)
     if (updated === null) return notFound('No block with that id.')
     if (!updated.ok) return failure(updated)
-    const written = readDayBlock(db(), updated.block.day, updated.block.id, now)
+    const day = updated.block.day
+    const blockId = updated.block.id
+    const written = readDayBlock(db(), day, blockId, now)
     if (!written) return answer(500, { error: 'internal_error' })
-    return answer(200, written)
+    return projected(200, written, () => readDayBlock(db(), day, blockId, now) ?? written)
   }
 
   function handleMoveBlock(id, body, now) {
     const moved = moveBlockToDay(db(), id, body, now)
     if (moved === null) return notFound('No block with that id.')
     if (!moved.ok) return failure(moved)
-    const written = readDayBlock(db(), moved.block.day, moved.block.id, now)
+    const day = moved.block.day
+    const blockId = moved.block.id
+    const written = readDayBlock(db(), day, blockId, now)
     if (!written) return answer(500, { error: 'internal_error' })
-    return answer(200, written)
+    return projected(200, written, () => readDayBlock(db(), day, blockId, now) ?? written)
   }
 
   function handleSessionWrite(id, action, now) {
@@ -656,20 +736,20 @@ export async function createRouter(options) {
       })
     }
 
-    const payload = dayPayload(result.day, now)
-    if (result.queuedStart) {
-      return answer(200, {
-        ...payload,
-        queuedStart: {
+    const queued = result.queuedStart
+      ? {
           queueId: result.queuedStart.queueId,
           blockId: result.queuedStart.blockId,
           title: result.queuedStart.title,
           started: result.queuedStart.started,
           reason: result.queuedStart.reason,
-        },
-      })
+        }
+      : null
+    const render = () => {
+      const fresh = dayPayload(result.day, now)
+      return queued ? { ...fresh, queuedStart: queued } : fresh
     }
-    return answer(200, payload)
+    return projected(200, render(), render)
   }
 
   function handleUrgent(body, now) {
@@ -684,15 +764,16 @@ export async function createRouter(options) {
       }
       return failure(result)
     }
-    return answer(result.repeated ? 200 : 201, {
+    const interruption = {
+      resolution: result.resolution,
+      repeated: result.repeated,
+      backlogItem: result.item ?? null,
+      queued: result.queued ?? null,
+    }
+    return projected(result.repeated ? 200 : 201, { day: dayPayload(result.day, now), interruption }, () => ({
       day: dayPayload(result.day, now),
-      interruption: {
-        resolution: result.resolution,
-        repeated: result.repeated,
-        backlogItem: result.item ?? null,
-        queued: result.queued ?? null,
-      },
-    })
+      interruption,
+    }))
   }
 
   function handleCopyDay(fromDay, body, now) {
@@ -707,19 +788,22 @@ export async function createRouter(options) {
     }
     const result = copyDayPlan(db(), fromDay, body.to, now)
     if (!result.ok) return failure(result)
-    return answer(201, {
-      from: result.from,
-      day: result.day,
-      blocks: result.blocks,
-      copied: result.copied,
-    })
+    const ids = result.blocks.map((block) => block.id)
+    const render = () => {
+      const blocks = ids
+        .map((id) => readDayBlock(db(), result.day, id, now))
+        .filter((block) => block !== null)
+      return { from: result.from, day: result.day, blocks, copied: blocks.length }
+    }
+    return projected(201, render(), render)
   }
 
   function handleAnnotateEvent(id, body, now) {
     const written = annotateEvent(db(), id, body, now)
     if (written === null) return notFound('No event with that id.')
     if (!written.ok) return failure(written)
-    return answer(201, readDayLog(db(), written.day, now))
+    const day = written.day
+    return projected(201, readDayLog(db(), day, now), () => readDayLog(db(), day, now))
   }
 
   function handleWriteNote(dayKey, body, now) {
@@ -731,7 +815,7 @@ export async function createRouter(options) {
     }
     const written = writeNote(db(), dayKey, body, now)
     if (!written.ok) return failure(written)
-    return answer(200, written.note)
+    return projected(200, written.note, () => readNote(db(), dayKey))
   }
 
   function handleWriteCheck(dayKey, body) {
@@ -746,7 +830,7 @@ export async function createRouter(options) {
       if (written.error === 'not_found') return notFound(written.detail)
       return failure(written)
     }
-    return answer(200, written.note)
+    return projected(200, written.note, () => readNote(db(), dayKey))
   }
 
   function handleRebuildDay(dayKey) {
@@ -775,7 +859,8 @@ export async function createRouter(options) {
   function handleCreateIdea(body, now) {
     const created = createIdea(db(), body, now)
     if (!created.ok) return failure(created)
-    return answer(201, created.idea)
+    const id = created.idea.id
+    return projected(201, created.idea, () => findIdea(db(), id) ?? created.idea)
   }
 
   function handleUpdateIdea(id, body, now) {
@@ -783,7 +868,7 @@ export async function createRouter(options) {
     const updated = updateIdea(db(), id, body, now)
     if (updated === null) return notFound('No idea with that id.')
     if (!updated.ok) return failure(updated)
-    return answer(200, updated.idea)
+    return projected(200, updated.idea, () => findIdea(db(), id) ?? updated.idea)
   }
 
   function handlePickIdea(id, body, now) {
@@ -791,18 +876,24 @@ export async function createRouter(options) {
     const picked = pickIdea(db(), id, body, now)
     if (picked === null) return notFound('No idea with that id.')
     if (!picked.ok) return failure(picked)
-    const block = readDayBlock(db(), picked.block.day, picked.block.id, now)
+    const day = picked.block.day
+    const blockId = picked.block.id
+    const block = readDayBlock(db(), day, blockId, now)
     if (!block) return answer(500, { error: 'internal_error' })
-    return answer(201, { idea: picked.idea, block })
+    return projected(201, { idea: picked.idea, block }, () => ({
+      idea: findIdea(db(), id) ?? picked.idea,
+      block: readDayBlock(db(), day, blockId, now) ?? block,
+    }))
   }
 
   function handleReorderIdeas(body, now) {
     const reordered = reorderIdeas(db(), body, now)
     if (!reordered.ok) return failure(reordered)
-    return answer(200, {
-      ideas: reordered.ideas,
-      generatedAt: clock().toISOString(),
-    })
+    return projected(
+      200,
+      { ideas: reordered.ideas, generatedAt: clock().toISOString() },
+      () => ({ ideas: readIdeas(db()), generatedAt: clock().toISOString() }),
+    )
   }
 
   function handleBacklogSweep(dayKey, now) {
@@ -814,10 +905,9 @@ export async function createRouter(options) {
     }
     const swept = sweepMissedBacklog(db(), dayKey, now)
     if (!swept.ok) return failure(swept)
-    return answer(200, {
-      ...readBacklogPayload(db(), now),
-      swept: { day: dayKey, entered: swept.entered, existing: swept.existing },
-    })
+    const summary = { day: dayKey, entered: swept.entered, existing: swept.existing }
+    const render = () => ({ ...readBacklogPayload(db(), now), swept: summary })
+    return projected(200, render(), render)
   }
 
   function handleBacklogNote(id, body, now) {
@@ -825,7 +915,7 @@ export async function createRouter(options) {
     const written = writeBacklogNote(db(), id, body, now)
     if (written === null) return notFound('No backlog item with that id.')
     if (!written.ok) return failure(written)
-    return answer(200, written.item)
+    return projected(200, written.item, () => findBacklogItem(db(), id) ?? written.item)
   }
 
   function handleBacklogReschedule(id, body, now) {
@@ -833,16 +923,21 @@ export async function createRouter(options) {
     const result = rescheduleBacklogItem(db(), id, body, now)
     if (result === null) return notFound('No backlog item with that id.')
     if (!result.ok) return failure(result)
-    const block = readDayBlock(db(), result.block.day, result.block.id, now)
+    const day = result.block.day
+    const blockId = result.block.id
+    const block = readDayBlock(db(), day, blockId, now)
     if (!block) return answer(500, { error: 'internal_error' })
-    return answer(200, { item: result.item, block })
+    return projected(200, { item: result.item, block }, () => ({
+      item: findBacklogItem(db(), id) ?? result.item,
+      block: readDayBlock(db(), day, blockId, now) ?? block,
+    }))
   }
 
   function handleBacklogDone(id, now) {
     const result = completeBacklogItemLate(db(), id, now)
     if (result === null) return notFound('No backlog item with that id.')
     if (!result.ok) return failure(result)
-    return answer(200, result.item)
+    return projected(200, result.item, () => findBacklogItem(db(), id) ?? result.item)
   }
 
   function handleBacklogDrop(id, body, now) {
@@ -850,32 +945,39 @@ export async function createRouter(options) {
     const result = dropBacklogItem(db(), id, body, now)
     if (result === null) return notFound('No backlog item with that id.')
     if (!result.ok) return failure(result)
-    return answer(200, result.item)
+    return projected(200, result.item, () => findBacklogItem(db(), id) ?? result.item)
   }
 
   function handleBlockInterrupt(id, now) {
     const result = enterInterruptedBlock(db(), id, now)
     if (!result.ok) return failure(result)
-    return answer(201, { item: result.item })
+    const itemId = result.item?.id
+    return projected(201, { item: result.item }, () =>
+      typeof itemId === 'string'
+        ? { item: findBacklogItem(db(), itemId) ?? result.item }
+        : { item: result.item },
+    )
   }
 
   function handleCreateHabit(body, now) {
     const created = createHabit(db(), body, now)
     if (!created.ok) return failure(created)
-    return answer(201, created.habit)
+    const id = created.habit.id
+    return projected(201, created.habit, () => findHabit(db(), id) ?? created.habit)
   }
 
   function handleUpdateHabit(id, body, now) {
     const updated = updateHabit(db(), id, body, now)
     if (updated === null) return notFound('No habit with that id.')
     if (!updated.ok) return failure(updated)
-    return answer(200, updated.habit)
+    return projected(200, updated.habit, () => findHabit(db(), id) ?? updated.habit)
   }
 
   function handleHabitTick(body, now) {
     const written = writeHabitTick(db(), body, now)
     if (!written.ok) return failure(written)
-    return answer(200, written.surface)
+    const day = isDayKey(body?.day) ? body.day : dayOf(now)
+    return projected(200, written.surface, () => readHabitsSurface(db(), day, now))
   }
 
   /* ------------------------ the wire format -------------------------- */
@@ -905,7 +1007,13 @@ export async function createRouter(options) {
   async function handleWipe() {
     await engine.wipe()
     await resetDomain({ keepChecks: false })
-    await engine.checkpoint()
+    // The wipe has committed; a checkpoint that fails now must not turn an
+    // emptied record into a reported failure (the import case, same rule).
+    try {
+      await engine.checkpoint()
+    } catch {
+      // Committed is committed: the mirror above already describes it.
+    }
     return answer(200, { wiped: true, lastSeq: engine.lastSeq })
   }
 
@@ -919,10 +1027,15 @@ export async function createRouter(options) {
   }
 
   /**
-   * Replace the record with the imported file's Events, through the engine's
-   * own write path: wipe, then commit the rows in bulk, then checkpoint. The
-   * service database is rebuilt from what was actually committed, so a refused
-   * import cannot leave half a generation on screen.
+   * Replace the record with the imported file's Events.
+   *
+   * Every row is read and proved first — an import that would be refused after
+   * the wipe is an import that destroyed what it replaced. The commit then goes
+   * through `engine.replaceAll`: one write lock, one journal transaction and a
+   * staged view, so the record is either the old generation or the new one and
+   * never an empty store with half a file in it. If the commit throws, nothing
+   * was replaced here either: the mirror is not rebuilt, because the log it
+   * mirrors has not changed.
    */
   async function handleImport(body) {
     const bytes =
@@ -1009,10 +1122,19 @@ export async function createRouter(options) {
     }
 
     try {
-      await engine.wipe()
-      const written = await engine.appendBulk(inputs)
+      const written = await engine.replaceAll(inputs)
+      // The record is a different history now, not a longer one: replay it into
+      // a new mirror rather than splicing. The note checks went with the old
+      // record.
       await resetDomain({ keepChecks: false })
-      await engine.checkpoint()
+      // The import has committed; a checkpoint that fails now (quota, a closed
+      // journal) must not turn a replaced record into a reported failure. The
+      // next boot rebuilds it from the journal.
+      try {
+        await engine.checkpoint()
+      } catch {
+        // Committed is committed: the mirror above already describes it.
+      }
       return answer(200, { imported: inputs.length, lastSeq: written.lastSeq })
     } catch (error) {
       return answer(500, {
@@ -1379,11 +1501,13 @@ export async function createRouter(options) {
    * One request, from the worker. Every command is committed to the journal
    * before the answer is returned; a read answers from the replayed view.
    */
-  async function handle(request) {
+  async function handleOne(request) {
     try {
       // Every request, read or write, starts from the journal's committed
       // prefix. A write would catch up anyway; a read has to ask, or a second
-      // tab keeps drawing the state before the other tab's last write.
+      // tab keeps drawing the state before the other tab's last write. This is
+      // also what a rule is validated against: `route()` must never decide a
+      // command from a view that has not seen the other tab's last commit.
       await engine.sync()
       await ensureOpen()
       const now = clock()
@@ -1394,11 +1518,40 @@ export async function createRouter(options) {
 
       // An import replaced the record itself; a GET wrote nothing. Everything
       // else may have appended Events, and they are written before the answer.
-      if (result.status >= 200 && result.status < 300) await settle()
+      let body = result.body
+      if (result.status >= 200 && result.status < 300) {
+        const rebuilt = await settle()
+        // A rebuilt mirror means another tab committed between this tab's
+        // replay and this commit: the body computed before it describes a
+        // history that is no longer the whole one. Answer from the new one.
+        if (rebuilt && typeof result.render === 'function') body = result.render()
+      } else if (state && hasPendingRows()) {
+        // A command that wrote rows into the mirror and then refused (or
+        // answered 500 after the write) must not leave those `seq IS NULL`
+        // rows behind: the next 2xx request's settle() would commit them as
+        // if they were its own. The projections they fed are thrown away
+        // with them — the mirror is rebuilt from committed history, the same
+        // recovery a failed commit already uses. A refusal that wrote
+        // nothing (the common case) leaves the mirror untouched.
+        await resetDomain()
+      }
 
       const transfer = result.transfer ?? undefined
-      return { status: result.status, body: result.body, ...(transfer ? { transfer } : {}) }
+      return { status: result.status, body, ...(transfer ? { transfer } : {}) }
     } catch (error) {
+      // A throw after a domain write (inside route, or in a settle that threw
+      // before resetting) can leave uncommitted `seq IS NULL` rows projected.
+      // Discard them now — by rebuilding from committed history — so no later
+      // request can commit a failed one's rows. settle()'s own failure path
+      // already reset once; resetting again is harmless. A reset that itself
+      // fails must not mask the original error.
+      if (state && hasPendingRows()) {
+        try {
+          await resetDomain()
+        } catch {
+          // The thrown error below is the fact the caller needs.
+        }
+      }
       if (error && error.name === 'ReadOnlyError') {
         return {
           status: 409,
@@ -1418,10 +1571,18 @@ export async function createRouter(options) {
     }
   }
 
+  /**
+   * One request at a time. The mirror is shared mutable SQLite state: a request
+   * that suspends on the journal commit must not have a second request reading
+   * — or settling — the rows it has already written.
+   */
+  const enqueue = serialQueue()
+  const handle = (request) => enqueue(() => handleOne(request))
+
   /** The service-shaped handle, for a test that wants to look at the log. */
   function serviceDb() {
     return db()
   }
 
-  return { handle, serviceDb, close: () => state?.database.close() }
+  return { handle, serviceDb, close: () => state?.db.close() }
 }

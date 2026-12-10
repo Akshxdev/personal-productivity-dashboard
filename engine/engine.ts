@@ -213,6 +213,7 @@ async function checkpointProblem(
 export class Engine {
   private reportValue: BootReport
   private lastLocalSeq: number
+  private logGenerationValue = 0
   private readOnlyFlag = false
   private readOnlyReasonValue: string | null = null
   private writesSinceCheckpoint = 0
@@ -324,6 +325,19 @@ export class Engine {
     return this.lastLocalSeq
   }
 
+  /**
+   * Which generation of the log this tab's view holds. It changes exactly when
+   * the view is rebuilt from seq 0 or swapped wholesale (
+   * {@link Engine.replaceAll}, {@link Engine.wipe}, a recovered replaced log),
+   * never when the same history grows. A seq alone cannot say whether two tabs
+   * hold the same history — a wipe-plus-write or an import can land on the very
+   * same length, or a longer one — so a consumer that mirrors the view (the
+   * router) keys its mirror to this instead of to seq arithmetic.
+   */
+  get logGeneration(): number {
+    return this.logGenerationValue
+  }
+
   get supportedSchema(): number {
     return SUPPORTED_SCHEMA
   }
@@ -400,6 +414,93 @@ export class Engine {
    */
   async appendBulk(inputs: readonly EventInput[]): Promise<AppendResult> {
     return this.write(inputs, 'relaxed', BULK_BATCH)
+  }
+
+  /**
+   * Replace the whole record with `inputs`: one write lock, one journal
+   * transaction, one view swap.
+   *
+   * The caller (an import) has already proved the bytes are rows this build can
+   * read; this proves the rows it is about to commit — every id, timestamp,
+   * kind, payload and schema — and replays them into a *staged* view before the
+   * record is touched. A refusal at any point before the commit leaves the
+   * previous record, its checkpoint and this tab's view exactly as they were.
+   *
+   * The journal swap is atomic on its own (a transaction commits all rows or
+   * none), and it runs under the write lock, so no other tab can splice a row
+   * into the new generation between the wipe and the append.
+   */
+  async replaceAll(inputs: readonly EventInput[]): Promise<AppendResult> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+    const snapshot = this.snapshotInputs(inputs)
+    if (snapshot.length === 0) {
+      throw new EngineError('an import must carry at least one event')
+    }
+
+    const madeAt = this.clock()
+    const ts = new Date(madeAt).toISOString()
+    const rows = snapshot.map((input, index) =>
+      eventRow(input, index + 1, {
+        id: this.makeId(madeAt),
+        ts,
+        schema: SUPPORTED_SCHEMA,
+      }),
+    )
+
+    // The new generation's view, built and proved off to one side. It is
+    // swapped in only after the journal commits, so a failure costs the stage,
+    // never the record.
+    const staged = await View.open()
+    let swapped = false
+    try {
+      for (let offset = 0; offset < rows.length; offset += BULK_BATCH) {
+        const chunk = rows.slice(offset, offset + BULK_BATCH)
+        for (const row of chunk) {
+          if (row.schema > SUPPORTED_SCHEMA) {
+            throw new EngineError(
+              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+            )
+          }
+          staged.validate(row)
+        }
+        staged.applyMany(chunk)
+      }
+
+      this.clearIdleCheckpoint()
+      await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+        if (this.closed) throw new EngineError('engine is closed')
+        if (this.readOnlyFlag) {
+          throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+        }
+        await this.journal.replaceAll(rows, 'relaxed')
+        this.lastLocalSeq = rows[rows.length - 1]!.seq
+        this.logGenerationValue += 1
+        this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
+        this.writesSinceCheckpoint = 0
+        const previous = this.view
+        this.view = staged
+        swapped = true
+        try {
+          previous.close()
+        } catch {
+          // The view it replaced is gone either way; the new one is live.
+        }
+      })
+    } finally {
+      if (!swapped) {
+        try {
+          staged.close()
+        } catch {
+          // The stage never held anything the record needs.
+        }
+      }
+    }
+
+    this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
+    return { seqs: rows.map((row) => row.seq), lastSeq: this.lastLocalSeq }
   }
 
   /**
@@ -481,6 +582,7 @@ export class Engine {
       this.view = fresh
       previous.close()
       this.lastLocalSeq = 0
+      this.logGenerationValue += 1
       this.writesSinceCheckpoint = 0
       this.readOnlyFlag = false
       this.readOnlyReasonValue = null
@@ -700,6 +802,7 @@ export class Engine {
     this.view = fresh
     previous.close()
     this.lastLocalSeq = 0
+    this.logGenerationValue += 1
     this.writesSinceCheckpoint = 0
     this.readOnlyFlag = false
     this.readOnlyReasonValue = null

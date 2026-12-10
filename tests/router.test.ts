@@ -466,3 +466,289 @@ describe('the router: the wire, not a second service', () => {
     expect(immutable.body.error).toBe('method_not_allowed')
   })
 })
+
+describe('the router: one request at a time', () => {
+  it('commits each concurrent command exactly once', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    // Eight commands arrive together. Without the queue, two of them can read
+    // each other's `seq IS NULL` rows and settle the same Events twice.
+    const created = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        request(router, 'POST', '/api/blocks', {
+          day: DAY,
+          startMin: 480 + index * 30,
+          endMin: 510 + index * 30,
+          title: `Block ${index}`,
+        }),
+      ),
+    )
+    expect(created.map((reply) => reply.status)).toEqual(Array(8).fill(201))
+    expect(store.bySeq.size).toBe(8)
+    // One seq per command, with no gap and no repeat: a double commit would
+    // show up here even if the day projection happened to look right.
+    expect([...store.bySeq.keys()].sort((a, b) => a - b)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ])
+
+    const day = await request(router, 'GET', `/api/day/${DAY}`)
+    expect(day.body.blocks).toHaveLength(8)
+    expect(new Set(day.body.blocks.map((block: any) => block.id)).size).toBe(8)
+  })
+
+  it('runs a read after the write it was issued beside, never inside it', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const write = request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Beside a read',
+    })
+    const read = request(router, 'GET', `/api/day/${DAY}`)
+
+    expect((await write).status).toBe(201)
+    const day = await read
+    // The read was asked for after the write, so it sees it committed: the
+    // queue is FIFO, not a race the page has to patch up.
+    expect(day.body.blocks.map((block: any) => block.title)).toEqual(['Beside a read'])
+    expect(store.bySeq.size).toBe(1)
+  })
+})
+
+describe('the router: another tab, catching up', () => {
+  it('sees the other tab before validating, so a rule is not decided on a stale view', async () => {
+    const store = createStore()
+    const tabA = await bootEngine(store)
+    const tabB = await bootEngine(store)
+    const routerA = await createRouter({ engine: tabA, now: NOW })
+    const routerB = await createRouter({ engine: tabB, now: NOW })
+
+    const created = await request(routerA, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Started in tab A',
+    })
+    const blockId = created.body.id as string
+    const started = await request(routerA, 'POST', `/api/blocks/${blockId}/start`)
+    expect(started.status).toBe(200)
+
+    // Tab B has not read since; the answer has to come from the journal, not
+    // from what tab B last replayed.
+    const day = await request(routerB, 'GET', `/api/day/${DAY}`)
+    expect(day.body.openSession?.blockId).toBe(blockId)
+
+    // The rule is one open session. Decided against the stale view, this would
+    // append a second `session.started` and quietly overwrite tab A's session
+    // on the next rebuild.
+    const refused = await request(routerB, 'POST', `/api/blocks/${blockId}/start`)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toBe('session_running')
+    expect(store.bySeq.size).toBe(2)
+  })
+
+  it('answers a command from the rebuilt mirror when the other tab committed mid-request', async () => {
+    const store = createStore()
+    const tabA = await bootEngine(store)
+    const tabB = await bootEngine(store)
+    const routerA = await createRouter({ engine: tabA, now: NOW })
+    const routerB = await createRouter({ engine: tabB, now: NOW })
+
+    const mine = await request(routerB, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Mine',
+    })
+    expect(mine.status).toBe(201)
+
+    // Tab A commits between tab B's replay and tab B's commit: the one window
+    // `settle()` cannot prevent, and the reason it reports a rebuild.
+    const realAppendMany = tabB.appendMany.bind(tabB)
+    let interleave = true;
+    (tabB as unknown as { appendMany: typeof realAppendMany }).appendMany = async (inputs) => {
+      if (interleave) {
+        interleave = false
+        const other = await request(routerA, 'POST', '/api/blocks', {
+          day: DAY,
+          startMin: 690,
+          endMin: 750,
+          title: 'Theirs',
+        })
+        expect(other.status).toBe(201)
+      }
+      return realAppendMany(inputs)
+    }
+
+    // A session write answers with the whole day, so a body read before the
+    // rebuild would be missing tab A's block.
+    const started = await request(routerB, 'POST', `/api/blocks/${mine.body.id}/start`)
+    expect(started.status).toBe(200)
+    expect(started.body.blocks.map((block: any) => block.title)).toEqual([
+      'Mine',
+      'Theirs',
+    ])
+    expect(store.bySeq.size).toBe(3)
+  })
+})
+
+describe('the router: wiping does not leave a mirror behind', () => {
+  it('answers from an empty record after the other tab wiped it', async () => {
+    const store = createStore()
+    const tabA = await bootEngine(store)
+    const tabB = await bootEngine(store)
+    const routerA = await createRouter({ engine: tabA, now: NOW })
+    const routerB = await createRouter({ engine: tabB, now: NOW })
+
+    const created = await request(routerB, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Wiped by the other tab',
+    })
+    expect(created.status).toBe(201)
+
+    const wiped = await request(routerA, 'POST', '/api/wipe')
+    expect(wiped.status).toBe(200)
+    expect(store.bySeq.size).toBe(0)
+
+    // Tab B's mirror is ahead of the journal (`lastSeq < state.seq`). Serving
+    // it would draw a record that no longer exists.
+    const day = await request(routerB, 'GET', `/api/day/${DAY}`)
+    expect(day.body.blocks).toEqual([])
+
+    // And the new generation is not ignored because the old seq was higher.
+    const fresh = await request(routerB, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'After the wipe',
+    })
+    expect(fresh.status).toBe(201)
+    const after = await request(routerB, 'GET', `/api/day/${DAY}`)
+    expect(after.body.blocks.map((block: any) => block.title)).toEqual(['After the wipe'])
+  })
+})
+
+describe('the router: import is one atomic swap', () => {
+  /** The one method an import cannot survive failing. */
+  class FailingReplaceJournal extends MemoryJournal {
+    async replaceAll(): Promise<void> {
+      throw new Error('QuotaExceededError: the device is full')
+    }
+  }
+
+  function bootWith(journal: MemoryJournal): Promise<Engine> {
+    return Engine.boot({
+      journal,
+      locks,
+      clock: () => NOW().getTime(),
+      makeId,
+      checkpointIdleMs: 0,
+    }).then(track)
+  }
+
+  it('leaves the old record intact when the commit fails', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Keep me',
+    })
+    const exported = await request(router, 'GET', '/api/export')
+    expect(exported.status).toBe(200)
+
+    // A second tab whose journal refuses the replace: the import is proved,
+    // then the commit throws.
+    const other = createStore()
+    const failing = await bootWith(
+      new FailingReplaceJournal(other) as unknown as MemoryJournal,
+    )
+    const otherRouter = await createRouter({ engine: failing, now: NOW })
+    await request(otherRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 690,
+      endMin: 750,
+      title: 'Also keep me',
+    })
+
+    const refused = await request(otherRouter, 'POST', '/api/import', exported.body)
+    expect(refused.status).toBe(500)
+    expect(refused.body.error).toBe('internal_error')
+
+    // Nothing was wiped: the record is the one that was there, and its
+    // projections were never replaced by half an import.
+    expect(other.bySeq.size).toBe(1)
+    const kept = await request(otherRouter, 'GET', `/api/day/${DAY}`)
+    expect(kept.body.blocks.map((block: any) => block.title)).toEqual(['Also keep me'])
+    const listed = await request(otherRouter, 'GET', '/api/events')
+    expect(listed.body.count).toBe(1)
+  })
+
+  it('leaves no seq gap after a failed import, so the next write still commits', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'First',
+    })
+    const exported = await request(router, 'GET', '/api/export')
+
+    const other = createStore()
+    const failing = await bootWith(
+      new FailingReplaceJournal(other) as unknown as MemoryJournal,
+    )
+    const otherRouter = await createRouter({ engine: failing, now: NOW })
+    await request(otherRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 690,
+      endMin: 750,
+      title: 'Second',
+    })
+    expect((await request(otherRouter, 'POST', '/api/import', exported.body)).status).toBe(500)
+
+    const next = await request(otherRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 780,
+      endMin: 840,
+      title: 'Third',
+    })
+    expect(next.status).toBe(201)
+    expect([...other.bySeq.keys()].sort((a, b) => a - b)).toEqual([1, 2])
+  })
+})
+
+describe('the router: the mirror keeps a fixed number of statements', () => {
+  it('reuses one statement per SQL text instead of leaking one per request', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    // Warm the mirror: the first requests prepare the statements they need.
+    for (let index = 0; index < 5; index += 1) {
+      await request(router, 'GET', `/api/day/${DAY}`)
+    }
+    const warm = router.serviceDb().statementCount
+    expect(warm).toBeGreaterThan(0)
+
+    for (let index = 0; index < 25; index += 1) {
+      await request(router, 'GET', `/api/day/${DAY}`)
+    }
+    // The same SQL text must not allocate a new WASM statement every time: a
+    // leaked statement per request is invisible here until the tab is old.
+    expect(router.serviceDb().statementCount).toBe(warm)
+  })
+})

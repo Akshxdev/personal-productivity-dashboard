@@ -11,109 +11,14 @@
  * that writes them back.
  */
 import initSqlJs from 'sql.js';
+import {
+  SqlJsStatements,
+  normalizeError,
+} from './sqljs-statements.mjs';
 
 const SQL = await initSqlJs();
 
 export const DRIVER_NAME = 'sqljs';
-
-/** `node:sqlite` reports every failure with this code; so do we. */
-const NODE_SQLITE_ERROR = 'ERR_SQLITE_ERROR';
-
-/** SQLITE_ERROR: generic, and the fallback when sql.js throws a bare string. */
-const SQLITE_ERROR = 1;
-
-/**
- * Give a thrown thing the shape `node:sqlite` gives: an `Error` carrying
- * `code` and `errcode`. sql.js already attaches its symbolic code and the
- * extended result code, so the only work is picking them up — and turning the
- * handful of bare strings sql.js throws ("Statement closed") into Errors,
- * because the modules test `error instanceof Error`.
- *
- * The symbolic code is kept as `sqliteCode`; `code` is normalised to the Node
- * name so a caller can branch on one value whichever driver is running.
- *
- * @param {unknown} thrown
- * @returns {Error & { code: string, errcode: number, sqliteCode?: string }}
- */
-function normalizeError(thrown) {
-  const error = thrown instanceof Error ? thrown : new Error(String(thrown));
-  const thrownCode = /** @type {{ code?: unknown, errcode?: unknown }} */ (error).code;
-  const sqliteCode = typeof thrownCode === 'string' ? thrownCode : undefined;
-  const errcode = /** @type {{ errcode?: unknown }} */ (error).errcode;
-  const normalized = /** @type {Error & { code: string, errcode: number, sqliteCode?: string }} */ (
-    error
-  );
-  normalized.code = NODE_SQLITE_ERROR;
-  normalized.errcode = typeof errcode === 'number' ? errcode : SQLITE_ERROR;
-  if (sqliteCode !== undefined) normalized.sqliteCode = sqliteCode;
-  return normalized;
-}
-
-/** Statements that cannot write. Anything else is assumed to have written. */
-const READ_ONLY_KEYWORDS = new Set(['select', 'pragma', 'explain', 'values']);
-
-/**
- * A word that only appears in a write, for a script whose first keyword is a
- * read. `WITH ... INSERT` is already caught by its first keyword; this catches
- * a read keyword followed by writes, at the cost of an unnecessary export when
- * the word sits inside a string literal.
- */
-const WRITE_HINT =
-  /\b(insert|update|delete|replace|create|drop|alter|vacuum|reindex|attach|detach)\b/i;
-
-/**
- * The first SQL keyword, skipping whitespace and comments.
- *
- * @param {string} sql
- * @returns {string} lower case, or '' for an empty script
- */
-function firstKeyword(sql) {
-  let index = 0;
-  while (index < sql.length) {
-    const rest = sql.slice(index);
-    const space = /^\s+/.exec(rest);
-    if (space) {
-      index += space[0].length;
-      continue;
-    }
-    if (rest.startsWith('--')) {
-      const newline = rest.indexOf('\n');
-      index = newline === -1 ? sql.length : index + newline + 1;
-      continue;
-    }
-    if (rest.startsWith('/*')) {
-      const close = rest.indexOf('*/');
-      index = close === -1 ? sql.length : index + close + 2;
-      continue;
-    }
-    break;
-  }
-  const word = /^[A-Za-z_]+/.exec(sql.slice(index));
-  return word ? word[0].toLowerCase() : '';
-}
-
-/**
- * Whether running `sql` can have changed the database.
- *
- * @param {string} sql
- * @returns {boolean}
- */
-function writes(sql) {
-  const keyword = firstKeyword(sql);
-  if (!READ_ONLY_KEYWORDS.has(keyword)) return true;
-  return WRITE_HINT.test(sql);
-}
-
-/**
- * Bindings as sql.js wants them: an array, with `undefined` as NULL, which is
- * what `node:sqlite` does with it. sql.js throws on `undefined`.
- *
- * @param {unknown[]} args
- * @returns {(string | number | null | Uint8Array | boolean)[]}
- */
-function bindings(args) {
-  return /** @type {any} */ (args.map((value) => (value === undefined ? null : value)));
-}
 
 /**
  * A `node:sqlite`-shaped handle over a sql.js database.
@@ -125,8 +30,8 @@ function bindings(args) {
 export class SqlJsDb {
   /** @type {import('sql.js').Database} */
   #db;
-  /** One statement per distinct SQL text: the modules never free theirs. */
-  #statements = new Map();
+  /** The statement cache, error normalising and reset-on-throw, shared. */
+  #statements;
   /** Transaction nesting, counted from `exec('BEGIN ...')`. */
   #depth = 0;
   /** A change has been made that the file has not seen yet. */
@@ -144,6 +49,10 @@ export class SqlJsDb {
     } catch (error) {
       throw normalizeError(error);
     }
+    this.#statements = new SqlJsStatements(this.#db, {
+      afterScript: (keyword, wrote) => this.#afterScript(keyword, wrote),
+      afterRun: (wrote) => this.#afterRun(wrote),
+    });
   }
 
   get driver() {
@@ -152,7 +61,7 @@ export class SqlJsDb {
 
   /** How many statements are open right now. Reuse is what keeps this flat. */
   get statementCount() {
-    return this.#statements.size;
+    return this.#statements.statementCount;
   }
 
   /**
@@ -160,32 +69,7 @@ export class SqlJsDb {
    */
   exec(script) {
     this.#assertOpen();
-    const sql = String(script);
-    try {
-      this.#db.exec(sql);
-    } catch (error) {
-      throw normalizeError(error);
-    }
-
-    const keyword = firstKeyword(sql);
-    if (keyword === 'begin' || keyword === 'savepoint') {
-      this.#depth += 1;
-      return;
-    }
-    if (keyword === 'commit' || keyword === 'end') {
-      this.#depth = Math.max(0, this.#depth - 1);
-      if (this.#depth === 0) this.#commit();
-      return;
-    }
-    if (keyword === 'rollback' || keyword === 'release') {
-      this.#depth = Math.max(0, this.#depth - 1);
-      if (this.#depth === 0) this.#dirty = false;
-      return;
-    }
-    if (writes(sql)) {
-      this.#dirty = true;
-      if (this.#depth === 0) this.#commit();
-    }
+    this.#statements.exec(script);
   }
 
   /**
@@ -203,15 +87,7 @@ export class SqlJsDb {
    */
   prepare(sql) {
     this.#assertOpen();
-    const text = String(sql);
-    const statement = this.#statementFor(text);
-    const driver = this;
-    return {
-      run: (...args) => driver.#run(text, statement, args),
-      get: (...args) => driver.#get(statement, args),
-      all: (...args) => driver.#all(statement, args),
-      free: () => driver.#freeStatement(text, statement),
-    };
+    return this.#statements.prepare(sql);
   }
 
   /**
@@ -228,11 +104,7 @@ export class SqlJsDb {
   /** The whole database as bytes, in the format `new SQL.Database(bytes)` reads. */
   export() {
     this.#assertOpen();
-    try {
-      return this.#db.export();
-    } catch (error) {
-      throw normalizeError(error);
-    }
+    return this.#statements.export();
   }
 
   /** Write the file now if anything has changed since the last write. */
@@ -259,12 +131,7 @@ export class SqlJsDb {
     }
     this.flush();
     this.#closed = true;
-    this.#statements.clear();
-    try {
-      this.#db.close();
-    } catch {
-      // Closing twice is not an error worth reporting.
-    }
+    this.#statements.close();
   }
 
   #assertOpen() {
@@ -272,107 +139,42 @@ export class SqlJsDb {
   }
 
   /**
-   * @param {string} text
-   * @returns {import('sql.js').Statement}
-   */
-  #statementFor(text) {
-    const cached = this.#statements.get(text);
-    if (cached) return cached;
-    let statement;
-    try {
-      statement = this.#db.prepare(text);
-    } catch (error) {
-      throw normalizeError(error);
-    }
-    this.#statements.set(text, statement);
-    return statement;
-  }
-
-  /**
-   * @param {string} text
-   * @param {import('sql.js').Statement} statement
-   */
-  #freeStatement(text, statement) {
-    this.#statements.delete(text);
-    try {
-      statement.free();
-    } catch {
-      // Already freed with the database.
-    }
-  }
-
-  /**
-   * `run` returns `{ changes }` from `sqlite3_changes`, the same number
-   * `node:sqlite` reports: the rows the statement just inserted, updated or
-   * deleted. Three rebuild loops read it to count what they replayed.
+   * The depth and commit bookkeeping a script needs: `BEGIN` opens a
+   * transaction, `COMMIT` ends it, and a write outside one is durable at once.
    *
-   * @param {string} text
-   * @param {import('sql.js').Statement} statement
-   * @param {unknown[]} args
-   * @returns {{ changes: number }}
+   * @param {string} keyword
+   * @param {boolean} wrote
    */
-  #run(text, statement, args) {
-    try {
-      statement.bind(bindings(args));
-      statement.step();
-      statement.reset();
-    } catch (error) {
-      throw normalizeError(error);
+  #afterScript(keyword, wrote) {
+    if (keyword === 'begin' || keyword === 'savepoint') {
+      this.#depth += 1;
+      return;
     }
-    const changes = this.#db.getRowsModified();
-    if (writes(text)) {
+    if (keyword === 'commit' || keyword === 'end') {
+      this.#depth = Math.max(0, this.#depth - 1);
+      if (this.#depth === 0) this.#commit();
+      return;
+    }
+    if (keyword === 'rollback' || keyword === 'release') {
+      this.#depth = Math.max(0, this.#depth - 1);
+      if (this.#depth === 0) this.#dirty = false;
+      return;
+    }
+    if (wrote) {
       this.#dirty = true;
       if (this.#depth === 0) this.#commit();
     }
-    return { changes };
   }
 
   /**
-   * One row, or `undefined` when there is none — the two differences from
-   * sql.js that used to bite: its `get()` does not step without parameters, and
-   * reports "no row" as an empty array. The statement is reset afterwards so a
-   * single-row read never leaves a cursor open on a table another statement is
-   * about to write.
+   * A `run` outside a transaction is a change the file has to see now.
    *
-   * @param {import('sql.js').Statement} statement
-   * @param {unknown[]} args
-   * @returns {Record<string, unknown> | undefined}
+   * @param {boolean} wrote
    */
-  #get(statement, args) {
-    try {
-      statement.bind(bindings(args));
-      if (!statement.step()) {
-        statement.reset();
-        return undefined;
-      }
-      const row = /** @type {Record<string, unknown>} */ (statement.getAsObject());
-      statement.reset();
-      return row;
-    } catch (error) {
-      throw normalizeError(error);
-    }
-  }
-
-  /**
-   * Every row as a plain object, `[]` when there are none.
-   *
-   * @param {import('sql.js').Statement} statement
-   * @param {unknown[]} args
-   * @returns {Record<string, unknown>[]}
-   */
-  #all(statement, args) {
-    /** @type {Record<string, unknown>[]} */
-    const rows = [];
-    try {
-      statement.bind(bindings(args));
-      while (statement.step()) {
-        rows.push(/** @type {Record<string, unknown>} */ (statement.getAsObject()));
-      }
-      statement.reset();
-    } catch (error) {
-      throw normalizeError(error);
-    }
-    return rows;
+  #afterRun(wrote) {
+    if (!wrote) return;
+    this.#dirty = true;
+    if (this.#depth === 0) this.#commit();
   }
 
   /**

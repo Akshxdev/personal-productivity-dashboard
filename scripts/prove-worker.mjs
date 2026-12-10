@@ -360,14 +360,19 @@ async function main() {
         editor.dispatchEvent(new Event('input', { bubbles: true }));
         await wait(30);
         document.querySelector('.note-save').click();
+        // Wait for the write to be committed, not for the click. "clean" is
+        // the page saying the service answered; exiting the loop on a count
+        // would let a note that never saved pass the proof.
+        let saveState = document.querySelector('.note-save-state')?.getAttribute('data-save') ?? null;
         for (let i = 0; i < 200; i += 1) {
-          const state = document.querySelector('.note-save-state')?.getAttribute('data-save');
-          if (state === 'clean') break;
+          saveState = document.querySelector('.note-save-state')?.getAttribute('data-save') ?? null;
+          if (saveState === 'clean') break;
           await wait(30);
         }
         return {
           markdown: document.querySelector('.note-editor')?.value ?? null,
           status: document.querySelector('.note-save-state')?.textContent ?? null,
+          saveState,
         };
       })()`,
     );
@@ -393,6 +398,13 @@ async function main() {
     );
     await waitFor(cdp, 'Boolean(document.querySelector(".note-editor"))', 'the note after reload');
     await sleep(300);
+    steps.afterReloadNote = await evaluate(
+      cdp,
+      `(() => ({
+        markdown: document.querySelector('.note-editor')?.value ?? null,
+        status: document.querySelector('.note-save-state')?.textContent ?? null,
+      }))()`,
+    );
 
     steps.afterReload = await evaluate(
       cdp,
@@ -448,6 +460,7 @@ async function main() {
             blockId: session.blockId,
             minutes: session.minutes,
           })),
+          openSession: day.body.openSession ?? null,
           sealed: day.body.sealed,
           habits: habits.body.habits.map((habit) => ({ title: habit.title, ticks: habit.ticks })),
           note: { markdown: note.body.markdown, saved: note.body.saved },
@@ -483,6 +496,41 @@ async function main() {
     }
     if (!String(steps.afterReload.note ?? '').includes('Worker proof')) {
       problems.push('the note did not survive the reload');
+    }
+    if (steps.note?.saveState !== 'clean') {
+      problems.push('the note never reported itself saved (save state was not "clean")');
+    }
+    if (!String(steps.afterReloadNote?.status ?? '').includes('saved')) {
+      problems.push('the reopened note does not read as saved');
+    }
+    // The session is the fact most easily lost: it is what makes the block's
+    // worked minutes real, and its rows live beside the block's, not in them.
+    if (steps.day.sessions.length !== 1) {
+      problems.push(
+        `the session did not survive the reload (the worker lists ${steps.day.sessions.length})`,
+      );
+    }
+    if (String(steps.day.sessions[0]?.blockId ?? '') === '') {
+      problems.push('the session after the reload names no block');
+    }
+    // Surviving is not enough: the session must survive *stopped*. A
+    // `session.stopped` lost in replay would leave it open after the reload —
+    // minutes still null, the worker still calling it the open session, the
+    // strip still claiming "current" — and a count of sessions would pass.
+    if (steps.day.openSession !== null) {
+      problems.push('the session is still open after the reload (openSession is not null)');
+    }
+    if (steps.day.sessions[0]?.minutes == null) {
+      problems.push('the session after the reload has no minutes: it was never stopped');
+    }
+    if (steps.afterReload.strip === 'current') {
+      problems.push('the strip still says "current" after the reload: the session reopened');
+    }
+    if (steps.day.note.saved !== true) {
+      problems.push('the note is not saved according to the worker after the reload');
+    }
+    if (!steps.day.habits.some((habit) => (habit.ticks ?? []).includes(dayKey))) {
+      problems.push('the habit tick is not in the worker\'s habits after the reload');
     }
     if (steps.sessionStopped.running) problems.push('the session never stopped');
     if (consoleErrors.length > 0) problems.push(`page exceptions: ${consoleErrors.join('; ')}`);

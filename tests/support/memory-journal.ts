@@ -122,6 +122,34 @@ export class MemoryJournal implements Journal {
     this.store.checkpoint = null
   }
 
+  /**
+   * Replace the record in one step, the way one IndexedDB transaction does:
+   * the new rows are proved first, then the store is replaced. A refusal leaves
+   * the previous record exactly as it was.
+   */
+  async replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void> {
+    await yieldOnce()
+    this.store.durabilities.push(durability)
+    const byId = new Map<string, number>()
+    const bySeq = new Map<number, EventRow>()
+    for (const row of rows) {
+      if (byId.has(row.id)) {
+        throw new Error(`ConstraintError: duplicate event id ${row.id}`)
+      }
+      if (bySeq.has(row.seq)) {
+        throw new Error(`ConstraintError: duplicate event seq ${row.seq}`)
+      }
+      byId.set(row.id, row.seq)
+      bySeq.set(row.seq, { ...row })
+    }
+    this.store.bySeq.clear()
+    this.store.byId.clear()
+    this.store.checkpoint = null
+    this.store.appendedRows = rows.length
+    for (const [id, seq] of byId) this.store.byId.set(id, seq)
+    for (const [seq, row] of bySeq) this.store.bySeq.set(seq, row)
+  }
+
   async wipe(): Promise<void> {
     await yieldOnce()
     this.store.bySeq.clear()
