@@ -22,6 +22,20 @@ import {
 
 afterEach(closeEngines)
 
+/**
+ * A fixed sleep is a race with the machine: it passes on an idle host and fails
+ * on a busy one for no reason that has anything to do with the code. Poll for
+ * the condition instead, with a bound, so a slow host makes the test slower
+ * rather than red.
+ */
+async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for the worker')
+    await sleep(5)
+  }
+}
+
 function fakePort(): {
   scope: WorkerScope
   responses: EngineResponse[]
@@ -79,7 +93,7 @@ describe('worker: a failed boot still answers every request', () => {
     startWorker(scope, () => Promise.reject(new Error('IndexedDB is not available')))
 
     send({ type: 'count', requestId: 'queued-1' })
-    await sleep(20)
+    await waitFor(() => responses.length > 0)
 
     expect(responses[0]).toMatchObject({ type: 'fatal' })
     expect(responses).toContainEqual(
@@ -87,7 +101,9 @@ describe('worker: a failed boot still answers every request', () => {
     )
 
     send({ type: 'count', requestId: 'later-1' })
-    await sleep(0)
+    await waitFor(() =>
+      responses.some((response) => 'requestId' in response && response.requestId === 'later-1'),
+    )
     expect(responses).toContainEqual(
       expect.objectContaining({ type: 'error', requestId: 'later-1' }),
     )
@@ -109,11 +125,13 @@ describe('worker: a failed boot still answers every request', () => {
       return engine
     })
 
-    await sleep(20)
+    await waitFor(() => responses.some((response) => response.type === 'ready'))
     expect(responses[0]).toMatchObject({ type: 'ready' })
 
     send({ type: 'nonsense', requestId: 'unknown-1' })
-    await sleep(0)
+    await waitFor(() =>
+      responses.some((response) => 'requestId' in response && response.requestId === 'unknown-1'),
+    )
     expect(responses).toContainEqual(
       expect.objectContaining({ type: 'error', requestId: 'unknown-1' }),
     )
