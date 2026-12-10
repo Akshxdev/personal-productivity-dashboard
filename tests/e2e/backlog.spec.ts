@@ -1,0 +1,405 @@
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+
+/**
+ * The backlog panel, driven in a real browser: the three verbs, the keyboard
+ * path and the refusal path.
+ *
+ * `src/BacklogPanel.test.tsx` reads the first paint (there is no DOM in the
+ * unit suite); a click, a key, a focus move and a refused write are facts only
+ * a browser can state, so they are stated here. Every write is seeded and read
+ * through the app's own router over the data worker, and the journal is read
+ * through `/api/events`, so nothing here trusts the panel's own words about
+ * what it saved.
+ *
+ * The gate proves, from the outside:
+ *
+ * - Schedule creates a block and resolves the item in one commit
+ *   (`block.created` immediately followed by `block.rescheduled`);
+ * - Defer asks the service for a free slot on tomorrow and does not collide
+ *   with a block that already sits at the item's old start;
+ * - Dismiss refuses a blank reason without writing anything;
+ * - Escape on a collapsed panel does not open it;
+ * - Enter on a row reaches the day field, not the submit button;
+ * - cancelling Dismiss returns focus to the button that opened it;
+ * - `aria-controls`, `aria-invalid` and the alert id are wired to what exists.
+ */
+
+interface WindowWithWorker {
+  __ppdWorker?: {
+    postMessage(message: unknown): void;
+    addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+    removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+  };
+}
+
+interface Reply {
+  status: number;
+  body: any;
+}
+
+interface EventRow {
+  seq: number;
+  kind: string;
+  payload: string;
+}
+
+async function installGates(context: BrowserContext): Promise<void> {
+  // The manual is a first-run overlay; the gate is about the backlog.
+  await context.addInitScript(() => {
+    try {
+      localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
+    } catch {
+      // A context without localStorage still opens the app.
+    }
+  });
+}
+
+async function waitReady(page: Page): Promise<void> {
+  await page.waitForFunction(() => Boolean((window as unknown as WindowWithWorker).__ppdWorker));
+  await page.locator('.day-grid').waitFor({ state: 'visible' });
+  await page.waitForFunction(
+    () => document.querySelector('.current-strip')?.getAttribute('data-state') !== 'loading',
+  );
+}
+
+/** One request through the v1 surface the worker carries. */
+async function ask(page: Page, message: Record<string, unknown>): Promise<Reply> {
+  return page.evaluate((payload) => {
+    return new Promise<Reply>((resolve, reject) => {
+      const worker = (window as unknown as WindowWithWorker).__ppdWorker;
+      if (!worker) {
+        reject(new Error('the page has no data worker'));
+        return;
+      }
+      const requestId = crypto.randomUUID();
+      const timer = setTimeout(() => {
+        worker.removeEventListener('message', onMessage);
+        reject(new Error(`the data worker did not answer ${String(payload.type)}`));
+      }, 15_000);
+
+      const onMessage = (event: MessageEvent): void => {
+        const data = event.data as
+          | { requestId?: string; type?: string; status?: number; body?: unknown; error?: string }
+          | null;
+        if (!data || data.requestId !== requestId) return;
+        clearTimeout(timer);
+        worker.removeEventListener('message', onMessage);
+        if (data.type === 'error') {
+          reject(new Error(data.error ?? 'the data worker failed'));
+          return;
+        }
+        resolve({
+          status: typeof data.status === 'number' ? data.status : 200,
+          body: data.body,
+        });
+      };
+
+      worker.addEventListener('message', onMessage);
+      worker.postMessage({ ...payload, requestId });
+    });
+  }, message) as Promise<Reply>;
+}
+
+function call(
+  page: Page,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Reply> {
+  return ask(page, {
+    type: 'request',
+    method,
+    path,
+    ...(body !== undefined ? { body } : {}),
+  });
+}
+
+/** A local day key, `offset` days from today. */
+async function dayKey(page: Page, offset: number): Promise<string> {
+  return page.evaluate((days) => {
+    const when = new Date();
+    when.setDate(when.getDate() + days);
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`;
+  }, offset);
+}
+
+async function seedBlock(
+  page: Page,
+  day: string,
+  startMin: number,
+  endMin: number,
+  title: string,
+): Promise<string> {
+  const created = await call(page, 'POST', '/api/blocks', { day, startMin, endMin, title });
+  expect(created.status, `create ${title}`).toBe(201);
+  return String(created.body.id);
+}
+
+/**
+ * Put an item in the open queue through its own entry path: a block that
+ * something took over. Interrupting needs no ended window, so this works at
+ * any hour, and the item keeps the block's day and start.
+ */
+async function interrupt(page: Page, blockId: string): Promise<void> {
+  const entered = await call(page, 'POST', `/api/blocks/${blockId}/interrupt`);
+  expect(entered.status).toBe(201);
+}
+
+async function events(page: Page): Promise<EventRow[]> {
+  const read = await call(page, 'GET', '/api/events');
+  expect(read.status).toBe(200);
+  return (read.body.events as EventRow[]).map((row) => ({
+    seq: Number(row.seq),
+    kind: String(row.kind),
+    payload: String(row.payload),
+  }));
+}
+
+function payloadOf(row: EventRow): Record<string, unknown> {
+  return JSON.parse(row.payload) as Record<string, unknown>;
+}
+
+async function activeElement(page: Page): Promise<{ id: string; className: string }> {
+  return page.evaluate(() => {
+    const element = document.activeElement;
+    return {
+      id: element instanceof HTMLElement ? element.id : '',
+      className: element instanceof HTMLElement ? element.className : '',
+    };
+  });
+}
+
+function row(page: Page, title: string) {
+  return page.locator('[data-backlog-row]').filter({ hasText: title });
+}
+
+async function openPanel(page: Page): Promise<void> {
+  const toggle = page.locator('.backlog-toggle');
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(page.locator('.backlog[data-open="true"]')).toBeVisible();
+}
+
+test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss gives focus back', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  await installGates(context);
+  await page.goto('/');
+  await waitReady(page);
+
+  const today = await dayKey(page, 0);
+  const blockId = await seedBlock(page, today, 540, 600, 'Keyboard work');
+  await interrupt(page, blockId);
+
+  await page.reload();
+  await waitReady(page);
+  await expect(page.locator('.backlog-toggle')).toContainText('1 ·');
+
+  const toggle = page.locator('.backlog-toggle');
+  // The collapsed disclosure controls nothing that is mounted, so it must not
+  // claim a relationship with a panel that does not exist.
+  expect(await toggle.getAttribute('aria-controls')).toBeNull();
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
+
+  await toggle.focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
+  await expect(page.locator('.backlog-panel')).toHaveCount(0);
+
+  await toggle.click();
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
+
+  const item = row(page, 'Keyboard work');
+  await expect(item).toBeVisible();
+  await item.focus();
+  await page.keyboard.press('Enter');
+  const reached = await activeElement(page);
+  expect(reached.id, 'Enter lands on the day field').toMatch(/^backlog-day-/);
+  expect(reached.className).toContain('backlog-day-input');
+
+  // Dismiss: cancel with Escape, and the trigger takes the focus back.
+  const dismissTrigger = item.locator('.backlog-drop-open');
+  expect(await dismissTrigger.getAttribute('aria-controls')).toBeNull();
+  await dismissTrigger.click();
+  await expect(item.locator('.backlog-reason-input')).toBeFocused();
+  await expect(dismissTrigger).toHaveAttribute(
+    'aria-controls',
+    /^backlog-drop-/,
+  );
+
+  await page.keyboard.press('Escape');
+  await expect(item.locator('.backlog-drop')).toHaveCount(0);
+  const returned = await activeElement(page);
+  expect(returned.className, 'focus is back on the Dismiss trigger').toContain(
+    'backlog-drop-open',
+  );
+
+  // Cancel does the same through the button.
+  await dismissTrigger.click();
+  await expect(item.locator('.backlog-reason-input')).toBeFocused();
+  await item.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(item.locator('.backlog-drop')).toHaveCount(0);
+  expect((await activeElement(page)).className).toContain('backlog-drop-open');
+
+  // A typed note is not thrown away when the tab goes: `pagehide` hands the
+  // draft to the record, so a reload starts from what was typed.
+  const noteField = item.locator('.backlog-note-input');
+  await noteField.fill('Typed then closed');
+  await expect(noteField).toHaveValue('Typed then closed');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await expect
+    .poll(async () => {
+      const written = (await events(page)).filter(
+        (row) => row.kind === 'backlog.note_written',
+      );
+      return written.some((row) => payloadOf(row).to === 'Typed then closed');
+    })
+    .toBe(true);
+
+  console.log(`[backlog] keyboard gate on ${browserName}`);
+});
+
+test('the three verbs: schedule commits one create plus one resolution, defer finds a free slot, dismiss refuses a blank reason', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  await installGates(context);
+  await page.goto('/');
+  await waitReady(page);
+
+  const today = await dayKey(page, 0);
+  const tomorrow = await dayKey(page, 1);
+  const scheduleId = await seedBlock(page, today, 540, 600, 'Schedule me');
+  const deferId = await seedBlock(page, today, 900, 960, 'Defer me');
+  const dismissId = await seedBlock(page, today, 1200, 1260, 'Dismiss me');
+  // Tomorrow already holds a block at the deferred item's old start. A defer
+  // that stamped the item's own start there would collide; the service has to
+  // choose a free slot instead.
+  const blockerId = await seedBlock(page, tomorrow, 900, 960, 'Tomorrow occupied');
+  expect([scheduleId, deferId, dismissId, blockerId]).toHaveLength(4);
+
+  for (const id of [scheduleId, deferId, dismissId]) await interrupt(page, id);
+
+  await page.reload();
+  await waitReady(page);
+  await expect(page.locator('.backlog-toggle')).toContainText('3 ·');
+  await openPanel(page);
+
+  // ---- Dismiss: a blank reason writes nothing --------------------------------
+  const dismissItem = row(page, 'Dismiss me');
+  await dismissItem.locator('.backlog-drop-open').click();
+  const blankDismiss = dismissItem.locator('.backlog-drop').getByRole('button', {
+    name: 'Dismiss',
+    exact: true,
+  });
+  const eventsBeforeRefusal = await events(page);
+  await blankDismiss.click();
+
+  const alert = dismissItem.getByRole('alert');
+  await expect(alert).toContainText('Dropping an item needs a reason.');
+  const reason = dismissItem.locator('.backlog-reason-input');
+  await expect(reason).toHaveAttribute('aria-invalid', 'true');
+  const describedBy = await reason.getAttribute('aria-describedby');
+  expect(describedBy).toBeTruthy();
+  await expect(page.locator(`#${describedBy}`)).toContainText(
+    'Dropping an item needs a reason.',
+  );
+  expect((await events(page)).length, 'a refused dismiss writes nothing').toBe(
+    eventsBeforeRefusal.length,
+  );
+
+  // ---- Schedule: a refused write leaves the item where it was --------------
+  // A day that has ended can be sealed; a schedule onto it is then refused by
+  // the service, not by the panel's own copy of the rule.
+  const yesterday = await dayKey(page, -1);
+  const sealed = await call(page, 'POST', `/api/day/${yesterday}/seal`);
+  expect(sealed.status).toBe(200);
+  expect(sealed.body.alreadySealed).toBe(false);
+
+  const scheduleItem = row(page, 'Schedule me');
+  await scheduleItem.locator('.backlog-day-input').fill(yesterday);
+  const beforeRefusal = await events(page);
+  await scheduleItem.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(scheduleItem.getByRole('alert')).toContainText(/sealed/i);
+  await expect(scheduleItem.locator('.backlog-start-input')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  // The row is usable again: the pending verb was cleared, not left stuck.
+  await expect(
+    scheduleItem.getByRole('button', { name: 'Schedule', exact: true }),
+  ).toBeEnabled();
+  expect((await events(page)).length, 'a refused schedule writes nothing').toBe(
+    beforeRefusal.length,
+  );
+
+  // ---- Schedule: one commit, two facts --------------------------------------
+  await scheduleItem.locator('.backlog-day-input').fill(today);
+  await expect(scheduleItem.getByRole('alert')).toHaveCount(0);
+  await scheduleItem.locator('.backlog-start-input').fill('10:00');
+  const eventsBeforeSchedule = await events(page);
+  await scheduleItem.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(row(page, 'Schedule me')).toHaveCount(0);
+
+  const afterSchedule = await events(page);
+  const written = afterSchedule.slice(eventsBeforeSchedule.length);
+  expect(written.map((row) => row.kind)).toEqual(['block.created', 'block.rescheduled']);
+  expect(written[1]!.seq, 'one commit, consecutive seqs').toBe(written[0]!.seq + 1);
+  const newBlockId = String(payloadOf(written[0]!).blockId);
+  const scheduled = await call(page, 'GET', `/api/day/${today}`);
+  const scheduledBlock = (scheduled.body.blocks as Array<Record<string, unknown>>).find(
+    (block) => block.id === newBlockId,
+  );
+  expect(scheduledBlock).toMatchObject({ startMin: 600, endMin: 660, title: 'Schedule me' });
+  // The grid drew the new block; the item's own block is still there as history.
+  await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(2);
+
+  // ---- Defer: tomorrow's first free slot, not the item's old start ----------
+  const deferItem = row(page, 'Defer me');
+  // Type into the note and click the verb straight away: the verb must flush
+  // the draft first rather than returning silently and dropping the edit.
+  await deferItem.locator('.backlog-note-input').fill('Waiting on the review.');
+  const beforeDefer = await events(page);
+  await deferItem.getByRole('button', { name: 'Defer', exact: true }).click();
+  await expect(row(page, 'Defer me')).toHaveCount(0);
+
+  const afterDefer = await events(page);
+  const deferWrites = afterDefer.slice(beforeDefer.length);
+  const noteWrite = deferWrites.find((row) => row.kind === 'backlog.note_written');
+  expect(noteWrite, 'the dirty note was saved before the verb').toBeDefined();
+  expect(payloadOf(noteWrite!)).toMatchObject({ to: 'Waiting on the review.' });
+  expect(
+    deferWrites.some((row) => row.kind === 'block.rescheduled'),
+    'the verb ran after the note flush',
+  ).toBe(true);
+
+  const tomorrowDay = await call(page, 'GET', `/api/day/${tomorrow}`);
+  const tomorrowBlocks = tomorrowDay.body.blocks as Array<Record<string, unknown>>;
+  const deferred = tomorrowBlocks.filter((block) => block.title === 'Defer me');
+  expect(deferred, 'the deferred item landed on tomorrow').toHaveLength(1);
+  expect(
+    deferred[0]!.startMin,
+    'the service chose a free slot, not the item’s old start',
+  ).toBe(0);
+  expect(deferred[0]!.startMin).not.toBe(900);
+  // The blocker is untouched.
+  expect(tomorrowBlocks.some((block) => block.startMin === 900)).toBe(true);
+
+  // ---- Dismiss: a real reason resolves the item -----------------------------
+  await reason.fill('Not worth another hour.');
+  await blankDismiss.click();
+  await expect(row(page, 'Dismiss me')).toHaveCount(0);
+  const queue = await call(page, 'GET', '/api/backlog');
+  const dismissed = (queue.body.items as Array<Record<string, unknown>>).find(
+    (entry) => entry.blockId === dismissId,
+  );
+  expect(dismissed).toMatchObject({ status: 'dropped', dropReason: 'Not worth another hour.' });
+
+  console.log(
+    `[backlog] verbs gate on ${browserName}: scheduled=${newBlockId} deferred=${String(deferred[0]!.id)} dismissedBlock=${dismissId}`,
+  );
+});

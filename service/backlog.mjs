@@ -743,10 +743,12 @@ export function writeBacklogNote(db, id, input, now = new Date()) {
 }
 
 /**
- * Reschedule an open item onto a chosen day. One `block_rescheduled` event
- * states the new block and the old one, so the day projection can rebuild the
- * new block and the log still shows where the item came from. The item leaves
- * the open queue but keeps its note and its record.
+ * Reschedule an open item onto a chosen day. The write is one transaction that
+ * appends `block_created` (the block the day projection replays) and
+ * `block_rescheduled` (the item leaving the open queue and the link from the
+ * old block to the new one). One commit, so a schedule can never leave a block
+ * whose item is still open. The item leaves the open queue but keeps its note
+ * and its record.
  *
  * A sealed day refuses through the same `sealedDayFailure` the day's own write
  * paths use, so the page reads one sentence whichever door it knocked on.
@@ -827,6 +829,24 @@ export function rescheduleBacklogItem(db, id, input, now = new Date()) {
   const at = now.toISOString();
 
   transact(db, () => {
+    // One action, one transaction, two facts: the block is created, and the
+    // item leaves the open queue. `block_created` is what `rebuildDay` replays
+    // into the day's plan — scheduling really creates a block — and
+    // `block_rescheduled` is what resolves the item and keeps the link between
+    // the old block and the new one. Both rows reach the journal in one
+    // commit, so a page can never show a block whose item is still open.
+    appendEvent(db, {
+      at,
+      day,
+      type: 'block_created',
+      payload: {
+        blockId: newBlockId,
+        day,
+        startMin: range.value.startMin,
+        endMin: range.value.endMin,
+        title: item.title,
+      },
+    });
     appendEvent(db, {
       at,
       // The event row's day is the new block's day, which is what makes the

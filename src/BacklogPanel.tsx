@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { addDays } from '../service/day.mjs';
-import type { BacklogItem } from './api';
 import {
   MAX_BACKLOG_NOTE_LENGTH,
   MAX_DROP_REASON_LENGTH,
   ageDays,
-  backlogSummaryLabel,
-  formatAge,
-  type BacklogWriteResult,
-} from './backlog';
-import { formatDayMinutes, isGridMinute, minutesFromClock } from './time';
+  validateDropReason,
+} from '../service/backlog.mjs';
+import { GRID_MINUTES, validateRange } from '../service/blocks.mjs';
+import { addDays } from '../service/day.mjs';
+import type { BacklogItem } from './api';
+import { backlogSummaryLabel, formatAge, type BacklogWriteResult } from './backlog';
+import { formatDayMinutes, minutesFromClock } from './time';
 
 /**
  * The backlog is one queue, pinned bottom-left. Collapsed it is one compact
@@ -23,6 +23,9 @@ import { formatDayMinutes, isGridMinute, minutesFromClock } from './time';
  *
  * The panel never names a cause and never writes an optimistic row: it shows
  * what the service recorded, so a refused verb leaves the item where it was.
+ * Every rule it checks is the rule the service checks — imported from the
+ * module that owns it — so the field and the record cannot disagree about what
+ * "a quarter hour", "a reason" or "how long a note may be" means.
  */
 
 export type BacklogFeedStatus =
@@ -41,22 +44,36 @@ const STATUS_MARK: Record<Exclude<BacklogFeedStatus, 'ok'>, string> = {
   'not-cached': 'not cached · storage full',
 };
 
-/** A dismissed item needs a reason; the service checks this again. */
+/**
+ * A dismissed item needs a reason. The service owns the sentence: the panel
+ * shows its detail rather than keeping a second copy that could drift.
+ */
 export function dismissReasonError(reason: string): string | null {
-  return reason.trim().length === 0 ? 'Dismissing an item needs a reason.' : null;
+  const checked = validateDropReason(reason);
+  return checked.ok ? null : checked.detail;
 }
 
-/** A scheduled block starts on the quarter hour the grid can draw. */
-export function scheduleStartError(value: string): string | null {
+/**
+ * A scheduled block starts on the quarter-hour the grid draws and has to end
+ * by midnight. `GRID_MINUTES` and `validateRange` are the service's own rule:
+ * `23:45` plus an hour is refused here for the same reason the record refuses
+ * it.
+ */
+export function scheduleStartError(
+  value: string,
+  durationMinutes: number,
+): string | null {
   const startMin = minutesFromClock(value);
   if (startMin === null) return 'Pick a start time.';
-  if (!isGridMinute(startMin)) return 'Pick a start on the quarter hour.';
+  if (startMin % GRID_MINUTES !== 0) return 'Pick a start on the quarter hour.';
+  const range = validateRange(startMin, startMin + durationMinutes);
+  if (!range.ok) return 'That block would end after midnight. Pick an earlier start.';
   return null;
 }
 
 /**
- * Defer moves an item out of today and onto the next day. The service records
- * that as a reschedule today; a dedicated defer event is not in the module.
+ * Defer moves an item out of today and onto the next day, where the service
+ * puts it in the first free slot. The record keeps its note.
  */
 export function deferTargetDay(today: string): string {
   return addDays(today, 1);
@@ -81,7 +98,7 @@ export interface BacklogPanelProps {
   onNote: (id: string, note: string) => Promise<BacklogWriteResult>;
   /**
    * Schedule an item onto a day and a start. Without `startMin` the service
-   * picks the first free slot; the panel always sends one.
+   * picks the first free slot on that day.
    */
   onReschedule: (
     id: string,
@@ -184,6 +201,9 @@ export function BacklogPanel({
   };
 
   const onSectionKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    // A collapsed panel has nothing to cancel: Escape must not open it, and on
+    // a narrow screen the key belongs to the drawer that holds the panel.
+    if (!open) return;
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     // The note and the reason call preventDefault while they are being
     // edited, so Escape there cancels the edit; everywhere else it closes.
@@ -238,9 +258,9 @@ export function BacklogPanel({
           {items === null ? (
             <p className="backlog-empty">
               {status === 'offline'
-                ? 'The service is not answering and nothing is cached. The queue will appear when it does.'
+                ? 'The record is not answering and nothing is cached. The queue will appear when it does.'
                 : status === 'bad-answer'
-                  ? 'The service answered with something unreadable. The queue will appear after a good read.'
+                  ? 'The record answered with something unreadable. The queue will appear after a good read.'
                   : 'Reading the backlog…'}
             </p>
           ) : openItems && openItems.length === 0 ? (
@@ -275,7 +295,6 @@ export function BacklogPanel({
           ref={toggleRef}
           className="backlog-toggle"
           aria-expanded="false"
-          aria-controls="backlog-panel"
           aria-keyshortcuts="b"
           title="Backlog (b)"
           onClick={onToggle}
@@ -286,6 +305,15 @@ export function BacklogPanel({
       )}
     </section>
   );
+}
+
+/** The verb in flight, so the row can say it and refuse a second write. */
+type Verb = 'schedule' | 'defer' | 'dismiss';
+
+/** Which field an error belongs to, so `aria-invalid` can point at it. */
+interface VerbError {
+  readonly field: 'start' | 'reason' | null;
+  readonly detail: string;
 }
 
 function BacklogRow({
@@ -315,20 +343,25 @@ function BacklogRow({
 }) {
   const [noteDraft, setNoteDraft] = useState(item.note);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [noteBusy, setNoteBusy] = useState(false);
   const [day, setDay] = useState(today);
   const [start, setStart] = useState(formatDayMinutes(item.startMin));
   const [dropOpen, setDropOpen] = useState(false);
   const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<
-    'note' | 'schedule' | 'defer' | 'dismiss' | null
-  >(null);
+  const [error, setError] = useState<VerbError | null>(null);
+  const [verb, setVerb] = useState<Verb | null>(null);
   const canceledNote = useRef(false);
+  const noteWrite = useRef<Promise<boolean> | null>(null);
+  const verbBusy = useRef(false);
   const noteRef = useRef<HTMLInputElement | null>(null);
-  const firstVerbRef = useRef<HTMLButtonElement | null>(null);
+  const dayRef = useRef<HTMLInputElement | null>(null);
+  const dropTriggerRef = useRef<HTMLButtonElement | null>(null);
   const noteTakenFocus = useRef(false);
   const noteId = `backlog-note-${item.id}`;
   const reasonId = `backlog-reason-${item.id}`;
+  const errorId = `backlog-error-${item.id}`;
+  const dropId = `backlog-drop-${item.id}`;
+  const noteSaved = noteDraft.trim() === item.note;
 
   // An interruption that recorded the cause "interrupted" asks why, in place:
   // the item's note takes focus as soon as the panel shows it.
@@ -343,23 +376,81 @@ function BacklogRow({
     setNoteDraft(item.note);
   }, [item.note]);
 
-  const commitNote = async () => {
+  /**
+   * The draft and the item it belongs to, for the one flush that cannot wait
+   * for React: a tab that is closing.
+   */
+  const draftRef = useRef(noteDraft);
+  const savedRef = useRef(item.note);
+  const onNoteRef = useRef(onNote);
+  draftRef.current = noteDraft;
+  savedRef.current = item.note;
+  onNoteRef.current = onNote;
+
+  useEffect(() => {
+    // Closing or reloading the tab must not throw a typed note away. The write
+    // is started synchronously and the worker owns it, so a note that was
+    // typed is a note the record has been asked to keep.
+    const flush = () => {
+      const next = draftRef.current.trim();
+      if (next === savedRef.current) return;
+      void onNoteRef.current(item.id, next).catch(() => undefined);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [item.id]);
+
+  /**
+   * Save the note. One save at a time: a blur, a verb and a second edit must
+   * not race, so a caller that arrives while a save is in flight waits for its
+   * answer instead of starting a second write or clearing `noteBusy` under it.
+   */
+  const commitNote = (): Promise<boolean> => {
+    const inFlight = noteWrite.current;
+    if (inFlight) return inFlight;
+
     const next = noteDraft.trim();
     if (next === item.note) {
       setNoteDraft(item.note);
-      return;
+      return Promise.resolve(true);
     }
 
-    setPending('note');
-    const result = await onNote(item.id, next);
-    setPending(null);
+    const run = (async (): Promise<boolean> => {
+      setNoteBusy(true);
+      try {
+        const result = await onNote(item.id, next);
+        if (!result.ok) {
+          setNoteError(result.detail);
+          return false;
+        }
+        setNoteError(null);
+        setNoteDraft(result.value.note);
+        return true;
+      } catch {
+        setNoteError('The note was not saved. The record did not answer.');
+        return false;
+      } finally {
+        setNoteBusy(false);
+      }
+    })();
 
-    if (!result.ok) {
-      setNoteError(result.detail);
-      return;
-    }
-    setNoteError(null);
-    setNoteDraft(result.value.note);
+    noteWrite.current = run;
+    void run.then(() => {
+      if (noteWrite.current === run) noteWrite.current = null;
+    });
+    return run;
+  };
+
+  /**
+   * A verb runs on what is on screen: a dirty note is saved first, and the
+   * verb waits for a save that is already in flight rather than returning
+   * silently and dropping the edit.
+   */
+  const flushNote = async (): Promise<boolean> => {
+    const inFlight = noteWrite.current;
+    if (inFlight) return inFlight;
+    if (noteDraft.trim() === item.note) return true;
+    return commitNote();
   };
 
   const onNoteBlur = () => {
@@ -388,74 +479,123 @@ function BacklogRow({
 
   const schedule = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending !== null) return;
+    if (verbBusy.current) return;
+    verbBusy.current = true;
 
-    const startError = scheduleStartError(start);
-    if (startError) {
-      setError(startError);
-      return;
+    try {
+      // The rule lives in the service; the panel asks it early so the person
+      // reads one sentence instead of a refused round trip.
+      const startError = scheduleStartError(
+        start,
+        Math.max(GRID_MINUTES, item.endMin - item.startMin),
+      );
+      if (startError) {
+        setError({ field: 'start', detail: startError });
+        return;
+      }
+      const startMin = minutesFromClock(start);
+      if (startMin === null) {
+        setError({ field: 'start', detail: 'Pick a start time.' });
+        return;
+      }
+      if (!(await flushNote())) return;
+
+      setError(null);
+      setVerb('schedule');
+      const result = await onReschedule(item.id, day, startMin);
+      if (!result.ok) {
+        setError({ field: 'start', detail: result.detail });
+        return;
+      }
+      onSettled();
+    } catch {
+      setError({
+        field: 'start',
+        detail: 'The block was not created. The record did not answer.',
+      });
+    } finally {
+      setVerb(null);
+      verbBusy.current = false;
     }
-    const startMin = minutesFromClock(start);
-    if (startMin === null) return;
-
-    setError(null);
-    setPending('schedule');
-    const result = await onReschedule(item.id, day, startMin);
-    setPending(null);
-
-    if (!result.ok) {
-      setError(result.detail);
-      return;
-    }
-    onSettled();
   };
 
   const defer = async () => {
-    if (pending !== null) return;
+    if (verbBusy.current) return;
+    verbBusy.current = true;
 
-    setError(null);
-    setPending('defer');
-    const result = await onReschedule(
-      item.id,
-      deferTargetDay(today),
-      item.startMin,
-    );
-    setPending(null);
+    try {
+      if (!(await flushNote())) return;
 
-    if (!result.ok) {
-      setError(result.detail);
-      return;
+      setError(null);
+      setVerb('defer');
+      // No start time: the service picks the first free slot on tomorrow, so a
+      // deferral cannot land on top of work that is already planned.
+      const result = await onReschedule(item.id, deferTargetDay(today));
+      if (!result.ok) {
+        setError({ field: null, detail: result.detail });
+        return;
+      }
+      onSettled();
+    } catch {
+      setError({
+        field: null,
+        detail: 'The item was not deferred. The record did not answer.',
+      });
+    } finally {
+      setVerb(null);
+      verbBusy.current = false;
     }
-    onSettled();
   };
 
   const dismiss = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (pending !== null) return;
+    if (verbBusy.current) return;
+    verbBusy.current = true;
 
-    const reasonError = dismissReasonError(reason);
-    if (reasonError) {
-      setError(reasonError);
-      return;
+    try {
+      const reasonError = dismissReasonError(reason);
+      if (reasonError) {
+        setError({ field: 'reason', detail: reasonError });
+        return;
+      }
+      if (!(await flushNote())) return;
+
+      setError(null);
+      setVerb('dismiss');
+      const result = await onDrop(item.id, reason.trim());
+      if (!result.ok) {
+        setError({ field: 'reason', detail: result.detail });
+        return;
+      }
+      onSettled();
+    } catch {
+      setError({
+        field: 'reason',
+        detail: 'The item was not dismissed. The record did not answer.',
+      });
+    } finally {
+      setVerb(null);
+      verbBusy.current = false;
     }
+  };
 
+  /** Close the reason form and give focus back to the button that opened it. */
+  const closeDrop = () => {
+    setDropOpen(false);
+    setReason('');
     setError(null);
-    setPending('dismiss');
-    const result = await onDrop(item.id, reason);
-    setPending(null);
-
-    if (!result.ok) {
-      setError(result.detail);
-      return;
-    }
-    onSettled();
+    // The focused input is about to unmount; the trigger takes the focus back
+    // rather than letting it fall to the document body.
+    dropTriggerRef.current?.focus();
   };
 
   const onRowKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
     if (event.key !== 'Enter') return;
     event.preventDefault();
-    firstVerbRef.current?.focus();
+    // The first editable control, not the submit button: Enter twice must not
+    // create a block before the person has seen the day and the start.
+    dayRef.current?.focus();
   };
 
   const headingId = `backlog-title-${item.id}`;
@@ -463,11 +603,13 @@ function BacklogRow({
   return (
     <article
       className="backlog-item"
+      role="group"
       aria-labelledby={headingId}
+      aria-keyshortcuts="Enter"
       data-cause={item.cause}
       data-backlog-row={item.id}
       tabIndex={0}
-      title="Enter opens the verbs"
+      title="Enter moves to the day and start fields. Up and down move between items."
       onKeyDown={onRowKeyDown}
     >
       <div className="backlog-item-head">
@@ -497,8 +639,10 @@ function BacklogRow({
           maxLength={MAX_BACKLOG_NOTE_LENGTH}
           placeholder="Optional note"
           autoComplete="off"
+          aria-busy={noteBusy ? true : undefined}
           aria-invalid={noteError ? true : undefined}
           aria-describedby={noteError ? `${noteId}-error` : undefined}
+          readOnly={noteBusy}
           onChange={(event) => {
             setNoteDraft(event.target.value);
             if (noteError) setNoteError(null);
@@ -506,6 +650,9 @@ function BacklogRow({
           onBlur={onNoteBlur}
           onKeyDown={onNoteKeyDown}
         />
+        <span className="backlog-note-state mono" role="status">
+          {noteBusy ? 'saving…' : noteSaved ? '' : 'unsaved'}
+        </span>
         {noteError ? (
           <p className="idea-error" id={`${noteId}-error`} role="alert">
             {noteError}
@@ -514,17 +661,21 @@ function BacklogRow({
       </div>
 
       <div className="backlog-verbs">
-        <form className="backlog-reschedule" onSubmit={schedule}>
+        <form className="backlog-reschedule" noValidate onSubmit={schedule}>
           <label className="backlog-verb-label" htmlFor={`backlog-day-${item.id}`}>
             Day
           </label>
           <input
             id={`backlog-day-${item.id}`}
+            ref={dayRef}
             className="backlog-day-input mono"
             type="date"
             value={day}
             required
-            onChange={(event) => setDay(event.target.value)}
+            onChange={(event) => {
+              setDay(event.target.value);
+              if (error) setError(null);
+            }}
           />
           <label
             className="backlog-verb-label"
@@ -536,9 +687,11 @@ function BacklogRow({
             id={`backlog-start-${item.id}`}
             className="backlog-start-input mono"
             type="time"
-            step={900}
+            step={GRID_MINUTES * 60}
             value={start}
             required
+            aria-invalid={error?.field === 'start' ? true : undefined}
+            aria-describedby={error?.field === 'start' ? errorId : undefined}
             onChange={(event) => {
               setStart(event.target.value);
               if (error) setError(null);
@@ -546,31 +699,33 @@ function BacklogRow({
           />
           <button
             type="submit"
-            ref={firstVerbRef}
             className="panel-button"
-            disabled={pending !== null}
+            disabled={verb !== null}
             title="Create a block on that day at that start."
           >
-            {pending === 'schedule' ? 'Scheduling…' : 'Schedule'}
+            {verb === 'schedule' ? 'Scheduling…' : 'Schedule'}
           </button>
         </form>
 
         <button
           type="button"
           className="panel-button"
-          disabled={pending !== null}
-          title="Move it out of today and onto tomorrow, keeping its note."
+          disabled={verb !== null}
+          title="Move it to tomorrow's first free slot. The note stays with the item."
           onClick={() => void defer()}
         >
-          {pending === 'defer' ? 'Deferring…' : 'Defer'}
+          {verb === 'defer' ? 'Deferring…' : 'Defer'}
         </button>
 
         <button
           type="button"
+          ref={dropTriggerRef}
           className="panel-link backlog-drop-open"
           aria-expanded={dropOpen}
-          aria-controls={`backlog-drop-${item.id}`}
-          disabled={pending !== null}
+          // Only a mounted form has an id; a reference to nothing is worse
+          // than no reference.
+          aria-controls={dropOpen ? dropId : undefined}
+          disabled={verb !== null}
           onClick={() => {
             setDropOpen((value) => !value);
             setError(null);
@@ -581,11 +736,7 @@ function BacklogRow({
       </div>
 
       {dropOpen ? (
-        <form
-          className="backlog-drop"
-          id={`backlog-drop-${item.id}`}
-          onSubmit={dismiss}
-        >
+        <form className="backlog-drop" id={dropId} noValidate onSubmit={dismiss}>
           <label className="backlog-verb-label" htmlFor={reasonId}>
             Reason
           </label>
@@ -598,6 +749,8 @@ function BacklogRow({
             autoComplete="off"
             required
             autoFocus
+            aria-invalid={error?.field === 'reason' ? true : undefined}
+            aria-describedby={error?.field === 'reason' ? errorId : undefined}
             onChange={(event) => {
               setReason(event.target.value);
               if (error) setError(null);
@@ -606,32 +759,22 @@ function BacklogRow({
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
-                setDropOpen(false);
-                setReason('');
-                setError(null);
+                closeDrop();
               }
             }}
           />
-          <button type="submit" className="panel-button" disabled={pending !== null}>
-            {pending === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
+          <button type="submit" className="panel-button" disabled={verb !== null}>
+            {verb === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
           </button>
-          <button
-            type="button"
-            className="panel-link"
-            onClick={() => {
-              setDropOpen(false);
-              setReason('');
-              setError(null);
-            }}
-          >
+          <button type="button" className="panel-link" onClick={closeDrop}>
             Cancel
           </button>
         </form>
       ) : null}
 
       {error ? (
-        <p className="idea-error" role="alert">
-          {error}
+        <p className="idea-error" id={errorId} role="alert">
+          {error.detail}
         </p>
       ) : null}
     </article>

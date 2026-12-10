@@ -310,8 +310,9 @@ describe('the note', () => {
 });
 
 describe('reschedule', () => {
-  it('creates a block on the chosen day and records block_rescheduled', () => {
+  it('creates the block and resolves the item in one transaction', () => {
     const item = enterOne(db, seedBlock(db));
+    const createdBefore = countEvents(db, 'block_created');
 
     const result = rescheduleBacklogItem(db, item.id, { day: TODAY, startMin: 600 }, NOON);
 
@@ -331,6 +332,20 @@ describe('reschedule', () => {
       resolvedAt: NOON.toISOString(),
     });
     expect(findBlock(db, result.block.id)).not.toBeNull();
+
+    // Scheduling really creates a block: the day projection can rebuild it
+    // from `block_created` alone.
+    expect(countEvents(db, 'block_created')).toBe(createdBefore + 1);
+    expect(eventPayloads(db, 'block_created').at(-1)).toMatchObject({
+      blockId: result.block.id,
+      day: TODAY,
+      startMin: 600,
+      endMin: 660,
+      title: 'Deep work',
+    });
+    // …and the item leaving the queue is the same action, written in the same
+    // transaction: both events share one instant, and replaying the log gives
+    // one block and one resolved item.
     expect(countEvents(db, 'block_rescheduled')).toBe(1);
     expect(eventPayloads(db, 'block_rescheduled')[0]).toMatchObject({
       backlogId: item.id,
@@ -341,6 +356,29 @@ describe('reschedule', () => {
       startMin: 600,
       endMin: 660,
       title: 'Deep work',
+    });
+    const times = db
+      .prepare(
+        "SELECT type, at FROM events WHERE type IN ('block_created', 'block_rescheduled') ORDER BY rowid",
+      )
+      .all()
+      .map((row) => ({ type: String(row.type), at: String(row.at) }));
+    expect(times.slice(-2)).toEqual([
+      { type: 'block_created', at: NOON.toISOString() },
+      { type: 'block_rescheduled', at: NOON.toISOString() },
+    ]);
+
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(rebuildDay(db, TODAY).ok).toBe(true);
+    const blocks = db.prepare(
+      'SELECT id, start_min, end_min, title FROM blocks WHERE day = ?',
+    ).all(TODAY);
+    expect(blocks).toEqual([
+      { id: result.block.id, start_min: 600, end_min: 660, title: 'Deep work' },
+    ]);
+    expect(findBacklogItem(db, item.id)).toMatchObject({
+      status: 'rescheduled',
+      rescheduledBlockId: result.block.id,
     });
   });
 

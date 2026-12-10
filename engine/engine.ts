@@ -377,6 +377,15 @@ export class Engine {
     return this.view.eventsAfter(afterSeq)
   }
 
+  /**
+   * The Event id at one seq in this tab's view, or null. The router uses it to
+   * notice that the log was replaced under it and its service-shaped mirror
+   * describes a history that is no longer there.
+   */
+  idAt(seq: number): string | null {
+    return this.view.idAt(seq)
+  }
+
   /** SHA-256 of the canonical projection, for the replay test. */
   async projectionHash(): Promise<string> {
     const bytes = new TextEncoder().encode(this.view.snapshot())
@@ -655,6 +664,25 @@ export class Engine {
     this.view.close()
   }
 
+  /**
+   * Run a caller's rule under the write lock, with the view caught up, and give
+   * it a commit function: the Events it commits are validated, assigned seqs
+   * and written while that same lock is still held.
+   *
+   * This is what makes a rule that reads, decides and writes safe against a
+   * second tab. `append` alone would let two tabs both read an open backlog
+   * item, both decide it is still open, and both commit a resolution; here the
+   * read, the decision and the commit are one critical section. A `work` that
+   * commits nothing is a read: the lock is released without a write.
+   */
+  async transact<T>(
+    work: (commit: (inputs: readonly EventInput[]) => Promise<AppendResult>) => Promise<T>,
+  ): Promise<T> {
+    return this.runLocked((commitPrepared) =>
+      work((inputs) => commitPrepared(this.snapshotInputs(inputs), 'strict', BULK_BATCH)),
+    )
+  }
+
   private async write(
     inputs: readonly EventInput[],
     durability: Durability,
@@ -672,8 +700,32 @@ export class Engine {
       return { seqs: [], lastSeq: this.lastLocalSeq }
     }
 
-    const seqs: number[] = []
-    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+    return this.runLocked((commitPrepared) =>
+      commitPrepared(snapshot, durability, batchSize),
+    )
+  }
+
+  /**
+   * The lock, the catch-up and the caller's work, with one commit function
+   * bound to the held lock. Every write goes through here, so there is exactly
+   * one place that knows what a commit under the lock is.
+   */
+  private async runLocked<T>(
+    work: (
+      commitPrepared: (
+        snapshot: readonly EventInput[],
+        durability: Durability,
+        batchSize: number,
+      ) => Promise<AppendResult>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+
+    let committed = false
+    const value = await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
       if (this.closed) throw new EngineError('engine is closed')
       // Another tab may have written (or wiped) since this tab last looked.
       // Replay its rows before validating, so a rule sees fresh state.
@@ -683,52 +735,72 @@ export class Engine {
         throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
       }
 
-      let next = this.lastLocalSeq + 1
-      for (let offset = 0; offset < snapshot.length; offset += batchSize) {
-        const chunk = snapshot.slice(offset, offset + batchSize)
-        const madeAt = this.clock()
-        const ts = new Date(madeAt).toISOString()
-        const rows = chunk.map((input, index) =>
-          eventRow(input, next + index, {
-            id: this.makeId(madeAt),
-            ts,
-            schema: SUPPORTED_SCHEMA,
-          }),
-        )
-        for (const row of rows) {
-          // The row is what will be committed: check it, not the input it came
-          // from, right before the commit.
-          if (row.schema > SUPPORTED_SCHEMA) {
-            throw new EngineError(
-              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
-            )
-          }
-          this.view.validate(row)
-        }
-
-        await this.journal.append(rows, durability)
-        this.lastLocalSeq = rows[rows.length - 1]!.seq
-        next += rows.length
-        for (const row of rows) seqs.push(row.seq)
-        // Committed is committed: if the tab is closing, do not apply to a view
-        // that is going away, and do not report the write as failed.
-        if (this.closed) return
-        this.view.applyMany(rows)
-      }
+      return work(async (snapshot, durability, batchSize) => {
+        const result = await this.commitUnderLock(snapshot, durability, batchSize)
+        if (result.seqs.length > 0) committed = true
+        return result
+      })
     })
 
-    this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
-
-    this.writesSinceCheckpoint += 1
-    this.armIdleCheckpoint()
-    if (this.writesSinceCheckpoint >= this.checkpointEveryWrites) {
-      try {
-        await this.checkpoint()
-      } catch (error) {
-        // The write is already committed and acknowledged; a failed checkpoint
-        // costs time on the next boot, not data.
-        this.post({ type: 'warning', message: `checkpoint failed: ${messageOf(error)}` })
+    if (committed) {
+      this.post({ type: 'events-appended', lastSeq: this.lastLocalSeq })
+      this.writesSinceCheckpoint += 1
+      this.armIdleCheckpoint()
+      if (this.writesSinceCheckpoint >= this.checkpointEveryWrites) {
+        try {
+          await this.checkpoint()
+        } catch (error) {
+          // The write is already committed and acknowledged; a failed
+          // checkpoint costs time on the next boot, not data.
+          this.post({ type: 'warning', message: `checkpoint failed: ${messageOf(error)}` })
+        }
       }
+    }
+
+    return value
+  }
+
+  /**
+   * The commit itself. The caller holds the write lock and has caught the view
+   * up; `snapshot` is already validated and copied, so nothing can change it.
+   */
+  private async commitUnderLock(
+    snapshot: readonly EventInput[],
+    durability: Durability,
+    batchSize: number,
+  ): Promise<AppendResult> {
+    const seqs: number[] = []
+    let next = this.lastLocalSeq + 1
+    for (let offset = 0; offset < snapshot.length; offset += batchSize) {
+      const chunk = snapshot.slice(offset, offset + batchSize)
+      const madeAt = this.clock()
+      const ts = new Date(madeAt).toISOString()
+      const rows = chunk.map((input, index) =>
+        eventRow(input, next + index, {
+          id: this.makeId(madeAt),
+          ts,
+          schema: SUPPORTED_SCHEMA,
+        }),
+      )
+      for (const row of rows) {
+        // The row is what will be committed: check it, not the input it came
+        // from, right before the commit.
+        if (row.schema > SUPPORTED_SCHEMA) {
+          throw new EngineError(
+            `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+          )
+        }
+        this.view.validate(row)
+      }
+
+      await this.journal.append(rows, durability)
+      this.lastLocalSeq = rows[rows.length - 1]!.seq
+      next += rows.length
+      for (const row of rows) seqs.push(row.seq)
+      // Committed is committed: if the tab is closing, do not apply to a view
+      // that is going away, and do not report the write as failed.
+      if (this.closed) break
+      this.view.applyMany(rows)
     }
 
     return { seqs, lastSeq: this.lastLocalSeq }

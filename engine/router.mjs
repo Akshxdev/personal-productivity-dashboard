@@ -474,6 +474,12 @@ export async function createRouter(options) {
     replayView()
   }
 
+  /** The Event id this tab's service-shaped mirror holds at one seq. */
+  function domainIdAt(seq) {
+    const row = db().prepare('SELECT id FROM events WHERE seq = ?').get(seq)
+    return row ? String(row.id) : null
+  }
+
   async function ensureOpen() {
     if (!state) {
       await openDomain()
@@ -481,14 +487,20 @@ export async function createRouter(options) {
       engine.lastSeq < state.seq ||
       (state.generation !== undefined &&
         engineGeneration() !== undefined &&
-        state.generation !== engineGeneration())
+        state.generation !== engineGeneration()) ||
+      // A view without a generation counter still has identities: if the
+      // Event at this mirror's last seq is no longer the one this tab holds,
+      // the log was replaced under it and splicing would invent projections.
+      (state.seq > 0 &&
+        typeof engine.idAt === 'function' &&
+        engine.idAt(state.seq) !== domainIdAt(state.seq))
     ) {
       // The record was wiped (here or in another tab), replaced by a shorter
       // one, or replaced by one of the same or greater length under a new
-      // generation. This mirror is a projection of a history that no longer
-      // exists — or only of its prefix — so serving it would answer with
-      // facts the record has thrown away or never held. The note checks go
-      // with the log they were ticked against.
+      // generation or with a different Event at the same seq. This mirror is a
+      // projection of a history that no longer exists — or only of its prefix —
+      // so serving it would answer with facts the record has thrown away or
+      // never held. The note checks go with the log they were ticked against.
       await resetDomain({ keepChecks: false })
     }
     replayView()
@@ -504,8 +516,13 @@ export async function createRouter(options) {
    * another tab committed between this tab's replay and this commit. The answer
    * computed before that rebuild describes a history that is no longer the
    * whole one, so `handle` reads its body again.
+   *
+   * `commit` is the engine's commit for the critical section this request is
+   * in: under the lock for a command running in `Engine.transact`, the plain
+   * append for a request that replaces the record (which owns the lock
+   * itself). A caller outside a section gets the plain append by default.
    */
-  async function settle() {
+  async function settle(commit = (inputs) => engine.appendMany(inputs)) {
     if (!state) return false
     const pending = db()
       .prepare(
@@ -521,7 +538,7 @@ export async function createRouter(options) {
     const generationBefore = engineGeneration()
     let result
     try {
-      result = await engine.appendMany(inputs)
+      result = await commit(inputs)
     } catch (error) {
       // Nothing was persisted, so nothing may stay projected: the in-memory
       // database is thrown away and rebuilt from the journal.
@@ -537,9 +554,9 @@ export async function createRouter(options) {
     ) {
       // Another tab wrote between this tab's replay and its commit — possibly
       // wiping or replacing the whole log and landing back on the very seq
-      // this commit would have produced. The log now holds interleaved or
-      // spliced histories; rebuild rather than stamp this seq onto a mirror
-      // of a different generation.
+      // this commit would have produced, or writing outside this section. The
+      // log now holds interleaved or spliced histories; rebuild rather than
+      // stamp this seq onto a mirror of a different generation.
       await resetDomain()
       return true
     }
@@ -571,10 +588,10 @@ export async function createRouter(options) {
    * opens at 00:01 seals the day that ended while the browser was shut. The
    * sealing events are Events like any other, so they are committed here.
    */
-  async function sweep(now) {
+  async function sweep(now, commit) {
     recordInstallDay(db(), now)
     sealDueDays(db(), now)
-    await settle()
+    await settle(commit)
     replayView()
   }
 
@@ -1635,49 +1652,29 @@ export async function createRouter(options) {
   /**
    * One request, from the worker. Every command is committed to the journal
    * before the answer is returned; a read answers from the replayed view.
+   *
+   * A backlog resolution runs inside one engine critical section: the view
+   * catches up, the mirror replays it, the domain rule decides and the rows are
+   * committed — all under the write lock. That is what stops two tabs from both
+   * seeing an open backlog item and both resolving it; a loser is refused by
+   * the rule against the fresh state instead of committing a second answer.
+   *
+   * Every other command keeps the plain path: it catches up at the start,
+   * answers from the replayed mirror and lets another tab's mid-commit write
+   * be detected by `settle`, which then re-renders the answer. A request that
+   * replaces the record (an import, a wipe) owns the lock itself, because the
+   * engine's own `wipe`/`replaceAll` take it; it runs outside the section
+   * rather than nesting a second request for the lock.
    */
   async function handleOne(request) {
     try {
-      // Every request, read or write, starts from the journal's committed
-      // prefix. A write would catch up anyway; a read has to ask, or a second
-      // tab keeps drawing the state before the other tab's last write. This is
-      // also what a rule is validated against: `route()` must never decide a
-      // command from a view that has not seen the other tab's last commit.
-      await engine.sync()
-      await ensureOpen()
       const now = clock()
-      await sweep(now)
-      replayView()
-
-      const result = await route(request, now)
-
-      // An import replaced the record itself; a GET wrote nothing. Everything
-      // else may have appended Events, and they are written before the answer.
-      let body = result.body
-      if (result.status >= 200 && result.status < 300) {
-        const rebuilt = await settle()
-        // A read that was built before the commit cannot be trusted after it:
-        // the commit may have replayed another tab's interleaved writes, and a
-        // rebuilt mirror means another tab committed between this tab's replay
-        // and this commit. A handler that read the log says how to read it
-        // again; otherwise re-render only when the mirror was rebuilt, since a
-        // payload computed before that rebuild describes a history that is no
-        // longer the whole one.
-        if (typeof result.afterSettle === 'function') body = result.afterSettle()
-        else if (rebuilt && typeof result.render === 'function') body = result.render()
-      } else if (state && hasPendingRows()) {
-        // A command that wrote rows into the mirror and then refused (or
-        // answered 500 after the write) must not leave those `seq IS NULL`
-        // rows behind: the next 2xx request's settle() would commit them as
-        // if they were its own. The projections they fed are thrown away
-        // with them — the mirror is rebuilt from committed history, the same
-        // recovery a failed commit already uses. A refusal that wrote
-        // nothing (the common case) leaves the mirror untouched.
-        await resetDomain()
-      }
+      const result = await (needsCriticalSection(request)
+        ? runRequest(request, now)
+        : runPlainRequest(request, now))
 
       const transfer = result.transfer ?? undefined
-      return { status: result.status, body, ...(transfer ? { transfer } : {}) }
+      return { status: result.status, body: result.body, ...(transfer ? { transfer } : {}) }
     } catch (error) {
       // A throw after a domain write (inside route, or in a settle that threw
       // before resetting) can leave uncommitted `seq IS NULL` rows projected.
@@ -1709,6 +1706,82 @@ export async function createRouter(options) {
         },
       }
     }
+  }
+
+  /** Commit whatever a command appended, then answer from the right mirror. */
+  async function commitAndBody(result, commit) {
+    let body = result.body
+    if (result.status >= 200 && result.status < 300) {
+      const rebuilt = await settle(commit)
+      // A read built before the commit cannot be trusted after it: the commit
+      // may have replayed another tab's interleaved writes, and a rebuilt
+      // mirror means another tab committed between this tab's replay and this
+      // commit. A handler that read the log says how to read it again;
+      // otherwise re-render only when the mirror was rebuilt, since a payload
+      // computed before that rebuild describes a history that is no longer the
+      // whole one.
+      if (typeof result.afterSettle === 'function') body = result.afterSettle()
+      else if (rebuilt && typeof result.render === 'function') body = result.render()
+    } else if (state && hasPendingRows()) {
+      // A command that wrote rows into the mirror and then refused (or
+      // answered 500 after the write) must not leave those `seq IS NULL`
+      // rows behind: the next 2xx request's settle() would commit them as
+      // if they were its own. The projections they fed are thrown away
+      // with them — the mirror is rebuilt from committed history, the same
+      // recovery a failed commit already uses. A refusal that wrote
+      // nothing (the common case) leaves the mirror untouched. The note
+      // checks are not projections — the log cannot rebuild them — so they
+      // survive, which is what settle and handleOne already do.
+      await resetDomain()
+    }
+    return { ...result, body }
+  }
+
+  /** The ordinary path: catch up, decide, commit, answer. */
+  async function runPlainRequest(request, now) {
+    // Every request, read or write, starts from the journal's committed
+    // prefix. A write would catch up anyway; a read has to ask, or a second
+    // tab keeps drawing the state before the other tab's last write. This is
+    // also what a rule is validated against: `route()` must never decide a
+    // command from a view that has not seen the other tab's last commit.
+    await engine.sync()
+    await ensureOpen()
+    await sweep(now)
+    replayView()
+
+    const result = await route(request, now)
+    return commitAndBody(result)
+  }
+
+  /**
+   * A backlog resolution reads an open item and then resolves it. The read and
+   * the write have to be one critical section, or two tabs can both decide the
+   * same item is still open. Record replacements take the lock themselves and
+   * stay on the plain path; everything else is settled by its own commit.
+   */
+  function needsCriticalSection(request) {
+    try {
+      const { pathname } = new URL(String(request.path ?? '/'), 'http://127.0.0.1')
+      if (pathname === IMPORT_PATH || pathname === WIPE_PATH) return false
+      return (
+        BACKLOG_VERB_PATH.test(pathname) ||
+        (BACKLOG_ITEM_PATH.test(pathname) && request.method === 'PATCH')
+      )
+    } catch {
+      return false
+    }
+  }
+
+  /** The backlog's critical section: the rule decides against a caught-up
+   * view, and its rows are committed before the lock is released. */
+  async function runRequest(request, now) {
+    return engine.transact(async (commit) => {
+      await ensureOpen()
+      replayView()
+      await sweep(now, commit)
+      const result = await route(request, now)
+      return commitAndBody(result, commit)
+    })
   }
 
   /**
