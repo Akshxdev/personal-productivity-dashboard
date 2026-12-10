@@ -196,6 +196,18 @@ describe('the habits rail content', () => {
     expect(text).not.toContain('Delete habit');
   });
 
+  it('names the habit each retire control retires', () => {
+    const html = render(payload(), 'ok');
+
+    // Three rows, three "retire" controls: the visible word is the same for
+    // every one, so the accessible name has to say which habit it acts on.
+    expect(html).toContain('aria-label="Retire Read 20 pages"');
+    expect(html).toContain('aria-label="Retire Walk before nine"');
+    expect(html).toContain('aria-label="Retire No phone at desk"');
+    expect(html).toContain('aria-label="Keep Read 20 pages"');
+    expect(html.match(/aria-label="Retire [^"]+"/g)).toHaveLength(6);
+  });
+
   it('draws one column per day and one row per standing habit', () => {
     const html = render(payload(), 'ok');
     expect(html.match(/class="habits-row"/g)).toHaveLength(3);

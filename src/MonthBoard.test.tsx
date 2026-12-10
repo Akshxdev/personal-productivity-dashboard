@@ -327,3 +327,88 @@ describe('the cell helpers', () => {
     expect(label).toContain('outside this month');
   });
 });
+
+/**
+ * The cell a neighbouring month shows is quiet, not dimmed.
+ *
+ * The style was `opacity: 0.45` on the whole cell, which took the day number to
+ * 3.75:1 and the "sealed" mark to 2.33:1 on the ground — both under the 4.5:1
+ * WCAG AA asks of text. These read the two stylesheets as text: the rule must
+ * not dim, it must colour, and the colour it names must measure up. A token that
+ * later drifts below the ratio fails here rather than in someone's eyes.
+ */
+const styleSource =
+  (import.meta.glob('./styles.css', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./styles.css'] ?? '';
+
+const tokenSource =
+  (import.meta.glob('./ui/tokens.css', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./ui/tokens.css'] ?? '';
+
+/** The declaration block a selector appears in, as written. */
+function rule(source: string, selector: string): string {
+  const at = source.indexOf(selector);
+  expect(at, `${selector} is in the stylesheet`).toBeGreaterThanOrEqual(0);
+  const open = source.indexOf('{', at);
+  const end = source.indexOf('}', open);
+  return source.slice(open, end + 1);
+}
+
+function token(source: string, name: string): string {
+  const match = new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, 'i').exec(source);
+  expect(match, `--${name} is a hex token`).not.toBeNull();
+  return (match as RegExpExecArray)[1] as string;
+}
+
+/** WCAG 2.1 relative luminance of a `#rrggbb` colour. */
+function luminance(hex: string): number {
+  const channels = [1, 3, 5].map((index) => {
+    const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  const [r, g, b] = channels as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [
+    number,
+    number,
+  ];
+  return (light + 0.05) / (dark + 0.05);
+}
+
+describe('an out-of-month cell is quiet without losing its text', () => {
+  it('does not dim the cell with an opacity', () => {
+    const declarations = rule(styleSource, ".month-cell[data-in-month='false']");
+
+    expect(declarations).not.toContain('opacity');
+    expect(declarations).toContain('background: var(--ground)');
+  });
+
+  it('colours its text with a token instead', () => {
+    const declarations = rule(styleSource, ".month-cell[data-in-month='false'] .month-cell-day");
+
+    expect(declarations).toContain('color: var(--muted)');
+  });
+
+  it('keeps at least 4.5:1 for that text on the ground', () => {
+    const muted = token(tokenSource, 'ui-muted');
+    const ground = token(tokenSource, 'ui-ground');
+
+    expect(contrast(muted, ground)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps the palette it was measured from', () => {
+    // The values the review calculated 3.75:1 and 2.33:1 from, so a silent
+    // palette swap cannot make the ratio above pass for the wrong reason.
+    expect(token(tokenSource, 'ui-ink').toLowerCase()).toBe('#e3e3de');
+    expect(token(tokenSource, 'ui-ground').toLowerCase()).toBe('#121412');
+  });
+});
