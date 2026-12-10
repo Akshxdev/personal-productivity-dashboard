@@ -247,7 +247,6 @@ function LeftRail({ ws }: { ws: Workspace }) {
         onToggle={() => ws.setBacklogOpen((open) => !open)}
         onNote={ws.handleBacklogNote}
         onReschedule={ws.handleBacklogReschedule}
-        onDoneLate={ws.handleBacklogDoneLate}
         onDrop={ws.handleBacklogDrop}
         onRetry={ws.retryBacklog}
         focusNoteId={ws.backlogFocusId}
