@@ -25,6 +25,12 @@ export type Durability = 'strict' | 'relaxed'
  */
 export interface Journal {
   append(rows: readonly EventRow[], durability: Durability): Promise<void>
+  /**
+   * Replace the whole journal in one committed step: clear the events and the
+   * checkpoint, then add `rows`. A failure leaves the previous record intact;
+   * a reader sees either the old generation or the new one, never a mix.
+   */
+  replaceAll(rows: readonly EventRow[], durability: Durability): Promise<void>
   readAfter(seq: number): Promise<EventRow[]>
   lastSeq(): Promise<number>
   count(): Promise<number>

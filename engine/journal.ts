@@ -69,6 +69,29 @@ export class IdbJournal implements Journal {
     })
   }
 
+  /**
+   * One generation swap: both stores are cleared and the rows are added in a
+   * single transaction. Nothing is reported until the commit, so a crash or a
+   * failed `add` leaves the record that was there before.
+   */
+  async replaceAll(
+    rows: readonly EventRow[],
+    durability: Durability,
+  ): Promise<void> {
+    const transaction = this.db.transaction(
+      [EVENTS_STORE, CHECKPOINTS_STORE],
+      'readwrite',
+      { durability },
+    )
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(EVENTS_STORE).clear()
+      // A checkpoint describes the generation that is being replaced.
+      transaction.objectStore(CHECKPOINTS_STORE).clear()
+      const store = transaction.objectStore(EVENTS_STORE)
+      for (const row of rows) store.add(row)
+    })
+  }
+
   async readAfter(seq: number): Promise<EventRow[]> {
     const transaction = this.db.transaction([EVENTS_STORE], 'readonly')
     return runTransaction(transaction, async () => {

@@ -520,6 +520,38 @@ export class Engine {
   }
 
   /**
+   * The events and the checkpoint bytes from one committed snapshot. The read
+   * takes the write lock, so no write and no midnight sweep can land between
+   * the two halves: `events.jsonl` and `state.sqlite` always describe the same
+   * generation, and a second tab's committed rows are included.
+   */
+  async snapshot(): Promise<{
+    events: readonly EventRow[]
+    bytes: Uint8Array
+    lastSeq: number
+  }> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+    let events: readonly EventRow[] = []
+    let bytes: Uint8Array = new Uint8Array(0)
+    let lastSeq = 0
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
+      if (this.readOnlyFlag) {
+        throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+      }
+      await this.catchUp()
+      if (this.closed) throw new EngineError('engine is closed')
+      events = this.viewEvents(0)
+      bytes = this.exportBytes()
+      lastSeq = this.lastLocalSeq
+    })
+    return { events, bytes, lastSeq }
+  }
+
+  /**
    * Write a checkpoint under the lock, and only when this tab's view is ahead
    * of the stored checkpoint. The returned flag says whether anything was
    * written.
@@ -566,6 +598,75 @@ export class Engine {
     this.clearIdleCheckpoint()
     if (wrote) this.writesSinceCheckpoint = 0
     return wrote
+  }
+
+  /**
+   * Replace the record with one validated generation, atomically. Every row is
+   * proved before anything is touched: `assertEventRow` and the projectors run
+   * against a scratch view, and only a generation that replays cleanly is
+   * handed to the journal's single-transaction swap. The write lock is held
+   * across the swap, so no other tab can append into the middle of it.
+   */
+  async replaceAll(inputs: readonly EventInput[]): Promise<AppendResult> {
+    if (this.closed) throw new EngineError('engine is closed')
+    if (this.readOnlyFlag) {
+      throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+    }
+    const snapshot = this.snapshotInputs(inputs)
+    if (snapshot.length === 0) {
+      throw new EngineError('an import must hold at least one event')
+    }
+
+    let seqs: number[] = []
+    let lastSeq = 0
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
+      const madeAt = this.clock()
+      const ts = new Date(madeAt).toISOString()
+      const rows = snapshot.map((input, index) =>
+        eventRow(input, index + 1, {
+          id: this.makeId(madeAt),
+          ts,
+          schema: SUPPORTED_SCHEMA,
+        }),
+      )
+
+      // Build the generation in a scratch view first. If a projector refuses a
+      // row, nothing has been written and the old record is still the record.
+      const fresh = await View.open()
+      try {
+        for (const row of rows) {
+          if (row.schema > SUPPORTED_SCHEMA) {
+            throw new EngineError(
+              `event schema ${row.schema} is newer than supported ${SUPPORTED_SCHEMA}`,
+            )
+          }
+          fresh.validate(row)
+          fresh.applyMany([row])
+        }
+      } catch (error) {
+        fresh.close()
+        throw error
+      }
+
+      try {
+        await this.journal.replaceAll(rows, 'relaxed')
+      } catch (error) {
+        fresh.close()
+        throw error
+      }
+
+      const previous = this.view
+      this.view = fresh
+      previous.close()
+      this.lastLocalSeq = rows[rows.length - 1]!.seq
+      this.writesSinceCheckpoint = 0
+      seqs = rows.map((row) => row.seq)
+      lastSeq = this.lastLocalSeq
+    })
+
+    this.post({ type: 'events-appended', lastSeq })
+    return { seqs, lastSeq }
   }
 
   /** Wipe the journal and the checkpoint, and rebuild an empty view. */

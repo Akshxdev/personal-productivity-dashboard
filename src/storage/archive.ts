@@ -20,6 +20,7 @@
  * hashes the contents.
  */
 
+import { SUPPORTED_SCHEMA, assertEventRow } from '../../core/events';
 import type { EventRow } from '../../core/events';
 import { createZip, findEntry, readZip, ZipError } from './zip';
 import type { ZipEntry } from './zip';
@@ -64,6 +65,8 @@ export interface ArchiveManifest {
 export interface ArchiveContents {
   readonly manifest: ArchiveManifest;
   readonly events: readonly EventRow[];
+  /** The raw `events.jsonl` bytes, so an importer proves the same text again. */
+  readonly eventsBytes: Uint8Array;
   readonly stateBytes: Uint8Array;
 }
 
@@ -246,17 +249,33 @@ function parseEventLine(line: string, number: number): EventRow {
   }
   const { seq, id, ts, kind, payload, schema } = value;
   if (
-    !isCount(seq) ||
-    seq < 1 ||
+    typeof seq !== 'number' ||
     typeof id !== 'string' ||
     typeof ts !== 'string' ||
     typeof kind !== 'string' ||
     typeof payload !== 'string' ||
-    !isCount(schema)
+    typeof schema !== 'number'
   ) {
     throw new ArchiveError(`events.jsonl line ${number} is not an event this build reads.`);
   }
-  return { seq, id, ts, kind, payload, schema };
+  const row: EventRow = { seq, id, ts, kind, payload, schema };
+  // One rule for an Event row, wherever it is read: the archive may not accept
+  // a row the journal would refuse, or an import could poison the record.
+  try {
+    assertEventRow(row);
+  } catch (error) {
+    throw new ArchiveError(
+      `events.jsonl line ${number} is not an event this build reads: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  if (row.schema > SUPPORTED_SCHEMA) {
+    throw new ArchiveError(
+      `events.jsonl line ${number} uses schema ${row.schema}; this build reads schema ${SUPPORTED_SCHEMA}. Update the page before importing it.`,
+    );
+  }
+  return row;
 }
 
 /**
@@ -345,5 +364,5 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
     }
   }
 
-  return { manifest, events, stateBytes };
+  return { manifest, events, eventsBytes, stateBytes };
 }

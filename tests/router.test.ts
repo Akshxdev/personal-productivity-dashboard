@@ -9,7 +9,8 @@ import { writeNote } from '../service/notes.mjs'
 import { dayOf } from '../service/day.mjs'
 import { MemoryJournal, createStore } from './support/memory-journal'
 import type { MemoryStore } from './support/memory-journal'
-import { closeEngines, locks, makeId, track } from './support/harness'
+import { eventsToJsonl } from '../src/storage/archive'
+import { closeEngines, boot, locks, makeId, track } from './support/harness'
 import type { EngineOptions } from '../engine/engine'
 
 /**
@@ -331,7 +332,7 @@ describe('the router: a command is in the journal before the answer', () => {
 })
 
 describe('the router: export and import over the engine', () => {
-  it('exports the checkpoint bytes and imports them into a new generation', async () => {
+  it('exports one snapshot and imports it into a new generation', async () => {
     const first = createStore()
     const engine = await bootEngine(first)
     const router = await createRouter({ engine, now: NOW })
@@ -344,10 +345,11 @@ describe('the router: export and import over the engine', () => {
     })
     expect(created.status).toBe(201)
 
-    const exported = await request(router, 'GET', '/api/export')
+    const exported = await request(router, 'GET', '/api/snapshot')
     expect(exported.status).toBe(200)
-    expect(exported.body).toBeInstanceOf(Uint8Array)
-    expect(exported.body.byteLength).toBeGreaterThan(0)
+    expect(exported.body.bytes).toBeInstanceOf(Uint8Array)
+    expect(exported.body.count).toBe(1)
+    expect(exported.body.lastSeq).toBe(1)
 
     // A different tab, with its own record: the import replaces it.
     const second = createStore()
@@ -362,7 +364,10 @@ describe('the router: export and import over the engine', () => {
     })
     expect(stranger.status).toBe(201)
 
-    const imported = await request(otherRouter, 'POST', '/api/import', exported.body)
+    const imported = await request(otherRouter, 'POST', '/api/import', {
+      events: new TextEncoder().encode(eventsToJsonl(exported.body.events)),
+      state: exported.body.bytes,
+    })
     expect(imported.status).toBe(200)
     expect(imported.body).toEqual({ imported: 1, lastSeq: 1 })
 
@@ -371,6 +376,112 @@ describe('the router: export and import over the engine', () => {
       'Export me',
     ])
     expect(second.bySeq.size).toBe(1)
+  })
+
+  it('snapshots the rows another tab committed, in one answer', async () => {
+    const store = createStore()
+    const tabA = await bootEngine(store)
+    const tabB = await bootEngine(store)
+    const routerA = await createRouter({ engine: tabA, now: NOW })
+    const routerB = await createRouter({ engine: tabB, now: NOW })
+
+    await request(routerA, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Written by A',
+    })
+
+    const shot = await request(routerB, 'GET', '/api/snapshot')
+    expect(shot.status).toBe(200)
+    expect(shot.body.count).toBe(1)
+    expect(JSON.parse(shot.body.events[0].payload).title).toBe('Written by A')
+    expect(shot.body.lastSeq).toBe(1)
+  })
+
+  it('refuses a checkpoint that was not written with the log beside it, and changes nothing', async () => {
+    // Two complete generations with the same shape: one Event each, different
+    // facts. Splicing the log of one onto the checkpoint of the other is the
+    // torn archive an import must catch.
+    const first = createStore()
+    const firstEngine = await bootEngine(first)
+    const firstRouter = await createRouter({ engine: firstEngine, now: NOW })
+    await request(firstRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'In the log',
+    })
+    const firstShot = await request(firstRouter, 'GET', '/api/snapshot')
+
+    const second = createStore()
+    const secondEngine = await bootEngine(second)
+    const secondRouter = await createRouter({ engine: secondEngine, now: NOW })
+    await request(secondRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 780,
+      endMin: 840,
+      title: 'In the checkpoint',
+    })
+    const secondShot = await request(secondRouter, 'GET', '/api/snapshot')
+
+    const refused = await request(secondRouter, 'POST', '/api/import', {
+      events: new TextEncoder().encode(eventsToJsonl(firstShot.body.events)),
+      state: secondShot.body.bytes,
+    })
+    expect(refused.status).toBe(400)
+    expect(refused.body.error).toBe('invalid_import')
+    expect(refused.body.detail).toMatch(/does not match|holds/i)
+
+    expect(second.bySeq.size).toBe(1)
+    const day = await request(secondRouter, 'GET', `/api/day/${DAY}`)
+    expect(day.body.blocks.map((block: { title: string }) => block.title)).toEqual([
+      'In the checkpoint',
+    ])
+  })
+
+  it('leaves the old record in place when the generation swap fails', async () => {
+    class FailingSwapJournal extends MemoryJournal {
+      async replaceAll(): Promise<void> {
+        throw new Error('the disk is full')
+      }
+    }
+
+    const store = createStore()
+    const engine = await boot(store, { journal: new FailingSwapJournal(store) })
+    const router = await createRouter({ engine, now: NOW })
+
+    await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Keep me',
+    })
+
+    // A good archive from another tab, which the swap then fails to install.
+    const source = createStore()
+    const sourceEngine = await bootEngine(source)
+    const sourceRouter = await createRouter({ engine: sourceEngine, now: NOW })
+    await request(sourceRouter, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 780,
+      endMin: 840,
+      title: 'Never lands',
+    })
+    const shot = await request(sourceRouter, 'GET', '/api/snapshot')
+
+    const failed = await request(router, 'POST', '/api/import', {
+      events: new TextEncoder().encode(eventsToJsonl(shot.body.events)),
+      state: shot.body.bytes,
+    })
+    expect(failed.status).toBe(500)
+    expect(failed.body.detail).toMatch(/not replaced/)
+
+    expect(store.bySeq.size).toBe(1)
+    const day = await request(router, 'GET', `/api/day/${DAY}`)
+    expect(day.body.blocks.map((block: { title: string }) => block.title)).toEqual([
+      'Keep me',
+    ])
   })
 
   it('refuses bytes that are not a checkpoint and changes nothing', async () => {
@@ -384,12 +495,10 @@ describe('the router: export and import over the engine', () => {
       endMin: 600,
       title: 'Keep me',
     })
-    const refused = await request(
-      router,
-      'POST',
-      '/api/import',
-      new Uint8Array([1, 2, 3, 4, 5]),
-    )
+    const refused = await request(router, 'POST', '/api/import', {
+      events: new TextEncoder().encode(''),
+      state: new Uint8Array([1, 2, 3, 4, 5]),
+    })
     expect(refused.status).toBe(400)
     expect(refused.body.error).toBe('invalid_import')
     expect(store.bySeq.size).toBe(1)

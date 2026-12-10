@@ -73,6 +73,33 @@ export class MemoryJournal implements Journal {
     this.store.appendedRows += rows.length
   }
 
+  async replaceAll(
+    rows: readonly EventRow[],
+    durability: Durability,
+  ): Promise<void> {
+    await yieldOnce()
+    // Commit is one step: check every row first, then swap the generation.
+    const nextBySeq = new Map<number, EventRow>()
+    const nextById = new Map<string, number>()
+    for (const row of rows) {
+      if (nextById.has(row.id)) {
+        throw new Error(`ConstraintError: duplicate event id ${row.id}`)
+      }
+      if (nextBySeq.has(row.seq)) {
+        throw new Error(`ConstraintError: duplicate event seq ${row.seq}`)
+      }
+      nextBySeq.set(row.seq, { ...row })
+      nextById.set(row.id, row.seq)
+    }
+    this.store.durabilities.push(durability)
+    this.store.bySeq.clear()
+    this.store.byId.clear()
+    for (const [seq, row] of nextBySeq) this.store.bySeq.set(seq, row)
+    for (const [id, seq] of nextById) this.store.byId.set(id, seq)
+    this.store.checkpoint = null
+    this.store.appendedRows = rows.length
+  }
+
   async readAfter(seq: number): Promise<EventRow[]> {
     await yieldOnce()
     return rowsInOrder(this.store)

@@ -1,6 +1,8 @@
 import schemaSql from '../service/schema.sql?raw'
 import { loadSqlJs } from './sql.ts'
+import { View } from './view.ts'
 import { SUPPORTED_SCHEMA, assertEventInput, assertEventRow } from '../core/events.ts'
+import { VIEW_SCHEMA_VERSION } from '../core/schema.ts'
 import { dayBounds, dayOf, isDayKey } from '../service/day.mjs'
 import {
   createBlock,
@@ -116,6 +118,7 @@ const HABIT_TICKS_PATH = '/api/habits/ticks'
 const HABIT_PATH = /^\/api\/habits\/([^/]+)$/
 const BACKLOG_VERB_PATH = /^\/api\/backlog\/([^/]+)\/(reschedule|done|drop)$/
 const EXPORT_PATH = '/api/export'
+const SNAPSHOT_PATH = '/api/snapshot'
 const IMPORT_PATH = '/api/import'
 // The archive's two missing halves. `/api/export` answers the checkpoint as
 // bytes, which is a copy but not the record in a form another tool can read;
@@ -1010,6 +1013,22 @@ export async function createRouter(options) {
   }
 
   /**
+   * One generation of the record: the log's rows and the checkpoint bytes,
+   * taken under the engine's write lock. Exporting from two separate requests
+   * could splice one moment's `events.jsonl` onto another moment's
+   * `state.sqlite`, and could miss a row another tab had just committed.
+   */
+  async function handleSnapshot() {
+    const shot = await engine.snapshot()
+    return answer(200, {
+      events: shot.events,
+      count: shot.events.length,
+      lastSeq: shot.lastSeq,
+      bytes: shot.bytes,
+    })
+  }
+
+  /**
    * Wipe all local data: the journal, the checkpoint and the rebuilt view.
    * The engine owns the journal half (`wipe`), this file owns the view half
    * (`resetDomain`), and both happen before the answer, so a page that reloads
@@ -1038,76 +1057,171 @@ export async function createRouter(options) {
   }
 
   /**
-   * Replace the record with the imported file's Events.
-   *
-   * Every row is read and proved first — an import that would be refused after
-   * the wipe is an import that destroyed what it replaced. The commit then goes
-   * through `engine.replaceAll`: one write lock, one journal transaction and a
-   * staged view, so the record is either the old generation or the new one and
-   * never an empty store with half a file in it. If the commit throws, nothing
-   * was replaced here either: the mirror is not rebuilt, because the log it
-   * mirrors has not changed.
+   * Read `events.jsonl` as rows, with the same rules a stored row must pass.
+   * Nothing weaker than `assertEventRow` is allowed here: an archive is
+   * untrusted input, and a row this build cannot read must be refused before
+   * the record is replaced, not after.
+   */
+  function eventRowsFromJsonl(bytes) {
+    let text
+    try {
+      text = new TextDecoder().decode(bytes)
+    } catch (error) {
+      throw new Error(
+        `events.jsonl could not be decoded: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    const rows = []
+    const lines = text.split('\n')
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]
+      if (line === '') continue
+      let value
+      try {
+        value = JSON.parse(line)
+      } catch {
+        throw new Error(`events.jsonl line ${index + 1} is not JSON.`)
+      }
+      if (!isRecord(value)) {
+        throw new Error(`events.jsonl line ${index + 1} is not an event.`)
+      }
+      const row = {
+        seq: value.seq,
+        id: value.id,
+        ts: value.ts,
+        kind: value.kind,
+        payload: value.payload,
+        schema: value.schema,
+      }
+      if (typeof row.payload !== 'string') {
+        throw new Error(`events.jsonl line ${index + 1} does not carry its payload as text.`)
+      }
+      if (row.schema > SUPPORTED_SCHEMA) {
+        throw new Error(
+          `Event ${String(row.id)} uses schema ${String(row.schema)}, newer than supported ${SUPPORTED_SCHEMA}.`,
+        )
+      }
+      assertEventRow(row)
+      if (row.seq !== rows.length + 1) {
+        throw new Error(
+          `events.jsonl has seq ${String(row.seq)} where ${rows.length + 1} was expected; a complete log starts at 1 with no gaps.`,
+        )
+      }
+      rows.push(row)
+    }
+    return rows
+  }
+
+  /**
+   * Replay the archive's own log into a scratch view and compare it with the
+   * `state.sqlite` the archive ships. A checkpoint is an optimisation and could
+   * describe a different instant; importing one that disagrees with the log
+   * would replace the record with a projection of nothing.
+   */
+  async function proveParity(stateBytes, rows) {
+    let scratch
+    try {
+      scratch = await View.open(stateBytes)
+    } catch (error) {
+      throw new Error(
+        `state.sqlite is not a checkpoint this build can open: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    try {
+      const shape = scratch.shapeProblems()
+      if (shape.length > 0) {
+        throw new Error(`state.sqlite is not the view this build serves: ${shape.join(', ')}.`)
+      }
+      if (scratch.viewSchema() !== VIEW_SCHEMA_VERSION) {
+        throw new Error(
+          `state.sqlite was written for view schema ${String(scratch.viewSchema())}; this build serves ${VIEW_SCHEMA_VERSION}.`,
+        )
+      }
+      const integrity = scratch.integrityCheck()
+      if (!integrity.ok) {
+        throw new Error(`state.sqlite fails its integrity check: ${integrity.detail}`)
+      }
+      const lastSeq = rows.length === 0 ? 0 : rows[rows.length - 1].seq
+      if (scratch.count() !== rows.length || scratch.maxSeq() !== lastSeq) {
+        throw new Error(
+          `state.sqlite holds ${scratch.count()} events to seq ${scratch.maxSeq()}, but events.jsonl holds ${rows.length} to seq ${lastSeq}.`,
+        )
+      }
+
+      const replayed = await View.open()
+      try {
+        for (const row of rows) {
+          replayed.validate(row)
+          replayed.applyMany([row])
+        }
+        if (replayed.snapshot() !== scratch.snapshot()) {
+          throw new Error(
+            'state.sqlite does not match the events.jsonl beside it; the two files were not written together.',
+          )
+        }
+      } finally {
+        replayed.close()
+      }
+    } finally {
+      scratch.close()
+    }
+  }
+
+  /**
+   * Replace the record with an archive's own `events.jsonl`, after proving it
+   * against `state.sqlite`. The read of the archive, the replay, the parity
+   * check and the generation swap all happen before the answer; a failure at
+   * any step leaves the previous record exactly as it was.
    */
   async function handleImport(body) {
-    const bytes =
-      body instanceof Uint8Array
-        ? body
-        : body instanceof ArrayBuffer
-          ? new Uint8Array(body)
-          : isRecord(body) && body.bytes instanceof Uint8Array
-            ? body.bytes
-            : null
-    if (!bytes) {
-      return answer(400, { error: 'invalid_body', detail: 'Expected SQLite bytes.' })
+    const eventsBytes =
+      isRecord(body) && body.events instanceof Uint8Array ? body.events : null
+    const stateBytes =
+      isRecord(body) && body.state instanceof Uint8Array ? body.state : null
+    if (!eventsBytes || !stateBytes) {
+      return answer(400, {
+        error: 'invalid_body',
+        detail: 'Expected the archive\u2019s events.jsonl and state.sqlite bytes.',
+      })
     }
 
-    let imported
+    let rows
     try {
-      const SQL = await loadSqlJs()
-      const scratch = new SQL.Database(bytes)
-      try {
-        const result = scratch.exec(
-          'SELECT seq, id, ts, kind, payload, schema FROM events ORDER BY seq',
-        )
-        imported = (result[0]?.values ?? []).map((row) => ({
-          seq: Number(row[0]),
-          id: String(row[1]),
-          ts: String(row[2]),
-          kind: String(row[3]),
-          payload: String(row[4]),
-          schema: Number(row[5]),
-        }))
-      } finally {
-        scratch.close()
-      }
+      rows = eventRowsFromJsonl(eventsBytes)
     } catch (error) {
       return answer(400, {
         error: 'invalid_import',
-        detail: `The file is not a checkpoint this build can read: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
+        detail: error instanceof Error ? error.message : String(error),
       })
     }
-    if (imported.length === 0) {
+    if (rows.length === 0) {
       return answer(400, {
         error: 'invalid_import',
         detail: 'The file holds no events.',
       })
     }
 
-    // Prove every row before the record is touched: an import that would be
-    // refused after the wipe is an import that destroyed what it replaced.
+    try {
+      await proveParity(stateBytes, rows)
+    } catch (error) {
+      return answer(400, {
+        error: 'invalid_import',
+        detail: error instanceof Error ? error.message : String(error),
+      })
+    }
+
+    // Hand the engine row inputs; it validates the generation again against a
+    // fresh view and swaps it in one committed step under the write lock.
     const inputs = []
-    for (const event of imported) {
+    for (const event of rows) {
       const payload = parsePayload(event.payload)
-      if (!payload || event.schema > SUPPORTED_SCHEMA) {
+      if (!payload) {
         return answer(400, {
           error: 'invalid_import',
           detail: `Event ${event.id} cannot be replayed by this build.`,
         })
       }
       try {
-        assertEventRow(event)
         assertEventInput({
           id: event.id,
           ts: event.ts,
@@ -1132,27 +1246,34 @@ export async function createRouter(options) {
       })
     }
 
+    let written
     try {
-      const written = await engine.replaceAll(inputs)
-      // The record is a different history now, not a longer one: replay it into
-      // a new mirror rather than splicing. The note checks went with the old
-      // record.
-      await resetDomain({ keepChecks: false })
-      // The import has committed; a checkpoint that fails now (quota, a closed
-      // journal) must not turn a replaced record into a reported failure. The
-      // next boot rebuilds it from the journal.
-      try {
-        await engine.checkpoint()
-      } catch {
-        // Committed is committed: the mirror above already describes it.
-      }
-      return answer(200, { imported: inputs.length, lastSeq: written.lastSeq })
+      written = await engine.replaceAll(inputs)
     } catch (error) {
       return answer(500, {
         error: 'internal_error',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: `The record was not replaced: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
       })
     }
+
+    // The record is committed at this point. The record is a different
+    // history, not a longer one: replay it into a new mirror rather than
+    // splicing. The note checks went with the old record. A failure to rebuild
+    // the view is a projection problem, not a lost import: keep the success
+    // answer and let the next request rebuild from the journal.
+    try {
+      await resetDomain({ keepChecks: false })
+    } catch {
+      state = null
+    }
+    try {
+      await engine.checkpoint()
+    } catch {
+      // A checkpoint is an optimisation; boot replays the committed log.
+    }
+    return answer(200, { imported: inputs.length, lastSeq: written.lastSeq })
   }
 
   /* ---------------------------- dispatch ----------------------------- */
@@ -1160,7 +1281,11 @@ export async function createRouter(options) {
   async function route(request, now) {
     const method = String(request.method ?? 'GET').toUpperCase()
     const body = request.body
-    if (body !== undefined && !(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) {
+    const binaryBody = body instanceof Uint8Array || body instanceof ArrayBuffer
+    const archiveBody =
+      isRecord(body) &&
+      (body.events instanceof Uint8Array || body.state instanceof Uint8Array)
+    if (body !== undefined && !binaryBody && !archiveBody) {
       const size = JSON.stringify(body)?.length ?? 0
       if (size > MAX_BODY_BYTES) {
         return answer(413, {
@@ -1181,6 +1306,11 @@ export async function createRouter(options) {
     if (pathname === EXPORT_PATH) {
       if (method !== 'GET') return methodNotAllowed()
       return handleExport()
+    }
+
+    if (pathname === SNAPSHOT_PATH) {
+      if (method !== 'GET') return methodNotAllowed()
+      return handleSnapshot()
     }
 
     if (pathname === IMPORT_PATH) {

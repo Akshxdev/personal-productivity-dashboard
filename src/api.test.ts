@@ -1315,9 +1315,9 @@ describe('the worker transport', () => {
 });
 
 /**
- * The archive over the worker: one `.zip` built from the log the worker lists
- * and the checkpoint it exports, and an import that is proved before a single
- * byte is sent. The endpoints are the router's `/api/events`, `/api/export`,
+ * The archive over the worker: one `.zip` built from a single `/api/snapshot`
+ * answer, and an import that is proved before a byte is sent and then sends
+ * both halves of the archive. The endpoints are the router's `/api/snapshot`,
  * `/api/import` and `/api/wipe`.
  */
 describe('the archive over the worker transport', () => {
@@ -1358,13 +1358,19 @@ describe('the archive over the worker transport', () => {
         const answer =
           request.path === '/api/events'
             ? { type: 'result', status: 200, body: { events: rows, count: rows.length, lastSeq: 1 } }
-            : request.path === '/api/export'
-              ? { type: 'result', status: 200, body: stateBytes() }
-              : request.method === 'POST' && request.path === '/api/import'
-                ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
-                : request.path === '/api/wipe'
-                  ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
-                  : { type: 'result', status: 404, body: { error: 'not_found' } };
+            : request.path === '/api/snapshot'
+              ? {
+                  type: 'result',
+                  status: 200,
+                  body: { events: rows, count: rows.length, lastSeq: 1, bytes: stateBytes() },
+                }
+              : request.path === '/api/export'
+                ? { type: 'result', status: 200, body: stateBytes() }
+                : request.method === 'POST' && request.path === '/api/import'
+                  ? { type: 'result', status: 200, body: { imported: 1, lastSeq: 1 } }
+                  : request.path === '/api/wipe'
+                    ? { type: 'result', status: 200, body: { wiped: true, lastSeq: 0 } }
+                    : { type: 'result', status: 404, body: { error: 'not_found' } };
         queueMicrotask(() => {
           for (const listener of listeners.get('message') ?? []) {
             listener({ data: { ...answer, requestId: request.requestId } });
@@ -1380,7 +1386,7 @@ describe('the archive over the worker transport', () => {
     return { worker, posted };
   }
 
-  it('builds one archive from the log and the checkpoint', async () => {
+  it('builds one archive from one serialized snapshot', async () => {
     const { worker, posted } = port();
     vi.stubGlobal('window', { __ppdWorker: worker });
     vi.stubGlobal('fetch', vi.fn());
@@ -1388,7 +1394,8 @@ describe('the archive over the worker transport', () => {
     const blob = await exportArchive();
     expect(blob.type).toBe('application/zip');
     expect(blob.size).toBeGreaterThan(0);
-    expect(posted.map((entry) => entry.path).sort()).toEqual(['/api/events', '/api/export']);
+    // One request: events and checkpoint bytes cannot come from two moments.
+    expect(posted.map((entry) => entry.path)).toEqual(['/api/snapshot']);
 
     const { readArchive } = await import('./storage/archive');
     const archive = await readArchive(new Uint8Array(await blob.arrayBuffer()));
@@ -1409,7 +1416,7 @@ describe('the archive over the worker transport', () => {
     expect(posted).toEqual([]);
   });
 
-  it('imports a verified archive by sending its checkpoint bytes', async () => {
+  it('imports a verified archive by sending both halves of it', async () => {
     const { worker, posted } = port();
     vi.stubGlobal('window', { __ppdWorker: worker });
     vi.stubGlobal('fetch', vi.fn());
@@ -1421,9 +1428,14 @@ describe('the archive over the worker transport', () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]!.path).toBe('/api/import');
     expect(posted[0]!.method).toBe('POST');
-    const sent = posted[0]!.body as Uint8Array;
-    expect(sent).toBeInstanceOf(Uint8Array);
-    expect([...sent.subarray(0, 16)]).toEqual([...MAGIC]);
+    const sent = posted[0]!.body as { events: Uint8Array; state: Uint8Array };
+    // The log and the checkpoint travel together: the worker proves they agree
+    // before it replaces anything.
+    expect(sent.events).toBeInstanceOf(Uint8Array);
+    expect(sent.state).toBeInstanceOf(Uint8Array);
+    expect([...sent.state.subarray(0, 16)]).toEqual([...MAGIC]);
+    const jsonl = new TextDecoder().decode(sent.events);
+    expect(JSON.parse(jsonl.trim())).toMatchObject({ seq: 1, kind: 'block.created' });
   });
 
   it('wipes through the worker and reports the empty seq', async () => {
