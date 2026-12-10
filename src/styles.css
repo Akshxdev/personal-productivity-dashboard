@@ -4320,20 +4320,34 @@ body {
 
 /* ---------- Cadence: every note and idea ---------- */
 
-/* The archive is a reading surface: a search line, a filter, then days. Every
-   colour here is a token; the page owns no palette of its own. */
+/* The archive is a reading surface: a search line, a filter, then two halves.
+   Notes are a day's page, ideas are a queue; each half keeps its own header,
+   capture line and state, because the two fail separately. Every colour here
+   is a token; the page owns no palette of its own. */
 .cadence {
   display: flex;
+  /* Grow into a short page, never shrink below the archive's own height: the
+     shell's main column is the scroll port, and a squeezed column would let
+     the stacked halves overlap at 375 px. */
+  flex: 1 0 auto;
   flex-direction: column;
-  gap: var(--ui-space-3);
+  gap: var(--ui-space-4);
   min-inline-size: 0;
+  min-block-size: 0;
 }
 
 .cadence-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  gap: var(--ui-space-2) var(--ui-space-4);
+  min-inline-size: 0;
+}
+
+.cadence-head-title {
+  display: flex;
+  align-items: baseline;
   gap: var(--ui-space-2);
   min-inline-size: 0;
 }
@@ -4341,11 +4355,11 @@ body {
 .cadence-title {
   margin: 0;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--ink);
 }
 
 .cadence-count {
@@ -4353,21 +4367,25 @@ body {
   font-family: var(--mono);
   font-size: 10px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .cadence-bar {
   display: flex;
+  flex: 1 1 320px;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--ui-space-2);
   min-inline-size: 0;
 }
 
 .cadence-search {
   display: flex;
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-1);
+  max-inline-size: 340px;
   min-inline-size: 0;
 }
 
@@ -4375,12 +4393,17 @@ body {
   flex: 1 1 auto;
   min-inline-size: 0;
   padding: 7px 10px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line-strong);
   border-radius: var(--ui-radius-sm);
   background: var(--ground);
   color: var(--ink);
   font: inherit;
   font-size: 12px;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-search-input:hover {
+  border-color: var(--muted);
 }
 
 .cadence-search-input::placeholder {
@@ -4407,24 +4430,25 @@ body {
   }
 }
 
+/* The view filter is a segmented control, not three loose chips: one rail,
+   one pressed cell. */
 .cadence-filters {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--ui-space-1);
-  margin-inline-start: auto;
-  padding: var(--ui-space-1);
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--hairline);
-  border-radius: var(--ui-radius-md);
+  border-radius: var(--ui-radius-sm);
   background: var(--panel);
 }
 
 .cadence-filter {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 5px;
   padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm);
+  border: 0;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -4444,58 +4468,306 @@ body {
 }
 
 .cadence-filter[aria-pressed='true'] {
-  border-color: var(--hairline);
-  background: var(--ui-raised);
-  color: var(--ink);
+  background: var(--accent);
+  color: var(--ground);
 }
 
 .cadence-filter-count {
   font-family: var(--mono);
   font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+/* Two parallel halves, divided; one half alone keeps a reading measure. */
+.cadence-columns {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-5);
+  align-items: stretch;
+  min-block-size: 0;
+}
+
+.cadence-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.cadence-columns[data-layout='one'] .cadence-column {
+  inline-size: 100%;
+  max-inline-size: 760px;
+  margin-inline: auto;
+}
+
+@media (min-width: 900px) {
+  .cadence-columns[data-layout='two'] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .cadence-columns[data-layout='two'] .cadence-notes {
+    padding-inline-end: var(--ui-space-5);
+  }
+
+  .cadence-columns[data-layout='two'] .cadence-ideas {
+    padding-inline-start: var(--ui-space-5);
+    border-inline-start: 1px solid var(--hairline);
+  }
+}
+
+@media (max-width: 899px) {
+  .cadence-columns[data-layout='two'] {
+    gap: var(--ui-space-4);
+  }
+
+  .cadence-columns[data-layout='two'] .cadence-ideas {
+    padding-block-start: var(--ui-space-4);
+    border-block-start: 1px solid var(--hairline);
+  }
+}
+
+.cadence-column-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.cadence-column-title {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.cadence-column-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.cadence-column-meta {
+  margin-inline-start: auto;
+  font-family: var(--mono);
+  font-size: 10px;
   color: var(--muted);
 }
 
-.cadence-clear:focus-visible,
-.cadence-filter:focus-visible,
-.cadence-search-input:focus-visible,
-.cadence-open:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+/* ---------- capture ---------- */
+
+.cadence-capture {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
 }
 
-.cadence-reading,
-.cadence-empty {
-  margin: 0;
+.cadence-capture-input,
+.cadence-capture-tag,
+.cadence-capture-date {
+  min-inline-size: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
   font-size: 12px;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-capture-input {
+  flex: 1 1 160px;
+}
+
+.cadence-capture-tag {
+  flex: 0 1 90px;
+  min-inline-size: 56px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.cadence-capture-date {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.cadence-capture-input::placeholder,
+.cadence-capture-tag::placeholder {
+  color: var(--muted);
+}
+
+.cadence-capture-input:hover,
+.cadence-capture-tag:hover,
+.cadence-capture-date:hover {
+  border-color: var(--muted);
+}
+
+.cadence-capture-go {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border: 1px solid var(--sage);
+  border-radius: 4px;
+  background: var(--sage);
+  color: var(--ground);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    transform 160ms var(--ui-ease-out);
+}
+
+.cadence-capture-go:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.cadence-capture-go:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cadence-notice {
+  margin: 0;
+  font-size: 11px;
   line-height: 1.5;
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.cadence-notice[data-tone='ok'] {
+  color: var(--sage);
+}
+
+.cadence-notice[data-tone='bad'] {
+  color: var(--warning);
 }
 
 .cadence-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
   margin: 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--warning);
 }
 
-.cadence-days {
+.cadence-pane-action {
+  min-block-size: 24px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-pane-action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- reading, empty, error ---------- */
+
+.cadence-pane-reading {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-4);
+  gap: var(--ui-space-2);
+}
+
+.cadence-reading {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Static bars, never a shimmer: the page does not animate on load. */
+.cadence-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.cadence-skeleton-row {
+  display: block;
+  block-size: 42px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
+  opacity: 0.55;
+}
+
+.cadence-pane-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-4);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--ui-radius-md);
+}
+
+.cadence-pane-lead {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.cadence-pane-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---------- notes ---------- */
+
+.cadence-note-days,
+.cadence-note-list,
+.cadence-idea-list {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
   min-inline-size: 0;
 }
 
-.cadence-day {
+.cadence-note-days {
+  gap: var(--ui-space-4);
+}
+
+.cadence-note-day {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
   min-inline-size: 0;
 }
 
-.cadence-day-head {
+.cadence-note-day-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -4505,34 +4777,29 @@ body {
   border-block-end: 1px solid var(--hairline);
 }
 
-.cadence-day-label {
+.cadence-note-day-label {
   margin: 0;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.3;
-  color: var(--ink);
-}
-
-.cadence-day-count {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 400;
   color: var(--muted);
 }
 
-.cadence-entries {
+.cadence-note-day-count {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cadence-note-list {
+  gap: var(--ui-space-2);
+}
+
+.cadence-note-card {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-inline-size: 0;
-}
-
-.cadence-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
   min-inline-size: 0;
   padding: var(--ui-space-3);
   border: 1px solid var(--hairline);
@@ -4540,55 +4807,31 @@ body {
   background: var(--panel);
 }
 
-.cadence-entry-head {
+.cadence-note-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
+  justify-content: space-between;
   gap: var(--ui-space-2);
 }
 
-.cadence-chip {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.cadence-entry[data-kind='note'] .cadence-chip {
-  color: var(--accent);
-}
-
-.cadence-entry[data-kind='idea'] .cadence-chip {
-  color: var(--sage);
-}
-
-.cadence-status {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.cadence-time {
-  margin-inline-start: auto;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.cadence-entry-title {
+.cadence-note-title {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
-.cadence-entry-text {
+.cadence-note-time {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cadence-note-text {
   margin: 0;
   font-size: 12px;
   line-height: 1.55;
@@ -4597,12 +4840,12 @@ body {
   white-space: pre-wrap;
 }
 
-.cadence-open {
+.cadence-note-open {
   align-self: flex-start;
-  margin-block-start: 2px;
+  min-block-size: 24px;
   padding: 3px 9px;
   border: 1px solid var(--hairline);
-  border-radius: var(--ui-radius-sm);
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -4614,20 +4857,179 @@ body {
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .cadence-open:hover {
-    color: var(--ink);
-    border-color: var(--muted);
-  }
+.cadence-open:hover,
+.cadence-note-open:hover {
+  color: var(--ink);
+  border-color: var(--muted);
 }
 
-@media (max-width: 480px) {
-  /* 375 px: the filter drops under the search line and the counts stay with
-     their words rather than widening the row. */
+/* ---------- ideas ---------- */
+
+.cadence-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+}
+
+.cadence-tag {
+  min-block-size: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 10px;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-tag:hover {
+  color: var(--ink);
+  border-color: var(--muted);
+}
+
+.cadence-tag[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cadence-idea-list {
+  gap: var(--ui-space-2);
+}
+
+.cadence-idea-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid color-mix(in srgb, var(--sage) 40%, var(--hairline));
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+}
+
+.cadence-idea-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.cadence-idea-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.cadence-idea-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.cadence-idea-q {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.cadence-idea-status {
+  padding: 0 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  text-transform: lowercase;
+}
+
+.cadence-idea-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  margin-inline-start: auto;
+}
+
+.cadence-idea-tag {
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.cadence-idea-tag[data-unsaved='true'] {
+  border-color: var(--warning);
+}
+
+.cadence-idea-unsaved {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: var(--warning);
+}
+
+/* ---------- focus ---------- */
+
+.cadence:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.cadence-search-input:focus-visible,
+.cadence-capture-input:focus-visible,
+.cadence-capture-tag:focus-visible,
+.cadence-capture-date:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.cadence-clear:focus-visible,
+.cadence-filter:focus-visible,
+.cadence-tag:focus-visible,
+.cadence-capture-go:focus-visible,
+.cadence-note-open:focus-visible,
+.cadence-pane-action:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- 375 px ---------- */
+
+@media (max-width: 520px) {
+  .cadence-search {
+    flex: 1 1 100%;
+    max-inline-size: none;
+  }
+
   .cadence-filters {
     inline-size: 100%;
-    margin-inline-start: 0;
     justify-content: space-between;
+  }
+
+  .cadence-filter {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .cadence-capture-input {
+    flex: 1 1 100%;
+  }
+
+  .cadence-capture-date {
+    flex: 1 1 auto;
   }
 }
 
@@ -4652,8 +5054,6 @@ html[data-input-modality='pointer'] summary:active,
 html[data-input-modality='pointer'] a:active {
   transform: scale(0.97);
 }
-
-/* Motion is limited to changes a person caused; reduced motion removes it. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -4820,7 +5220,7 @@ html[data-input-modality='pointer'] a:active {
     background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.block-action-btn:active {
+html[data-input-modality='pointer'] .block-action-btn:active {
   transform: scale(0.97);
 }
 
@@ -4893,7 +5293,7 @@ html[data-input-modality='pointer'] a:active {
   outline-offset: 2px;
 }
 
-.block-actions-trigger:active {
+html[data-input-modality='pointer'] .block-actions-trigger:active {
   transform: scale(0.97);
 }
 

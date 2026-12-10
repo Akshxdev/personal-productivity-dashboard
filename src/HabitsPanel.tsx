@@ -395,17 +395,28 @@ export function HabitsPanel({
 
       {showStreakFacts && payload ? (
         <>
-          <p className="habits-legend mono">
-            <span className="habits-key" data-verdict="clean" aria-hidden="true" />
-            clean
-            <span className="habits-key" data-verdict="failed" aria-hidden="true" />
-            failed
-            <span className="habits-key" data-verdict="off" aria-hidden="true" />
-            off · no Blocks
+          <p className="habits-save mono" data-saved={hasUnsavedTicks ? 'false' : 'true'} role="status">
+            <span className="status-dot" aria-hidden="true" />
+            {hasUnsavedTicks ? 'Not saved · waiting for the service' : 'Saved'}
           </p>
-          <p className="habits-off-note">
-            An off day neither extends nor breaks the streak.
-          </p>
+          {/* A legend explains marks that are on screen. With no habits the
+              panel has nothing to explain, and three keys plus a streak note
+              would crowd the one sentence that matters: there are no habits. */}
+          {habits.length > 0 ? (
+            <>
+              <p className="habits-legend mono">
+                <span className="habits-key" data-verdict="clean" aria-hidden="true" />
+                clean
+                <span className="habits-key" data-verdict="failed" aria-hidden="true" />
+                failed
+                <span className="habits-key" data-verdict="off" aria-hidden="true" />
+                off · no Blocks
+              </p>
+              <p className="habits-off-note">
+                An off day neither extends nor breaks the streak.
+              </p>
+            </>
+          ) : null}
         </>
       ) : null}
     </aside>

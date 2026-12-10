@@ -1,13 +1,21 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CadenceView, archiveStatus, ideasReadable } from './Cadence';
+import {
+  CadenceView,
+  archiveCount,
+  archiveReading,
+  ideaColumnState,
+  ideasReadable,
+  noteColumnState,
+} from './Cadence';
 import type { CadenceEntry } from './cadence';
+import type { IdeaWriteResult } from './ideas';
 
 /**
  * The archive's two halves: the sentences it owes for what it does and does not
- * know (pure, and tested for every filter), and the list it draws from entries
- * the test hands it. Effects do not run in static markup, which is why the
- * entries are a prop and not a read.
+ * know (pure, and tested for every filter), and the columns it draws from
+ * entries the test hands it. Effects do not run in static markup, which is why
+ * the entries are a prop and not a read.
  */
 
 const ENTRIES: readonly CadenceEntry[] = [
@@ -21,47 +29,108 @@ const ENTRIES: readonly CadenceEntry[] = [
     status: null,
   },
   {
+    kind: 'note',
+    id: '2026-06-02',
+    day: '2026-06-02',
+    at: '2026-06-02T09:00:00.000Z',
+    title: 'Second day',
+    text: 'Second day\n\nmore words',
+    status: null,
+  },
+  {
     kind: 'idea',
     id: 'idea-1',
-    day: '2026-06-02',
-    at: '2026-06-02T10:00:00.000Z',
+    day: '2026-06-03',
+    at: '2026-06-03T10:00:00.000Z',
     title: 'A standing idea',
     text: 'The body of the idea',
     status: 'Open',
+    tags: ['research'],
+    queue: 2,
+  },
+  {
+    kind: 'idea',
+    id: 'idea-2',
+    day: '2026-06-04',
+    at: '2026-06-04T10:00:00.000Z',
+    title: 'The newest idea',
+    text: '',
+    status: 'Open',
+    tags: ['tooling', 'research'],
+    queue: 1,
   },
 ];
+
+const noWrite = async (): Promise<IdeaWriteResult> => ({
+  ok: false,
+  detail: 'the test wires no write',
+});
 
 function render(
   entries: readonly CadenceEntry[] = ENTRIES,
   notesStatus: 'loading' | 'ready' | 'unread' = 'ready',
   ideasStatus: 'ok' | 'offline' | 'loading' = 'ok',
+  initialFilter: 'all' | 'notes' | 'ideas' = 'all',
+  unsavedIds?: ReadonlySet<string>,
 ): string {
   return renderToStaticMarkup(
     <CadenceView
       entries={entries}
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
+      unsavedIds={unsavedIds}
       onOpenDay={() => undefined}
+      onCreateIdea={noWrite}
+      onRetryIdeas={() => undefined}
+      onReloadNotes={() => undefined}
+      initialFilter={initialFilter}
     />,
   );
 }
 
-describe('Cadence', () => {
-  it('opens as an archive with its search box and its three filters', () => {
+/** The archive's own stylesheet, read as text: the card must not hide its tail. */
+const styles =
+  (import.meta.glob('./styles.css', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  }) as Record<string, string>)['./styles.css'] ?? '';
+
+describe('the archive page', () => {
+  it('opens as two columns, each with its own capture line', () => {
     const html = render();
 
     expect(html).toContain('>Cadence<');
+    expect(html).toContain('data-layout="two"');
+    expect(html).toContain('id="cadence-notes-title"');
+    expect(html).toContain('id="cadence-ideas-title"');
+    expect(html).toContain('id="cadence-note-text"');
+    expect(html).toContain('id="cadence-note-day"');
+    expect(html).toContain('type="date"');
+    expect(html).toContain('id="cadence-idea-text"');
+    expect(html).toContain('id="cadence-idea-tag"');
+    expect(html).toContain('>Add<');
+    expect(html).toContain('>Queue<');
     expect(html).toContain('id="cadence-search-input"');
     expect(html).toContain('aria-label="Filter the archive"');
     expect(html).toContain('data-filter="all"');
     expect(html).toContain('data-filter="notes"');
     expect(html).toContain('data-filter="ideas"');
     expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('>Notes<');
-    expect(html).toContain('>Ideas<');
   });
 
-  it('groups entries by day, newest day first, with a count on each day', () => {
+  it('keeps one column when a filter asks for one half', () => {
+    const notes = render(ENTRIES, 'ready', 'ok', 'notes');
+    expect(notes).toContain('data-layout="one"');
+    expect(notes).toContain('id="cadence-notes-title"');
+    expect(notes).not.toContain('id="cadence-ideas-title"');
+
+    const ideas = render(ENTRIES, 'ready', 'ok', 'ideas');
+    expect(ideas).not.toContain('id="cadence-notes-title"');
+    expect(ideas).toContain('id="cadence-ideas-title"');
+  });
+
+  it('groups notes by day, newest day first, with a per-day count', () => {
     const html = render();
     const june2 = html.indexOf('Tuesday, 2 June 2026');
     const june1 = html.indexOf('Monday, 1 June 2026');
@@ -69,122 +138,181 @@ describe('Cadence', () => {
     expect(june2).toBeGreaterThan(-1);
     expect(june1).toBeGreaterThan(-1);
     expect(june2).toBeLessThan(june1);
-    expect(html).toContain('1 entry');
-    expect(html).toContain('2 of 2 entries');
+    expect(html).toContain('1 note');
+    expect(html).toContain('Open the note for Tuesday, 2 June 2026');
   });
 
-  it('marks a note and an idea differently and names the idea status', () => {
+  it('numbers ideas by their real queue position while reading newest first', () => {
     const html = render();
-    expect(html).toContain('data-kind="note"');
-    expect(html).toContain('data-kind="idea"');
-    expect(html).toContain('>Note<');
-    expect(html).toContain('>Idea<');
-    expect(html).toContain('>Open<');
+    const newest = html.indexOf('Q1 · 2026-06-04');
+    const older = html.indexOf('Q2 · 2026-06-03');
+
+    expect(newest).toBeGreaterThan(-1);
+    expect(older).toBeGreaterThan(-1);
+    expect(newest).toBeLessThan(older);
+    // The tag bar and the cards read from the same tags.
+    expect(html).toContain('aria-label="Filter ideas by tag"');
+    expect(html).toContain('>research<');
+    expect(html).toContain('>tooling<');
   });
 
-  it('shows both the rest of a note and the whole body of an idea', () => {
-    const html = render();
-    // A note's first block is its title, so its excerpt is the rest.
-    expect(html).toContain('We spoke to the harbourmaster.');
-    expect(html).not.toContain('>Harbour notes We spoke');
-    // An idea's title is its own field; its first body line is body text and
-    // must not be dropped, even when it is the whole body.
-    expect(html).toContain('The body of the idea');
+  it('shows a filter count only when there is something to count', () => {
+    const empty = render([]);
+    expect(empty).not.toContain('cadence-filter-count');
+
+    const full = render();
+    const counts = full.match(/cadence-filter-count/g) ?? [];
+    expect(counts).toHaveLength(3);
+    expect(full).toContain('>4<');
+    expect(full).toContain('>2<');
   });
 });
 
-describe('the empty state each filter owes', () => {
-  const empty = { query: '', reading: false, notesUnread: false, ideasOk: true, shown: 0, total: 0 };
+describe('the empty archive, once per half', () => {
+  it('says each half is empty and never adds a second empty sentence', () => {
+    const html = render([]);
 
-  it('names the kind the filter asked for', () => {
-    expect(archiveStatus({ ...empty, filter: 'all' }).empty).toBe('No notes and no ideas yet.');
-    expect(archiveStatus({ ...empty, filter: 'notes' }).empty).toBe('No notes yet.');
-    expect(archiveStatus({ ...empty, filter: 'ideas' }).empty).toBe('No ideas yet.');
+    expect(html).toContain('No notes yet.');
+    expect(html).toContain('No ideas yet.');
+    expect(html).not.toContain('nothing archived yet');
+    // The count line is absent at zero: the empty state is the one message.
+    expect(html).not.toContain('cadence-count');
   });
 
   it('does not call a half it could not read empty', () => {
-    const notesUnread = archiveStatus({ ...empty, filter: 'notes', notesUnread: true });
-    expect(notesUnread.empty).toBe('The notes cannot be read here, so there is nothing to show.');
-    expect(notesUnread.empty).not.toContain('No notes yet');
-    expect(notesUnread.count).not.toBe('nothing archived yet');
-    expect(notesUnread.warning).toContain('Ideas are still listed.');
+    const unread = render([], 'unread');
+    expect(unread).toContain('The notes cannot be read here.');
+    expect(unread).not.toContain('No notes yet.');
+    // The other half answered, so it may still say it is empty.
+    expect(unread).toContain('No ideas yet.');
 
-    const ideasOffline = archiveStatus({ ...empty, filter: 'ideas', ideasOk: false });
-    expect(ideasOffline.empty).toBe('The ideas cannot be read here, so there is nothing to show.');
-    expect(ideasOffline.warning).toBe('The ideas could not be read, so the list is missing them.');
-
-    const bothUnread = archiveStatus({
-      ...empty,
-      filter: 'all',
-      notesUnread: true,
-      ideasOk: false,
-    });
-    expect(bothUnread.empty).toBe('Neither the notes nor the ideas can be read here.');
-    expect(bothUnread.warning).not.toContain('Ideas are still listed.');
+    const both = render([], 'unread', 'offline');
+    expect(both).toContain('The notes cannot be read here.');
+    expect(both).toContain('The ideas cannot be read here.');
+    expect(both).not.toContain('No ideas yet.');
+    expect(both).not.toContain('No notes yet.');
   });
 
-  it('says what a search found nothing for, and that a half was missing', () => {
-    const searched = archiveStatus({ ...empty, filter: 'all', query: 'harbour', notesUnread: true });
-    expect(searched.empty).toContain('Nothing matches “harbour”.');
-    expect(searched.empty).toContain('Part of the archive cannot be read here.');
-    expect(searched.warning).toContain('The notes cannot be read here');
+  it('still lists what it has, under a warning that says it is the last read', () => {
+    const html = render(ENTRIES, 'unread');
+    expect(html).toContain('The notes cannot be read here; this is the last read.');
+    expect(html).toContain('Tuesday, 2 June 2026');
+    expect(html).toContain('Try again');
   });
 
-  it('says nothing in place of a list that has rows', () => {
-    expect(archiveStatus({ ...empty, filter: 'all', shown: 2, total: 2 }).empty).toBeNull();
-    expect(archiveStatus({ ...empty, filter: 'ideas', shown: 2, total: 2 }).count).toBe(
-      '2 of 2 entries',
-    );
+  it('reads as reading, not as an empty list', () => {
+    const html = render([], 'loading');
+    expect(html).toContain('Reading the notes…');
+    expect(html).toContain('cadence-skeleton-row');
+    expect(html).not.toContain('No notes yet.');
   });
 
-  it('reads as "reading" while the halves are still coming in', () => {
-    const reading = archiveStatus({ ...empty, filter: 'all', reading: true });
-    expect(reading.count).toBe('reading the record…');
-    expect(reading.empty).toBeNull();
+  it('does not print a shown-of-total count while a half is still loading', () => {
+    expect(archiveCount({ reading: true, shown: 1, total: 2 })).toBe('reading the record…');
+    expect(archiveCount({ reading: false, shown: 2, total: 3 })).toBe('2 of 3 entries');
+    expect(archiveCount({ reading: false, shown: 1, total: 1 })).toBe('1 of 1 entry');
+    expect(archiveCount({ reading: false, shown: 0, total: 0 })).toBe('');
   });
 
-  it('does not print a shown-of-total count while either half is still loading', () => {
-    // One half answered (entries exist) but the other has not: the total is
-    // not the archive's total yet, so "1 of 2" would be a claim about a
-    // record nobody has finished reading.
-    const reading = archiveStatus({
-      ...empty,
-      filter: 'all',
-      reading: true,
-      shown: 1,
-      total: 2,
-    });
-    expect(reading.count).toBe('reading the record…');
-    expect(reading.count).not.toContain('of');
+  it('does not claim a total while either half has not answered', () => {
+    expect(archiveReading('ready', 'ok')).toBe(false);
+    expect(archiveReading('loading', 'ok')).toBe(true);
+    expect(archiveReading('unread', 'ok')).toBe(true);
+    expect(archiveReading('ready', 'loading')).toBe(true);
+    expect(archiveReading('ready', 'offline')).toBe(true);
+    expect(archiveReading('ready', 'bad-answer')).toBe(true);
+  });
+
+  it('says it is reading, not shown-of-total, when a half is unread', () => {
+    const html = render(ENTRIES, 'unread', 'ok');
+
+    expect(html).toContain('reading the record…');
+    expect(html).not.toContain('of 4 entries');
   });
 });
 
-describe('the ideas half', () => {
-  it('is only trusted when the list answered', () => {
+describe('a column that cannot be read', () => {
+  it('keeps the ideas half honest about its own status', () => {
     expect(ideasReadable('ok')).toBe(true);
     expect(ideasReadable('loading')).toBe(true);
     expect(ideasReadable('offline')).toBe(false);
     expect(ideasReadable('bad-answer')).toBe(false);
   });
+
+  it('names a failed half without calling the other one missing', () => {
+    const notes = noteColumnState({ status: 'unread', held: 0, shown: 0, query: '' });
+    expect(notes.message).toBe('The notes cannot be read here.');
+    expect(notes.warning).toBeNull();
+
+    const ideas = ideaColumnState({
+      status: 'offline',
+      held: 0,
+      shown: 0,
+      query: '',
+      tag: null,
+    });
+    expect(ideas.message).toBe('The ideas cannot be read here.');
+    expect(ideas.warning).toBeNull();
+  });
+
+  it('tells a search with no match apart from an empty archive', () => {
+    expect(noteColumnState({ status: 'ready', held: 0, shown: 0, query: '' }).message).toBe(
+      'No notes yet.',
+    );
+    expect(
+      noteColumnState({ status: 'ready', held: 0, shown: 0, query: 'harbour' }).message,
+    ).toBe('No notes match “harbour”.');
+
+    expect(
+      ideaColumnState({ status: 'ok', held: 2, shown: 0, query: 'harbour', tag: null }).message,
+    ).toBe('No ideas match “harbour”.');
+    expect(
+      ideaColumnState({ status: 'ok', held: 2, shown: 0, query: '', tag: 'infra' }).message,
+    ).toBe('No ideas tagged “infra”.');
+  });
 });
 
-describe('an archive that cannot be read', () => {
-  it('warns instead of claiming an empty archive', () => {
-    const html = render([], 'unread');
-    expect(html).toContain('The notes cannot be read here');
-    expect(html).not.toContain('No notes and no ideas yet.');
-    expect(html).toContain('not everything here could be read');
+describe('a write that was refused', () => {
+  it('marks the idea not saved instead of drawing its tag as ordinary', () => {
+    const marked = render(ENTRIES, 'ready', 'ok', 'all', new Set(['idea-1']));
+
+    expect(marked).toContain('data-unsaved="true"');
+    expect(marked).toContain('not saved');
+    // The value the write tried to set is still on the card, beside the mark.
+    expect(marked).toContain('>research<');
+
+    const plain = render();
+    expect(plain).not.toContain('not saved');
+    expect(plain).not.toContain('data-unsaved');
+  });
+});
+
+describe('a note that keeps growing', () => {
+  const LONG: CadenceEntry = {
+    kind: 'note',
+    id: '2026-06-05',
+    day: '2026-06-05',
+    at: '2026-06-05T09:00:00.000Z',
+    title: 'A long note',
+    text: `A long note\n\n${'first part '.repeat(40)}\n\nThe appended line is last`,
+    status: null,
+  };
+
+  it('shows the appended line however long the note already is', () => {
+    const html = render([LONG]);
+    expect(html).toContain('The appended line is last');
   });
 
-  it('names the ideas as missing when their list failed too', () => {
-    const html = render([], 'unread', 'offline');
-    expect(html).toContain('the ideas could not be read either');
-    expect(html).not.toContain('Ideas are still listed');
+  it('does not clamp the note card to a few lines in CSS', () => {
+    const rule = /\.cadence-note-text \{[^}]*\}/.exec(styles)?.[0] ?? '';
+    expect(rule).not.toBe('');
+    expect(rule).not.toContain('-webkit-line-clamp');
+    expect(rule).not.toContain('overflow: hidden');
   });
+});
 
-  it('still lists what it has', () => {
-    const html = render(ENTRIES, 'unread');
-    expect(html).toContain('Tuesday, 2 June 2026');
-    expect(html).toContain('The notes cannot be read here');
+describe('arriving at the archive', () => {
+  it('renders a section a view change can put focus on', () => {
+    expect(render()).toContain('tabindex="-1"');
   });
 });

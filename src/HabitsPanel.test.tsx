@@ -218,6 +218,21 @@ describe('the habits rail content', () => {
     expect(strip(html)).toContain('–');
   });
 
+  it('keeps the legend out of an empty panel', () => {
+    const html = render(payload({ habits: [] }), 'ok');
+    const text = strip(html);
+
+    expect(text).toContain('No habits yet.');
+    // Nothing on screen carries a verdict mark, so three keys and the
+    // streak note would be a legend for a grid that does not exist.
+    expect(html).not.toContain('habits-legend');
+    expect(text).not.toContain('off · no Blocks');
+    expect(text).not.toContain('An off day neither extends nor breaks the streak.');
+
+    // With one habit the legend comes back with the grid.
+    expect(render(payload(), 'ok')).toContain('habits-legend');
+  });
+
   it('confirms a retire and says the ticks are kept', () => {
     const text = strip(render(payload(), 'ok'));
     expect(text).toContain('Retire “Read 20 pages”? Its ticks are kept');

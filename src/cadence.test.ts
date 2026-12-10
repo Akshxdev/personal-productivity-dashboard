@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { Idea, ListedNote } from './api';
 import {
+  appendNoteLine,
   cadenceDays,
+  captureIdea,
+  captureNoteLine,
   countKind,
+  entryTags,
+  filterByTag,
   filterEntries,
   groupByDay,
   ideaEntries,
+  isNoteConflict,
   localDayKey,
   ideaExcerpt,
   noteEntries,
@@ -16,7 +22,9 @@ import {
   searchEntries,
   sortEntries,
   type CadenceEntry,
+  type NoteVersion,
 } from './cadence';
+import cadenceSource from './cadence.ts?raw';
 import { checkboxKey } from './markdown';
 
 /**
@@ -98,6 +106,19 @@ describe('ideaEntries', () => {
     expect(ideaEntries([idea({ title: '  ' })])[0]?.title).toBe('Untitled idea');
   });
 
+  it('keeps the queue number and the tags on the entry', () => {
+    // The list arrives in no particular order; the queue number comes from the
+    // real queue, not from where the entry happens to sit in this array.
+    const entries = ideaEntries([
+      idea({ id: 'second', qOrder: 1, tags: ['infra'] }),
+      idea({ id: 'first', qOrder: 0, tags: ['tooling', 'infra'] }),
+    ]);
+
+    expect(entries.find((entry) => entry.id === 'first')?.queue).toBe(1);
+    expect(entries.find((entry) => entry.id === 'second')?.queue).toBe(2);
+    expect(entries.find((entry) => entry.id === 'first')?.tags).toEqual(['tooling', 'infra']);
+  });
+
   it('keeps a one-line idea body whole, because it has no title line to skip', () => {
     const [entry] = ideaEntries([idea({ body: 'The only line' })]);
     expect(ideaExcerpt(entry?.text ?? '')).toBe('The only line');
@@ -140,6 +161,25 @@ describe('search', () => {
 
   it('searches the day key, so a month can be found', () => {
     expect(searchEntries(entries, '2026-06')).toHaveLength(1);
+  });
+
+  it('searches an idea by its tag', () => {
+    const tagged = ideaEntries([idea({ id: 'tagged', tags: ['infra'] })]);
+    expect(searchEntries(tagged, 'infra')).toHaveLength(1);
+    expect(entryTags(tagged)).toEqual(['infra']);
+    expect(filterByTag(tagged, 'INFRA')).toHaveLength(1);
+    expect(filterByTag(tagged, 'tooling')).toHaveLength(0);
+    expect(filterByTag(tagged, null)).toHaveLength(1);
+  });
+});
+
+describe('adding a captured line to a note', () => {
+  it('makes a new paragraph without touching the note that is there', () => {
+    expect(appendNoteLine('', '  hello  ')).toBe('hello');
+    expect(appendNoteLine('first', 'second')).toBe('first\n\nsecond');
+    expect(appendNoteLine('first\n\n', 'second')).toBe('first\n\nsecond');
+    // A blank capture is not a write.
+    expect(appendNoteLine('first', '   ')).toBe('first');
   });
 });
 
@@ -208,5 +248,147 @@ describe('reading a note as words', () => {
   it('says there is no title rather than showing nothing', () => {
     expect(noteTitle('   \n\n')).toBe('Untitled note');
     expect(noteExcerpt('')).toBe('');
+  });
+});
+
+describe('one rule per fact', () => {
+  it('derives the archive tag list with the ideas rule, not a second copy', () => {
+    const start = cadenceSource.indexOf('export function entryTags');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const end = cadenceSource.indexOf('export function', start + 1);
+    const body = cadenceSource.slice(start, end === -1 ? undefined : end);
+
+    expect(body).toContain('tagsOf(');
+    expect(body).not.toContain('toLowerCase');
+  });
+});
+
+describe('a note that keeps growing', () => {
+  it('keeps the appended last line in the excerpt, however long the note is', () => {
+    const markdown = `# Plan\n\n${'x'.repeat(400)}\n\nappended at the end`;
+    const excerpt = noteExcerpt(markdown);
+
+    expect(excerpt).toContain('appended at the end');
+    // Nothing after the title is dropped: the excerpt is every later block.
+    expect(excerpt).toContain('x'.repeat(400));
+  });
+});
+
+describe('adding a line to a note over its version', () => {
+  it('merges into the newer note instead of overwriting it', async () => {
+    const versions: NoteVersion[] = [
+      { markdown: 'base', updatedAt: 'v1' },
+      { markdown: 'the other tab', updatedAt: 'v2' },
+    ];
+    const writes: { markdown: string; base: string | null }[] = [];
+
+    const result = await captureNoteLine('my line', {
+      read: async () => {
+        const next = versions.shift();
+        if (!next) throw new Error('no more versions');
+        return next;
+      },
+      write: async (markdown, base) => {
+        writes.push({ markdown, base });
+        if (writes.length === 1) throw Object.assign(new Error('conflict'), { status: 409 });
+        return { markdown, updatedAt: 'v3' };
+      },
+    });
+
+    expect(result).toMatchObject({ ok: true, merged: true });
+    // The first write was based on v1; the retry carries the other tab's text
+    // and its version, so that commit is never overwritten.
+    expect(writes).toEqual([
+      { markdown: 'base\n\nmy line', base: 'v1' },
+      { markdown: 'the other tab\n\nmy line', base: 'v2' },
+    ]);
+  });
+
+  it('surfaces a second conflict instead of writing blind a third time', async () => {
+    let reads = 0;
+    let writes = 0;
+
+    const result = await captureNoteLine('my line', {
+      read: async () => {
+        reads += 1;
+        return { markdown: `version ${reads}`, updatedAt: `v${reads}` };
+      },
+      write: async () => {
+        writes += 1;
+        throw Object.assign(new Error('conflict'), { status: 409 });
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: 'conflict' });
+    expect(writes).toBe(2);
+    expect(reads).toBe(2);
+  });
+
+  it('does not write when the note cannot be read', async () => {
+    let writes = 0;
+    const result = await captureNoteLine('my line', {
+      read: async () => {
+        throw new Error('offline');
+      },
+      write: async () => {
+        writes += 1;
+        return { markdown: '', updatedAt: null };
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: 'failed' });
+    expect(writes).toBe(0);
+  });
+
+  it('knows a conflict from any other failure', () => {
+    expect(isNoteConflict(Object.assign(new Error('conflict'), { status: 409 }))).toBe(true);
+    expect(isNoteConflict(Object.assign(new Error('refused'), { status: 400 }))).toBe(false);
+    expect(isNoteConflict(new Error('offline'))).toBe(false);
+  });
+});
+
+describe('queueing an idea with a tag', () => {
+  it('sends the tag with the create, in one write', async () => {
+    const calls: unknown[] = [];
+    const result = await captureIdea(
+      { text: '  Read the paper  ', tag: '  research  ' },
+      {
+        create: async (input) => {
+          calls.push(input);
+          return { ok: true };
+        },
+      },
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(calls).toEqual([{ title: 'Read the paper', body: '', tags: ['research'] }]);
+  });
+
+  it('sends no tag key when there is no tag', async () => {
+    const calls: unknown[] = [];
+    await captureIdea(
+      { text: 'No tag', tag: '   ' },
+      {
+        create: async (input) => {
+          calls.push(input);
+          return { ok: true };
+        },
+      },
+    );
+
+    expect(calls).toEqual([{ title: 'No tag', body: '' }]);
+  });
+
+  it('keeps the words and the tag when the write fails, so it can be retried', async () => {
+    const input = { text: 'Read the paper', tag: 'research' };
+    const result = await captureIdea(input, {
+      create: async () => ({ ok: false, detail: 'The change was refused.' }),
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      detail: 'The change was refused.',
+      keep: input,
+    });
   });
 });

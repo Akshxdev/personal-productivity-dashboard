@@ -25,10 +25,13 @@ const CHECK_KEY_PATTERN = /^[a-z0-9]+(-[0-9]{1,3})?$/;
 /**
  * @param {string} error
  * @param {string} detail
- * @returns {{ ok: false, error: string, detail: string }}
+ * @param {number} [status]
+ * @returns {{ ok: false, error: string, detail: string, status?: number }}
  */
-function invalid(error, detail) {
-  return { ok: false, error, detail };
+function invalid(error, detail, status) {
+  return status === undefined
+    ? { ok: false, error, detail }
+    : { ok: false, error, detail, status };
 }
 
 /**
@@ -61,6 +64,30 @@ export function validateNote(input) {
     );
   }
   return { ok: true, value: input.markdown };
+}
+
+/**
+ * The body of a PUT /api/notes/:date that may carry the version it was based
+ * on. `baseUpdatedAt` is optional: an older caller that sends only the text
+ * keeps the last-write-wins behaviour, while the archive sends the
+ * `updatedAt` it read and the service refuses a stale write. `null` is a real
+ * base - "the note did not exist yet".
+ *
+ * @param {unknown} input
+ * @returns {{ ok: true, value: { markdown: string, baseUpdatedAt: string | null | undefined } } | { ok: false, error: string, detail: string }}
+ */
+export function validateNoteWrite(input) {
+  const text = validateNote(input);
+  if (!text.ok) return text;
+  const record = /** @type {Record<string, unknown>} */ (input);
+  if (!Object.prototype.hasOwnProperty.call(record, 'baseUpdatedAt')) {
+    return { ok: true, value: { markdown: text.value, baseUpdatedAt: undefined } };
+  }
+  const base = record.baseUpdatedAt;
+  if (base !== null && typeof base !== 'string') {
+    return invalid('invalid_base', 'baseUpdatedAt must be the note updatedAt string, or null.');
+  }
+  return { ok: true, value: { markdown: text.value, baseUpdatedAt: base } };
 }
 
 /**
@@ -173,11 +200,28 @@ export function listNotes(db) {
  * @returns {{ ok: true, note: ReturnType<typeof readNote> } | { ok: false, error: string, detail: string }}
  */
 export function writeNote(db, dayKey, input, now = new Date()) {
-  const validated = validateNote(input);
+  const validated = validateNoteWrite(input);
   if (!validated.ok) return validated;
 
-  const markdown = validated.value;
-  const at = now.toISOString();
+  const { markdown, baseUpdatedAt } = validated.value;
+  const existing = db.prepare('SELECT updated_at FROM notes WHERE day = ?').get(dayKey);
+  const currentAt = existing ? String(existing.updated_at) : null;
+
+  // A write that names its base is only valid against that exact version. The
+  // comparison is here, in the same synchronous function as the write, so no
+  // other commit can slip between the check and the transaction.
+  if (baseUpdatedAt !== undefined && baseUpdatedAt !== currentAt) {
+    return invalid('note_conflict', 'The note changed since it was read.', 409);
+  }
+
+  // updatedAt is the version a writer bases on, so it must change on every
+  // write even when two land in the same millisecond; a repeated version
+  // would let a stale write pass the check above.
+  let at = now.toISOString();
+  if (currentAt !== null && at <= currentAt) {
+    const bumped = Date.parse(currentAt);
+    at = Number.isFinite(bumped) ? new Date(bumped + 1).toISOString() : at;
+  }
 
   transact(db, () => {
     db.prepare(

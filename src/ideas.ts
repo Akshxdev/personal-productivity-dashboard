@@ -100,10 +100,14 @@ export function applyIdeaPatch(idea: Idea, patch: IdeaPatch): Idea {
   return next;
 }
 
-/** The tags that appear on at least one idea, alphabetically. */
-export function tagsOf(ideas: readonly Idea[]): string[] {
+/**
+ * The tags that appear on at least one tagged thing, alphabetically. Takes the
+ * smallest shape it reads - a tag list - so the ideas panel and the archive
+ * share one rule instead of each deriving it.
+ */
+export function tagsOf(items: readonly { tags: readonly string[] }[]): string[] {
   const seen = new Map<string, string>();
-  for (const idea of ideas) {
+  for (const idea of items) {
     for (const tag of idea.tags) {
       const key = tag.toLowerCase();
       if (!seen.has(key)) seen.set(key, tag);

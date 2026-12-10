@@ -326,9 +326,13 @@ export function useWorkspace() {
   // asked for it rather than to the top of the document.
   const viewTabsRef = useRef<HTMLDivElement | null>(null);
   // Cadence's search box, registered by the archive itself. The `c` shortcut
-  // focuses it; arriving by the tab strip's arrows must not, or roving tab
-  // focus is ripped out of the tablist on every arrow key.
+  // focuses it once the archive is already open; arriving by the tab strip's
+  // arrows must not, or roving tab focus is ripped out of the tablist on every
+  // arrow key.
   const cadenceSearchRef = useRef<HTMLInputElement | null>(null);
+  // The archive's own section, so a first arrival can land focus inside the
+  // panel that just replaced the one that had it.
+  const cadenceRef = useRef<HTMLElement | null>(null);
   const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
   const habitsToggleRef = useRef<HTMLButtonElement | null>(null);
   const logToggleRef = useRef<HTMLButtonElement | null>(null);
@@ -435,16 +439,16 @@ export function useWorkspace() {
   }, [today]);
 
   // Switching views is a change the person made, so focus follows it: the
-  // board's own element when the week or the month opens, and a tab when the
-  // day comes back. `w`, `m`, `c` and the header tabs share this path. The refs
-  // are attached in `Shell.tsx`; `focusForView` owns the decision, including
-  // the fallback for a board that is not mounted.
+  // board's own element when the week or the month opens, the archive's
+  // section when it opens, and a tab when the day comes back. `w`, `m`, `c`
+  // and the header tabs share this path. The refs are attached in
+  // `Shell.tsx`; `focusForView` owns the decision, including the fallback for
+  // a view that is not mounted.
   // Focus follows a deliberate view change, never a re-render. If the keyboard
   // is already inside the tab list, the tab button keeps focus: moving it to
-  // the board would be a jump the user did not ask for. Comparing the previous
+  // the panel would be a jump the user did not ask for. Comparing the previous
   // view also survives StrictMode's double effect, which a firstRender flag
-  // does not. Cadence is the exception: it takes its own focus, on its search
-  // box, because that is where its one job starts, so this effect leaves it alone.
+  // does not.
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
@@ -453,14 +457,13 @@ export function useWorkspace() {
   useEffect(() => {
     if (previousView.current === view) return;
     previousView.current = view;
-    // Cadence focuses its search box itself; never steal that for a tab.
-    if (view === 'cadence') return;
     const active = document.activeElement;
     if (active && viewTabsRef.current?.contains(active)) return;
     focusForView(view, {
       day: viewTabsRef.current?.querySelector<HTMLElement>('button') ?? null,
       week: weekRef.current,
       month: monthRef.current,
+      cadence: cadenceRef.current,
     });
   }, [view]);
 
@@ -1175,16 +1178,17 @@ export function useWorkspace() {
       }
 
       // C is the Cadence archive: every note and every idea in one place.
-      // Toggling away returns to the day; toggling in lands in its search
-      // box, the one place the archive's focus is taken on purpose. The
-      // tab strip never does this: arrows there keep focus in the tablist.
+      // Arriving lands focus on the archive's section (the view-change effect
+      // does that), not in the search box: a box focused on open shows a ring
+      // nobody asked for and raises a keyboard on a phone. Pressing C again,
+      // while the archive is open, puts the cursor in that box.
       if (event.key === 'c' || event.key === 'C') {
         event.preventDefault();
-        setView((current) => (current === 'cadence' ? 'day' : 'cadence'));
-        requestAnimationFrame(() => {
-          if (view === 'cadence') return;
+        if (view === 'cadence') {
           cadenceSearchRef.current?.focus();
-        });
+          return;
+        }
+        setView('cadence');
         return;
       }
 
@@ -1555,7 +1559,11 @@ export function useWorkspace() {
   }, []);
 
   const handleCreateIdea = useCallback(
-    async (input: { title: string; body: string }): Promise<IdeaWriteResult> => {
+    async (input: {
+      title: string;
+      body: string;
+      tags?: string[];
+    }): Promise<IdeaWriteResult> => {
       try {
         const created = await createIdea(input);
         setIdeas((previous) => replaceIdea(previous ?? [], created));
@@ -2026,6 +2034,7 @@ export function useWorkspace() {
     setNoteDay,
     logRevision,
     cadenceSearchRef,
+    cadenceRef,
     logOpen,
     setLogOpen,
     view,

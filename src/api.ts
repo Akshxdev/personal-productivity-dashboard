@@ -544,6 +544,8 @@ export interface DayLogPayload {
 export interface NewIdeaInput {
   title: string;
   body?: string;
+  /** Written with the idea itself, in the same request. */
+  tags?: string[];
 }
 
 export interface IdeaPatch {
@@ -2016,16 +2018,37 @@ export function fetchNote(date: string, options: FetchDayOptions = {}): Promise<
   return requestNote(date, '', { method: 'GET' }, options);
 }
 
+/** A note save, optionally based on the version it read. */
+export interface SaveNoteOptions extends FetchDayOptions {
+  /**
+   * The note's `updatedAt` this edit was based on (`null` for a note that did
+   * not exist). When set, the service refuses the write if the note has moved
+   * on, instead of overwriting the newer text.
+   */
+  baseUpdatedAt?: string | null;
+}
+
 /**
  * Save the note text. This is an edit of the one note for that date; tick state
  * is untouched on the service, which is what keeps an edit from dropping boxes.
+ * With `baseUpdatedAt`, the write is refused (409) when another tab or the
+ * drawer committed in between.
  */
 export function saveNote(
   date: string,
   markdown: string,
-  options: FetchDayOptions = {},
+  options: SaveNoteOptions = {},
 ): Promise<DayNote> {
-  return requestNote(date, '', { method: 'PUT', body: { markdown } }, options);
+  const { baseUpdatedAt, ...fetchOptions } = options;
+  return requestNote(
+    date,
+    '',
+    {
+      method: 'PUT',
+      body: baseUpdatedAt === undefined ? { markdown } : { markdown, baseUpdatedAt },
+    },
+    fetchOptions,
+  );
 }
 
 /** Store or clear one checkbox line's tick, separately from the text. */

@@ -6,9 +6,9 @@
  * the top of the page. These three functions are the whole rule, kept out of
  * the components so it can be read and tested without a browser:
  *
- *   - a view change lands on the new view: the week board, the month grid, or
- *     the Day tab; a board that is not mounted falls back to the tab, so focus
- *     always lands on something real;
+ *   - a view change lands on the new view: the week board, the month grid,
+ *     the archive, or the Day tab; a view that is not mounted falls back to
+ *     the tab, so focus always lands on something real;
  *   - a closed drawer returns focus to the control that opened it;
  *   - a finished edit returns focus to the block it renamed.
  *
@@ -21,8 +21,8 @@ export interface Focusable {
   focus(): void;
 }
 
-/** The three views the shell switches between. */
-export type ViewName = 'day' | 'week' | 'month';
+/** The four views the shell switches between. */
+export type ViewName = 'day' | 'week' | 'month' | 'cadence';
 
 export interface ViewFocusTargets {
   /** A control in the view tab list: the way back to the Day. */
@@ -31,6 +31,8 @@ export interface ViewFocusTargets {
   week?: Focusable | null | undefined;
   /** The month grid's own element. */
   month?: Focusable | null | undefined;
+  /** The archive's own section. */
+  cadence?: Focusable | null | undefined;
 }
 
 /** Focus the element if it is there. False when it is not. */
@@ -52,6 +54,9 @@ export function focusForView(view: ViewName, targets: ViewFocusTargets): boolean
   }
   if (view === 'month') {
     return focusIfPresent(targets.month) || focusIfPresent(targets.day);
+  }
+  if (view === 'cadence') {
+    return focusIfPresent(targets.cadence) || focusIfPresent(targets.day);
   }
   return focusIfPresent(targets.day);
 }

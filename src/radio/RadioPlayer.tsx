@@ -120,7 +120,7 @@ export function RadioView({
             if (typeof value === 'string') onStation(value);
           }}
         >
-          <SelectLabel className="visually-hidden">Station</SelectLabel>
+          <SelectLabel className="radio-label">Station</SelectLabel>
           <SelectTrigger className="radio-station">
             <SelectValue />
             <span className="radio-caret" aria-hidden="true">

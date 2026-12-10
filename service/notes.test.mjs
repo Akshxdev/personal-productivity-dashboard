@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { writeNote as writeNoteRecord } from './notes.mjs';
 import { startServer } from './server.mjs';
 
 /** @type {Awaited<ReturnType<typeof startServer>> | undefined} */
@@ -241,6 +242,72 @@ describe('PUT /api/notes/:date', () => {
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toMatchObject({ error: 'invalid_note' });
+  });
+
+  it('refuses a write based on an old read and keeps the newer note', async () => {
+    const server = await boot();
+    const first = await writeNote(server, 'first');
+    const second = await writeNote(server, 'second');
+
+    const stale = await request(`${server.url}/api/notes/${DAY}`, {
+      markdown: 'stale',
+      baseUpdatedAt: first.updatedAt,
+    });
+    expect(stale.status).toBe(409);
+    await expect(stale.json()).resolves.toMatchObject({ error: 'note_conflict' });
+    expect((await readNote(server)).markdown).toBe('second');
+    // A refused write is no write: the log kept only the two real ones.
+    expect(events(server)).toHaveLength(2);
+
+    const current = await readNote(server);
+    const fresh = await request(`${server.url}/api/notes/${DAY}`, {
+      markdown: 'fresh',
+      baseUpdatedAt: current.updatedAt,
+    });
+    expect(fresh.status).toBe(200);
+    expect((await fresh.json()).markdown).toBe('fresh');
+  });
+
+  it('treats null as the version of a note that does not exist yet', async () => {
+    const server = await boot();
+    const created = await request(`${server.url}/api/notes/${DAY}`, {
+      markdown: 'first',
+      baseUpdatedAt: null,
+    });
+    expect(created.status).toBe(200);
+
+    // The note exists now, so the same base is stale.
+    const again = await request(`${server.url}/api/notes/${DAY}`, {
+      markdown: 'second',
+      baseUpdatedAt: null,
+    });
+    expect(again.status).toBe(409);
+    expect((await readNote(server)).markdown).toBe('first');
+  });
+
+  it('rejects a base that is neither a version string nor null', async () => {
+    const server = await boot();
+    const response = await request(`${server.url}/api/notes/${DAY}`, {
+      markdown: 'x',
+      baseUpdatedAt: 42,
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: 'invalid_base' });
+  });
+
+  it('gives every write a new version, even when the clock does not move', async () => {
+    const server = await boot();
+    const at = new Date('2026-12-04T10:00:00.000Z');
+    const first = writeNoteRecord(server.db, DAY, { markdown: 'one' }, at);
+    const second = writeNoteRecord(server.db, DAY, { markdown: 'two' }, at);
+
+    expect(first.ok && second.ok).toBe(true);
+    if (first.ok && second.ok) {
+      expect(Date.parse(second.note.updatedAt)).toBeGreaterThan(
+        Date.parse(first.note.updatedAt),
+      );
+    }
   });
 
   it('rejects malformed JSON', async () => {
