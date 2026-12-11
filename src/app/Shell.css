@@ -71,14 +71,6 @@
   align-items: center;
 }
 
-.shell-head-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  min-inline-size: 0;
-}
-
 .shell-head-date {
   display: flex;
   flex-direction: column;
@@ -163,6 +155,13 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-head-controls {
+  display: flex;
+  align-items: center;
   gap: var(--ui-space-2);
   min-inline-size: 0;
 }
@@ -692,10 +691,17 @@
 }
 
 .shell[data-viewport='narrow'] .shell-head {
-  flex-direction: column;
-  align-items: stretch;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--ui-space-2);
   padding: var(--ui-space-2) var(--ui-edge-page);
+}
+
+.shell[data-viewport='narrow'] .shell-head-date {
+  order: 1;
+  flex: 1 1 0;
 }
 
 .shell[data-viewport='narrow'] .shell-date {
@@ -703,9 +709,19 @@
 }
 
 .shell[data-viewport='narrow'] .shell-head-right {
+  display: contents;
+}
+
+.shell[data-viewport='narrow'] .shell-head-controls {
+  order: 2;
   flex: 0 0 auto;
   flex-wrap: nowrap;
   gap: var(--ui-space-1);
+}
+
+.shell[data-viewport='narrow'] .shell-marks {
+  order: 3;
+  flex: 1 1 100%;
 }
 
 .shell[data-viewport='narrow'] .shell-storage-label {
@@ -724,6 +740,8 @@
 /* Four views at 375 px: a 4-column equal row below the compact top bar,
    dropping key hints so no tab clips and the Day view starts near the top. */
 .shell[data-viewport='narrow'] .shell-tabs {
+  order: 4;
+  flex: 1 1 100%;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   inline-size: 100%;
@@ -742,11 +760,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-1);
-  min-inline-size: 11rem;
+  min-inline-size: var(--ui-menu-min-width);
   padding: var(--ui-space-1);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-panel);
+  background: var(--ui-raised);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow);
   transform-origin: var(--transform-origin);
@@ -758,6 +776,23 @@
     opacity: 0;
     transform: scale(0.97);
   }
+}
+
+.shell-menu[data-starting-style] {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.shell-menu[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97);
+  transition-duration: var(--ui-motion-fast);
+}
+
+.shell-menu :focus-visible,
+.shell-menu [data-slot='menu-item']:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
 }
 
 .shell-menu [data-slot='menu-item'] {
@@ -772,7 +807,7 @@
 }
 
 .shell-menu [data-slot='menu-item'][data-highlighted] {
-  background: var(--ui-raised);
+  background: var(--ui-panel);
 }
 
 .shell-menu [data-slot='menu-item'][data-disabled] {
@@ -1411,7 +1446,7 @@
 
 .shell-panel-month .month-nav-main .panel-button {
   min-block-size: var(--ui-space-5);
-  padding: 2px var(--ui-space-2);
+  padding: calc(var(--ui-space-1) / 2) var(--ui-space-2);
 }
 
 .shell-panel-month .month-range {
@@ -1709,8 +1744,16 @@
   }
 
   .alerts-control[data-starting-style],
-  .alerts-control[data-ending-style] {
+  .alerts-control[data-ending-style],
+  .shell-menu[data-starting-style],
+  .shell-menu[data-ending-style] {
     transform: none;
+  }
+
+  .shell-menu {
+    @starting-style {
+      transform: none;
+    }
   }
 
   /* Per-side, at the same specificity as the entry rules they cancel. */

@@ -767,7 +767,8 @@ body {
 }
 
 /* The empty-day state stays visible inside the scrolled viewport, states what
-   is missing, and offers the one action that fixes it without blocking grid clicks. */
+   is missing, and offers the one action that fixes it without blocking grid clicks.
+   Solid panel background keeps the now line from striking through the words. */
 .grid-empty {
   position: sticky;
   top: var(--ui-space-4);
@@ -5300,13 +5301,6 @@ html[data-input-modality='pointer'] a:active {
 .block-notice-error {
   flex-basis: 100%;
   color: var(--warning);
-}
-
-/* The empty-day sticky banner keeps solid ground/panel contrast so the
-   now line never strikes through its words. */
-.day-grid .grid-empty {
-  padding: var(--ui-space-2) var(--ui-space-3);
-  background: var(--panel);
 }
 
 /* One small button shape for every block action, in every state. */

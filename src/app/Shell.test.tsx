@@ -146,6 +146,7 @@ describe('Shell at the three widths', () => {
     // The accessible name contains the visible words, so voice control can say
     // what the button says (WCAG 2.5.3).
     expect(fresh).toContain('aria-label="Storage, last export never"');
+    expect(fresh).toContain('title="Storage, last export never"');
     expect(fresh).not.toContain('shell-tool-note');
 
     // A stored export time is read on the first paint: the one number this

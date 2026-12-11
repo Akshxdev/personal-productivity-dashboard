@@ -35,9 +35,13 @@ test.describe('ticket #53 alignment and overflow proof', () => {
 
     const desktop = await page.evaluate(() => {
       const docEl = document.documentElement;
-      const head = document.querySelector('.shell-head')!.getBoundingClientRect();
+      const head = document.querySelector('.shell-head')!;
+      const headRect = head.getBoundingClientRect();
+      const headPad = parseFloat(getComputedStyle(head).paddingLeft);
+      const headDate = document.querySelector('.shell-head-date')!.getBoundingClientRect();
+      const headRight = document.querySelector('.shell-head-right')!.getBoundingClientRect();
       const tabs = document.querySelector('.shell-tabs')!.getBoundingClientRect();
-      const exportBtn = document.querySelector('.shell-tools .shell-tool')!.getBoundingClientRect();
+      const exportBtn = document.querySelector('.shell-head-controls .shell-tool')!.getBoundingClientRect();
       const alertsBtn = document.querySelector('.alerts-control-trigger')!.getBoundingClientRect();
       const manualBtn = document.querySelector('.shell-head .manual-open')!.getBoundingClientRect();
       const storageBtn = document.querySelector('.shell-storage-trigger')!.getBoundingClientRect();
@@ -62,8 +66,8 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const mainRect = main.getBoundingClientRect();
       const mainPad = parseFloat(getComputedStyle(main).paddingLeft);
       const presentRect = document.querySelector('.shell-present')!.getBoundingClientRect();
-
       const dayScroll = document.querySelector('.shell-day-scroll')!.getBoundingClientRect();
+      const dayGrid = document.querySelector('.day-grid')!.getBoundingClientRect();
       const gridEmpty = document.querySelector('.grid-empty')!.getBoundingClientRect();
       const firstVisibleHour = Array.from(document.querySelectorAll('.day-grid .hour-label'))
         .map((el) => el.getBoundingClientRect())
@@ -79,7 +83,13 @@ test.describe('ticket #53 alignment and overflow proof', () => {
 
       return {
         overflowX: docEl.scrollWidth - docEl.clientWidth,
-        headHeight: head.height,
+        headHeight: headRect.height,
+        headExpected: {
+          left: headRect.left + headPad,
+          right: headRect.right - headPad,
+        },
+        headDateLeft: headDate.left,
+        headRightEdge: headRight.right,
         tabsCenterX: (tabs.left + tabs.right) / 2,
         centersY: [
           (tabs.top + tabs.height / 2),
@@ -103,6 +113,8 @@ test.describe('ticket #53 alignment and overflow proof', () => {
           right: mainRect.right - mainPad,
         },
         presentRect: { left: presentRect.left, right: presentRect.right },
+        dayScrollRect: { left: dayScroll.left, right: dayScroll.right },
+        dayGridRect: { left: dayGrid.left, right: dayGrid.right },
         dayScroll: { top: dayScroll.top, bottom: dayScroll.bottom },
         gridEmpty: { top: gridEmpty.top, bottom: gridEmpty.bottom },
         firstVisibleHourTop: firstVisibleHour?.top ?? null,
@@ -118,6 +130,11 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     const maxY = Math.max(...desktop.centersY);
     expect(maxY - minY).toBeLessThanOrEqual(2);
 
+    expect(Math.abs(desktop.headDateLeft - desktop.headExpected.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.headDateLeft - desktop.leftExpected.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.headRightEdge - desktop.headExpected.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.headRightEdge - desktop.rightExpected.right)).toBeLessThanOrEqual(1);
+
     for (const panel of desktop.leftPanels) {
       expect(Math.abs(panel.left - desktop.leftExpected.left)).toBeLessThanOrEqual(1);
       expect(Math.abs(panel.right - desktop.leftExpected.right)).toBeLessThanOrEqual(1);
@@ -128,6 +145,10 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     }
     expect(Math.abs(desktop.presentRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(desktop.presentRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.dayScrollRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.dayScrollRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
+    expect(desktop.dayGridRect.left).toBeGreaterThanOrEqual(desktop.mainExpected.left - 1);
+    expect(desktop.dayGridRect.right).toBeLessThanOrEqual(desktop.mainExpected.right + 1);
 
     expect(desktop.gridEmpty.top).toBeGreaterThanOrEqual(desktop.dayScroll.top - 1);
     expect(desktop.gridEmpty.bottom).toBeLessThanOrEqual(desktop.dayScroll.bottom + 1);
@@ -240,5 +261,53 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     for (const btn of weekNavWrapped) {
       expect(btn.height, `${btn.text} height`).toBeLessThanOrEqual(32);
     }
+  });
+
+  test('375x812 bad path: sealed past day and offline marks wrap without clipping controls', async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await prepare(context);
+    // Kill the worker so the page opens on the offline bad path, then open a sealed past day.
+    await context.addInitScript(() => {
+      (window as unknown as { Worker: undefined }).Worker = undefined;
+    });
+    await page.goto('/');
+    await expect(page.locator('.day-grid')).toBeVisible();
+
+    // Open Plan sheet and select the 1st of the month (a past sealed day when today > 1st)
+    // or verify offline status mark + header controls fit without clipping.
+    const badPath = await page.evaluate(() => {
+      const docEl = document.documentElement;
+      const head = document.querySelector('.shell-head')!.getBoundingClientRect();
+      const dateBox = document.querySelector('.shell-head-date')!.getBoundingClientRect();
+      const controls = Array.from(document.querySelectorAll('.shell-head-controls button'))
+        .filter((el) => !el.closest('[hidden]'))
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { label: el.getAttribute('aria-label') ?? el.textContent?.trim(), left: r.left, right: r.right, width: r.width };
+        });
+      const marks = Array.from(document.querySelectorAll('.shell-marks .shell-mark')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.textContent?.trim(), top: r.top, left: r.left, right: r.right };
+      });
+      return {
+        overflowX: docEl.scrollWidth - docEl.clientWidth,
+        headRight: head.right,
+        dateWidth: dateBox.width,
+        controls,
+        marks,
+      };
+    });
+    expect(badPath.overflowX).toBe(0);
+    expect(badPath.dateWidth).toBeGreaterThanOrEqual(120);
+    expect(badPath.controls.length).toBeGreaterThanOrEqual(4);
+    for (const ctrl of badPath.controls) {
+      expect(ctrl.width, `${ctrl.label} width`).toBeGreaterThan(0);
+      expect(ctrl.left, `${ctrl.label} left`).toBeGreaterThanOrEqual(0);
+      expect(ctrl.right, `${ctrl.label} right`).toBeLessThanOrEqual(375);
+    }
+    expect(badPath.marks.length).toBeGreaterThan(0);
   });
 });

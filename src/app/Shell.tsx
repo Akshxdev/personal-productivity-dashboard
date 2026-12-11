@@ -448,6 +448,7 @@ interface RailDrawerProps {
   title: string;
   /** The trigger's accessible name, which may be shorter than `title`. */
   triggerLabel: string;
+  triggerTitle?: string;
   triggerText: ReactNode;
   triggerClassName: string;
   open: boolean;
@@ -466,6 +467,7 @@ function RailDrawer({
   side,
   title,
   triggerLabel,
+  triggerTitle,
   triggerText,
   triggerClassName,
   open,
@@ -475,7 +477,7 @@ function RailDrawer({
 }: RailDrawerProps) {
   return (
     <Drawer side={side} open={open} onOpenChange={onOpenChange}>
-      <DrawerTrigger className={triggerClassName} aria-label={triggerLabel}>
+      <DrawerTrigger className={triggerClassName} aria-label={triggerLabel} title={triggerTitle}>
         {triggerText}
       </DrawerTrigger>
       <DrawerBackdrop className="shell-scrim" />
@@ -632,87 +634,18 @@ export function Shell() {
           }}
         >
           <header className="shell-head">
-            <div className="shell-head-top">
-              <div className="shell-head-date">
-                <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
-                <div className="shell-stats">
-                  <span className="shell-stat">
-                    <span className="shell-stat-label">planned</span>
-                    <span className="shell-stat-value">{ws.plannedLabel}</span>
-                  </span>
-                  <span className="shell-stat">
-                    <span className="shell-stat-label">worked</span>
-                    <span className="shell-stat-value">{ws.workedLabel}</span>
-                  </span>
-                </div>
+            <div className="shell-head-date">
+              <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
+              <div className="shell-stats">
+                <span className="shell-stat">
+                  <span className="shell-stat-label">planned</span>
+                  <span className="shell-stat-value">{ws.plannedLabel}</span>
+                </span>
+                <span className="shell-stat">
+                  <span className="shell-stat-label">worked</span>
+                  <span className="shell-stat-value">{ws.workedLabel}</span>
+                </span>
               </div>
-
-              {narrow ? (
-                <div className="shell-head-right">
-                  {ws.sealed ? (
-                    <p className="shell-mark" role="status">
-                      <span className="shell-mark-dot" aria-hidden="true" />
-                      sealed
-                    </p>
-                  ) : null}
-                  {ws.status !== 'ok' ? (
-                    <p className="shell-mark" role="status">
-                      <span className="shell-mark-dot" aria-hidden="true" />
-                      {STATUS_MARK[ws.status]}
-                    </p>
-                  ) : null}
-                  <AlertsControl
-                    enabled={pageAlerts.enabled}
-                    sound={pageAlerts.sound}
-                    permission={pageAlerts.permission}
-                    onEnabledChange={pageAlerts.setEnabled}
-                    onSoundChange={pageAlerts.setSound}
-                    onRequestNotifications={pageAlerts.requestNotifications}
-                  />
-                  <ManualButton
-                    buttonRef={manualButtonRef}
-                    onOpen={() => {
-                      setManualReopened(true);
-                      setManualOpen(true);
-                    }}
-                  />
-                  <RailDrawer
-                    side="end"
-                    title="Storage"
-                    triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
-                    triggerText={
-                      <>
-                        <Icon name="storage" size={16} />
-                        <span className="shell-storage-label">Storage</span>
-                      </>
-                    }
-                    triggerClassName="shell-tool shell-storage-trigger"
-                    open={storageOpen}
-                    onOpenChange={setStorageOpen}
-                  >
-                    <StoragePanel storage={storage} />
-                  </RailDrawer>
-                  {snapshotScope === null ? null : (
-                    <Menu
-                      onAction={(value) => {
-                        if (value === 'export') exportSnapshot();
-                      }}
-                    >
-                      <MenuTrigger
-                        className="shell-tool shell-more-trigger"
-                        aria-label="More actions"
-                      >
-                        <span aria-hidden="true">⋯</span>
-                      </MenuTrigger>
-                      <MenuContent className="shell-menu" align="end" aria-label="More actions">
-                        <MenuItem value="export" disabled={!canExport}>
-                          Export .ics (static snapshot)
-                        </MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  )}
-                </div>
-              ) : null}
             </div>
 
             <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
@@ -721,30 +654,8 @@ export function Shell() {
               ))}
             </TabsList>
 
-            {narrow ? null : (
-              <div className="shell-head-right">
-                <div className="shell-tools">
-                  {snapshotScope === null ? null : (
-                    <button
-                      type="button"
-                      className="shell-tool"
-                      onClick={exportSnapshot}
-                      disabled={!canExport}
-                      title={`Static snapshot of the ${snapshotScope}. Does not update.`}
-                      aria-description="Static snapshot. Does not update."
-                    >
-                      Export .ics
-                    </button>
-                  )}
-                  <AlertsControl
-                    enabled={pageAlerts.enabled}
-                    sound={pageAlerts.sound}
-                    permission={pageAlerts.permission}
-                    onEnabledChange={pageAlerts.setEnabled}
-                    onSoundChange={pageAlerts.setSound}
-                    onRequestNotifications={pageAlerts.requestNotifications}
-                  />
-                </div>
+            <div className="shell-head-right">
+              {ws.sealed || ws.status !== 'ok' ? (
                 <div className="shell-marks">
                   {ws.sealed ? (
                     <p className="shell-mark" role="status">
@@ -758,35 +669,77 @@ export function Shell() {
                       {STATUS_MARK[ws.status]}
                     </p>
                   ) : null}
-                  <ManualButton
-                    buttonRef={manualButtonRef}
-                    onOpen={() => {
-                      setManualReopened(true);
-                      setManualOpen(true);
-                    }}
-                  />
-                  {/* The gear entry: the record's location, its export and the
-                      wipe. Keeping it single-line preserves header alignment while
-                      `aria-label` and `title` still report the last export age. */}
-                  <RailDrawer
-                    side="end"
-                    title="Storage"
-                    triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
-                    triggerText={
-                      <>
-                        <Icon name="storage" size={16} />
-                        <span className="shell-storage-label">Storage</span>
-                      </>
-                    }
-                    triggerClassName="shell-tool shell-storage-trigger"
-                    open={storageOpen}
-                    onOpenChange={setStorageOpen}
-                  >
-                    <StoragePanel storage={storage} />
-                  </RailDrawer>
                 </div>
+              ) : null}
+              <div className="shell-head-controls">
+                {!narrow && snapshotScope !== null ? (
+                  <button
+                    type="button"
+                    className="shell-tool"
+                    onClick={exportSnapshot}
+                    disabled={!canExport}
+                    title={`Static snapshot of the ${snapshotScope}. Does not update.`}
+                    aria-description="Static snapshot. Does not update."
+                  >
+                    Export .ics
+                  </button>
+                ) : null}
+                <AlertsControl
+                  enabled={pageAlerts.enabled}
+                  sound={pageAlerts.sound}
+                  permission={pageAlerts.permission}
+                  onEnabledChange={pageAlerts.setEnabled}
+                  onSoundChange={pageAlerts.setSound}
+                  onRequestNotifications={pageAlerts.requestNotifications}
+                />
+                <ManualButton
+                  buttonRef={manualButtonRef}
+                  onOpen={() => {
+                    setManualReopened(true);
+                    setManualOpen(true);
+                  }}
+                />
+                {/* The gear entry: the record's location, its export and the
+                    wipe. Keeping it single-line preserves header alignment while
+                    `aria-label` and `title` still report the last export age. */}
+                <RailDrawer
+                  side="end"
+                  title="Storage"
+                  triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
+                  triggerTitle={`Storage, last export ${storage.lastExportLabel}`}
+                  triggerText={
+                    <>
+                      <Icon name="storage" size={16} />
+                      <span className="shell-storage-label">Storage</span>
+                    </>
+                  }
+                  triggerClassName="shell-tool shell-storage-trigger"
+                  open={storageOpen}
+                  onOpenChange={setStorageOpen}
+                >
+                  <StoragePanel storage={storage} />
+                </RailDrawer>
+                {narrow && snapshotScope !== null ? (
+                  <Menu
+                    onAction={(value) => {
+                      if (value === 'export') exportSnapshot();
+                    }}
+                  >
+                    <MenuTrigger
+                      className="shell-tool shell-more-trigger"
+                      aria-label="More actions"
+                    >
+                      <span aria-hidden="true">⋯</span>
+                    </MenuTrigger>
+                    <MenuContent className="shell-menu" align="end" aria-label="More actions">
+                      <MenuItem value="export" disabled={!canExport}>
+                        Export .ics (static snapshot)
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                ) : null}
               </div>
-            )}
+            </div>
           </header>
 
           <div className="shell-body">

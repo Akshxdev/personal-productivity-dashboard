@@ -1201,6 +1201,16 @@ export function DayGrid({
 
   const pending = pendingPatches ?? EMPTY_PATCHES;
 
+  const defaultCreateMinute = useMemo(() => {
+    const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
+    if (nowMinutes === null) return 9 * 60;
+    const clamped = Math.min(Math.max(nowMinutes, 0), latest);
+    return Math.min(
+      Math.ceil(clamped / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
+      latest,
+    );
+  }, [nowMinutes]);
+
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       // A block or a title input owns its own keys; only the grid itself acts.
@@ -1217,13 +1227,7 @@ export function DayGrid({
       if (event.key === 'Enter') {
         event.preventDefault();
         if (sealed || nowMinutes === null) return;
-        const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
-        const now = Math.min(Math.max(nowMinutes, 0), latest);
-        const nextQuarter = Math.min(
-          Math.ceil(now / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
-          latest,
-        );
-        startDraft(nextQuarter);
+        startDraft(defaultCreateMinute);
         return;
       }
 
@@ -1236,7 +1240,7 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
+    [defaultCreateMinute, lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
   );
 
   const onGridClick = useCallback(
@@ -1314,15 +1318,6 @@ export function DayGrid({
   );
 
   const isEmpty = blocks.length === 0 && !draft;
-  const defaultCreateMinute = useMemo(() => {
-    const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
-    if (nowMinutes === null) return 9 * 60;
-    const clamped = Math.min(Math.max(nowMinutes, 0), latest);
-    return Math.min(
-      Math.ceil(clamped / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
-      latest,
-    );
-  }, [nowMinutes]);
 
   const draftRange = draft
     ? { startMin: draft.startMin, endMin: draft.endMin }
