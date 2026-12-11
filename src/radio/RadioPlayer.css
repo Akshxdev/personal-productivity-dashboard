@@ -233,6 +233,7 @@
 
 .radio-volume {
   display: inline-flex;
+  flex-wrap: wrap;
   flex: 1 1 100%;
   align-items: center;
   gap: 6px;

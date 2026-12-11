@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FieldHint } from './app/FieldHint';
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -270,6 +271,7 @@ export function BacklogPanel({
     // The note and the reason call preventDefault while they are being
     // edited, so Escape there cancels the edit; everywhere else it closes.
     event.preventDefault();
+    event.stopPropagation();
     onToggle();
   };
 
@@ -429,18 +431,22 @@ export function BacklogNoteField({
         id={id}
         ref={inputRef}
         className="idea-input backlog-note-input"
+        data-escape-handles="true"
         value={draft}
         maxLength={maxLength}
         placeholder="Optional note"
         autoComplete="off"
         aria-busy={busy ? true : undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={error ? `${id}-keys ${errorId}` : `${id}-keys`}
         readOnly={busy}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
       />
+      <FieldHint id={`${id}-keys`}>
+        Enter saves the note. Esc cancels it and leaves.
+      </FieldHint>
       <span className="backlog-note-state mono" role="status">
         {busy ? 'saving…' : saved ? '' : 'unsaved'}
       </span>
@@ -914,6 +920,7 @@ function BacklogRow({
             type="date"
             value={day}
             required
+            aria-describedby={`backlog-day-${item.id}-keys`}
             onChange={(event) => {
               setDay(event.target.value);
               if (error) setError(null);
@@ -933,7 +940,11 @@ function BacklogRow({
             value={start}
             required
             aria-invalid={error?.field === 'start' ? true : undefined}
-            aria-describedby={error?.field === 'start' ? errorId : undefined}
+            aria-describedby={
+              error?.field === 'start'
+                ? `backlog-day-${item.id}-keys ${errorId}`
+                : `backlog-day-${item.id}-keys`
+            }
             onChange={(event) => {
               setStart(event.target.value);
               if (error) setError(null);
@@ -947,6 +958,9 @@ function BacklogRow({
           >
             {verb === 'schedule' ? 'Scheduling…' : 'Schedule'}
           </button>
+          <FieldHint id={`backlog-day-${item.id}-keys`}>
+            Enter schedules it. Esc leaves the date and time.
+          </FieldHint>
         </form>
 
         <button
@@ -985,6 +999,7 @@ function BacklogRow({
           <input
             id={reasonId}
             className="idea-input backlog-reason-input"
+            data-escape-handles="true"
             value={reason}
             maxLength={MAX_DROP_REASON_LENGTH}
             placeholder="Why is it being dismissed?"
@@ -992,7 +1007,9 @@ function BacklogRow({
             required
             autoFocus
             aria-invalid={error?.field === 'reason' ? true : undefined}
-            aria-describedby={error?.field === 'reason' ? errorId : undefined}
+            aria-describedby={
+              error?.field === 'reason' ? `${reasonId}-keys ${errorId}` : `${reasonId}-keys`
+            }
             onChange={(event) => {
               setReason(event.target.value);
               if (error) setError(null);
@@ -1011,6 +1028,9 @@ function BacklogRow({
           <button type="button" className="panel-link" onClick={closeDrop}>
             Cancel
           </button>
+          <FieldHint id={`${reasonId}-keys`}>
+            Enter dismisses it with this reason. Esc cancels and leaves it kept.
+          </FieldHint>
         </form>
       ) : null}
 

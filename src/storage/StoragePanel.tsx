@@ -3,6 +3,7 @@ import { WIPE_WORD } from './useStorage';
 import type { StorageEngine } from './useStorage';
 import { formatBytes } from './useStorage';
 import './StoragePanel.css';
+import { FieldHint } from '../app/FieldHint';
 
 /**
  * The Storage surface. It answers four questions in the order a person asks
@@ -288,13 +289,19 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         <label className="storage-file">
           <span className="storage-file-label">Choose an archive</span>
           <input
+            id="storage-archive-file"
             type="file"
+            aria-describedby="storage-file-keys"
             accept=".zip,application/zip"
             ref={fileInputRef}
             disabled={storage.importBusy}
             onChange={(event) => storage.proposeImport(event.target.files?.[0] ?? null)}
           />
         </label>
+        <FieldHint id="storage-file-keys">
+          Choosing opens the file picker; the archive is checked before anything is
+          replaced. Esc leaves this control.
+        </FieldHint>
 
         {storage.importBusy ? (
           <p className="storage-note" role="status">
@@ -390,7 +397,7 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         </label>
         <p className="storage-hint" id="storage-wipe-hint">
           The button stays disabled until the word matches exactly: lower case, no
-          spaces.
+          spaces. Letters type here; Esc leaves the box.
         </p>
 
         <div className="storage-actions">

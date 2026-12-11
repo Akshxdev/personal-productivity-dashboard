@@ -318,6 +318,7 @@
 
 .habits-new {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: var(--ui-space-1);
   min-inline-size: 0;

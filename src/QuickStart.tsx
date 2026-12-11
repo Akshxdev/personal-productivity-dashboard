@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FieldHint } from './app/FieldHint';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 
 /**
@@ -66,6 +67,7 @@ export function QuickStart({
   inputId = 'quick-start-input',
 }: QuickStartProps) {
   const errorId = inputId === 'quick-start-input' ? 'quick-start-error' : inputId + '-error';
+  const keysId = inputId === 'quick-start-input' ? 'quick-start-keys' : inputId + '-keys';
   // The page's own refusal, for text it can judge without the service. It is
   // cleared the moment the person edits the line, so it never outlives the
   // text it was about.
@@ -92,13 +94,16 @@ export function QuickStart({
     onStart();
   };
 
-  // Escape clears the line without starting anything; it is the same "never
-  // mind" the sheet's Cancel offers.
+  // Escape clears the line and leaves the field, starting nothing; it is
+  // the same "never mind" the sheet's Cancel offers, and the ladder's
+  // first step.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
     event.preventDefault();
+    event.stopPropagation();
     setLocalError(null);
     onTitleChange('');
+    event.currentTarget.blur();
   };
 
   return (
@@ -110,13 +115,14 @@ export function QuickStart({
         id={inputId}
         ref={inputRef}
         className="quick-start-input"
+        data-escape-handles="true"
         type="text"
         value={title}
         placeholder="Urgent? Type it and press Enter"
         aria-label="Quick start: task to start now"
         autoComplete="off"
         spellCheck={false}
-        aria-describedby={shownError ? errorId : undefined}
+        aria-describedby={shownError ? `${keysId} ${errorId}` : keysId}
         aria-invalid={shownError ? true : undefined}
         onChange={(event) => {
           setLocalError(null);
@@ -133,6 +139,9 @@ export function QuickStart({
       >
         {busy ? 'Starting…' : 'Start'}
       </button>
+      <FieldHint id={keysId}>
+        Enter starts it. Letters type here; Esc clears the line and leaves it.
+      </FieldHint>
       {running ? (
         <p className="quick-start-notice" role="status">
           Running now: <span className="quick-start-notice-title">{running.title}</span>

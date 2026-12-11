@@ -45,6 +45,51 @@
   border: 0;
 }
 
+/* The line a focused field shows about the keys it owns. It is clipped
+   away until an ancestor holds focus, then it takes its line in the flow
+   under its field. It must sit as a direct child of the field's wrapper. */
+.keyboard-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+*:focus-within > .keyboard-hint {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: var(--ui-space-1) 0 0;
+  overflow: visible;
+  clip: auto;
+  clip-path: none;
+  white-space: normal;
+  font-size: var(--ui-type-meta);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* In a row of fields the hint takes its own line underneath them. */
+.quick-start:focus-within > .keyboard-hint,
+.cadence-search:focus-within > .keyboard-hint,
+.cadence-capture:focus-within > .keyboard-hint,
+.habits-new:focus-within > .keyboard-hint,
+.idea-tag-form:focus-within > .keyboard-hint,
+.backlog-reschedule:focus-within > .keyboard-hint,
+.week-copy:focus-within > .keyboard-hint,
+.week-picker-head:focus-within > .keyboard-hint,
+.log-daybar:focus-within > .keyboard-hint,
+.sheet-slot:focus-within > .keyboard-hint,
+.radio-volume:focus-within > .keyboard-hint {
+  flex-basis: 100%;
+}
+
 html,
 body,
 #root {
@@ -2537,6 +2582,7 @@ body {
 
 .idea-tag-form {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -3223,6 +3269,7 @@ body {
 
 .week-copy {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--ui-gap-inner);
   margin-left: auto;
@@ -3688,6 +3735,7 @@ body {
 
 .week-picker-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--ui-gap-inner);
 }
@@ -4456,6 +4504,7 @@ body {
 
 .cadence-search {
   display: flex;
+  flex-wrap: wrap;
   flex: 1 1 200px;
   align-items: center;
   gap: var(--ui-space-1);
@@ -5098,6 +5147,8 @@ body {
   border-color: var(--accent);
 }
 
+.cadence-note-card:focus-visible,
+.cadence-idea-card:focus-visible,
 .cadence-clear:focus-visible,
 .cadence-filter:focus-visible,
 .cadence-range-item:focus-visible,

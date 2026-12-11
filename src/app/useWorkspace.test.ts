@@ -38,11 +38,18 @@ describe('a write in another tab', () => {
     expect(workspaceSource).toContain('readMonthFor(monthKey, month, cachedMonth)');
   });
 
-  it('swallows shortcuts only behind a real dialog, not a complementary drawer', () => {
-    // The note drawer is role=complementary above 768px (see
-    // NoteDrawer.test.tsx), so keying the guard off [role="dialog"] is
-    // what lets b/h/l/d/w/m/s work beside it there, while a modal sheet
-    // still owns the keyboard.
-    expect(workspaceSource).toContain("target.closest('[role=\"dialog\"]') !== null");
+  it('registers the global shortcuts with the ui-sdk, guarded by the open-dialog rule', () => {
+    // The SDK owns key matching and keeps plain letters for typing; the
+    // workspace's when guard adds the hand-rolled modal dialogs (manual,
+    // note, log) that are not SDK layers, and focused selects. No global
+    // key is dispatched by a hand-rolled window listener any more.
+    for (const id of ['day', 'week', 'month', 'cadence', 'backlog', 'habits', 'log', 'note', 'session']) {
+      expect(workspaceSource).toContain(`GLOBAL_SHORTCUT_KEYS.${id}`);
+      expect(workspaceSource).toContain(`shortcutDescription('${id}')`);
+    }
+    expect(workspaceSource).toContain("import { useShortcut } from '@ui-sdk/react/shortcuts'");
+    expect(workspaceSource).toContain('!hasOpenModalDialog(document)');
+    expect(workspaceSource).toContain('!isEditableTarget(document.activeElement)');
+    expect(workspaceSource).not.toContain("window.addEventListener('keydown', onKeyDown)");
   });
 });

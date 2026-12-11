@@ -9,6 +9,14 @@ import {
   DrawerTrigger,
 } from '@ui-sdk/react/drawer';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
+import {
+  FIELD_ESCAPE_ATTR,
+  GLOBAL_SHORTCUT_KEYS,
+  escapeStage,
+  hasOpenModalDialog,
+  isEditableTarget,
+  shortcutDescription,
+} from './keyboard';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
 import { PanelSlot } from './PanelSlot';
@@ -554,13 +562,57 @@ export function Shell() {
   // owner never looks at Storage pays nothing for it.
   const storage = useStorage({ open: storageOpen, sealedToday: ws.sealed });
 
-  // `?` is the manual; `d`, `w`, `m`, `l`, `b`, `h`, `s` and `/` are bound by
-  // the workspace, because they act on its state. Escape belongs to the sheet
-  // that is open, so nothing here binds it by hand.
-  useShortcut('?', () => {
+  // `?` is the manual; the workspace binds the rest of the global keys,
+  // because they act on its state. The when guard keeps `?` out of fields
+  // and from behind an open dialog, like every other global key.
+  useShortcut(GLOBAL_SHORTCUT_KEYS.manual, () => {
     setManualReopened(true);
     setManualOpen(true);
-  }, { description: 'Open the manual' });
+  }, {
+    when: () =>
+      typeof document !== 'undefined' &&
+      !hasOpenModalDialog(document) &&
+      !isEditableTarget(document.activeElement),
+    description: shortcutDescription('manual'),
+  });
+
+  // Escape, stage one: leave a plain field. Capture phase, so it runs
+  // before any sheet, menu or drawer can claim the press; a field whose
+  // own handler owns Escape (marked FIELD_ESCAPE_ATTR) keeps its step.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.closest('[' + FIELD_ESCAPE_ATTR + ']')) return;
+      if (!isEditableTarget(target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.blur();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  // Escape, stages two and three: close the open hand-rolled drawer, then
+  // return to the Day. ui-sdk sheets and dialogs close themselves and
+  // pause this page shortcut while open, so they are never double-closed.
+  useShortcut('escape', (event) => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const stage = escapeStage({
+      fieldOwnsEscape:
+        target?.closest('[' + FIELD_ESCAPE_ATTR + ']') != null,
+      editable: isEditableTarget(target),
+      drawerOpen: manualOpen || ws.noteDay !== null || ws.logOpen,
+      view: ws.view,
+    });
+    if (stage === 'leave-field') target?.blur();
+    else if (stage === 'close-drawer') {
+      if (manualOpen) closeManual();
+      else if (ws.noteDay !== null) ws.setNoteDay(null);
+      else if (ws.logOpen) ws.closeLog();
+    } else if (stage === 'return-day') ws.setView('day');
+  }, { allowInInput: true, description: shortcutDescription('escape') });
 
   const wide = viewport === 'wide';
   const narrow = viewport === 'narrow';

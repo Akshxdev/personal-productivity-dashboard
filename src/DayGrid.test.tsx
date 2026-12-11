@@ -242,7 +242,9 @@ describe('the timeline editor', () => {
   it('does not trap the draft field: only Enter, Escape and Alt+Arrow are handled', () => {
     const body = handlerBody(gridSource, 'onDraftKeyDown');
 
-    expect(body).not.toContain('event.stopPropagation()');
+    // Typing itself is never stopped; Escape alone stops, because it is
+    // the field's own step of the ladder and must not also close a sheet.
+    expect(body.split('stopPropagation')).toHaveLength(2);
     expect(body).toContain("event.key === 'Enter'");
     expect(body).toContain("event.key === 'Escape'");
     expect(body).toContain('event.altKey');

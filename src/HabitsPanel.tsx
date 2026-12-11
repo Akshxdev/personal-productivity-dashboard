@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { HabitsPayload } from './api';
+import { FieldHint } from './app/FieldHint';
 import './HabitsPanel.css';
 import {
   activeHabits,
@@ -384,11 +385,15 @@ export function HabitsPanel({
           placeholder="New habit"
           autoComplete="off"
           maxLength={80}
+          aria-describedby="habit-new-keys"
           onChange={(event) => setNewTitle(event.target.value)}
         />
         <button type="submit" className="panel-button" disabled={saving || busy}>
           {saving ? 'Saving…' : 'Add habit'}
         </button>
+        <FieldHint id="habit-new-keys">
+          Enter adds the habit. Letters type here; Esc leaves the line.
+        </FieldHint>
       </form>
 
       {/* The save line is never gated on the streak facts: retiring the last

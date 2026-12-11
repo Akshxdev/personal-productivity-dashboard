@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FieldHint } from './app/FieldHint';
 import type { FormEvent } from 'react';
 import {
   AlertDialog,
@@ -152,7 +153,7 @@ export function InterruptSheet({
                 value={slot}
                 disabled={busy}
                 required
-                aria-describedby="interrupt-slot-note"
+                aria-describedby="interrupt-slot-note interrupt-slot-keys"
                 onChange={(event) => {
                   setSlot(event.target.value);
                   if (localError) setLocalError(null);
@@ -163,6 +164,9 @@ export function InterruptSheet({
                   ? `suggested ${suggestedLabel(prompt)}`
                   : 'no free slot left today'}
               </span>
+              <FieldHint id="interrupt-slot-keys">
+                Esc leaves the time and keeps asking; Esc again cancels the sheet.
+              </FieldHint>
             </div>
           ) : null}
 

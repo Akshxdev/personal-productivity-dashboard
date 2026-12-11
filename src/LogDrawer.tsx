@@ -11,6 +11,7 @@ import {
 import { readLogSnapshot, writeLogSnapshot } from './cache';
 import { formatNoteDay } from './NoteDrawer';
 import { trapTab } from './app/focusTrap';
+import { FieldHint } from './app/FieldHint';
 import { Icon } from './ui/Icon';
 import {
   LOG_FILTERS,
@@ -322,10 +323,10 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
   );
 
   /**
-   * Escape is the drawer's way out wherever focus is. The handler is on the
-   * window, not on the panel: a person who has tabbed past the last row is
-   * still in the drawer, and `aria-keyshortcuts` would otherwise be a promise
-   * the drawer keeps only while focus happens to be inside it.
+   * Escape while annotating cancels the annotation, wherever focus has
+   * wandered inside the drawer; that is the ladder's first step and it
+   * is this press's only step. Closing the drawer itself is the shell's
+   * second stage, so this handler stands down when nothing is annotating.
    */
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
@@ -333,13 +334,13 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
+      // Cancelling the annotation is this press's whole step. With no
+      // annotation open, Escape is left to the shell's ladder, which
+      // closes the drawer as its second stage.
+      if (annotatingId === null) return;
       event.preventDefault();
       event.stopPropagation();
-      if (annotatingId !== null) {
-        cancelAnnotating(annotatingId);
-        return;
-      }
-      onClose();
+      cancelAnnotating(annotatingId);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -457,6 +458,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
           type="date"
           value={openDay}
           max={today}
+          aria-describedby="log-day-keys"
           onChange={(event) => {
             const next = event.target.value;
             if (/^\d{4}-\d{2}-\d{2}$/.test(next)) selectDay(next);
@@ -467,6 +469,9 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
             Today
           </button>
         )}
+        <FieldHint id="log-day-keys">
+          Esc leaves the date; the log closes on the next Esc.
+        </FieldHint>
       </div>
 
       {payload?.sealed ? (
@@ -636,6 +641,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                                   <input
                                     id={inputId}
                                     className="log-annotate-input"
+                                    data-escape-handles="true"
                                     value={draft}
                                     maxLength={MAX_ANNOTATION_LENGTH}
                                     autoFocus
@@ -653,7 +659,8 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                                     }}
                                   />
                                   <p className="log-annotate-hint" id={hintId}>
-                                    One line, up to {MAX_ANNOTATION_LENGTH} characters.
+                                    One line, up to {MAX_ANNOTATION_LENGTH} characters. Enter saves the
+                                    note; Esc cancels it and leaves.
                                   </p>
                                   <button
                                     type="submit"
