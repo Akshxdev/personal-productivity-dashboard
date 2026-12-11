@@ -91,7 +91,7 @@
 }
 
 .habits-corner {
-  inline-size: 40%;
+  inline-size: 46%;
 }
 
 .habits-day-head {
@@ -161,7 +161,7 @@
 }
 
 .habits-cell {
-  padding: 2px;
+  padding: 2px 1px;
   vertical-align: top;
 }
 

@@ -323,7 +323,7 @@ body {
 .block {
   position: absolute;
   left: 0;
-  padding: 8px 12px;
+  padding: 5px 10px 8px;
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--hairline);
@@ -337,6 +337,22 @@ body {
     background-color var(--ui-motion-fast) var(--ui-ease-out),
     box-shadow var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.block-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 .block[data-outcome='done'] {
@@ -472,21 +488,23 @@ body {
   border: 2px dashed var(--warning);
 }
 
-.block-conflict .block-title {
-  padding-right: 54px;
-}
-
 /* A 15- or 30-minute block is 13–27px tall: padding plus a caption do not fit,
    so a short block drops the size of its type and hides the caption. The dashed
    edge and the aria-label still carry the overlap. */
 .block[data-compact='true'] {
+  display: flex;
+  align-items: center;
   padding: 0 8px;
+}
+
+.block[data-compact='true'] .block-head {
+  width: 100%;
+  align-items: center;
 }
 
 .block[data-compact='true'] .block-title {
   font-size: var(--ui-type-meta);
-  line-height: 1.4;
-  padding-right: 0;
+  line-height: 1.2;
 }
 
 .block[data-compact='true'] .block-time,
@@ -504,20 +522,13 @@ body {
 }
 
 .block[data-compact='true'] .block-later-mark {
-  display: block;
-  position: absolute;
-  top: 5px;
-  right: 8px;
+  display: inline-block;
   font-family: var(--mono);
   font-size: var(--ui-type-data);
   line-height: 1.2;
   letter-spacing: 0.04em;
   color: var(--muted);
   pointer-events: none;
-}
-
-.block[data-compact='true'][data-later='true'] .block-title {
-  padding-right: 36px;
 }
 
 .block-overlap {
@@ -532,12 +543,18 @@ body {
   color: var(--warning);
 }
 
+.block-head-right .block-overlap {
+  position: static;
+}
+
 /* The running block carries its own clock, so the timer is where the work is.
    `tabular-nums` keeps the digits from shuffling as they change. */
 .block-timer {
-  position: absolute;
-  top: 5px;
-  right: 8px;
+  position: relative;
+  z-index: 7;
+  padding: 0 var(--ui-space-1);
+  border-radius: 2px;
+  background: var(--panel);
   text-align: right;
   font-size: var(--ui-type-data);
   line-height: 1.2;
@@ -546,9 +563,11 @@ body {
   color: var(--accent);
 }
 
-.block-conflict .block-timer {
-  /* An overlap mark owns the top-right corner; the timer moves below it. */
+.block:not([data-compact='true']).block-conflict .block-timer {
+  /* An overlap mark owns the top-right slot; the timer moves below it. */
+  position: absolute;
   top: auto;
+  right: 8px;
   bottom: 13px;
 }
 
@@ -556,16 +575,9 @@ body {
   border-color: var(--accent);
 }
 
-/* Reserve the badge's width so a long title never runs under its own clock. */
-.block[data-running='true'] .block-title {
-  padding-right: 62px;
-}
-
-.block[data-compact='true'][data-running='true'] .block-title {
-  padding-right: 52px;
-}
-
 .block-title {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
   font-size: var(--ui-type-label);
   font-weight: 400;
@@ -668,7 +680,7 @@ body {
 }
 
 .block-time {
-  margin: 3px 0 0;
+  margin: 2px 0 0;
   font-family: var(--mono);
   font-size: var(--ui-type-data);
   font-variant-numeric: tabular-nums;
@@ -681,10 +693,14 @@ body {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 6px;
+  bottom: 5px;
   height: 2px;
   background: rgb(232 230 224 / 8%);
   pointer-events: none;
+}
+
+.block[data-compact='true'] .block-coverage {
+  bottom: 2px;
 }
 
 .block-coverage > span {
@@ -711,7 +727,7 @@ body {
 .block-coverage-label {
   position: absolute;
   right: 8px;
-  bottom: 9px;
+  bottom: 8px;
   z-index: 2;
   padding: 0 4px;
   border-radius: 2px;
@@ -734,6 +750,24 @@ body {
 @media (hover: hover) and (pointer: fine) {
   .block:hover .block-coverage-label {
     opacity: 1;
+  }
+}
+
+.block[data-compact='true'] .block-coverage-label {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+
+.block[data-compact='true']:focus-visible .block-coverage-label {
+  position: static;
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block[data-compact='true']:hover .block-coverage-label {
+    position: static;
+    transform: none;
   }
 }
 
@@ -802,6 +836,11 @@ body {
   font-size: var(--ui-type-data);
   letter-spacing: 0.04em;
   color: var(--muted);
+}
+
+.block[data-compact='true'] .block-unsaved-mark,
+.block[data-compact='true'] .block-saving-mark {
+  position: static;
 }
 
 /* A candidate block picked from an idea. The mark is a fact, not a status:
@@ -1057,14 +1096,14 @@ body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sheet-choice:hover {
+  .sheet-choice:not(:has(input:checked)):hover {
     border-color: var(--muted);
   }
 }
 
-.sheet-choice[data-selected='true'] {
+.sheet-choice:has(input:checked) {
   border-color: var(--accent);
-  background: var(--panel);
+  background: var(--raised);
 }
 
 .sheet-choice input {
@@ -2937,6 +2976,7 @@ body {
   text-transform: none;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .backlog-panel {
@@ -3370,23 +3410,25 @@ body {
 .week-main {
   display: flex;
   flex: 1;
+  flex-direction: column;
   gap: var(--ui-gap-panel);
   min-height: 0;
   margin-top: var(--ui-gap-inner);
+  overflow-y: auto;
 }
 
-/* Seven columns, never narrower than a block can be read in. When the frame's
-   two rails leave less than that — a 1280px screen gives the week about 400px —
-   the columns keep their width and the board scrolls sideways inside itself.
-   The page never scrolls sideways: the shell clips `overflow-x` on its root. */
+/* Seven columns across the width on desktop (`1440x900` fits all 7 columns
+   Mon–Sun with zero horizontal overflow), keeping a readable minimum width and
+   scrolling sideways inside itself only when the column area narrows below
+   that. The backlog sits cleanly below the 7-day grid so it never squeezes
+   Sat/Sun off screen. */
 .week-columns {
   display: grid;
-  flex: 1;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(110px, 1fr);
+  flex: 0 0 auto;
+  grid-template-columns: repeat(7, minmax(100px, 1fr));
   gap: var(--ui-gap-inner);
   min-width: 0;
-  min-height: 0;
+  min-height: 260px;
   margin: 0;
   padding: 0 0 var(--ui-gap-inner);
   list-style: none;
@@ -3400,6 +3442,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-inner);
+  min-width: 0;
   min-height: 0;
   padding: var(--ui-gap-inner);
   scroll-snap-align: start;
@@ -3662,21 +3705,17 @@ body {
   color: var(--accent);
 }
 
-/* The queue, pinned beside the columns so a slip is one reach away while the
-   week is being planned. */
+/* The queue, integrated cleanly below the 7-day grid so all seven days stay
+   visible across desktop widths while the slip queue remains one reach away. */
 .week-backlog {
   display: flex;
-  flex: 0 0 224px;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: var(--ui-gap-inner);
-  width: 224px;
+  width: auto;
   min-height: 0;
-  /* Its border is the --ui-gap-panel gutter from the columns (week-main's
-     gap); the content inside starts one panel gap further in. */
-  padding-block-end: var(--ui-gap-inner);
-  padding-inline-start: var(--ui-gap-panel);
-  overflow-y: auto;
-  border-left: 1px solid var(--hairline);
+  padding: var(--ui-gap-panel) 0 var(--ui-gap-inner);
+  border-top: 1px solid var(--hairline);
 }
 
 .week-backlog-head {
@@ -3700,9 +3739,9 @@ body {
 }
 
 .week-backlog-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-inner);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--ui-gap-panel);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3921,6 +3960,8 @@ body {
   }
 
   .week-columns {
+    grid-template-columns: none;
+    grid-auto-flow: column;
     grid-auto-columns: minmax(148px, 1fr);
   }
 }
@@ -3933,27 +3974,6 @@ body {
 
   .week-column {
     scroll-snap-align: none;
-  }
-}
-
-@media (max-width: 1100px) {
-  .week-main {
-    flex-direction: column;
-    overflow-y: auto;
-  }
-
-  .week-columns {
-    flex: 0 0 auto;
-    min-height: 260px;
-  }
-
-  .week-backlog {
-    flex: 0 0 auto;
-    width: auto;
-    padding: 0;
-    padding-block-start: var(--ui-gap-panel);
-    border-top: 1px solid var(--hairline);
-    border-left: 0;
   }
 }
 
@@ -5406,8 +5426,9 @@ html[data-input-modality='pointer'] .block-action-btn:active {
   }
 }
 
-/* The actions cluster rides on the selected block: quiet until the block is
-   the one being worked on, then its one way to remove, edit and duplicate. */
+/* The actions cluster rides in the block header's right slot: quiet until the
+   block is the one being worked on, then inline beside any badge so it never
+   covers overlap, timer or compact coverage marks. */
 .block-actions {
   position: absolute;
   top: 4px;
@@ -5420,35 +5441,44 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 
 .block[data-selected='true'] .block-actions,
 .block:focus-within .block-actions {
+  position: static;
   opacity: 1;
   pointer-events: auto;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .block:hover .block-actions {
+    position: static;
     opacity: 1;
     pointer-events: auto;
   }
 }
 
-.block[data-running='true'] .block-actions {
-  top: auto;
-  bottom: 14px;
-}
-
 .block-actions-trigger {
   display: inline-flex;
   align-items: center;
-  min-block-size: var(--ui-space-5);
-  padding: 2px 8px;
+  min-block-size: 20px;
+  padding: 1px 7px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--raised);
   color: var(--ink);
   font: inherit;
   font-size: var(--ui-type-meta);
-  line-height: 1.5;
+  line-height: 1.3;
   cursor: pointer;
+}
+
+.block[data-compact='true'] .block-actions-trigger {
+  min-block-size: 16px;
+  padding: 0 5px;
+  font-size: var(--ui-type-data);
+  line-height: 1.3;
+}
+
+.block[data-compact='true'] .block-actions-chevron {
+  width: 12px;
+  height: 12px;
 }
 
 .block-actions-trigger:focus-visible {
@@ -5484,15 +5514,24 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
 .block-menu [data-slot='menu-item'] {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  justify-content: flex-start;
+  gap: var(--ui-space-2);
   padding: 6px 10px;
   border-radius: 6px;
   color: var(--ink);
   font-size: var(--ui-type-label);
   line-height: 1.4;
+  text-align: left;
   cursor: pointer;
   outline: none;
+}
+
+.block-menu [data-slot='menu-shortcut'] {
+  margin-inline-start: auto;
+  padding-inline-start: var(--ui-space-3);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--ui-type-meta);
 }
 
 .block-menu [data-slot='menu-item'][data-highlighted] {

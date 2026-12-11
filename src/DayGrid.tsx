@@ -1643,7 +1643,88 @@ export function DayGrid({
                 </form>
               ) : (
                 <>
-                  <h2 className="block-title">{block.title}</h2>
+                  <div className="block-head">
+                    <h2 className="block-title">{block.title}</h2>
+                    <div className="block-head-right">
+                      {conflict ? <span className="block-overlap">overlap</span> : null}
+                      {running && elapsed ? (
+                        <span className="block-timer mono" aria-hidden="true">
+                          {elapsed}
+                        </span>
+                      ) : null}
+                      {later ? <span className="block-later-mark">later</span> : null}
+                      {coveragePercent !== null ? (
+                        <span className="block-coverage-label" aria-hidden="true">
+                          {coverage}
+                        </span>
+                      ) : null}
+                      {saving ? <span className="block-saving-mark">saving…</span> : null}
+                      {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
+                      {sending ? <span className="block-saving-mark">sending…</span> : null}
+                      {busyAction ? (
+                        <span className="block-saving-mark">
+                          {busyAction === 'duplicate'
+                            ? 'duplicating…'
+                            : busyAction === 'stop-remove'
+                              ? 'stopping…'
+                              : 'removing…'}
+                        </span>
+                      ) : null}
+                      <span
+                        className="block-actions"
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        <Menu onAction={(value) => handleMenuAction(block, value)}>
+                          <MenuTrigger
+                            className="block-actions-trigger"
+                            aria-label={`Actions for ${block.title}`}
+                          >
+                            <span className="block-actions-trigger-label">Actions</span>
+                            <Icon name="chevron" size={16} className="block-actions-chevron" />
+                          </MenuTrigger>
+                          <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
+                            <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
+                              <Icon name={running ? 'pause' : 'play'} size={16} />
+                              <span>{running ? 'Stop session' : 'Start session'}</span>
+                            </MenuItem>
+                            <MenuItem value="edit" shortcut="E" disabled={sealed}>
+                              <Icon name="edit" size={16} />
+                              <span>Edit title and time</span>
+                            </MenuItem>
+                            <MenuItem value="reschedule" shortcut="R" disabled={sealed || moveBusy}>
+                              Reschedule to the next free slot
+                            </MenuItem>
+                            <MenuItem
+                              value="duplicate"
+                              shortcut="D"
+                              disabled={sealed || !onDuplicate || busyAction !== null}
+                            >
+                              <Icon name="duplicate" size={16} />
+                              <span>Duplicate block</span>
+                            </MenuItem>
+                            <MenuSeparator />
+                            <MenuItem
+                              value="backlog"
+                              shortcut="B"
+                              disabled={sealed || !onSendToBacklog || sending || moveBusy}
+                            >
+                              <Icon name="backlog" size={16} />
+                              <span>Send to the backlog</span>
+                            </MenuItem>
+                            <MenuItem
+                              value="remove"
+                              shortcut="Delete"
+                              className="block-menu-remove"
+                              disabled={sealed || !onRemove || busyAction !== null}
+                            >
+                              <Icon name="remove" size={16} />
+                              <span>Remove block</span>
+                            </MenuItem>
+                          </MenuContent>
+                        </Menu>
+                      </span>
+                    </div>
+                  </div>
                   <p className="block-time">
                     {formatDayMinutes(range.startMin)} – {formatDayMinutes(range.endMin)}
                     {outcomeWord ? (
@@ -1652,91 +1733,15 @@ export function DayGrid({
                     {later ? <span className="block-later"> · later</span> : null}
                   </p>
                   {coveragePercent !== null ? (
-                    <>
-                      <span className="block-coverage" aria-hidden="true">
-                        <span
-                          style={{
-                            width: '100%',
-                            clipPath: `inset(0 ${100 - coveragePercent}% 0 0)`,
-                          }}
-                        />
-                      </span>
-                      <span className="block-coverage-label" aria-hidden="true">
-                        {coverage}
-                      </span>
-                    </>
-                  ) : null}
-                  {conflict ? <span className="block-overlap">overlap</span> : null}
-                  {running && elapsed ? (
-                    <span className="block-timer mono" aria-hidden="true">
-                      {elapsed}
+                    <span className="block-coverage" aria-hidden="true">
+                      <span
+                        style={{
+                          width: '100%',
+                          clipPath: `inset(0 ${100 - coveragePercent}% 0 0)`,
+                        }}
+                      />
                     </span>
                   ) : null}
-                  {later ? <span className="block-later-mark">later</span> : null}
-                  {saving ? <span className="block-saving-mark">saving…</span> : null}
-                  {unsaved ? <span className="block-unsaved-mark">not saved</span> : null}
-                  {sending ? <span className="block-saving-mark">sending…</span> : null}
-                  {busyAction ? (
-                    <span className="block-saving-mark">
-                      {busyAction === 'duplicate'
-                        ? 'duplicating…'
-                        : busyAction === 'stop-remove'
-                          ? 'stopping…'
-                          : 'removing…'}
-                    </span>
-                  ) : null}
-                  <span
-                    className="block-actions"
-                    onPointerDown={(event) => event.stopPropagation()}
-                  >
-                    <Menu onAction={(value) => handleMenuAction(block, value)}>
-                      <MenuTrigger
-                        className="block-actions-trigger"
-                        aria-label={`Actions for ${block.title}`}
-                      >
-                        <span className="block-actions-trigger-label">Actions</span>
-                        <Icon name="chevron" size={16} className="block-actions-chevron" />
-                      </MenuTrigger>
-                      <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
-                        <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
-                          <Icon name={running ? 'pause' : 'play'} size={16} />
-                          <span>{running ? 'Stop session' : 'Start session'}</span>
-                        </MenuItem>
-                        <MenuItem value="edit" shortcut="E" disabled={sealed}>
-                          <Icon name="edit" size={16} />
-                          <span>Edit title and time</span>
-                        </MenuItem>
-                        <MenuItem value="reschedule" shortcut="R" disabled={sealed || moveBusy}>
-                          Reschedule to the next free slot
-                        </MenuItem>
-                        <MenuItem
-                          value="duplicate"
-                          shortcut="D"
-                          disabled={sealed || !onDuplicate || busyAction !== null}
-                        >
-                          <Icon name="duplicate" size={16} />
-                          <span>Duplicate block</span>
-                        </MenuItem>
-                        <MenuSeparator />
-                        <MenuItem
-                          value="backlog"
-                          shortcut="B"
-                          disabled={sealed || !onSendToBacklog || sending || moveBusy}
-                        >
-                          Send to the backlog
-                        </MenuItem>
-                        <MenuItem
-                          value="remove"
-                          shortcut="Delete"
-                          className="block-menu-remove"
-                          disabled={sealed || !onRemove || busyAction !== null}
-                        >
-                          <Icon name="remove" size={16} />
-                          <span>Remove block</span>
-                        </MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  </span>
                   <span
                     className="block-handle block-handle-start"
                     aria-hidden="true"
