@@ -677,3 +677,24 @@
   flex-wrap: wrap;
   margin: 0 0 var(--ui-space-3);
 }
+
+/* Prevent the 10:12 now-line (z-index 6) from slicing through the running
+   block's title or 00:12:35 timer text: both sit above it on the block surface
+   so the line stays visible only in the open span between them. */
+.manual-preview .block[data-running='true'] .block-title,
+.manual-walk-preview .block[data-running='true'] .block-title {
+  position: relative;
+  z-index: 7;
+  flex: 0 1 auto;
+  padding-inline-end: var(--ui-space-1);
+  background: var(--ui-panel);
+}
+
+.manual-preview .block[data-running='true'] .block-timer,
+.manual-walk-preview .block[data-running='true'] .block-timer {
+  position: relative;
+  z-index: 7;
+  padding: 0 var(--ui-space-1);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+}

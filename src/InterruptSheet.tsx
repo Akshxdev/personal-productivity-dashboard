@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FieldHint } from './app/FieldHint';
 import type { FormEvent } from 'react';
 import {
@@ -57,6 +57,12 @@ export function InterruptSheet({
     prompt.suggested ? clockValue(prompt.suggested.startMin) : '',
   );
   const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setChoice(defaultResolution(prompt));
+    setSlot(prompt.suggested ? clockValue(prompt.suggested.startMin) : '');
+    setLocalError(null);
+  }, [prompt]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -117,7 +123,7 @@ export function InterruptSheet({
                 <label
                   key={resolution}
                   className="sheet-choice"
-                  data-selected={selected ? 'true' : 'false'}
+                  data-selected={selected ? 'true' : undefined}
                 >
                   <input
                     type="radio"

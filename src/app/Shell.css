@@ -1507,10 +1507,58 @@
 
 .shell-rail .backlog-toggle,
 .shell-sheet-body .backlog-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-2);
   inline-size: 100%;
-  justify-content: space-between;
+  padding: var(--ui-space-2);
   border-radius: var(--ui-radius-sm);
   box-shadow: none;
+  text-align: start;
+  white-space: normal;
+}
+
+.shell-rail .backlog-toggle-word,
+.shell-sheet-body .backlog-toggle-word {
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-section);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.shell-rail .backlog-toggle .backlog-count,
+.shell-sheet-body .backlog-toggle .backlog-count {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  justify-self: start;
+  white-space: nowrap;
+}
+
+.shell-rail .backlog-toggle .backlog-toggle-chevron,
+.shell-sheet-body .backlog-toggle .backlog-toggle-chevron {
+  grid-column: 3;
+  grid-row: 1;
+  margin-left: 0;
+  justify-self: end;
+}
+
+.shell-rail .backlog-head,
+.shell-sheet-body .backlog-head {
+  flex-wrap: wrap;
+  row-gap: var(--ui-space-1);
+}
+
+.shell-rail .backlog-head .backlog-heading,
+.shell-sheet-body .backlog-head .backlog-heading {
+  margin-inline-end: auto;
+}
+
+.shell-rail .backlog-head .backlog-count,
+.shell-sheet-body .backlog-head .backlog-count {
+  order: 3;
+  flex: 1 0 100%;
+  white-space: nowrap;
 }
 
 .shell-rail .backlog-panel,
@@ -1613,7 +1661,7 @@
 .shell-rail .habits-rail td,
 .shell-sheet-body .habits-rail th,
 .shell-sheet-body .habits-rail td {
-  padding: 2px;
+  padding: 2px 1px;
   font-size: var(--ui-type-meta);
   text-align: center;
 }
@@ -1623,7 +1671,7 @@
 .shell-sheet-body .habits-rail th:first-child,
 .shell-sheet-body .habits-rail td:first-child {
   text-align: start;
-  inline-size: 40%;
+  inline-size: 46%;
 }
 
 .shell-rail .habits-rail button,
@@ -1665,6 +1713,7 @@
   /* The retire confirmation opens inside the name cell; the title itself is
      still clipped by `.habits-name-text`. */
   overflow: visible;
+  padding-inline-end: var(--ui-space-1);
   text-align: start;
 }
 

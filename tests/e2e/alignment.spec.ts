@@ -188,6 +188,48 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       expect(Math.abs(viewBox.actualRight - viewBox.expectedRight)).toBeLessThanOrEqual(1);
       expect(viewBox.headings).toEqual(expect.arrayContaining(['H1', 'H2']));
     }
+
+    // Ticket #57: all 7 Week day columns (Mon–Sun) must fit inside viewport at 1440x900
+    // without horizontal clipping or horizontal scroll.
+    await page.getByRole('tab', { name: /^Week/ }).click();
+    await expect(page.locator('main .week-columns')).toBeVisible();
+    const weekColumnsFit = await page.evaluate(() => {
+      const container = document.querySelector('main .week-columns')!;
+      const containerRect = container.getBoundingClientRect();
+      const columns = Array.from(container.querySelectorAll('.week-column')).map((col) => {
+        const rect = col.getBoundingClientRect();
+        const weekday = col.querySelector('.week-column-weekday')?.textContent?.trim() ?? '';
+        return {
+          weekday,
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+        };
+      });
+      return {
+        scrollWidth: container.scrollWidth,
+        clientWidth: container.clientWidth,
+        containerLeft: containerRect.left,
+        containerRight: containerRect.right,
+        columns,
+      };
+    });
+    expect(weekColumnsFit.columns.map((c) => c.weekday)).toEqual([
+      'Mon',
+      'Tue',
+      'Wed',
+      'Thu',
+      'Fri',
+      'Sat',
+      'Sun',
+    ]);
+    expect(weekColumnsFit.scrollWidth).toBeLessThanOrEqual(weekColumnsFit.clientWidth + 1);
+    for (const col of weekColumnsFit.columns) {
+      expect(col.width, `${col.weekday} width`).toBeGreaterThan(0);
+      expect(col.left, `${col.weekday} left`).toBeGreaterThanOrEqual(weekColumnsFit.containerLeft - 1);
+      expect(col.right, `${col.weekday} right`).toBeLessThanOrEqual(weekColumnsFit.containerRight + 1);
+      expect(col.right, `${col.weekday} viewport right`).toBeLessThanOrEqual(1440);
+    }
   });
 
   test('375x812: compact header, zero horizontal overflow, and unclipped bottom-sheet calendar', async ({

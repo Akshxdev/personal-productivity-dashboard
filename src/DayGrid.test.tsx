@@ -108,6 +108,10 @@ describe('the grid a screen reader is given', () => {
     expect(html).toContain('aria-keyshortcuts="S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown"');
     expect(html).toContain('keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize');
     expect(html).toContain('Actions for Read');
+    expect(html).toContain('class="block-head"');
+    expect(html).toContain('class="block-head-right"');
+    expect(gridSource).toContain('<Icon name="backlog" size={16} />');
+    expect(gridSource).toContain('<span>Send to the backlog</span>');
     // No permanent line in the grid repeats the keys: the block's own
     // label and keyshortcuts carry them, and the manual lists them. Undo
     // is still offered where the eye is, in the notice after a removal.
