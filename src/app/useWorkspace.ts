@@ -121,8 +121,7 @@ import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
 import { focusForView } from './focus';
 import {
   GLOBAL_SHORTCUT_KEYS,
-  hasOpenModalDialog,
-  isEditableTarget,
+  pageShortcutsAllowed,
   shortcutDescription,
 } from './keyboard';
 import { useShortcut } from '@ui-sdk/react/shortcuts';
@@ -1150,24 +1149,21 @@ export function useWorkspace() {
   // page shortcuts behind its own modals. The when guard adds what the SDK
   // cannot see: the hand-rolled drawers and manual are modal dialogs that
   // are not SDK layers, and a focused select owns its keys like a field.
-  const pageShortcutsAllowed = () =>
-    typeof document !== 'undefined' &&
-    !hasOpenModalDialog(document) &&
-    !isEditableTarget(document.activeElement);
+  const globalAllowed = () => pageShortcutsAllowed();
 
   useShortcut(GLOBAL_SHORTCUT_KEYS.day, () => setView('day'), {
-    when: pageShortcutsAllowed,
+    when: globalAllowed,
     description: shortcutDescription('day'),
   });
   useShortcut(
     GLOBAL_SHORTCUT_KEYS.week,
     () => setView((current) => (current === 'week' ? 'day' : 'week')),
-    { when: pageShortcutsAllowed, description: shortcutDescription('week') },
+    { when: globalAllowed, description: shortcutDescription('week') },
   );
   useShortcut(
     GLOBAL_SHORTCUT_KEYS.month,
     () => setView((current) => (current === 'month' ? 'day' : 'month')),
-    { when: pageShortcutsAllowed, description: shortcutDescription('month') },
+    { when: globalAllowed, description: shortcutDescription('month') },
   );
   // Arriving in Cadence lands focus on its section (the view-change effect),
   // not in the search box. Pressing C again, with the archive open and no
@@ -1178,31 +1174,40 @@ export function useWorkspace() {
       if (view === 'cadence') cadenceSearchRef.current?.focus();
       else setView('cadence');
     },
-    { when: pageShortcutsAllowed, description: shortcutDescription('cadence') },
+    { when: globalAllowed, description: shortcutDescription('cadence') },
   );
   useShortcut(
     GLOBAL_SHORTCUT_KEYS.backlog,
     () => setBacklogOpen((open) => !open),
-    { when: pageShortcutsAllowed, description: shortcutDescription('backlog') },
+    { when: globalAllowed, description: shortcutDescription('backlog') },
   );
   useShortcut(
     GLOBAL_SHORTCUT_KEYS.habits,
     () => (habitsOpen ? closeHabits() : setHabitsOpen(true)),
-    { when: pageShortcutsAllowed, description: shortcutDescription('habits') },
+    { when: globalAllowed, description: shortcutDescription('habits') },
   );
+  // L opens the log anywhere on the page, and closes it again while the log
+  // is the topmost modal dialog (and nothing editable holds focus).
   useShortcut(
     GLOBAL_SHORTCUT_KEYS.log,
     () => (logOpen ? closeLog() : setLogOpen(true)),
-    { when: pageShortcutsAllowed, description: shortcutDescription('log') },
+    {
+      when: () =>
+        pageShortcutsAllowed(
+          typeof document === 'undefined' ? undefined : document,
+          logOpen ? { allowOpenDialogId: 'log-drawer' } : undefined,
+        ),
+      description: shortcutDescription('log'),
+    },
   );
   useShortcut(GLOBAL_SHORTCUT_KEYS.note, () => openNote(displayedDay), {
-    when: pageShortcutsAllowed,
+    when: globalAllowed,
     description: shortcutDescription('note'),
   });
   // A focused block handles S itself and marks the press handled before the
   // page shortcut sees it; anywhere else S acts on the present moment.
   useShortcut(GLOBAL_SHORTCUT_KEYS.session, toggleCurrent, {
-    when: pageShortcutsAllowed,
+    when: globalAllowed,
     description: shortcutDescription('session'),
   });
   const handleCreate = useCallback(

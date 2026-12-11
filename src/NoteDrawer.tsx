@@ -305,6 +305,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
       aria-label={`Note for ${formatNoteDay(day)}`}
       role="dialog"
       aria-modal={true}
+      tabIndex={-1}
       data-load={view.load}
       data-overlay="true"
       onKeyDown={onKeyDown}
@@ -360,20 +361,22 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
         ))}
       </div>
 
-      <textarea
-        ref={textareaRef}
-        className="note-editor"
-        value={view.text}
-        onChange={change}
-        onBlur={flush}
-        aria-label="Note text, in markdown"
-        aria-describedby="note-keys"
-        placeholder="Write the day…"
-        spellCheck
-      />
-      <FieldHint id="note-keys">
-        Ctrl+Enter saves. Esc leaves the editor; Esc again closes the note.
-      </FieldHint>
+      <div className="note-editor-field">
+        <textarea
+          ref={textareaRef}
+          className="note-editor"
+          value={view.text}
+          onChange={change}
+          onBlur={flush}
+          aria-label="Note text, in markdown"
+          aria-describedby="note-keys"
+          placeholder="Write the day…"
+          spellCheck
+        />
+        <FieldHint id="note-keys">
+          Ctrl+Enter saves. Esc leaves the editor; Esc again closes the note.
+        </FieldHint>
+      </div>
 
       <div className="note-foot">
         <button

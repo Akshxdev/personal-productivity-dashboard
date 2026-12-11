@@ -731,7 +731,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </p>
               <ol className="manual-list">
                 <li>Leave the field. An edit being cancelled is spent there; a plain field gives focus back to its surface.</li>
-                <li>Close the open drawer or panel: the manual, a note, the log, a sheet.</li>
+                <li>Close the open drawer or panel: the manual, a note, the log, a sheet, or the open backlog or habits panel.</li>
                 <li>Return to the Day.</li>
               </ol>
               {KEYBOARD_SCOPES.map((scope) => (

@@ -9,7 +9,11 @@ import {
   type IdeaPatch,
   type IdeaStatus,
 } from './api';
-import { cardListAction, type CardListAction } from './app/keyboard';
+import {
+  cardListAction,
+  isEditableTarget,
+  type CardListAction,
+} from './app/keyboard';
 import { FieldHint } from './app/FieldHint';
 import { formatDayMinutes } from './DayGrid';
 import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
@@ -465,8 +469,7 @@ export function IdeasPanel({
 
   const onListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
     const target = event.target as HTMLElement;
-    const inField =
-      target.closest('input, textarea, select') !== null || target.isContentEditable;
+    const inField = isEditableTarget(target);
     const action = ideaListAction({
       key: event.key,
       inField,

@@ -1315,6 +1315,10 @@ body {
 
 /* ---------- the editor and its foot ---------- */
 
+.note-editor-field {
+  flex: 0 0 auto;
+}
+
 .note-editor {
   flex: 0 0 auto;
   width: 100%;

@@ -48,8 +48,8 @@ describe('a write in another tab', () => {
       expect(workspaceSource).toContain(`shortcutDescription('${id}')`);
     }
     expect(workspaceSource).toContain("import { useShortcut } from '@ui-sdk/react/shortcuts'");
-    expect(workspaceSource).toContain('!hasOpenModalDialog(document)');
-    expect(workspaceSource).toContain('!isEditableTarget(document.activeElement)');
+    expect(workspaceSource).toContain('pageShortcutsAllowed');
+    expect(workspaceSource).toContain("allowOpenDialogId: 'log-drawer'");
     expect(workspaceSource).not.toContain("window.addEventListener('keydown', onKeyDown)");
   });
 });

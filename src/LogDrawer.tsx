@@ -12,6 +12,7 @@ import { readLogSnapshot, writeLogSnapshot } from './cache';
 import { formatNoteDay } from './NoteDrawer';
 import { trapTab } from './app/focusTrap';
 import { FieldHint } from './app/FieldHint';
+import { hasOtherOpenModalDialog } from './app/keyboard';
 import { Icon } from './ui/Icon';
 import {
   LOG_FILTERS,
@@ -97,6 +98,20 @@ function kindLabel(entry: LogEntry): string {
 
 function glyphFor(entry: LogEntry): string {
   return entry.kind === 'annotation' ? '✎' : '▸';
+}
+
+export function shouldCancelAnnotationOnEscape(args: {
+  key: string;
+  defaultPrevented: boolean;
+  annotatingId: string | null;
+  targetInsideDrawer: boolean;
+  targetIsBody: boolean;
+  otherModalOpen: boolean;
+}): boolean {
+  if (args.key !== 'Escape' || args.defaultPrevented) return false;
+  if (args.annotatingId === null) return false;
+  if (args.targetInsideDrawer) return true;
+  return args.targetIsBody && !args.otherModalOpen;
 }
 
 export interface LogDrawerProps {
@@ -333,18 +348,36 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
       return undefined;
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      // Cancelling the annotation is this press's whole step. With no
-      // annotation open, Escape is left to the shell's ladder, which
-      // closes the drawer as its second stage.
-      if (annotatingId === null) return;
+      const target = event.target;
+      const targetInsideDrawer =
+        target instanceof Node && asideRef.current !== null && asideRef.current.contains(target);
+      const targetIsBody = typeof document !== 'undefined' && target === document.body;
+      const otherModalOpen =
+        targetIsBody && typeof document !== 'undefined'
+          ? hasOtherOpenModalDialog(document, 'log-drawer')
+          : false;
+      if (
+        !shouldCancelAnnotationOnEscape({
+          key: event.key,
+          defaultPrevented: event.defaultPrevented,
+          annotatingId,
+          targetInsideDrawer,
+          targetIsBody,
+          otherModalOpen,
+        })
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
-      cancelAnnotating(annotatingId);
+      cancelAnnotating(annotatingId!);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [annotatingId, cancelAnnotating, onClose]);
+    // Capture phase runs before @ui-sdk/core's document bubble listener,
+    // so Escape while annotating cancels the annotation even if focus moved
+    // to Save, Cancel, or elsewhere inside the drawer.
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [annotatingId, cancelAnnotating]);
 
   const save = useCallback(
     async (event: FormEvent<HTMLFormElement>, entry: LogEntry) => {
@@ -423,6 +456,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
       className="log-drawer motion-panel-slide"
       role="dialog"
       aria-modal={true}
+      tabIndex={-1}
       aria-labelledby="log-heading"
       data-status={status}
       data-day={openDay}
@@ -633,6 +667,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                               {annotating ? (
                                 <form
                                   className="log-annotate-form"
+                                  data-escape-handles="true"
                                   onSubmit={(event) => void save(event, entry)}
                                 >
                                   <label className="visually-hidden" htmlFor={inputId}>
@@ -641,7 +676,6 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                                   <input
                                     id={inputId}
                                     className="log-annotate-input"
-                                    data-escape-handles="true"
                                     value={draft}
                                     maxLength={MAX_ANNOTATION_LENGTH}
                                     autoFocus

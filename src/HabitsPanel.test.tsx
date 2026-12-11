@@ -341,4 +341,9 @@ describe('the new-habit field', () => {
     const withoutPlaceholder = html.replace(/placeholder="[^"]*"/g, '');
     expect(withoutPlaceholder).toContain('for="habit-new-title"');
   });
+
+  it('gives #habits-panel tabIndex=-1 so Escape stage one stays in the panel', () => {
+    const html = render(payload(), 'ok');
+    expect(html).toMatch(/<aside[^>]*id="habits-panel"[^>]*tabindex="-1"/);
+  });
 });

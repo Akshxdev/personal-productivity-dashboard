@@ -268,18 +268,34 @@ export const GLOBAL_SHORTCUT_KEYS: Readonly<Record<GlobalShortcutId, string>> = 
   ) as Record<GlobalShortcutId, string>,
 );
 
+const NON_EDITABLE_INPUT_TYPES = new Set([
+  'radio',
+  'checkbox',
+  'button',
+  'submit',
+  'reset',
+  'image',
+]);
+
+export const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
+export const DESKTOP_PANEL_SELECTOR = '.backlog, #habits-panel';
+
 /**
  * Whether a target is a field that owns its keys: a text box, a select, a
- * date or time picker, a slider, or editable text. A shortcut pressed into
- * one of these types, picks or slides; it never also acts on the page.
+ * date or time picker, a slider, a file picker, or editable text. Non-text
+ * buttons and checks (radio, checkbox, button, submit, reset, image) do not
+ * own typing or Escape.
  */
 export function isEditableTarget(
-  target: { tagName?: string; isContentEditable?: boolean } | null | undefined,
+  target: { tagName?: string; type?: string; isContentEditable?: boolean } | null | undefined,
 ): boolean {
   if (!target) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName?.toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (tag !== 'INPUT') return false;
+  const inputType = target.type?.toLowerCase() ?? 'text';
+  return !NON_EDITABLE_INPUT_TYPES.has(inputType);
 }
 
 /**
@@ -296,31 +312,71 @@ export function hasOpenModalDialog(doc: Pick<Document, 'querySelector'>): boolea
   return doc.querySelector(OPEN_MODAL_SELECTOR) !== null;
 }
 
-export interface ShortcutContext {
-  editable: boolean;
-  modalOpen: boolean;
-  modified: boolean;
-}
-
-/** Whether a global shortcut may fire in this context at all. */
-export function globalShortcutAllowed(ctx: ShortcutContext): boolean {
-  return !ctx.editable && !ctx.modalOpen && !ctx.modified;
+/**
+ * Whether any modal dialog other than the named one is open. Used both so `L`
+ * can toggle `#log-drawer` closed when it is the topmost modal and so
+ * `#log-drawer`'s Escape handler yields to a modal stacked above it.
+ */
+export function hasOtherOpenModalDialog(
+  doc: Pick<Document, 'querySelector'>,
+  excludedId: string,
+): boolean {
+  const selector =
+    `[role="dialog"][aria-modal="true"]:not([hidden]):not([data-closed]):not(#${excludedId}), ` +
+    '[role="alertdialog"][aria-modal="true"]:not([hidden]):not([data-closed])';
+  return doc.querySelector(selector) !== null;
 }
 
 /**
- * What a key press asks for globally, once the context allows it. Per-surface
- * keys (J/K/E/X/R, a block's D/B/S) are not here: they belong to the surface
- * that owns the focused thing, and the global table never claims them.
+ * Whether a global shortcut may fire right now: nothing editable owns focus,
+ * and no modal dialog blocks the page. When `allowOpenDialogId` is named,
+ * that specific dialog is allowed to toggle itself closed while open (unless
+ * another modal dialog is open above or beside it).
  */
-export function globalShortcutAction(
-  key: string,
-  ctx: ShortcutContext,
-): GlobalShortcutId | null {
-  if (!globalShortcutAllowed(ctx)) return null;
-  const wanted = key.length === 1 ? key.toLowerCase() : key;
-  for (const [id, sdkKeys] of Object.entries(GLOBAL_SHORTCUT_KEYS)) {
-    if (sdkKeys === wanted) return id as GlobalShortcutId;
+export function pageShortcutsAllowed(
+  doc: Pick<Document, 'querySelector' | 'activeElement'> | null | undefined =
+    typeof document === 'undefined' ? null : document,
+  options?: { allowOpenDialogId?: string },
+): boolean {
+  if (!doc) return false;
+  if (isEditableTarget(doc.activeElement)) return false;
+  if (options?.allowOpenDialogId) {
+    return !hasOtherOpenModalDialog(doc, options.allowOpenDialogId);
   }
+  return !hasOpenModalDialog(doc);
+}
+
+export type LeftFieldContainer = 'modal' | 'backlog' | 'habits' | null;
+
+/**
+ * Leaves an editable field on Escape's first step. Inside a modal dialog
+ * or a desktop rail panel, focus moves to that enclosing container (which
+ * carries `tabIndex={-1}`) instead of dropping onto `document.body` outside
+ * the focus trap or panel shortcut boundary.
+ */
+export function leaveEditableTarget(
+  target: {
+    closest?: (selector: string) => unknown;
+    blur: () => void;
+    ownerDocument?: { activeElement: unknown } | null;
+  } | null | undefined,
+): LeftFieldContainer {
+  if (!target) return null;
+  const focusContainer = (node: unknown): boolean => {
+    if (node && typeof (node as { focus?: unknown }).focus === 'function') {
+      (node as { focus: (opts?: FocusOptions) => void }).focus({ preventScroll: true });
+      if (target.ownerDocument?.activeElement === target) target.blur();
+      return true;
+    }
+    return false;
+  };
+  const modal = target.closest?.(MODAL_DIALOG_SELECTOR);
+  if (focusContainer(modal)) return 'modal';
+  const panel = target.closest?.(DESKTOP_PANEL_SELECTOR);
+  if (focusContainer(panel)) {
+    return (panel as { id?: string }).id === 'habits-panel' ? 'habits' : 'backlog';
+  }
+  target.blur();
   return null;
 }
 
@@ -331,7 +387,7 @@ export interface EscapeContext {
   fieldOwnsEscape: boolean;
   /** Focus is in any editable element. */
   editable: boolean;
-  /** A hand-rolled drawer or panel is open (manual, note, log). */
+  /** A hand-rolled drawer or desktop panel is open (manual, note, log, backlog, habits). */
   drawerOpen: boolean;
   view: string;
 }

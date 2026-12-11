@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FieldHint } from './app/FieldHint';
+import { leaveEditableTarget } from './app/keyboard';
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -687,7 +688,7 @@ function BacklogRow({
       event.stopPropagation();
       canceledNote.current = true;
       cancelNote();
-      event.currentTarget.blur();
+      leaveEditableTarget(event.currentTarget);
     }
   };
 

@@ -883,3 +883,23 @@ describe('ticket 52: the header names the day being viewed', () => {
     expect(focus).toContain('var(--ui-accent)');
   });
 });
+
+describe('the Shell keyboard guard and Escape ladder', () => {
+  const shell =
+    Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1] ?? '';
+
+  it('uses shared pageShortcutsAllowed for ? instead of duplicating the guard', () => {
+    expect(shell).toContain('when: () => pageShortcutsAllowed()');
+    expect(shell).not.toContain('!hasOpenModalDialog(document)');
+  });
+
+  it('uses leaveEditableTarget in stage-one Escape and closes desktop Backlog/Habits in stage two before returning to Day', () => {
+    expect(shell).toContain('leaveEditableTarget(target)');
+    expect(shell).toContain('desktopHabitsOpen');
+    expect(shell).toContain('desktopBacklogOpen');
+    expect(shell).toContain('ws.closeHabits()');
+    expect(shell).toContain('ws.setBacklogOpen(false)');
+  });
+});

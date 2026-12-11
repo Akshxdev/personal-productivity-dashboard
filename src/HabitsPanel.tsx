@@ -187,7 +187,12 @@ export function HabitsPanel({
   );
 
   return (
-    <aside className="habits-rail" id="habits-panel" aria-labelledby="habits-heading">
+    <aside
+      className="habits-rail"
+      id="habits-panel"
+      tabIndex={-1}
+      aria-labelledby="habits-heading"
+    >
       <header className="habits-head">
         <h2 id="habits-heading" className="habits-heading">
           Habits

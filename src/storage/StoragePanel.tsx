@@ -286,22 +286,24 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           other open tab reloads, so no tab keeps drawing a record that is gone.
         </p>
 
-        <label className="storage-file">
-          <span className="storage-file-label">Choose an archive</span>
-          <input
-            id="storage-archive-file"
-            type="file"
-            aria-describedby="storage-file-keys"
-            accept=".zip,application/zip"
-            ref={fileInputRef}
-            disabled={storage.importBusy}
-            onChange={(event) => storage.proposeImport(event.target.files?.[0] ?? null)}
-          />
-        </label>
-        <FieldHint id="storage-file-keys">
-          Choosing opens the file picker; the archive is checked before anything is
-          replaced. Esc leaves this control.
-        </FieldHint>
+        <div className="storage-file-field">
+          <label className="storage-file">
+            <span className="storage-file-label">Choose an archive</span>
+            <input
+              id="storage-archive-file"
+              type="file"
+              aria-describedby="storage-file-keys"
+              accept=".zip,application/zip"
+              ref={fileInputRef}
+              disabled={storage.importBusy}
+              onChange={(event) => storage.proposeImport(event.target.files?.[0] ?? null)}
+            />
+          </label>
+          <FieldHint id="storage-file-keys">
+            Choosing opens the file picker; the archive is checked before anything is
+            replaced. Esc leaves this control.
+          </FieldHint>
+        </div>
 
         {storage.importBusy ? (
           <p className="storage-note" role="status">

@@ -13,8 +13,9 @@ import {
   FIELD_ESCAPE_ATTR,
   GLOBAL_SHORTCUT_KEYS,
   escapeStage,
-  hasOpenModalDialog,
   isEditableTarget,
+  leaveEditableTarget,
+  pageShortcutsAllowed,
   shortcutDescription,
 } from './keyboard';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
@@ -569,12 +570,11 @@ export function Shell() {
     setManualReopened(true);
     setManualOpen(true);
   }, {
-    when: () =>
-      typeof document !== 'undefined' &&
-      !hasOpenModalDialog(document) &&
-      !isEditableTarget(document.activeElement),
+    when: () => pageShortcutsAllowed(),
     description: shortcutDescription('manual'),
   });
+
+  const blurredPanelRef = useRef<'backlog' | 'habits' | null>(null);
 
   // Escape, stage one: leave a plain field. Capture phase, so it runs
   // before any sheet, menu or drawer can claim the press; a field whose
@@ -588,34 +588,68 @@ export function Shell() {
       if (!isEditableTarget(target)) return;
       event.preventDefault();
       event.stopPropagation();
-      target.blur();
+      const left = leaveEditableTarget(target);
+      blurredPanelRef.current = left === 'backlog' || left === 'habits' ? left : null;
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (blurredPanelRef.current === 'habits' && !target.closest('[aria-label="Habits"]')) {
+        blurredPanelRef.current = null;
+      } else if (blurredPanelRef.current === 'backlog' && !target.closest('.backlog')) {
+        blurredPanelRef.current = null;
+      }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    document.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('focusin', onFocusIn, true);
+    };
   }, []);
 
-  // Escape, stages two and three: close the open hand-rolled drawer, then
-  // return to the Day. ui-sdk sheets and dialogs close themselves and
-  // pause this page shortcut while open, so they are never double-closed.
+  const wide = viewport === 'wide';
+  const narrow = viewport === 'narrow';
+
+  // Escape, stages two and three: close the open hand-rolled drawer or
+  // desktop panel, then return to the Day. ui-sdk sheets and dialogs close
+  // themselves and pause this page shortcut while open, so they are never
+  // double-closed.
   useShortcut('escape', (event) => {
     const target = event.target instanceof HTMLElement ? event.target : null;
+    const desktopHabitsOpen =
+      !narrow &&
+      ws.habitsOpen &&
+      (target?.closest('[aria-label="Habits"]') != null ||
+        blurredPanelRef.current === 'habits');
+    const desktopBacklogOpen = !narrow && ws.backlogOpen;
     const stage = escapeStage({
       fieldOwnsEscape:
         target?.closest('[' + FIELD_ESCAPE_ATTR + ']') != null,
       editable: isEditableTarget(target),
-      drawerOpen: manualOpen || ws.noteDay !== null || ws.logOpen,
+      drawerOpen:
+        manualOpen ||
+        ws.noteDay !== null ||
+        ws.logOpen ||
+        desktopHabitsOpen ||
+        desktopBacklogOpen,
       view: ws.view,
     });
-    if (stage === 'leave-field') target?.blur();
-    else if (stage === 'close-drawer') {
+    if (stage === 'leave-field') {
+      const left = leaveEditableTarget(target);
+      blurredPanelRef.current = left === 'backlog' || left === 'habits' ? left : null;
+    } else if (stage === 'close-drawer') {
+      blurredPanelRef.current = null;
       if (manualOpen) closeManual();
       else if (ws.noteDay !== null) ws.setNoteDay(null);
       else if (ws.logOpen) ws.closeLog();
-    } else if (stage === 'return-day') ws.setView('day');
+      else if (desktopHabitsOpen) ws.closeHabits();
+      else if (desktopBacklogOpen) ws.setBacklogOpen(false);
+    } else if (stage === 'return-day') {
+      blurredPanelRef.current = null;
+      ws.setView('day');
+    }
   }, { allowInInput: true, description: shortcutDescription('escape') });
-
-  const wide = viewport === 'wide';
-  const narrow = viewport === 'narrow';
 
   // `Export .ics` writes the view's own snapshot: the Day on the day surface,
   // the Week on the week board. A month has no snapshot in this ticket, so it

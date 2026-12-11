@@ -92,6 +92,15 @@ describe('NoteDrawer', () => {
     }
   });
 
+  it('gives the dialog container tabIndex=-1 and wraps the editor hint inside .note-editor-field', () => {
+    const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
+
+    expect(html).toMatch(/<aside[^>]*id="note-drawer"[^>]*tabindex="-1"/);
+    expect(html).toMatch(
+      /<div class="note-editor-field">[\s\S]*<textarea[^>]*class="note-editor"[\s\S]*<p class="keyboard-hint" id="note-keys">[\s\S]*<\/div>/,
+    );
+  });
+
   it('gives the format strip one tab stop, the first button', () => {
     const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
 

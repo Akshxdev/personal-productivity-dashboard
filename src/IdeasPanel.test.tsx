@@ -449,4 +449,15 @@ describe('the status chips', () => {
     });
     expect(html).toContain('aria-label="Q1 Named card, Done"');
   });
+
+  it('uses shared isEditableTarget in the card-list key handler instead of re-deriving inField', () => {
+    const source =
+      (import.meta.glob('./IdeasPanel.tsx', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }) as Record<string, string>)['./IdeasPanel.tsx'] ?? '';
+    expect(source).toContain('isEditableTarget(target)');
+    expect(source).not.toContain("target.closest('input, textarea, select')");
+  });
 });
