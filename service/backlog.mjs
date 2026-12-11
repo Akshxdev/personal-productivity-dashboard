@@ -545,6 +545,22 @@ function isFutureWindow(dayKey, endMin, now) {
 }
 
 /**
+ * True when a backlog row still tracks live edits to `blockId`: either open,
+ * or auto-resolved into `rescheduled` pointing at that same block.
+ *
+ * @param {unknown} status
+ * @param {unknown} rescheduledBlockId
+ * @param {string} blockId
+ * @returns {boolean}
+ */
+function tracksSelfBlock(status, rescheduledBlockId, blockId) {
+  return (
+    status === 'open' ||
+    (status === 'rescheduled' && rescheduledBlockId === blockId)
+  );
+}
+
+/**
  * Reconcile a block's single backlog item when the block is edited (renamed,
  * resized or moved), inside the caller's transaction. Keeps the one-item-per-
  * block invariant intact: never creates a duplicate or leaves an old title
@@ -559,10 +575,7 @@ export function reconcileBacklogForBlock(db, block, now = new Date()) {
   const tracked = findBacklogItemByBlock(db, block.id);
   if (!tracked) return;
 
-  const tracksSelf =
-    tracked.status === 'open' ||
-    (tracked.status === 'rescheduled' && tracked.rescheduledBlockId === block.id);
-  if (!tracksSelf) return;
+  if (!tracksSelfBlock(tracked.status, tracked.rescheduledBlockId, block.id)) return;
 
   const at = now.toISOString();
   if (
@@ -1165,11 +1178,9 @@ export function rebuildBacklog(db) {
         if (!title.ok) continue;
         const tracked = findByBlock.get(blockId);
         if (!tracked) continue;
-        const tracksSelf =
-          String(tracked.status) === 'open' ||
-          (String(tracked.status) === 'rescheduled' &&
-            tracked.rescheduled_block_id === blockId);
-        if (!tracksSelf) continue;
+        if (!tracksSelfBlock(String(tracked.status), tracked.rescheduled_block_id, blockId)) {
+          continue;
+        }
         const result = updateBlockTitle.run(title.value, at, String(tracked.id));
         if (Number(result.changes) > 0) replayed += 1;
         continue;
@@ -1186,11 +1197,9 @@ export function rebuildBacklog(db) {
         if (!isDayKey(toDay)) continue;
         const tracked = findByBlock.get(blockId);
         if (!tracked) continue;
-        const tracksSelf =
-          String(tracked.status) === 'open' ||
-          (String(tracked.status) === 'rescheduled' &&
-            tracked.rescheduled_block_id === blockId);
-        if (!tracksSelf) continue;
+        if (!tracksSelfBlock(String(tracked.status), tracked.rescheduled_block_id, blockId)) {
+          continue;
+        }
 
         const eventMs = Date.parse(at);
         const resolveForward =

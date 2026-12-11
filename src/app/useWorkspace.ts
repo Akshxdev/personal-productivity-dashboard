@@ -1237,17 +1237,18 @@ export function useWorkspace() {
   );
 
   /**
-   * Re-read the backlog when an edited or moved block already had a queue item,
-   * so an open Backlog panel reflects its updated title/window or future resolution.
+   * Re-read the backlog after an edited or moved block confirms, so an open
+   * Backlog panel reflects updated titles/windows, future resolutions, or newly
+   * missed blocks on today.
    */
   const syncBacklogAfterBlockEdit = useCallback(
     (blockId: string) => {
-      const tracked = backlog?.some((item) => item.blockId === blockId) ?? false;
-      if (!tracked) return;
       if (isToday) {
         setBacklogReload((count) => count + 1);
         return;
       }
+      const tracked = backlog === null || backlog.some((item) => item.blockId === blockId);
+      if (!tracked) return;
       const seq = ++backlogSeq.current;
       fetchBacklog({ timeoutMs: REQUEST_TIMEOUT_MS })
         .then((payload) => {
@@ -1256,8 +1257,9 @@ export function useWorkspace() {
           setBacklog(sortBacklog(payload.items));
           setBacklogStatus('ok');
         })
-        .catch(() => {
-          // Keep the confirmed backlog on screen if the refresh fails.
+        .catch((error) => {
+          if (seq !== backlogSeq.current) return;
+          setBacklogStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
         });
     },
     [backlog, isToday],
