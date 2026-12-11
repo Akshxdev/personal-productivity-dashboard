@@ -1314,6 +1314,15 @@ export function DayGrid({
   );
 
   const isEmpty = blocks.length === 0 && !draft;
+  const defaultCreateMinute = useMemo(() => {
+    const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
+    if (nowMinutes === null) return 9 * 60;
+    const clamped = Math.min(Math.max(nowMinutes, 0), latest);
+    return Math.min(
+      Math.ceil(clamped / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
+      latest,
+    );
+  }, [nowMinutes]);
 
   const draftRange = draft
     ? { startMin: draft.startMin, endMin: draft.endMin }
@@ -1849,11 +1858,25 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <p className="grid-empty" id={sealed ? sealedNoteId : undefined}>
-            {sealed
-              ? 'This day is sealed. Its plan cannot change.'
-              : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
-          </p>
+          <div className="grid-empty" id={sealed ? sealedNoteId : undefined}>
+            <p className="grid-empty-text">
+              {sealed
+                ? 'This day is sealed. Its plan cannot change.'
+                : 'No blocks yet. Click an hour, or add one now.'}
+            </p>
+            {!sealed ? (
+              <Button
+                type="button"
+                className="block-action-btn grid-empty-action"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  startDraft(defaultCreateMinute);
+                }}
+              >
+                Add a block
+              </Button>
+            ) : null}
+          </div>
         ) : sealed ? (
           <p className="grid-sealed" id={sealedNoteId} role="status">
             Sealed · this plan cannot change

@@ -58,11 +58,25 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-3) var(--ui-gap-panel);
+  gap: var(--ui-space-2) var(--ui-gap-panel);
   min-inline-size: 0;
-  padding: var(--ui-edge-panel) var(--ui-edge-page);
+  padding: var(--ui-space-3) var(--ui-edge-page);
   border-block-end: 1px solid var(--ui-hairline);
   background: var(--ui-panel);
+}
+
+.shell[data-viewport='wide'] .shell-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.shell-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
 }
 
 .shell-head-date {
@@ -144,10 +158,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.shell-head-actions {
+.shell-head-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-3);
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
   min-inline-size: 0;
 }
 
@@ -155,12 +171,16 @@
 
 .shell-tabs {
   display: inline-flex;
-  align-items: stretch;
+  align-items: center;
   gap: var(--ui-space-1);
   padding: var(--ui-space-1);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-md);
   background: var(--ui-raised);
+}
+
+.shell[data-viewport='wide'] .shell-tabs {
+  justify-self: center;
 }
 
 .shell-tab {
@@ -272,6 +292,12 @@
   flex: 0 0 auto;
 }
 
+.shell-rail > * + *,
+.shell-sheet-body > * + * {
+  padding-block-start: var(--ui-gap-panel);
+  border-block-start: 1px solid var(--ui-hairline);
+}
+
 .shell-rail-left {
   border-inline-end: 1px solid var(--ui-hairline);
 }
@@ -307,15 +333,17 @@
 
 /* ---------- slots ---------- */
 
+/* Rail sections align flush to the column edge like Stitch (`queue-rail.html`)
+   and divide with hairlines instead of stacking rounded cards inside cards. */
 .shell-slot {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-inner);
   min-inline-size: 0;
-  padding: var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-raised);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .shell-slot-fill {
@@ -666,23 +694,90 @@
 .shell[data-viewport='narrow'] .shell-head {
   flex-direction: column;
   align-items: stretch;
-  padding: var(--ui-edge-page);
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-edge-page);
 }
 
-.shell[data-viewport='narrow'] .shell-head-actions {
-  flex-wrap: wrap;
-  justify-content: space-between;
+.shell[data-viewport='narrow'] .shell-date {
+  font-size: var(--ui-text-md);
 }
 
-/* Four views at 375 px: the tabs take their own line and drop their key
-   hints, so no tab is clipped and nothing scrolls sideways. */
+.shell[data-viewport='narrow'] .shell-head-right {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: var(--ui-space-1);
+}
+
+.shell[data-viewport='narrow'] .shell-storage-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell[data-viewport='narrow'] .shell-storage-trigger {
+  padding-inline: var(--ui-space-2);
+}
+
+/* Four views at 375 px: a 4-column equal row below the compact top bar,
+   dropping key hints so no tab clips and the Day view starts near the top. */
 .shell[data-viewport='narrow'] .shell-tabs {
-  flex: 1 1 100%;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  inline-size: 100%;
+}
+
+.shell[data-viewport='narrow'] .shell-tab {
+  justify-content: center;
+  padding: var(--ui-space-1) var(--ui-space-2);
 }
 
 .shell[data-viewport='narrow'] .shell-tab-key {
   display: none;
+}
+
+.shell-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 11rem;
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.shell-menu [data-slot='menu-item'] {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--ui-space-6);
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink);
+  font-size: var(--ui-type-label);
+  cursor: pointer;
+}
+
+.shell-menu [data-slot='menu-item'][data-highlighted] {
+  background: var(--ui-raised);
+}
+
+.shell-menu [data-slot='menu-item'][data-disabled] {
+  color: var(--ui-muted);
+  cursor: not-allowed;
 }
 
 .shell[data-viewport='narrow'] .shell-main {
@@ -754,6 +849,8 @@
   flex: 1 1 auto;
   min-block-size: 0;
   min-inline-size: 0;
+  padding-block: var(--ui-space-2);
+  scroll-padding-top: var(--ui-space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -824,27 +921,14 @@
   min-inline-size: 0;
 }
 
-.shell-export {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-inline-size: 0;
-}
-
-.shell-export-note {
-  color: var(--ui-ink);
-  font-size: var(--ui-type-label);
-  line-height: var(--ui-leading-tight);
-  white-space: nowrap;
-}
-
 .shell-tool {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-block-size: var(--ui-space-6);
-  padding: var(--ui-space-1) var(--ui-space-3);
+  gap: var(--ui-space-2);
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  padding: 0 var(--ui-space-3);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
@@ -859,6 +943,18 @@
     background-color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.shell-head .manual-open {
+  min-inline-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  border-color: var(--ui-hairline);
+  background: var(--ui-raised);
+}
+
+.shell-more-trigger {
+  padding-inline: var(--ui-space-2);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1086,7 +1182,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-1) var(--ui-space-3);
+  gap: var(--ui-space-1) var(--ui-space-2);
   min-inline-size: 0;
 }
 
@@ -1108,21 +1204,12 @@
   background: currentcolor;
 }
 
-/*
- * The Storage entry. It is a `shell-tool` with a second line under it, because
- * the age of the last export is the one number this control has to say without
- * being opened, and a bare gear cannot say it.
- */
+/* Single-line Storage trigger so every header control shares one baseline. */
 .shell-storage-trigger {
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  gap: var(--ui-space-2);
   text-align: start;
-  line-height: var(--ui-leading-tight);
-}
-
-.shell-tool-note {
-  color: var(--ui-ink);
-  font-size: var(--ui-type-meta);
+  line-height: 1;
 }
 
 .shell-panel {
@@ -1130,10 +1217,10 @@
   flex-direction: column;
   gap: var(--ui-gap-inner);
   min-inline-size: 0;
-  padding: var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-raised);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .shell-panel-head {
@@ -1207,18 +1294,16 @@
   inline-size: 100%;
 }
 
-/* What a rail entry holds, read in place: the note's first line or the log's
-   latest event, in its own inset surface so the preview reads as content
-   rather than as a caption. Every state is ink on the ground token. */
+/* What a rail entry holds, read in place without a nested card border. */
 .shell-rail-preview {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-1);
   min-inline-size: 0;
-  padding: var(--ui-gap-inner) var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-ground);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--ui-ink);
   font-size: var(--ui-type-label);
   line-height: var(--ui-leading-body);
@@ -1235,9 +1320,9 @@
   color: var(--ui-ink);
 }
 
-.shell-rail-preview[data-state='offline'],
-.shell-rail-preview[data-state='bad-answer'] {
-  border-color: var(--ui-warn);
+.shell-rail-preview[data-state='offline'] p,
+.shell-rail-preview[data-state='bad-answer'] p {
+  color: var(--ui-warn);
 }
 
 .shell-rail-preview-text {
@@ -1295,7 +1380,7 @@
 /* ---------- the month, compacted for the rail ---------- */
 
 .shell-panel-month {
-  padding: var(--ui-edge-panel);
+  padding: 0;
 }
 
 .shell-panel-month .month-board {
@@ -1312,9 +1397,7 @@
 
 /* The rail inherits the one header grid from styles.css — title line,
    Previous/Next line, This month grouped on the line below — and only
-   compacts it. A second, rail-only set of tracks is what let This month
-   share a squeezed row with the title in the first place; here every
-   control keeps its own track and its words on one line at rail width. */
+   compacts it. */
 .shell-panel-month .month-nav {
   inline-size: 100%;
   gap: var(--ui-space-1);
@@ -1324,6 +1407,11 @@
   gap: var(--ui-space-1) var(--ui-space-2);
   min-inline-size: 0;
   inline-size: 100%;
+}
+
+.shell-panel-month .month-nav-main .panel-button {
+  min-block-size: var(--ui-space-5);
+  padding: 2px var(--ui-space-2);
 }
 
 .shell-panel-month .month-range {
@@ -1351,13 +1439,21 @@
   border-spacing: 2px;
 }
 
-.shell-panel-month .month-cell-button {
+.shell-panel-month .month-weekday-head {
+  padding-block-end: 2px;
+  text-align: center;
+}
+
+.shell-panel-month .month-cell-button,
+.shell-panel-month .month-cell-static {
   gap: 2px;
-  min-block-size: 38px;
-  padding: 3px;
+  min-block-size: 36px;
+  padding: 3px 2px;
 }
 
 .shell-panel-month .month-cell-day {
+  min-inline-size: 18px;
+  padding: 0 2px;
   font-size: var(--ui-type-meta);
 }
 
@@ -1365,7 +1461,7 @@
   gap: 1px;
 }
 
-/* ---------- the backlog, in place instead of floating ---------- */
+/* ---------- the backlog and radio, flat on the rail grid ---------- */
 
 .shell-rail .backlog,
 .shell-sheet-body .backlog {
@@ -1378,15 +1474,27 @@
 .shell-sheet-body .backlog-toggle {
   inline-size: 100%;
   justify-content: space-between;
+  border-radius: var(--ui-radius-sm);
+  box-shadow: none;
 }
 
 .shell-rail .backlog-panel,
 .shell-sheet-body .backlog-panel {
   inline-size: 100%;
   max-block-size: none;
-  padding: var(--ui-edge-panel);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-raised);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.shell-rail .radio,
+.shell-sheet-body .radio {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 /* ---------- the ideas rail, inside a rail ---------- */

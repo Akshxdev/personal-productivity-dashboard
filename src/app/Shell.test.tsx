@@ -132,19 +132,21 @@ describe('Shell at the three widths', () => {
     // The two things that act on the view rather than on a surface inside it.
     expect(html).toContain('aria-label="Alert settings"');
     expect(html).toContain('Export .ics');
-    expect(html).toContain('static snapshot · does not update');
+    expect(html).toContain('Static snapshot. Does not update.');
+    // Ticket #53: visible subcaption removed so header controls share one baseline.
+    expect(html).not.toContain('shell-export-note');
 
     // With no plan read there is nothing to say, so the banner draws nothing.
     expect(html).not.toContain('class="alerts-banner"');
   });
 
-  it('carries the storage entry, with the age of the last export on its face', () => {
+  it('carries the single-line storage entry, with the age of the last export in its name', () => {
     const fresh = renderShell(1280, SEEN);
     expect(fresh).toContain('shell-storage-trigger');
     // The accessible name contains the visible words, so voice control can say
     // what the button says (WCAG 2.5.3).
     expect(fresh).toContain('aria-label="Storage, last export never"');
-    expect(fresh).toContain('last export never');
+    expect(fresh).not.toContain('shell-tool-note');
 
     // A stored export time is read on the first paint: the one number this
     // control exists to say without being opened.
@@ -154,7 +156,6 @@ describe('Shell at the three widths', () => {
       'ppd.storage': JSON.stringify({ lastExportAt: threeDaysAgo, firstSeenAt: threeDaysAgo }),
     });
     expect(stored).toContain('aria-label="Storage, last export 3 days ago"');
-    expect(stored).toContain('last export 3 days ago');
   });
 
   it('medium (900): the left rail stays, the right rail becomes a handle', () => {
@@ -346,9 +347,17 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(html).toContain('Open the log');
   });
 
-  it('puts the snapshot note and the planned/worked labels in measured ink', () => {
-    expect(ownRule('.shell-export-note')).toContain('var(--ui-ink)');
-    expect(ownRule('.shell-export-note')).toContain('var(--ui-type-label)');
+  it('provides accessible h1 and h2 headings inside main on Day view', () => {
+    const html = renderShell(1280, SEEN);
+    const mainStart = html.indexOf('<main class="shell-main">');
+    expect(mainStart).toBeGreaterThan(-1);
+    const mainHtml = html.slice(mainStart);
+    expect(mainHtml).toMatch(/<h1\b[^>]*>Day — /);
+    expect(mainHtml).toMatch(/<h2\b[^>]*>Day schedule<\/h2>/);
+  });
+
+  it('puts the planned/worked labels in measured ink and removes header subcaption bloat', () => {
+    expect(css).not.toContain('.shell-export-note');
     expect(ownRule('.shell-stat-label')).toContain('var(--ui-ink)');
     // Measured, not guessed: ink on the panel the header sits on clears 7:1,
     // where the muted it replaces sat well below it at the same size.

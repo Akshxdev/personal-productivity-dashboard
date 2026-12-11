@@ -8,6 +8,7 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from '@ui-sdk/react/drawer';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
@@ -95,6 +96,13 @@ const VIEWS: readonly ViewDefinition[] = [
   { value: 'cadence', label: 'Cadence', keys: 'c', icon: 'cadence' },
 ];
 
+const VIEW_TITLE: Record<ShellView, string> = {
+  day: 'Day',
+  week: 'Week',
+  month: 'Month',
+  cadence: 'Cadence',
+};
+
 /** A day key (`YYYY-MM-DD`) as a local-noon date, or null when it is not a day key. Noon keeps DST edges off the label. */
 function dateForDayKey(key: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
@@ -178,6 +186,7 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
 function DaySurface({ ws }: { ws: Workspace }) {
   return (
     <div className="shell-day">
+      <h2 className="visually-hidden">Day schedule</h2>
       {/* One present-moment panel, outside the timeline: the strip says what
           is current and the quick-start line starts it. The timeline's own
           now line is the only mark of the present minute inside the grid, so
@@ -623,96 +632,161 @@ export function Shell() {
           }}
         >
           <header className="shell-head">
-            <div className="shell-head-date">
-              <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
-              <div className="shell-stats">
-                <span className="shell-stat">
-                  <span className="shell-stat-label">planned</span>
-                  <span className="shell-stat-value">{ws.plannedLabel}</span>
-                </span>
-                <span className="shell-stat">
-                  <span className="shell-stat-label">worked</span>
-                  <span className="shell-stat-value">{ws.workedLabel}</span>
-                </span>
+            <div className="shell-head-top">
+              <div className="shell-head-date">
+                <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
+                <div className="shell-stats">
+                  <span className="shell-stat">
+                    <span className="shell-stat-label">planned</span>
+                    <span className="shell-stat-value">{ws.plannedLabel}</span>
+                  </span>
+                  <span className="shell-stat">
+                    <span className="shell-stat-label">worked</span>
+                    <span className="shell-stat-value">{ws.workedLabel}</span>
+                  </span>
+                </div>
               </div>
+
+              {narrow ? (
+                <div className="shell-head-right">
+                  {ws.sealed ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      sealed
+                    </p>
+                  ) : null}
+                  {ws.status !== 'ok' ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      {STATUS_MARK[ws.status]}
+                    </p>
+                  ) : null}
+                  <AlertsControl
+                    enabled={pageAlerts.enabled}
+                    sound={pageAlerts.sound}
+                    permission={pageAlerts.permission}
+                    onEnabledChange={pageAlerts.setEnabled}
+                    onSoundChange={pageAlerts.setSound}
+                    onRequestNotifications={pageAlerts.requestNotifications}
+                  />
+                  <ManualButton
+                    buttonRef={manualButtonRef}
+                    onOpen={() => {
+                      setManualReopened(true);
+                      setManualOpen(true);
+                    }}
+                  />
+                  <RailDrawer
+                    side="end"
+                    title="Storage"
+                    triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
+                    triggerText={
+                      <>
+                        <Icon name="storage" size={16} />
+                        <span className="shell-storage-label">Storage</span>
+                      </>
+                    }
+                    triggerClassName="shell-tool shell-storage-trigger"
+                    open={storageOpen}
+                    onOpenChange={setStorageOpen}
+                  >
+                    <StoragePanel storage={storage} />
+                  </RailDrawer>
+                  {snapshotScope === null ? null : (
+                    <Menu
+                      onAction={(value) => {
+                        if (value === 'export') exportSnapshot();
+                      }}
+                    >
+                      <MenuTrigger
+                        className="shell-tool shell-more-trigger"
+                        aria-label="More actions"
+                      >
+                        <span aria-hidden="true">⋯</span>
+                      </MenuTrigger>
+                      <MenuContent className="shell-menu" align="end" aria-label="More actions">
+                        <MenuItem value="export" disabled={!canExport}>
+                          Export .ics (static snapshot)
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  )}
+                </div>
+              ) : null}
             </div>
 
-            <div className="shell-head-actions">
-              <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
-                {VIEWS.map((definition) => (
-                  <ViewTab key={definition.value} {...definition} />
-                ))}
-              </TabsList>
-              <div className="shell-tools">
-                {snapshotScope === null ? null : (
-                  <div className="shell-export">
+            <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
+              {VIEWS.map((definition) => (
+                <ViewTab key={definition.value} {...definition} />
+              ))}
+            </TabsList>
+
+            {narrow ? null : (
+              <div className="shell-head-right">
+                <div className="shell-tools">
+                  {snapshotScope === null ? null : (
                     <button
                       type="button"
                       className="shell-tool"
                       onClick={exportSnapshot}
                       disabled={!canExport}
                       title={`Static snapshot of the ${snapshotScope}. Does not update.`}
+                      aria-description="Static snapshot. Does not update."
                     >
                       Export .ics
                     </button>
-                    <span className="shell-export-note">
-                      static snapshot · does not update
-                    </span>
-                  </div>
-                )}
-                <AlertsControl
-                  enabled={pageAlerts.enabled}
-                  sound={pageAlerts.sound}
-                  permission={pageAlerts.permission}
-                  onEnabledChange={pageAlerts.setEnabled}
-                  onSoundChange={pageAlerts.setSound}
-                  onRequestNotifications={pageAlerts.requestNotifications}
-                />
+                  )}
+                  <AlertsControl
+                    enabled={pageAlerts.enabled}
+                    sound={pageAlerts.sound}
+                    permission={pageAlerts.permission}
+                    onEnabledChange={pageAlerts.setEnabled}
+                    onSoundChange={pageAlerts.setSound}
+                    onRequestNotifications={pageAlerts.requestNotifications}
+                  />
+                </div>
+                <div className="shell-marks">
+                  {ws.sealed ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      sealed · read only
+                    </p>
+                  ) : null}
+                  {ws.status !== 'ok' ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      {STATUS_MARK[ws.status]}
+                    </p>
+                  ) : null}
+                  <ManualButton
+                    buttonRef={manualButtonRef}
+                    onOpen={() => {
+                      setManualReopened(true);
+                      setManualOpen(true);
+                    }}
+                  />
+                  {/* The gear entry: the record's location, its export and the
+                      wipe. Keeping it single-line preserves header alignment while
+                      `aria-label` and `title` still report the last export age. */}
+                  <RailDrawer
+                    side="end"
+                    title="Storage"
+                    triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
+                    triggerText={
+                      <>
+                        <Icon name="storage" size={16} />
+                        <span className="shell-storage-label">Storage</span>
+                      </>
+                    }
+                    triggerClassName="shell-tool shell-storage-trigger"
+                    open={storageOpen}
+                    onOpenChange={setStorageOpen}
+                  >
+                    <StoragePanel storage={storage} />
+                  </RailDrawer>
+                </div>
               </div>
-              <div className="shell-marks">
-                {ws.sealed ? (
-                  <p className="shell-mark" role="status">
-                    <span className="shell-mark-dot" aria-hidden="true" />
-                    sealed · read only
-                  </p>
-                ) : null}
-                {ws.status !== 'ok' ? (
-                  <p className="shell-mark" role="status">
-                    <span className="shell-mark-dot" aria-hidden="true" />
-                    {STATUS_MARK[ws.status]}
-                  </p>
-                ) : null}
-                <ManualButton
-                  buttonRef={manualButtonRef}
-                  onOpen={() => {
-                    setManualReopened(true);
-                    setManualOpen(true);
-                  }}
-                />
-                {/* The gear entry: the record's location, its export and the
-                    wipe. It sits beside `?` because both are about the page
-                    rather than about the day, and it says when the last export
-                    was, because that is the one number a person needs to see
-                    without opening anything. */}
-                <RailDrawer
-                  side="end"
-                  title="Storage"
-                  triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
-                  triggerText={
-                    <>
-                      <Icon name="storage" size={16} />
-                      <span>Storage</span>
-                      <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
-                    </>
-                  }
-                  triggerClassName="shell-tool shell-storage-trigger"
-                  open={storageOpen}
-                  onOpenChange={setStorageOpen}
-                >
-                  <StoragePanel storage={storage} />
-                </RailDrawer>
-              </div>
-            </div>
+            )}
           </header>
 
           <div className="shell-body">
@@ -726,6 +800,9 @@ export function Shell() {
             )}
 
             <main className="shell-main">
+              <h1 className="visually-hidden">
+                {VIEW_TITLE[ws.view]} — {headerDateLabel(ws.displayedDay)}
+              </h1>
               {/* A backup that stopped happening outranks today's blocks: the
                   banner is above the alerts for exactly that reason. */}
               <StorageBanners storage={storage} />
