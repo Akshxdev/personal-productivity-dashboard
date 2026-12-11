@@ -17,7 +17,7 @@ import {
 } from './interrupt.mjs';
 import { sealDay } from './seal.mjs';
 import { startServer } from './server.mjs';
-import { findOpenSession, rebuildSessions, sessionMinutes, startSession } from './sessions.mjs';
+import { findOpenSession, rebuildSessions, sessionMinutes, startSession, stopSession } from './sessions.mjs';
 
 /** 2026-12-04, 07:00 local. Blocks on this day are in the middle of it. */
 const NOON = new Date(2026, 11, 4, 7, 0, 0);
@@ -677,5 +677,31 @@ describe('the day boundary', () => {
     expect(result.block.day).toBe('2026-12-05');
     expect(minutesSinceDayStart(at)).toBe(30);
     expect(result.block.startMin).toBe(30);
+  });
+
+  it('excludes an interrupted block sent to backlog from active plannedMinutes and conflicts (#56)', () => {
+    const running = createRunningBlock(db);
+    const result = startedDay(
+      db,
+      startUrgent(db, { title: 'Urgent client bug', resolution: 'backlog' }, NOON),
+    );
+    expect(stopSession(db, result.block.id, new Date(2026, 11, 4, 7, 10, 0))?.ok).toBe(true);
+
+    const projection = readDayProjection(db, DAY, new Date(2026, 11, 4, 7, 10, 0));
+    const displaced = projection.blocks.find((block) => block.id === running.id);
+    const urgent = projection.blocks.find((block) => block.id === result.block.id);
+
+    expect(displaced).toMatchObject({
+      interrupted: true,
+      conflict: false,
+      workedMinutes: 20,
+    });
+    expect(urgent).toMatchObject({
+      conflict: false,
+      plannedMinutes: 60,
+    });
+    expect(urgent?.interrupted).toBeUndefined();
+    // Only the active urgent block's 60 planned minutes count toward the day total.
+    expect(projection.plannedMinutes).toBe(60);
   });
 });

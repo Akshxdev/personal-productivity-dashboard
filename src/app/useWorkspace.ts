@@ -26,6 +26,7 @@ import {
   createHabit,
   createIdea,
   dropBacklogItem,
+  fetchBacklog,
   fetchDay,
   fetchHabits,
   fetchIdeas,
@@ -192,7 +193,8 @@ function emptyPlan(day: string): DayPayload {
 
 function withBlocks(plan: DayPayload, blocks: DayBlock[]): DayPayload {
   const plannedMinutes = blocks.reduce(
-    (total, block) => total + Math.max(0, block.endMin - block.startMin),
+    (total, block) =>
+      total + (block.interrupted ? 0 : Math.max(0, block.endMin - block.startMin)),
     0,
   );
   return {
@@ -1235,6 +1237,35 @@ export function useWorkspace() {
   );
 
   /**
+   * Re-read the backlog after an edited or moved block confirms, so an open
+   * Backlog panel reflects updated titles/windows, future resolutions, or newly
+   * missed blocks on today.
+   */
+  const syncBacklogAfterBlockEdit = useCallback(
+    (blockId: string) => {
+      if (isToday) {
+        setBacklogReload((count) => count + 1);
+        return;
+      }
+      const tracked = backlog === null || backlog.some((item) => item.blockId === blockId);
+      if (!tracked) return;
+      const seq = ++backlogSeq.current;
+      fetchBacklog({ timeoutMs: REQUEST_TIMEOUT_MS })
+        .then((payload) => {
+          if (seq !== backlogSeq.current) return;
+          backlogRead.current = true;
+          setBacklog(sortBacklog(payload.items));
+          setBacklogStatus('ok');
+        })
+        .catch((error) => {
+          if (seq !== backlogSeq.current) return;
+          setBacklogStatus(error instanceof DayRequestError ? 'bad-answer' : 'offline');
+        });
+    },
+    [backlog, isToday],
+  );
+
+  /**
    * A move, a resize or a rename. The block is marked pending and drawn where
    * the person put it, but the plan on screen is not changed: only the
    * service's answer replaces the row. A refusal is an answer too, so the change
@@ -1268,6 +1299,7 @@ export function useWorkspace() {
             });
             setStatus('ok');
             setMonthReload((count) => count + 1);
+            syncBacklogAfterBlockEdit(id);
           },
           onRefusal: (error) => {
             if (blockWriteSeq.current.get(id) !== seq) return;
@@ -1291,7 +1323,7 @@ export function useWorkspace() {
         }),
       ).then((answer) => answer !== null);
     },
-    [updateBlocks],
+    [syncBacklogAfterBlockEdit, updateBlocks],
   );
 
   /**
@@ -1867,13 +1899,14 @@ export function useWorkspace() {
             return toDay === displayedDay ? [...others, moved] : others;
           });
         }
+        syncBacklogAfterBlockEdit(id);
 
         return { ok: true, value: moved };
       } catch (error) {
         return weekFailure(error, 'The block was not moved.');
       }
     },
-    [displayedDay, updateBlocks, visiblePlan, weekFailure, weekStartKey],
+    [displayedDay, syncBacklogAfterBlockEdit, updateBlocks, visiblePlan, weekFailure, weekStartKey],
   );
 
   /**

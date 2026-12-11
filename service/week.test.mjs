@@ -744,4 +744,23 @@ describe('the week routes', () => {
     const response = await request(server, '/api/blocks/nope/move', { day: FRIDAY }, 'POST');
     expect(response.status).toBe(404);
   });
+
+  it('keeps future-day blocks unjudged (outcome null) in week and day reads (#56)', () => {
+    const database = openDb(':memory:');
+    try {
+      const created = createBlock(
+        database,
+        { day: SATURDAY, startMin: 0, endMin: 60, title: 'Saturday 00:00' },
+        FIXTURE_NOW,
+      );
+      expect(created.ok).toBe(true);
+      const week = readWeekProjection(database, FRIDAY, FIXTURE_NOW);
+      expect(week.ok).toBe(true);
+      if (!week.ok) return;
+      const sat = week.value.days.find((entry) => entry.day === SATURDAY);
+      expect(sat?.blocks[0]?.outcome).toBeNull();
+    } finally {
+      closeDb(database);
+    }
+  });
 });

@@ -1874,3 +1874,17 @@ describe('saveBacklogNote keepalive', () => {
     expect(init.method).toBe('PATCH');
   });
 });
+
+describe('parseDayPayload interrupted block flag (#56)', () => {
+  it('preserves interrupted: true and leaves normal blocks unchanged', () => {
+    const parsed = parseDayPayload({
+      ...payload,
+      blocks: [
+        payload.blocks[0],
+        { ...payload.blocks[0], id: 'block-2', interrupted: true },
+      ],
+    });
+    expect(parsed?.blocks[0]?.interrupted).toBeUndefined();
+    expect(parsed?.blocks[1]?.interrupted).toBe(true);
+  });
+});

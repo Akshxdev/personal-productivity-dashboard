@@ -20,6 +20,7 @@ export interface RangeLike {
   id: string;
   startMin: number;
   endMin: number;
+  interrupted?: boolean;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -175,15 +176,15 @@ export function rangesOverlap(
   return aStart < bEnd && bStart < aEnd;
 }
 
-/** Every id that overlaps at least one other block on the same day. */
+/** Every id that overlaps at least one other active block on the same day. */
 export function conflictIds(blocks: readonly RangeLike[]): Set<string> {
   const conflicting = new Set<string>();
   for (let index = 0; index < blocks.length; index += 1) {
     const block = blocks[index];
-    if (!block) continue;
+    if (!block || block.interrupted) continue;
     for (let other = index + 1; other < blocks.length; other += 1) {
       const candidate = blocks[other];
-      if (!candidate) continue;
+      if (!candidate || candidate.interrupted) continue;
       if (
         rangesOverlap(block.startMin, block.endMin, candidate.startMin, candidate.endMin)
       ) {

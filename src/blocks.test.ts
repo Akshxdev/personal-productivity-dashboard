@@ -199,6 +199,14 @@ describe('conflictIds', () => {
     ]);
     expect([...ids].sort()).toEqual(['a', 'b', 'c']);
   });
+
+  it('excludes interrupted blocks from overlap conflicts (#56)', () => {
+    const ids = conflictIds([
+      { id: 'displaced', startMin: 1200, endMin: 1260, interrupted: true },
+      { id: 'urgent', startMin: 1200, endMin: 1260 },
+    ]);
+    expect([...ids]).toEqual([]);
+  });
 });
 
 describe('blockAtMinute', () => {

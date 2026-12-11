@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { reconcileBacklogForBlock } from './backlog.mjs';
 import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
 import { coverageOf, outcomeForBlock, plannedMinutesOf } from './coverage.mjs';
 import { appendEvent, transact } from './events.mjs';
@@ -23,7 +24,7 @@ export const MAX_TITLE_LENGTH = 200;
 
 /** @typedef {{ id: string, taskId: string | null, ideaId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
 
-/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome | null }} DayBlock */
+/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome | null, interrupted?: boolean }} DayBlock */
 
 /** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
 
@@ -257,7 +258,17 @@ export function readDayProjection(db, dayKey, now = new Date()) {
     .get();
   const openBlockId = open ? String(open.block_id) : null;
 
-  const isToday = dayKey === dayOf(now);
+  // Blocks displaced via interruption and sent to the backlog keep their row
+  // and worked minutes on the day, but are no longer active planned slots.
+  const interruptedRows = db
+    .prepare("SELECT block_id FROM backlog_items WHERE day = ? AND cause = 'interrupted'")
+    .all(dayKey);
+  /** @type {Set<string>} */
+  const interruptedIds = new Set(interruptedRows.map((row) => String(row.block_id)));
+
+  const todayKey = dayOf(now);
+  const isToday = dayKey === todayKey;
+  const isFuture = dayKey > todayKey;
   const nowMinutes = minutesSinceDayStart(now);
   // A sealed day is over. Every block gets its band from the work it did; an
   // open session no longer makes its block unknowable.
@@ -268,14 +279,18 @@ export function readDayProjection(db, dayKey, now = new Date()) {
     const plannedMinutes = plannedMinutesOf(block);
     const blockWorkedMinutes = workedByBlock.get(block.id) ?? 0;
     const coverage = coverageOf(blockWorkedMinutes, plannedMinutes);
+    const interrupted = interruptedIds.has(block.id);
     return {
       ...block,
-      conflict: projected.some(
-        (other) =>
-          other.id !== block.id &&
-          other.startMin < block.endMin &&
-          block.startMin < other.endMin,
-      ),
+      conflict:
+        !interrupted &&
+        projected.some(
+          (other) =>
+            other.id !== block.id &&
+            !interruptedIds.has(other.id) &&
+            other.startMin < block.endMin &&
+            block.startMin < other.endMin,
+        ),
       plannedMinutes,
       workedMinutes: blockWorkedMinutes,
       coverage,
@@ -284,14 +299,16 @@ export function readDayProjection(db, dayKey, now = new Date()) {
         endMin: block.endMin,
         hasOpenSession: openBlockId === block.id,
         isToday,
+        isFuture,
         nowMinutes,
         sealed,
       }),
+      ...(interrupted ? { interrupted: true } : {}),
     };
   });
 
   const plannedMinutes = blocks.reduce(
-    (total, block) => total + block.plannedMinutes,
+    (total, block) => total + (block.interrupted ? 0 : block.plannedMinutes),
     0,
   );
 
@@ -446,14 +463,17 @@ export function updateBlock(db, id, patch, now = new Date()) {
         WHERE id = ?`,
     ).run(next.startMin, next.endMin, next.title, current.id);
 
+    const updatedBlock = {
+      ...current,
+      startMin: next.startMin,
+      endMin: next.endMin,
+      title: next.title,
+    };
+    reconcileBacklogForBlock(db, updatedBlock, now);
+
     return {
       ok: /** @type {true} */ (true),
-      block: {
-        ...current,
-        startMin: next.startMin,
-        endMin: next.endMin,
-        title: next.title,
-      },
+      block: updatedBlock,
     };
   });
 }

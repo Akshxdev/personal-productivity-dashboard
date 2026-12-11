@@ -746,3 +746,38 @@ describe('the habits HTTP surface', () => {
     expect(response.status).toBe(400);
   });
 });
+
+describe('future days are never judged by streak (#56)', () => {
+  it('never marks a future day clean/failed or advances lastJudgedDay when viewing tomorrow', async () => {
+    const database = await open();
+    // Yesterday (Dec 10) was clean and sealed; today is Friday Dec 11 at 20:06.
+    schedule(database, '2026-12-10', { planned: 60, worked: 60 });
+    sealDay(database, '2026-12-10', at(2026, 12, 11, 20, 6));
+
+    // User defers a block to Saturday Dec 12 00:00-01:00 and navigates to Dec 12.
+    schedule(database, '2026-12-12', { startMin: 0, planned: 60, worked: 0 });
+    const friday2006 = at(2026, 12, 11, 20, 6);
+
+    const onFuture = readHabitsSurface(database, '2026-12-12', friday2006);
+    expect(onFuture.streak).toEqual({ current: 1, best: 1 });
+    expect(onFuture.lastJudgedDay).toBe('2026-12-10');
+    const dec12 = onFuture.days.find((entry) => entry.day === '2026-12-12');
+    expect(dec12).toMatchObject({
+      day: '2026-12-12',
+      scheduled: true,
+      sealed: false,
+      clean: false,
+      judged: false,
+      misses: 0,
+    });
+  });
+
+  it('cleanDayOf never judges a future day even when scheduled with 0 coverage', () => {
+    expect(
+      cleanDayOf(
+        { scheduled: true, busy: [{ endMin: 60, coverage: 0 }] },
+        { sealed: false, isToday: false, isFuture: true, nowMinutes: 1206 },
+      ),
+    ).toEqual({ judged: false, met: false, misses: 0, belowThreshold: 0 });
+  });
+});

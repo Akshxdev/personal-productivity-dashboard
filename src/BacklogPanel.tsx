@@ -512,6 +512,12 @@ function BacklogRow({
   const [noteBusy, setNoteBusy] = useState(false);
   const [day, setDay] = useState(today);
   const [start, setStart] = useState(formatDayMinutes(item.startMin));
+  const prevStartMin = useRef(item.startMin);
+  useEffect(() => {
+    if (prevStartMin.current === item.startMin) return;
+    prevStartMin.current = item.startMin;
+    setStart(formatDayMinutes(item.startMin));
+  }, [item.startMin]);
   const [dropOpen, setDropOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<VerbError | null>(null);
