@@ -222,3 +222,50 @@ export function hourGroups(entries: readonly LogEntry[]): LogHourGroup[] {
     })
     .map(({ label, entries: rows }) => ({ key: label, label, entries: rows }));
 }
+
+/**
+ * Initial number of rows rendered on open, filter change, or day change.
+ * Large days (2,000+ events) render the newest screenfuls at once instead of
+ * mounting tens of thousands of DOM nodes synchronously.
+ */
+export const LOG_PAGE_SIZE = 50;
+
+/** Rows added per "Show older" step. */
+export const LOG_PAGE_STEP = 100;
+
+export interface SlicedLogGroups {
+  groups: LogHourGroup[];
+  shownCount: number;
+}
+
+/**
+ * Take the newest `limit` rows across already-ordered hour groups, preserving
+ * hour headings without re-sorting or dropping partial hours.
+ */
+export function sliceHourGroups(
+  groups: readonly LogHourGroup[],
+  limit: number,
+): SlicedLogGroups {
+  if (limit <= 0 || Number.isNaN(limit)) return { groups: [], shownCount: 0 };
+  const cap = Number.isFinite(limit) ? Math.floor(limit) : Number.POSITIVE_INFINITY;
+
+  const sliced: LogHourGroup[] = [];
+  let shownCount = 0;
+  for (const group of groups) {
+    const remaining = cap - shownCount;
+    if (remaining <= 0) break;
+    if (group.entries.length <= remaining) {
+      sliced.push(group);
+      shownCount += group.entries.length;
+    } else {
+      sliced.push({
+        key: group.key,
+        label: group.label,
+        entries: group.entries.slice(0, remaining),
+      });
+      shownCount += remaining;
+      break;
+    }
+  }
+  return { groups: sliced, shownCount };
+}

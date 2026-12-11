@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DayRequestError,
+  LOG_WORKER_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS,
   annotateEvent,
   createBlock,
   createIdea,
@@ -1020,6 +1022,38 @@ describe('fetchDayLog', () => {
     );
 
     await expect(fetchDayLog('2026-12-04')).rejects.toThrow('malformed log payload');
+  });
+
+  it('gives a live worker longer than REQUEST_TIMEOUT_MS while honoring explicit timeoutMs', async () => {
+    expect(LOG_WORKER_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS);
+
+    vi.useFakeTimers();
+    try {
+      const silentPort = {
+        postMessage: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      };
+      vi.stubGlobal('window', { __ppdWorker: silentPort });
+
+      const pending = fetchDayLog('2026-12-04');
+      let settled = false;
+      pending.catch(() => {
+        settled = true;
+      });
+
+      // Past REQUEST_TIMEOUT_MS (800 ms), the worker call is still waiting.
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 100);
+      expect(settled).toBe(false);
+
+      // Explicit timeoutMs still wins for callers/tests that set one.
+      await expect(fetchDayLog('2026-12-04', { timeoutMs: 25 })).rejects.toThrow();
+
+      await vi.advanceTimersByTimeAsync(LOG_WORKER_TIMEOUT_MS);
+      await expect(pending).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

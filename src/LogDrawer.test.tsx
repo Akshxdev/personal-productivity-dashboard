@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DayLogPayload } from './api';
 import { LogDrawer } from './LogDrawer';
+import { LOG_PAGE_SIZE } from './log';
 import { LOG_SNAPSHOT_KEY } from './cache';
 import { dayOf } from '../service/day.mjs';
 
@@ -313,5 +314,46 @@ describe('LogDrawer', () => {
 
     expect(html).toContain('Reading the log…');
     expect(html).not.toContain('The hard part');
+  });
+
+  it('windows a 2,000-event log on open and renders pagination controls', () => {
+    const entries: DayLogPayload['entries'] = [];
+    for (let i = 0; i < 2000; i++) {
+      const hour = 6 + Math.floor(i / 150);
+      const minute = i % 60;
+      entries.push({
+        id: `ev-${i}`,
+        at: at(hour, minute),
+        day: DAY,
+        type: i < 200 ? 'block_created' : 'habit_ticked',
+        kind: 'system',
+        timeLabel: clock(hour, minute),
+        afterMidnight: false,
+        outOfDay: false,
+        sentence: i < 200 ? `Created "Block ${i}"` : 'Ticked "Read 20 pages"',
+        subject:
+          i < 200
+            ? { kind: 'block', label: `Block ${i}` }
+            : { kind: 'habit', label: 'Read 20 pages' },
+        annotation: null,
+        target: null,
+      });
+    }
+    mountLog({ ...base, entries });
+    const html = render();
+
+    const rowMatches = html.match(/class="log-row"/g) ?? [];
+    expect(rowMatches.length).toBe(LOG_PAGE_SIZE);
+    expect(html).toContain(`2000 of 2000 shown · 0 hidden · displaying newest ${LOG_PAGE_SIZE}`);
+    expect(html).toContain('Show 100 older (1950 remaining)');
+    expect(html).toContain('Show all');
+  });
+
+  it('omits pagination controls when the day fits within the initial window', () => {
+    mountLog(base);
+    const html = render();
+
+    expect(html).not.toContain('data-log-pagination');
+    expect(html).not.toContain('displaying newest');
   });
 });

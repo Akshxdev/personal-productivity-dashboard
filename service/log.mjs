@@ -617,16 +617,15 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
  * @param {{ start: Date, end: Date }} bounds
  * @returns {{ timeLabel: string, afterMidnight: boolean, outOfDay: boolean }}
  */
-function timeInfo(at, bounds) {
+function timeInfo(at, boundsStart, boundsEnd) {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) {
     return { timeLabel: '—', afterMidnight: false, outOfDay: true };
   }
 
   const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-  const inside =
-    date.getTime() >= bounds.start.getTime() && date.getTime() < bounds.end.getTime();
-  if (!inside) {
+  const ms = date.getTime();
+  if (ms < boundsStart || ms >= boundsEnd) {
     return {
       timeLabel: `${date.getDate()} ${MONTHS[date.getMonth()] ?? ''} ${time}`.trim(),
       afterMidnight: false,
@@ -689,6 +688,8 @@ export function readDayLog(db, dayKey, now = new Date()) {
   }
 
   const bounds = dayBounds(dayKey);
+  const boundsStart = bounds.start.getTime();
+  const boundsEnd = bounds.end.getTime();
   const rows = db
     .prepare(
       `SELECT rowid AS seq, id, at, day, type, payload
@@ -738,31 +739,39 @@ export function readDayLog(db, dayKey, now = new Date()) {
 
   /** @type {Array<any>} */
   const entries = [];
+  /** @type {Map<string, string>} */
+  const targetIds = new Map();
   for (const row of rows) {
     const type = String(row.type);
     const payload = parsePayload(row.payload);
     const at = String(row.at);
     const facts = isRecord(payload) ? payload : {};
-    const info = timeInfo(at, bounds);
+    const info = timeInfo(at, boundsStart, boundsEnd);
     const kind = type === ANNOTATION_EVENT ? 'annotation' : 'system';
+    const id = String(row.id);
+    const rowDay = String(row.day);
+
+    // Only an annotation names another event; a system fact names a block,
+    // a session or an idea, not a log row.
+    if (kind === 'annotation') {
+      const targetId = str(facts.eventId);
+      if (targetId !== null) targetIds.set(id, targetId);
+    }
 
     entries.push({
-      id: String(row.id),
+      id,
       at,
-      day: String(row.day),
+      day: rowDay,
       type,
       kind,
       timeLabel: info.timeLabel,
       afterMidnight: info.afterMidnight,
       outOfDay: info.outOfDay,
-      sentence: describeEvent(type, payload, lookups, String(row.day)),
+      sentence: describeEvent(type, payload, lookups, rowDay),
       // The Block or Habit the fact belongs to, when it belongs to one: the
       // log row says what it is about, not only what was done.
       subject: subjectOf(type, facts, lookups),
       annotation: null,
-      // Only an annotation names another event; a system fact names a block,
-      // a session or an idea, not a log row.
-      targetId: kind === 'annotation' ? str(facts.eventId) : null,
       target: null,
     });
   }
@@ -770,32 +779,32 @@ export function readDayLog(db, dayKey, now = new Date()) {
   // Later annotations supersede earlier ones, because the rows are already in
   // `at`, insertion order. The target keeps the latest line; every annotation
   // remains its own row, so the log shows both.
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  for (const entry of entries) {
-    if (entry.kind !== 'annotation' || entry.targetId === null) continue;
+  if (targetIds.size > 0) {
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    for (const entry of entries) {
+      if (entry.kind !== 'annotation') continue;
+      const targetId = targetIds.get(entry.id);
+      if (targetId === undefined) continue;
 
-    const target = byId.get(entry.targetId);
-    // A corrupt row may name itself, or an event that is not on this day.
-    if (!target || target === entry) continue;
+      const target = byId.get(targetId);
+      // A corrupt row may name itself, or an event that is not on this day.
+      if (!target || target === entry) continue;
 
-    entry.target = {
-      id: target.id,
-      timeLabel: target.timeLabel,
-      sentence: target.sentence,
-    };
-    target.annotation = {
-      id: entry.id,
-      at: entry.at,
-      text: entry.sentence,
-      timeLabel: entry.timeLabel,
-      afterMidnight: entry.afterMidnight,
-      outOfDay: entry.outOfDay,
-    };
+      entry.target = {
+        id: target.id,
+        timeLabel: target.timeLabel,
+        sentence: target.sentence,
+      };
+      target.annotation = {
+        id: entry.id,
+        at: entry.at,
+        text: entry.sentence,
+        timeLabel: entry.timeLabel,
+        afterMidnight: entry.afterMidnight,
+        outOfDay: entry.outOfDay,
+      };
+    }
   }
-
-  // `targetId` is how the attachment is built, not part of the row the page
-  // reads: the row states the target it resolved, or null.
-  for (const entry of entries) delete entry.targetId;
 
   return {
     date: dayKey,

@@ -379,6 +379,8 @@ export async function createRouter(options) {
 
   /** @type {{ db: any, seq: number, generation: number } | null} */
   let state = null
+  /** @type {{ day: string, seq: number } | null} */
+  let lastSwept = null
 
   /**
    * The log generation this mirror was built from. The engine bumps it
@@ -412,6 +414,7 @@ export async function createRouter(options) {
     handle.exec('PRAGMA foreign_keys = ON;')
     handle.exec(DOMAIN_SCHEMA_SQL)
     state = { db: handle, seq: 0, generation: engineGeneration() }
+    lastSwept = null
     return state
   }
 
@@ -594,10 +597,23 @@ export async function createRouter(options) {
    * sealing events are Events like any other, so they are committed here.
    */
   async function sweep(now, commit) {
+    const currentDay = dayOf(now)
+    if (
+      state &&
+      lastSwept !== null &&
+      lastSwept.day === currentDay &&
+      lastSwept.seq === state.seq &&
+      !hasPendingRows()
+    ) {
+      return
+    }
     recordInstallDay(db(), now)
     sealDueDays(db(), now)
     await settle(commit)
     replayView()
+    if (state) {
+      lastSwept = { day: currentDay, seq: state.seq }
+    }
   }
 
   /* ------------------------------ reads ------------------------------ */
@@ -1770,8 +1786,11 @@ export async function createRouter(options) {
   }
 
   /** Commit whatever a command appended, then answer from the right mirror. */
-  async function commitAndBody(result, commit) {
+  async function commitAndBody(result, commit, readOnly = false) {
     let body = result.body
+    if (readOnly && result.status >= 200 && result.status < 300) {
+      return { ...result, body }
+    }
     if (result.status >= 200 && result.status < 300) {
       const rebuilt = await settle(commit)
       // A read built before the commit cannot be trusted after it: the commit
@@ -1811,7 +1830,7 @@ export async function createRouter(options) {
     replayView()
 
     const result = await route(request, now)
-    return commitAndBody(result)
+    return commitAndBody(result, undefined, request.method === 'GET')
   }
 
   /**

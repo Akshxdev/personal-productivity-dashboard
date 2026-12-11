@@ -9,6 +9,13 @@ import { buildArchive, readArchive } from './storage/archive';
 
 export const SERVICE_BASE = 'http://127.0.0.1:4317';
 export const REQUEST_TIMEOUT_MS = 800;
+/**
+ * Day-log reads over the Web Worker can carry 2,000+ rows and wait behind
+ * initial boot replay/sweep in the worker's serial queue; a 800 ms deadline
+ * would abort a healthy worker mid-replay. Dead workers still reject at once
+ * via `deadPorts`, and HTTP fallbacks keep `REQUEST_TIMEOUT_MS`.
+ */
+export const LOG_WORKER_TIMEOUT_MS = 10_000;
 
 /**
  * The data worker, when the page has one. `main.tsx` sets it before the first
@@ -1768,12 +1775,15 @@ export function parseLogEntry(value: unknown): LogEntry | null {
   if (kind !== 'system' && kind !== 'annotation') return null;
   if (typeof afterMidnight !== 'boolean' || typeof outOfDay !== 'boolean') return null;
 
-  if (value.annotation !== null && value.annotation !== undefined) {
-    if (!parseLogAnnotation(value.annotation)) return null;
-  }
-  if (value.target !== null && value.target !== undefined) {
-    if (!parseLogTarget(value.target)) return null;
-  }
+  const annotation =
+    value.annotation === null || value.annotation === undefined
+      ? null
+      : parseLogAnnotation(value.annotation);
+  if (value.annotation !== null && value.annotation !== undefined && !annotation) return null;
+
+  const target =
+    value.target === null || value.target === undefined ? null : parseLogTarget(value.target);
+  if (value.target !== null && value.target !== undefined && !target) return null;
 
   return {
     id,
@@ -1786,8 +1796,8 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     outOfDay,
     sentence,
     subject: parseLogSubject(value.subject),
-    annotation: parseLogAnnotation(value.annotation),
-    target: parseLogTarget(value.target),
+    annotation,
+    target,
   };
 }
 
@@ -2517,13 +2527,15 @@ export async function fetchDayLog(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<DayLogPayload> {
+  const timeoutMs =
+    options.timeoutMs ?? (workerPort() ? LOG_WORKER_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
   const response = await call(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(date)}/log`,
     {
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
-      signal: signalFor(options),
+      signal: signalFor({ ...options, timeoutMs }),
     },
   );
 

@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { LogEntry } from './api';
-import { MAX_ANNOTATION_LENGTH, filterLog, filterGroupOf, hourGroups, newAnnotationId } from './log';
+import {
+  LOG_PAGE_SIZE,
+  LOG_PAGE_STEP,
+  MAX_ANNOTATION_LENGTH,
+  filterLog,
+  filterGroupOf,
+  hourGroups,
+  newAnnotationId,
+  sliceHourGroups,
+} from './log';
 import { MAX_ANNOTATION_LENGTH as SERVICE_MAX_ANNOTATION_LENGTH } from '../service/log.mjs';
 
 /**
@@ -330,5 +339,59 @@ describe('filterLog', () => {
     expect(filterGroupOf('task_moved', { kind: 'block', label: 'Work' }, null, new Map())).toBe(
       'blocks',
     );
+  });
+});
+
+describe('sliceHourGroups', () => {
+  it('caps rendered rows across hour groups while preserving newest-first order', () => {
+    const entries: LogEntry[] = [];
+    for (let i = 0; i < 2000; i++) {
+      const hour = 6 + Math.floor(i / 150); // 06:00 .. 19:00
+      const minute = i % 60;
+      const isBlock = i % 10 === 0;
+      entries.push(
+        entry({
+          id: `e-${i}`,
+          at: new Date(2026, 11, 4, hour, minute, i % 60, 0).toISOString(),
+          type: isBlock ? 'block_created' : 'habit_ticked',
+          timeLabel: clock(hour, minute),
+          sentence: isBlock ? `Created "B${i}"` : 'Ticked "Read"',
+          subject: isBlock ? blockSubject : habitSubject,
+        }),
+      );
+    }
+
+    const { visible, hidden } = filterLog(entries, 'all');
+    expect(visible.length).toBe(2000);
+    expect(hidden).toBe(0);
+
+    const groups = hourGroups(visible);
+    const firstPage = sliceHourGroups(groups, LOG_PAGE_SIZE);
+    expect(firstPage.shownCount).toBe(LOG_PAGE_SIZE);
+    expect(firstPage.groups[0]?.label).toBe('19:00');
+    expect(firstPage.groups.reduce((sum, g) => sum + g.entries.length, 0)).toBe(LOG_PAGE_SIZE);
+    // Input groups are not mutated.
+    expect(groups.reduce((sum, g) => sum + g.entries.length, 0)).toBe(2000);
+
+    const secondPage = sliceHourGroups(groups, LOG_PAGE_SIZE + LOG_PAGE_STEP);
+    expect(secondPage.shownCount).toBe(LOG_PAGE_SIZE + LOG_PAGE_STEP);
+    expect(secondPage.groups.length).toBeGreaterThan(firstPage.groups.length);
+
+    const allRows = sliceHourGroups(groups, Number.POSITIVE_INFINITY);
+    expect(allRows.shownCount).toBe(2000);
+    expect(allRows.groups.length).toBe(groups.length);
+
+    const blocksOnly = filterLog(entries, 'blocks');
+    expect(blocksOnly.visible.length).toBe(200);
+    expect(blocksOnly.hidden).toBe(1800);
+    const blocksPage = sliceHourGroups(hourGroups(blocksOnly.visible), LOG_PAGE_SIZE);
+    expect(blocksPage.shownCount).toBe(LOG_PAGE_SIZE);
+  });
+
+  it('handles zero, negative, and NaN limits without throwing', () => {
+    const groups = hourGroups(day);
+    expect(sliceHourGroups(groups, 0)).toEqual({ groups: [], shownCount: 0 });
+    expect(sliceHourGroups(groups, -5)).toEqual({ groups: [], shownCount: 0 });
+    expect(sliceHourGroups(groups, Number.NaN)).toEqual({ groups: [], shownCount: 0 });
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   DayRequestError,
@@ -14,10 +14,13 @@ import { trapTab } from './app/focusTrap';
 import { Icon } from './ui/Icon';
 import {
   LOG_FILTERS,
+  LOG_PAGE_SIZE,
+  LOG_PAGE_STEP,
   MAX_ANNOTATION_LENGTH,
   filterLog,
   hourGroups,
   newAnnotationId,
+  sliceHourGroups,
   type LogFilter,
 } from './log';
 import { dayOf } from '../service/day.mjs';
@@ -122,6 +125,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
   const [failure, setFailure] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [filter, setFilter] = useState<LogFilter>('all');
+  const [rowLimit, setRowLimit] = useState<number>(LOG_PAGE_SIZE);
   const [staggerArrival, setStaggerArrival] = useState(firstArrival);
 
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
@@ -203,6 +207,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     setStaggerArrival(false);
     setOpenDay(next);
     setFilter('all');
+    setRowLimit(LOG_PAGE_SIZE);
     setAnnotatingId(null);
     setDraft('');
     setError(null);
@@ -221,12 +226,13 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const seq = writeSeq.current;
     // A refresh keeps the rows that are already on screen; only a day with
     // nothing to show reads as loading.
     if (payloadRef.current === null) setStatus('loading');
 
-    fetchDayLog(openDay)
+    fetchDayLog(openDay, { signal: controller.signal })
       .then((next) => {
         if (!active || writeSeq.current !== seq) return;
         setPayload(next);
@@ -244,6 +250,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [openDay, reload]);
 
@@ -368,6 +375,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
         writeSeq.current += 1;
         annotationKeys.current.delete(entry.id);
         setPayload(next);
+        setRowLimit((limit) => (Number.isFinite(limit) ? limit + 1 : limit));
         writeLogSnapshot(next);
         setStatus('ok');
         setFailure(null);
@@ -399,11 +407,20 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     if (container) trapTab(event, container);
   }, []);
 
-  const entries = payload?.entries ?? [];
+  const entries = payload?.entries;
+  const entryCount = entries?.length ?? 0;
   // The day as recorded is kept whole for the counts; the filter decides what
-  // is drawn. A hidden row is never dropped from the record, only from view.
-  const { visible, hidden } = filterLog(entries, filter);
-  const groups = hourGroups(visible);
+  // is drawn, and windowing keeps only the newest rows mounted initially.
+  const { visible, hidden } = useMemo(
+    () => filterLog(entries ?? [], filter),
+    [entries, filter],
+  );
+  const groups = useMemo(() => hourGroups(visible), [visible]);
+  const { groups: displayedGroups, shownCount } = useMemo(
+    () => sliceHourGroups(groups, rowLimit),
+    [groups, rowLimit],
+  );
+  const remaining = visible.length - shownCount;
   const filterLabel = LOG_FILTERS.find((option) => option.id === filter)?.label ?? 'All';
   const marked = status === 'offline' || status === 'bad-answer';
   const mark =
@@ -419,6 +436,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
     <aside
       id="log-drawer"
       ref={asideRef}
+      tabIndex={-1}
       className="log-drawer motion-panel-slide"
       role="dialog"
       aria-modal={true}
@@ -499,7 +517,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
               ? 'The data store is not answering, and no earlier read was kept for this day. Nothing is lost: try again when it answers.'
               : 'The data store answered with something the page cannot read, and no earlier read was kept for this day.'}
         </p>
-      ) : entries.length === 0 ? (
+      ) : entryCount === 0 ? (
         <p className="log-empty">
           {status === 'offline'
             ? 'The data store is not answering, and the last read had nothing to show.'
@@ -522,6 +540,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                 onClick={() => {
                   setStaggerArrival(false);
                   setFilter(option.id);
+                  setRowLimit(LOG_PAGE_SIZE);
                   // A filter that hides the row being annotated would leave a
                   // form nobody can see, and an Escape that cancels nothing
                   // visible instead of closing the drawer.
@@ -537,7 +556,8 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
           </div>
 
           <p className="log-count mono" role="status">
-            {visible.length} of {entries.length} shown · {hidden} hidden
+            {visible.length} of {entryCount} shown · {hidden} hidden
+            {remaining > 0 ? ` · displaying newest ${shownCount}` : ''}
           </p>
 
           {visible.length === 0 ? (
@@ -547,7 +567,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
             </p>
           ) : (
             <div className="log-groups">
-              {groups.map((group, groupIndex) => {
+              {displayedGroups.map((group, groupIndex) => {
                 const headingId = `log-hour-${groupIndex}`;
                 return (
                   <section className="log-hour" key={group.key} aria-labelledby={headingId}>
@@ -700,6 +720,37 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                   </section>
                 );
               })}
+              {remaining > 0 ? (
+                <div className="log-daybar" data-log-pagination="">
+                  <button
+                    type="button"
+                    className="panel-button log-retry"
+                    data-log-more="step"
+                    onClick={() => {
+                      const nextLimit = rowLimit + LOG_PAGE_STEP;
+                      setRowLimit(nextLimit);
+                      if (nextLimit >= visible.length) {
+                        asideRef.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                  >
+                    Show {Math.min(LOG_PAGE_STEP, remaining)} older ({remaining} remaining)
+                  </button>
+                  {remaining > LOG_PAGE_STEP ? (
+                    <button
+                      type="button"
+                      className="log-today mono"
+                      data-log-more="all"
+                      onClick={() => {
+                        setRowLimit(Number.POSITIVE_INFINITY);
+                        asideRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      Show all
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           )}
         </>
