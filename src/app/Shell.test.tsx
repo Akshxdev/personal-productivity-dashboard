@@ -4,6 +4,7 @@ import { HeaderDate, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
 import { MANUAL_SEEN_KEY } from '../manual/Manual';
+import { executeShellEscape } from './keyboard';
 
 /**
  * The shell's first paint at the three widths, the landing-page rule, and the
@@ -881,5 +882,115 @@ describe('ticket 52: the header names the day being viewed', () => {
     const focus = css.slice(focusAt, css.indexOf('}', focusAt));
     expect(focus).toContain('outline:');
     expect(focus).toContain('var(--ui-accent)');
+  });
+});
+
+describe('the Shell keyboard guard and Escape ladder', () => {
+  const shell =
+    Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1] ?? '';
+
+  it('delegates global guard and Escape ladder to shared helpers in keyboard.ts', () => {
+    expect(shell).toContain('when: () => pageShortcutsAllowed()');
+    expect(shell).toContain('executeShellEscape(');
+    expect(shell).not.toContain('!hasOpenModalDialog(document)');
+  });
+
+  it('climbs Escape one stage at a time: leave Habits/Backlog input -> close desktop panel -> return to Day', () => {
+    const actions: string[] = [];
+    let blurredPanel: 'backlog' | 'habits' | null = null;
+    let habitsOpen = true;
+    let backlogOpen = true;
+    let view = 'week';
+
+    const habitsFocus = vi.fn();
+    const habitsInput = {
+      tagName: 'INPUT',
+      type: 'text',
+      blur: vi.fn(),
+      closest: (sel: string) =>
+        sel.includes('#habits-panel') ? { id: 'habits-panel', focus: habitsFocus } : null,
+    };
+
+    const run = (target: Parameters<typeof executeShellEscape>[0]['target']) =>
+      executeShellEscape({
+        target,
+        narrow: false,
+        manualOpen: false,
+        noteOpen: false,
+        logOpen: false,
+        habitsOpen,
+        backlogOpen,
+        blurredPanel,
+        view,
+        onBlurredPanel: (panel) => {
+          blurredPanel = panel;
+        },
+        closeManual: () => actions.push('closeManual'),
+        closeNote: () => actions.push('closeNote'),
+        closeLog: () => actions.push('closeLog'),
+        closeHabits: () => {
+          habitsOpen = false;
+          actions.push('closeHabits');
+        },
+        closeBacklog: () => {
+          backlogOpen = false;
+          actions.push('closeBacklog');
+        },
+        returnToDay: () => {
+          view = 'day';
+          actions.push('returnToDay');
+        },
+      });
+
+    // 1. Focus in Habits input: Stage 1 leaves field to #habits-panel without closing panel.
+    expect(run(habitsInput)).toBe('leave-field');
+    expect(habitsFocus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(blurredPanel).toBe('habits');
+    expect(actions).toEqual([]);
+
+    // 2. Even if focus dropped to body, Stage 2 closes Habits before Backlog/Day.
+    expect(run(null)).toBe('close-drawer');
+    expect(actions).toEqual(['closeHabits']);
+    expect(habitsOpen).toBe(false);
+    expect(view).toBe('week');
+
+    // 3. Next Escape closes open desktop Backlog before returning to Day.
+    expect(run(null)).toBe('close-drawer');
+    expect(actions).toEqual(['closeHabits', 'closeBacklog']);
+    expect(backlogOpen).toBe(false);
+    expect(view).toBe('week');
+
+    // 4. Final Escape returns to Day.
+    expect(run(null)).toBe('return-day');
+    expect(actions).toEqual(['closeHabits', 'closeBacklog', 'returnToDay']);
+    expect(view).toBe('day');
+  });
+
+  it('closes open modals before panels and leaves default-open Habits alone when never focused', () => {
+    const actions: string[] = [];
+    const base = {
+      target: null,
+      narrow: false,
+      manualOpen: false,
+      noteOpen: false,
+      logOpen: true,
+      habitsOpen: true,
+      backlogOpen: false,
+      blurredPanel: null as 'backlog' | 'habits' | null,
+      view: 'month',
+      onBlurredPanel: () => undefined,
+      closeManual: () => actions.push('closeManual'),
+      closeNote: () => actions.push('closeNote'),
+      closeLog: () => actions.push('closeLog'),
+      closeHabits: () => actions.push('closeHabits'),
+      closeBacklog: () => actions.push('closeBacklog'),
+      returnToDay: () => actions.push('returnToDay'),
+    };
+
+    expect(executeShellEscape(base)).toBe('close-drawer');
+    expect(executeShellEscape({ ...base, logOpen: false })).toBe('return-day');
+    expect(actions).toEqual(['closeLog', 'returnToDay']);
   });
 });

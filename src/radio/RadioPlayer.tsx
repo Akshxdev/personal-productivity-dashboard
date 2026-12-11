@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from '@ui-sdk/react/select';
 import { Icon } from '../ui/Icon';
+import { FieldHint } from '../app/FieldHint';
 import {
   SITE_URL,
   STATIONS,
@@ -149,6 +150,7 @@ export function RadioView({
             min={0}
             max={1}
             step={0.01}
+            aria-describedby="radio-volume-keys"
             value={state.volume}
             aria-label="Volume"
             onChange={(event) => onVolume(clampVolume(Number(event.currentTarget.value)))}
@@ -156,6 +158,9 @@ export function RadioView({
           <span className="radio-percent mono" aria-hidden="true">
             {Math.round(state.volume * 100)}%
           </span>
+          <FieldHint id="radio-volume-keys">
+            Arrow keys turn it down and up. Esc leaves the slider.
+          </FieldHint>
         </span>
       </span>
 

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DayLogPayload } from './api';
-import { LogDrawer } from './LogDrawer';
+import { LogDrawer, shouldCancelAnnotationOnEscape } from './LogDrawer';
 import { LOG_PAGE_SIZE } from './log';
 import { LOG_SNAPSHOT_KEY } from './cache';
 import { dayOf } from '../service/day.mjs';
@@ -152,11 +152,12 @@ afterEach(() => {
 });
 
 describe('LogDrawer', () => {
-  it('is a modal dialog, because the shell fixes it over the page at every width', () => {
+  it('is a modal dialog with tabIndex=-1, because the shell fixes it over the page at every width', () => {
     mountLog(base);
     const html = render();
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
+    expect(html).toMatch(/<aside[^>]*id="log-drawer"[^>]*tabindex="-1"/);
   });
 
   it('carries the first-arrival gate only when asked for it, so re-opens never stagger', () => {
@@ -355,5 +356,58 @@ describe('LogDrawer', () => {
 
     expect(html).not.toContain('data-log-pagination');
     expect(html).not.toContain('displaying newest');
+  });
+
+  it('marks the annotation form with data-escape-handles and cancels annotation on Escape even when focus moved to Save/Cancel', () => {
+    const logDrawerSource =
+      (import.meta.glob('./LogDrawer.tsx', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }) as Record<string, string>)['./LogDrawer.tsx'] ?? '';
+    expect(logDrawerSource).toMatch(/className="log-annotate-form"[\s\S]{0,80}data-escape-handles="true"/);
+    expect(logDrawerSource).toContain("window.addEventListener('keydown', onKeyDown, true)");
+    expect(logDrawerSource).toContain('[annotatingId, cancelAnnotating]');
+
+    expect(
+      shouldCancelAnnotationOnEscape({
+        key: 'Escape',
+        defaultPrevented: false,
+        annotatingId: 'event-1',
+        targetInsideDrawer: true,
+        targetIsBody: false,
+        otherModalOpen: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldCancelAnnotationOnEscape({
+        key: 'Escape',
+        defaultPrevented: true,
+        annotatingId: 'event-1',
+        targetInsideDrawer: true,
+        targetIsBody: false,
+        otherModalOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCancelAnnotationOnEscape({
+        key: 'Escape',
+        defaultPrevented: false,
+        annotatingId: null,
+        targetInsideDrawer: true,
+        targetIsBody: false,
+        otherModalOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldCancelAnnotationOnEscape({
+        key: 'Escape',
+        defaultPrevented: false,
+        annotatingId: 'event-1',
+        targetInsideDrawer: false,
+        targetIsBody: true,
+        otherModalOpen: true,
+      }),
+    ).toBe(false);
   });
 });

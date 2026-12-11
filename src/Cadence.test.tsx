@@ -576,3 +576,35 @@ describe('arriving at the archive', () => {
     expect(render()).toContain('tabindex="-1"');
   });
 });
+
+describe('the archive cards keyboard', () => {
+  it('makes each card one roving stop, with only the keys that surface implements', () => {
+    const html = render();
+
+    // Four cards, one tab stop among them: the first card in reading order.
+    expect(html.match(/data-cadence-card=/g)).toHaveLength(4);
+    expect(html).toContain('data-cadence-card="note:2026-06-01"');
+    expect(html).toContain('data-cadence-card="idea:idea-1"');
+    expect(html).toMatch(/<article[^>]*data-cadence-kind="note"[^>]*aria-keyshortcuts="J K E"/);
+    expect(html).toMatch(/<article[^>]*data-cadence-kind="idea"[^>]*aria-keyshortcuts="J K"/);
+    expect(html).not.toMatch(/<article[^>]*data-cadence-kind="idea"[^>]*aria-keyshortcuts="[^"]*E"/);
+  });
+
+  it('moves and opens only from a card, never from a field the person is typing in', () => {
+    const source = (
+      import.meta.glob('./Cadence.tsx', { query: '?raw', import: 'default', eager: true }) as Record<
+        string,
+        string
+      >
+    )['./Cadence.tsx'] ?? '';
+
+    expect(source).toContain('cardListAction({');
+    expect(source).toContain('inField: isEditableTarget(target)');
+    expect(source).toContain("target.closest<HTMLElement>('[data-cadence-card]')");
+    expect(source).toContain("card.dataset.cadenceKind !== 'note'");
+    expect(source).toContain("action === 'toggle-done'");
+    // The search box every letter belongs to says so while focused.
+    expect(source).toContain('id="cadence-search-keys"');
+    expect(source).toContain('aria-describedby="cadence-search-keys"');
+  });
+});

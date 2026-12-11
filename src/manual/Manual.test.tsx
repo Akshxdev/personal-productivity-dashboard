@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { KEYBOARD_MAP } from '../app/keyboard';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MANUAL_SEEN_KEY,
@@ -232,16 +233,24 @@ describe('the dashboard', () => {
     expect(html).toContain('Home Screen');
   });
 
-  it('documents only shortcuts the dashboard implements', () => {
+  it('documents only shortcuts the dashboard implements, from the one keyboard map', () => {
     const { store } = memoryStore();
     const html = render(store);
 
-    for (const key of ['W', 'M', 'B', 'H', 'L', 'S', '/', 'Enter', 'Escape']) {
-      expect(html).toContain(`<kbd>${key}</kbd>`);
+    // Every row of the map is printed: its keys as kbd parts and its label.
+    // The map is the same table the registrations dispatch from, so a
+    // shortcut the page implements cannot be missing here, and one printed
+    // here is implemented there.
+    const text = html.replaceAll('&#x27;', "'");
+    for (const row of KEYBOARD_MAP) {
+      expect(text, row.id).toContain(row.label);
+      for (const key of row.keys) {
+        expect(html, `${row.id} key ${key}`).toContain(`<kbd>${key}</kbd>`);
+      }
     }
     expect(html).toContain('15 minutes');
+    expect(html).toContain('One step per press');
   });
-
   it('has no canvas, image or script of its own', () => {
     const { store } = memoryStore();
     const html = render(store);

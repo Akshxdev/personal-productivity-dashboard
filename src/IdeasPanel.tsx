@@ -9,6 +9,13 @@ import {
   type IdeaPatch,
   type IdeaStatus,
 } from './api';
+import {
+  cardListAction,
+  isEditableTarget,
+  leaveEditableTarget,
+  type CardListAction,
+} from './app/keyboard';
+import { FieldHint } from './app/FieldHint';
 import { formatDayMinutes } from './DayGrid';
 import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 import {
@@ -136,34 +143,10 @@ export async function submitIdeaCapture(args: {
   return false;
 }
 
-/** What a key press on the queue asks for, once it is allowed to act. */
-export type IdeaListAction = 'next' | 'prev' | 'edit' | 'toggle-done';
-
-/**
- * The queue keyboard map, decided before any DOM is touched: j/k move,
- * e edits, x toggles done. A press carrying a modifier, or made while the
- * person is typing in a field, is never the queue's to take.
- */
-export function ideaListAction(args: {
-  key: string;
-  inField: boolean;
-  modified: boolean;
-}): IdeaListAction | null {
-  if (args.inField || args.modified) return null;
-  switch (args.key.toLowerCase()) {
-    case 'j':
-      return 'next';
-    case 'k':
-      return 'prev';
-    case 'e':
-      return 'edit';
-    case 'x':
-      return 'toggle-done';
-    default:
-      return null;
-  }
-}
-
+/** The queue keyboard map lives in the one keyboard table (app/keyboard);
+ * this name stays for the queue's own callers and tests. */
+export type IdeaListAction = CardListAction;
+export const ideaListAction = cardListAction;
 export interface IdeasPanelProps {
   /** The day a picked idea lands on. */
   day: string;
@@ -487,8 +470,7 @@ export function IdeasPanel({
 
   const onListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
     const target = event.target as HTMLElement;
-    const inField =
-      target.closest('input, textarea, select') !== null || target.isContentEditable;
+    const inField = isEditableTarget(target);
     const action = ideaListAction({
       key: event.key,
       inField,
@@ -580,7 +562,7 @@ export function IdeasPanel({
             autoComplete="off"
             disabled={saving}
             aria-invalid={newTitleInvalid ? true : undefined}
-            aria-describedby={newError ? 'idea-new-error' : undefined}
+            aria-describedby={newError ? 'idea-new-keys idea-new-error' : 'idea-new-keys'}
             onChange={(event) => {
               setNewTitle(event.target.value);
               if (newTitleInvalid) setNewTitleInvalid(false);
@@ -594,6 +576,9 @@ export function IdeasPanel({
             {saving ? 'Adding…' : 'Add'}
           </button>
         </div>
+        <FieldHint id="idea-new-keys">
+          Enter adds the idea. Letters type here; Esc leaves the line.
+        </FieldHint>
         {newError ? (
           <p className="idea-error" id="idea-new-error" role="alert">
             {newError}
@@ -759,7 +744,7 @@ export function IdeasPanel({
                   </div>
 
                   {editing ? (
-                    <form className="idea-edit" onSubmit={(event) => void saveEdit(event, idea)}>
+                    <form className="idea-edit" data-escape-handles="true" onSubmit={(event) => void saveEdit(event, idea)}>
                       <label className="visually-hidden" htmlFor={`idea-edit-title-${idea.id}`}>
                         Title
                       </label>
@@ -769,10 +754,12 @@ export function IdeasPanel({
                         value={editTitle}
                         autoFocus
                         disabled={savingEdit}
+                        aria-describedby={`idea-edit-keys-${idea.id}`}
                         onChange={(event) => setEditTitle(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape' && !savingEdit) {
                             event.preventDefault();
+                            event.stopPropagation();
                             stopEditing(idea.id);
                           }
                         }}
@@ -787,10 +774,12 @@ export function IdeasPanel({
                         rows={3}
                         placeholder="Body (optional)"
                         disabled={savingEdit}
+                        aria-describedby={`idea-edit-keys-${idea.id}`}
                         onChange={(event) => setEditBody(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === 'Escape' && !savingEdit) {
                             event.preventDefault();
+                            event.stopPropagation();
                             stopEditing(idea.id);
                             return;
                           }
@@ -815,6 +804,9 @@ export function IdeasPanel({
                           Cancel
                         </button>
                       </div>
+                      <FieldHint id={`idea-edit-keys-${idea.id}`}>
+                        Ctrl+Enter saves. Esc cancels the edit and leaves it.
+                      </FieldHint>
                     </form>
                   ) : (
                     <>
@@ -1021,6 +1013,7 @@ function IdeaTags({
           autoComplete="off"
           disabled={busy}
           aria-invalid={error ? true : undefined}
+          aria-describedby={`${inputId}-keys`}
           onChange={(event) => {
             setDraft(event.target.value);
             if (error) setError(null);
@@ -1033,6 +1026,9 @@ function IdeaTags({
         >
           {busy ? 'Adding…' : 'Add'}
         </button>
+        <FieldHint id={`${inputId}-keys`}>
+          Enter adds the tag. Esc leaves the line.
+        </FieldHint>
       </form>
 
       {error ? (
@@ -1080,7 +1076,7 @@ function DropReasonForm({
   };
 
   return (
-    <form className="idea-drop" onSubmit={(event) => void submit(event)}>
+    <form className="idea-drop" data-escape-handles="true" onSubmit={(event) => void submit(event)}>
       <label className="idea-action-label" htmlFor={inputId}>
         Reason for dropping
       </label>
@@ -1094,7 +1090,7 @@ function DropReasonForm({
           autoComplete="off"
           disabled={saving}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? `idea-drop-error-${idea.id}` : undefined}
+          aria-describedby={error ? `${inputId}-keys idea-drop-error-${idea.id}` : `${inputId}-keys`}
           onChange={(event) => {
             setReason(event.target.value);
             if (error) setError(null);
@@ -1102,6 +1098,7 @@ function DropReasonForm({
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               event.preventDefault();
+              event.stopPropagation();
               onCancel();
             }
           }}
@@ -1118,6 +1115,9 @@ function DropReasonForm({
           Keep
         </button>
       </div>
+      <FieldHint id={`${inputId}-keys`}>
+        Enter drops it with this reason. Esc leaves it kept.
+      </FieldHint>
       {error ? (
         <p className="idea-error" id={`idea-drop-error-${idea.id}`} role="alert">
           {error}
@@ -1180,9 +1180,10 @@ function ActionLine({
     }
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       canceled.current = true;
       setDraft(idea.actionTaken);
-      event.currentTarget.blur();
+      leaveEditableTarget(event.currentTarget);
     }
   };
 
@@ -1197,12 +1198,13 @@ function ActionLine({
       <input
         id={inputId}
         className="idea-input idea-action-input"
+        data-escape-handles="true"
         value={draft}
         placeholder="Blank until something is done"
         autoComplete="off"
         disabled={saving}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `idea-action-error-${idea.id}` : undefined}
+        aria-describedby={error ? `${inputId}-keys idea-action-error-${idea.id}` : `${inputId}-keys`}
         onChange={(event) => {
           setDraft(event.target.value);
           if (error) setError(null);
@@ -1210,6 +1212,9 @@ function ActionLine({
         onBlur={onBlur}
         onKeyDown={onKeyDown}
       />
+      <FieldHint id={`${inputId}-keys`}>
+        Enter saves it. Esc puts the stored line back and leaves.
+      </FieldHint>
       {error ? (
         <p className="idea-error" id={`idea-action-error-${idea.id}`} role="alert">
           {error}

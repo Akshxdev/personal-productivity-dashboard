@@ -449,4 +449,16 @@ describe('the status chips', () => {
     });
     expect(html).toContain('aria-label="Q1 Named card, Done"');
   });
+
+  it('uses shared isEditableTarget and leaveEditableTarget so ActionLine Escape stays inside a modal sheet', () => {
+    const source =
+      (import.meta.glob('./IdeasPanel.tsx', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }) as Record<string, string>)['./IdeasPanel.tsx'] ?? '';
+    expect(source).toContain('isEditableTarget(target)');
+    expect(source).toContain('leaveEditableTarget(event.currentTarget)');
+    expect(source).not.toContain("target.closest('input, textarea, select')");
+  });
 });

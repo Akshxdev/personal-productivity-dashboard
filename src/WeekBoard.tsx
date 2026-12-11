@@ -14,6 +14,7 @@ import {
   AlertDialogTitle,
 } from '@ui-sdk/react/alert-dialog';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
+import { FieldHint } from './app/FieldHint';
 import type { BacklogWriteResult } from './backlog';
 import type { BacklogFeedStatus } from './BacklogPanel';
 import { ageDays, formatAge } from './backlog';
@@ -556,8 +557,10 @@ export function WeekBoard({
           <label className="week-field">
             <span>Copy</span>
             <select
+              id="week-copy-from"
               className="week-select"
               value={copyFrom}
+              aria-describedby="week-copy-keys"
               onChange={(event) => setCopyFrom(event.target.value)}
             >
               {week.days.map((day) => (
@@ -570,8 +573,10 @@ export function WeekBoard({
           <label className="week-field">
             <span>to</span>
             <select
+              id="week-copy-to"
               className="week-select"
               value={copyTo}
+              aria-describedby="week-copy-keys"
               onChange={(event) => setCopyTo(event.target.value)}
             >
               {week.days.map((day) => (
@@ -596,6 +601,9 @@ export function WeekBoard({
           >
             Copy plan
           </button>
+          <FieldHint id="week-copy-keys">
+            Esc leaves the pickers; the copy is confirmed before anything is written.
+          </FieldHint>
         </form>
 
         <button
@@ -649,8 +657,10 @@ export function WeekBoard({
             <label className="week-field">
               <span>onto</span>
               <select
+                id="week-pick-day"
                 className="week-select"
                 value={pickDay}
+                aria-describedby="week-pick-keys"
                 onChange={(event) => setPickDay(event.target.value)}
               >
                 {week.days.map((day) => (
@@ -667,6 +677,9 @@ export function WeekBoard({
             >
               Close
             </button>
+            <FieldHint id="week-pick-keys">
+              Esc leaves the day picker.
+            </FieldHint>
           </div>
           {openIdeas === null ? (
             <p className="week-picker-empty">
@@ -1134,8 +1147,10 @@ function WeekBacklogRow({
         <label className="week-field">
           <span>Day</span>
           <select
+            id={`week-backlog-day-${item.id}`}
             className="week-select"
             value={day}
+            aria-describedby={`week-backlog-day-${item.id}-keys`}
             onChange={(event) => setDay(event.target.value)}
           >
             {days.map((entry) => (
@@ -1149,6 +1164,9 @@ function WeekBacklogRow({
         <button type="submit" className="panel-button" disabled={busy}>
           Reschedule
         </button>
+        <FieldHint id={`week-backlog-day-${item.id}-keys`}>
+          Enter reschedules it. Esc leaves the day.
+        </FieldHint>
       </form>
 
       {error ? (

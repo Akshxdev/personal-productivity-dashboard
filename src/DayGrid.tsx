@@ -15,6 +15,7 @@ import {
   MenuTrigger,
 } from '@ui-sdk/react/menu';
 import { Icon } from './ui/Icon';
+import { FieldHint } from './app/FieldHint';
 import { DAY_START_HOUR, MINUTES_PER_DAY } from '../service/day.mjs';
 import type { BlockPatch, DayBlock } from './api';
 import {
@@ -1155,6 +1156,7 @@ export function DayGrid({
         void commitDraft();
       } else if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         cancelDraft();
       }
     },
@@ -1537,6 +1539,7 @@ export function DayGrid({
             >
               {editing ? (
                 <form
+                  data-escape-handles="true"
                   className="block-editor"
                   aria-label={`Edit ${block.title}`}
                   onSubmit={(event) => {
@@ -1554,6 +1557,7 @@ export function DayGrid({
                       autoFocus
                       disabled={editBusy}
                       aria-label={`Title for ${block.title}`}
+                      aria-describedby="block-editor-keys"
                       onChange={(event) => {
                         setEditTitle(event.target.value);
                         if (editError) setEditError(null);
@@ -1567,6 +1571,7 @@ export function DayGrid({
                         value={editStartMin}
                         disabled={editBusy}
                         aria-label={`Start time for ${block.title}`}
+                        aria-describedby="block-editor-keys"
                         onChange={(event) => {
                           setEditStartMin(Number(event.target.value));
                           if (editError) setEditError(null);
@@ -1587,6 +1592,7 @@ export function DayGrid({
                         value={editEndMin}
                         disabled={editBusy}
                         aria-label={`End time for ${block.title}`}
+                        aria-describedby="block-editor-keys"
                         onChange={(event) => {
                           setEditEndMin(Number(event.target.value));
                           if (editError) setEditError(null);
@@ -1627,7 +1633,7 @@ export function DayGrid({
                     >
                       Cancel
                     </Button>
-                    <span className="block-editor-keys">Enter saves · Escape cancels</span>
+                    <span className="block-editor-keys" id="block-editor-keys">Enter saves · Escape cancels</span>
                   </div>
                 </form>
               ) : (
@@ -1798,21 +1804,27 @@ export function DayGrid({
             aria-label={`New block, ${formatDayMinutes(draftRange.startMin)} to ${formatDayMinutes(draftRange.endMin)}`}
           >
             {draft.status === 'editing' ? (
-              <input
-                className="block-title-input"
-                value={draft.title}
-                autoFocus
-                placeholder="Name this block"
-                aria-label="Block title"
-                aria-describedby={draft.error ? 'draft-error' : undefined}
-                onChange={(event) => {
-                  const next = { ...draft, title: event.target.value, error: null };
-                  draftRef.current = next;
-                  setDraft(next);
-                }}
-                onKeyDown={onDraftKeyDown}
-                onBlur={onDraftBlur}
-              />
+              <>
+                <input
+                  className="block-title-input"
+                  value={draft.title}
+                  autoFocus
+                  placeholder="Name this block"
+                  aria-label="Block title"
+                  data-escape-handles="true"
+                  aria-describedby={draft.error ? 'draft-keys draft-error' : 'draft-keys'}
+                  onChange={(event) => {
+                    const next = { ...draft, title: event.target.value, error: null };
+                    draftRef.current = next;
+                    setDraft(next);
+                  }}
+                  onKeyDown={onDraftKeyDown}
+                  onBlur={onDraftBlur}
+                />
+                <FieldHint id="draft-keys">
+                  Enter creates the block. Esc throws the draft away.
+                </FieldHint>
+              </>
             ) : (
               <h2 className="block-title">{draft.title}</h2>
             )}

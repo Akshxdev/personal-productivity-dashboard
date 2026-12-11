@@ -321,4 +321,11 @@ describe('the shell banners', () => {
   it('says nothing when no nudge is due', () => {
     expect(renderToStaticMarkup(<StorageBanners storage={engine()} />)).toBe('');
   });
+
+  it('wraps the archive file field hint inside .storage-file-field beside the file label', () => {
+    const html = render();
+    expect(html).toMatch(
+      /<div class="storage-file-field">[\s\S]*<label class="storage-file">[\s\S]*<input id="storage-archive-file"[\s\S]*<\/label>[\s\S]*<p class="keyboard-hint" id="storage-file-keys">[\s\S]*<\/div>/,
+    );
+  });
 });

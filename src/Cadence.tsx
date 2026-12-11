@@ -1,10 +1,24 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
 import { fetchNote, fetchNotes, saveNote, type Idea } from './api';
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control';
 import type { IdeasStatus } from './IdeasPanel';
+import { FieldHint } from './app/FieldHint';
+import {
+  cardListAction,
+  formatGlobalShortcutKeys,
+  isEditableTarget,
+} from './app/keyboard';
 import {
   CADENCE_FILTERS,
   CADENCE_RANGES,
@@ -312,6 +326,10 @@ export function CadenceView({
   const [tag, setTag] = useState<string | null>(null);
   const ownSearchRef = useRef<HTMLInputElement | null>(null);
   const searchRef = sharedSearchRef ?? ownSearchRef;
+  const ownSectionRef = useRef<HTMLElement | null>(null);
+  const sectionElRef = sectionRef ?? ownSectionRef;
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const [activeCardKey, setActiveCardKey] = useState<string | null>(null);
 
   const [noteDay, setNoteDay] = useState(todayKey);
   const [noteText, setNoteText] = useState('');
@@ -339,6 +357,33 @@ export function CadenceView({
     [entries, query, ideasRange, today, tag],
   );
   const ideaTags = useMemo(() => entryTags(entries), [entries]);
+
+  // The archive cards in reading order: the notes column, then the ideas
+  // column, newest first inside each day group. J/K walk this list; E opens
+  // a note card. Idea cards carry no E or X: the archive reads ideas, and
+  // editing or ticking them happens in Ideas, where those verbs live.
+  const visibleCards = useMemo(() => {
+    const cards: { key: string; entry: CadenceEntry; kind: 'note' | 'idea' }[] = [];
+    if (filter !== 'ideas') {
+      for (const day of noteDays) {
+        for (const entry of day.entries) cards.push({ key: `note:${entry.id}`, entry, kind: 'note' });
+      }
+    }
+    if (filter !== 'notes') {
+      for (const day of ideaDays) {
+        for (const entry of day.entries) cards.push({ key: `idea:${entry.id}`, entry, kind: 'idea' });
+      }
+    }
+    return cards;
+  }, [filter, noteDays, ideaDays]);
+  const visibleByKey = useMemo(
+    () => new Map(visibleCards.map((card) => [card.key, card])),
+    [visibleCards],
+  );
+  const tabbableCardKey =
+    activeCardKey !== null && visibleByKey.has(activeCardKey)
+      ? activeCardKey
+      : (visibleCards[0]?.key ?? null);
 
   const notesShown = noteDays.reduce((total, day) => total + day.count, 0);
   const ideasShown = ideaDays.reduce((total, day) => total + day.count, 0);
@@ -423,6 +468,40 @@ export function CadenceView({
     setIdeaBusy(false);
   };
 
+  // J/K move between archive cards and E opens a note card, only from a
+  // card and never from a field: the search and capture lines own their
+  // letters, so a typed j is typing, not movement.
+  const onCadenceKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    const action = cardListAction({
+      key: event.key,
+      inField: isEditableTarget(target),
+      modified: event.ctrlKey || event.metaKey || event.altKey,
+    });
+    if (action === null || action === 'toggle-done') return;
+    const card = target.closest<HTMLElement>('[data-cadence-card]');
+    if (card === null) return;
+
+    if (action === 'edit') {
+      if (card.dataset.cadenceKind !== 'note') return;
+      const found = visibleByKey.get(card.dataset.cadenceCard ?? '');
+      if (!found) return;
+      event.preventDefault();
+      onOpenDay(found.entry.day);
+      return;
+    }
+
+    const cards = Array.from(
+      sectionElRef.current?.querySelectorAll<HTMLElement>('[data-cadence-card]') ?? [],
+    );
+    const index = cards.indexOf(card);
+    const destination = cards[index + (action === 'next' ? 1 : -1)];
+    const destinationKey = destination?.dataset.cadenceCard;
+    if (index < 0 || destinationKey === undefined) return;
+    event.preventDefault();
+    cardRefs.current.get(destinationKey)?.focus();
+  };
+
   const clearSearch = () => {
     setQuery('');
     searchRef.current?.focus();
@@ -432,8 +511,9 @@ export function CadenceView({
     <section
       className="cadence"
       aria-labelledby="cadence-title"
-      ref={sectionRef}
+      ref={sectionElRef}
       tabIndex={-1}
+      onKeyDown={onCadenceKeyDown}
     >
       <header className="cadence-head">
         <div className="cadence-head-title">
@@ -459,10 +539,15 @@ export function CadenceView({
               type="search"
               value={query}
               placeholder="Search notes and ideas"
+              aria-describedby="cadence-search-keys"
               onChange={(event) => setQuery(event.target.value)}
               autoComplete="off"
               spellCheck={false}
             />
+            <FieldHint id="cadence-search-keys">
+              This box owns your typing: {formatGlobalShortcutKeys()} type here
+              instead of acting on the page. Esc leaves the box.
+            </FieldHint>
             {searching ? (
               <button type="button" className="cadence-clear" onClick={clearSearch}>
                 Clear
@@ -537,6 +622,7 @@ export function CadenceView({
                 value={noteText}
                 placeholder="Attach a note to a day…"
                 autoComplete="off"
+                aria-describedby="cadence-note-keys"
                 onChange={(event) => setNoteText(event.target.value)}
               />
               <label className="visually-hidden" htmlFor="cadence-note-day">
@@ -547,6 +633,7 @@ export function CadenceView({
                 className="cadence-capture-date"
                 type="date"
                 value={noteDay}
+                aria-describedby="cadence-note-keys"
                 onChange={(event) => setNoteDay(event.target.value)}
               />
               <button
@@ -556,6 +643,9 @@ export function CadenceView({
               >
                 {noteBusy ? 'Adding…' : 'Add'}
               </button>
+              <FieldHint id="cadence-note-keys">
+                Enter adds the note. Letters type here; Esc leaves the line.
+              </FieldHint>
             </form>
 
             {noteNotice ? (
@@ -619,7 +709,18 @@ export function CadenceView({
                         const at = clock(entry.at);
                         return (
                           <li className="cadence-note" key={entry.id}>
-                            <article className="cadence-note-card">
+                            <article
+                              className="cadence-note-card"
+                              data-cadence-card={`note:${entry.id}`}
+                              data-cadence-kind="note"
+                              tabIndex={tabbableCardKey === `note:${entry.id}` ? 0 : -1}
+                              aria-keyshortcuts="J K E"
+                              ref={(element) => {
+                                if (element) cardRefs.current.set(`note:${entry.id}`, element);
+                                else cardRefs.current.delete(`note:${entry.id}`);
+                              }}
+                              onFocus={() => setActiveCardKey(`note:${entry.id}`)}
+                            >
                               <div className="cadence-note-card-head">
                                 <h5 className="cadence-note-title">{entry.title}</h5>
                                 {at ? (
@@ -713,6 +814,7 @@ export function CadenceView({
                 value={ideaText}
                 placeholder="Capture an idea…"
                 autoComplete="off"
+                aria-describedby="cadence-idea-keys"
                 onChange={(event) => setIdeaText(event.target.value)}
               />
               <label className="visually-hidden" htmlFor="cadence-idea-tag">
@@ -726,6 +828,7 @@ export function CadenceView({
                 list="cadence-tag-options"
                 autoComplete="off"
                 maxLength={MAX_TAG_LENGTH}
+                aria-describedby="cadence-idea-keys"
                 onChange={(event) => setIdeaTag(event.target.value)}
               />
               <datalist id="cadence-tag-options">
@@ -740,6 +843,9 @@ export function CadenceView({
               >
                 {ideaBusy ? 'Queueing…' : 'Queue'}
               </button>
+              <FieldHint id="cadence-idea-keys">
+                Enter queues the idea. Letters type here; Esc leaves the line.
+              </FieldHint>
             </form>
 
             {ideaNotice ? (
@@ -816,6 +922,15 @@ export function CadenceView({
                             <article
                               className="cadence-idea-card"
                               data-unsaved={unsaved ? 'true' : undefined}
+                              data-cadence-card={`idea:${entry.id}`}
+                              data-cadence-kind="idea"
+                              tabIndex={tabbableCardKey === `idea:${entry.id}` ? 0 : -1}
+                              aria-keyshortcuts="J K"
+                              ref={(element) => {
+                                if (element) cardRefs.current.set(`idea:${entry.id}`, element);
+                                else cardRefs.current.delete(`idea:${entry.id}`);
+                              }}
+                              onFocus={() => setActiveCardKey(`idea:${entry.id}`)}
                             >
                               <p className="cadence-idea-title">{entry.title}</p>
                               {excerpt.length > 0 ? (

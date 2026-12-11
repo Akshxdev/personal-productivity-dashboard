@@ -16,6 +16,15 @@ import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
 import { addDays } from '../../service/day.mjs';
+import {
+  KEYBOARD_MAP,
+  KEYBOARD_SCOPES,
+  formatGlobalShortcutKeys,
+} from '../app/keyboard';
+
+// Rows whose parts are alternatives (J or K), drawn with a space rather
+// than a plus: every other multi-part row is a chord.
+const ALTERNATIVE_ROWS = new Set(['ideas-move', 'cadence-move', 'block-move', 'block-move-horizontal']);
 
 export const MANUAL_SEEN_KEY = 'ppd.seenManual';
 
@@ -328,16 +337,8 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
     dialogRef.current?.focus();
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
-      onDone();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onDone]);
+  // Escape closes the manual through the shell's ladder (stage two);
+  // the shell owns the manual's open state and gives focus back.
 
   useEffect(() => {
     return () => {
@@ -721,89 +722,42 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 No shortcut is the only way to do anything. Every action has a button and a
                 keyboard path.
               </p>
-              <dl className="manual-keys">
-                <div className="manual-key">
-                  <dt><kbd>W</kbd></dt>
-                  <dd>Day and week.</dd>
+              <p>
+                A focused box owns your typing. While a search box, a line, a
+                date or an editor has focus, every letter types there —{' '}
+                {formatGlobalShortcutKeys()} rest until the box gives focus back,
+                and a typed d is never a surprise. Each field says so while it
+                has focus, in one quiet line under it.
+              </p>
+              <p>
+                Escape climbs back in three steps, one per press and never two
+                at once:
+              </p>
+              <ol className="manual-list">
+                <li>Leave the field. An edit being cancelled is spent there; a plain field gives focus back to its surface.</li>
+                <li>Close the open drawer or panel: the manual, a note, the log, a sheet, or the open backlog or habits panel.</li>
+                <li>Return to the Day.</li>
+              </ol>
+              {KEYBOARD_SCOPES.map((scope) => (
+                <div key={scope.id}>
+                  <h3 className="manual-keys-heading">{scope.heading}</h3>
+                  <dl className="manual-keys">
+                    {KEYBOARD_MAP.filter((row) => row.scope === scope.id).map((row) => (
+                      <div className="manual-key" key={row.id}>
+                        <dt>
+                          {row.keys.map((key, index) => (
+                            <span key={`${row.id}-${key}`}>
+                              {index > 0 ? (ALTERNATIVE_ROWS.has(row.id) ? ' ' : ' + ') : null}
+                              <kbd>{key}</kbd>
+                            </span>
+                          ))}
+                        </dt>
+                        <dd>{row.label}</dd>
+                      </div>
+                    ))}
+                  </dl>
                 </div>
-                <div className="manual-key">
-                  <dt><kbd>M</kbd></dt>
-                  <dd>Month.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>C</kbd></dt>
-                  <dd>Cadence: every note and every idea, searchable.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>B</kbd></dt>
-                  <dd>Backlog. On a focused block, send that block to the backlog instead.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>H</kbd></dt>
-                  <dd>Habits.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>L</kbd></dt>
-                  <dd>The day&rsquo;s event log.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>S</kbd></dt>
-                  <dd>Start or stop a session on the current block.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>E</kbd></dt>
-                  <dd>On a focused block: edit its title and time, in place.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>D</kbd></dt>
-                  <dd>On a focused block: duplicate it. Elsewhere D opens the Day.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>R</kbd></dt>
-                  <dd>On a focused block: move it to the next free slot on the day.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Delete</kbd></dt>
-                  <dd>On a focused block: remove it. The removal is recorded in the log, and can be undone. A running block is refused until its session stops.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt>
-                  <dd>Undo the last block removal.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>/</kbd></dt>
-                  <dd>The note for the day on screen.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Enter</kbd></dt>
-                  <dd>On the grid: a new block at the next quarter hour. On a block: edit its title and time.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt>
-                  <dd>Move between blocks.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt>
-                  <dd>Move the focused block by 15 minutes.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Alt</kbd> + <kbd>&uarr;</kbd> <kbd>&darr;</kbd></dt>
-                  <dd>Resize the focused block by 15 minutes; hold Shift to move its top edge. While dragging, hold Shift for exact minutes &mdash; the record keeps quarter hours, so the release returns to the grid.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Alt</kbd> + <kbd>&larr;</kbd> <kbd>&rarr;</kbd></dt>
-                  <dd>In the week, move the focused block to the previous or next day.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Escape</kbd></dt>
-                  <dd>Close the open panel, drawer or manual, or cancel an edit.</dd>
-                </div>
-                <div className="manual-key">
-                  <dt><kbd>Ctrl</kbd> / <kbd>&#8984;</kbd> + <kbd>Enter</kbd></dt>
-                  <dd>Save the note. Ctrl on Windows and Linux, Command on macOS.</dd>
-                </div>
-              </dl>
-            </section>
+              ))}            </section>
 
             <footer className="manual-foot">
               <p>

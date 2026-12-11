@@ -81,7 +81,8 @@ describe('the quick-start line in markup', () => {
     const html = render({ error: 'The service did not answer. Nothing was started.' });
     expect(html).toContain('role="alert"');
     expect(html).toContain('id="quick-start-error"');
-    expect(html).toContain('aria-describedby="quick-start-error"');
+    expect(html).toContain('aria-describedby="quick-start-keys quick-start-error"');
+    expect(html).toContain('id="quick-start-keys"');
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('The service did not answer. Nothing was started.');
   });

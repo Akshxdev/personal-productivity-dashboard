@@ -348,7 +348,10 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   await expect(reason).toHaveAttribute('aria-invalid', 'true');
   const describedBy = await reason.getAttribute('aria-describedby');
   expect(describedBy).toBeTruthy();
-  await expect(page.locator(`#${describedBy}`)).toContainText(
+  const ids = (describedBy ?? '').trim().split(/\s+/);
+  const errorId = ids.find((id) => id.includes('-error-'));
+  expect(errorId).toBeTruthy();
+  await expect(page.locator(`#${errorId}`)).toContainText(
     'Dropping an item needs a reason.',
   );
   expect((await events(page)).length, 'a refused dismiss writes nothing').toBe(

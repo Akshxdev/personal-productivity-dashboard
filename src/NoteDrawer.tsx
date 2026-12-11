@@ -1,3 +1,5 @@
+import { isEditableTarget } from './app/keyboard';
+import { FieldHint } from './app/FieldHint';
 import {
   useCallback,
   useEffect,
@@ -268,6 +270,9 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
   const onKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
       if (event.key === 'Escape') {
+        // Typing in the editor leaves it first (the ladder's first step,
+        // taken by the shell); Escape on the drawer itself closes it.
+        if (isEditableTarget(event.target as HTMLElement)) return;
         event.preventDefault();
         event.stopPropagation();
         close();
@@ -300,6 +305,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
       aria-label={`Note for ${formatNoteDay(day)}`}
       role="dialog"
       aria-modal={true}
+      tabIndex={-1}
       data-load={view.load}
       data-overlay="true"
       onKeyDown={onKeyDown}
@@ -355,16 +361,22 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
         ))}
       </div>
 
-      <textarea
-        ref={textareaRef}
-        className="note-editor"
-        value={view.text}
-        onChange={change}
-        onBlur={flush}
-        aria-label="Note text, in markdown"
-        placeholder="Write the day…"
-        spellCheck
-      />
+      <div className="note-editor-field">
+        <textarea
+          ref={textareaRef}
+          className="note-editor"
+          value={view.text}
+          onChange={change}
+          onBlur={flush}
+          aria-label="Note text, in markdown"
+          aria-describedby="note-keys"
+          placeholder="Write the day…"
+          spellCheck
+        />
+        <FieldHint id="note-keys">
+          Ctrl+Enter saves. Esc leaves the editor; Esc again closes the note.
+        </FieldHint>
+      </div>
 
       <div className="note-foot">
         <button

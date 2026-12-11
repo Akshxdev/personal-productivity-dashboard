@@ -215,7 +215,7 @@ describe('an item in the open queue', () => {
     const refused = renderToStaticMarkup(field({ error: 'The note was not saved.' }));
     expect(refused).toContain('aria-invalid="true"');
     expect(refused).toContain('role="alert"');
-    expect(refused).toContain('aria-describedby="note-1-error"');
+    expect(refused).toContain('aria-describedby="note-1-keys note-1-error"');
 
     const conflict = renderToStaticMarkup(field({ conflict: 'from elsewhere' }));
     expect(conflict).toContain('The record changed this note. Your draft is kept.');

@@ -120,6 +120,12 @@ import {
 import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
 import { focusForView } from './focus';
 import {
+  GLOBAL_SHORTCUT_KEYS,
+  pageShortcutsAllowed,
+  shortcutDescription,
+} from './keyboard';
+import { useShortcut } from '@ui-sdk/react/shortcuts';
+import {
   ideaPatchAfterWrite,
   keyedWriteQueue,
   showAfterWrite,
@@ -1138,133 +1144,72 @@ export function useWorkspace() {
     if (present.named) runSessionWrite('start', present.named.id);
   }, [present.named, present.openSession, runSessionWrite, sessionBusy]);
 
-  // S anywhere on the page, so the strip's advertised shortcut exists; `/`
-  // opens this day's note. A title or a note being typed owns the keys, and a
-  // block inside the grid handles S itself and marks the event handled before
-  // it reaches here.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.defaultPrevented) return;
+  // The global shortcuts, registered with the ui-sdk: it owns the key
+  // matching, the rule that plain letters stay with typing, and pausing
+  // page shortcuts behind its own modals. The when guard adds what the SDK
+  // cannot see: the hand-rolled drawers and manual are modal dialogs that
+  // are not SDK layers, and a focused select owns its keys like a field.
+  const globalAllowed = () => pageShortcutsAllowed();
 
-      // A modal owns the keyboard while it is open. The Manual is a real
-      // dialog now, and a shortcut reaching the inert shell behind it would
-      // change a view the user cannot see. Closed or hidden dialogs do not
-      // count: a keepMounted rail drawer stays in the page, shut, at the
-      // medium and narrow widths, and must not disable every shortcut.
-      if (
-        document.querySelector(
-          '[role="dialog"][aria-modal="true"]:not([hidden]):not([data-closed]), ' +
-            '[role="alertdialog"][aria-modal="true"]:not([hidden]):not([data-closed])',
-        )
-      )
-        return;
-
-      const target = event.target;
-      if (target instanceof HTMLElement) {
-        // A modal AlertDialog owns the keyboard: while one is open, d/w/m/b/h/l
-        // and / must not switch views or act underneath it and strand focus.
-        if (target.closest('[role="alertdialog"]')) return;
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-        if (target.isContentEditable) return;
-        // A sheet (Storage, the manual, a rail drawer) owns the keyboard while
-        // it is open: a single-key view shortcut behind an open dialog would
-        // move the page the person cannot see.
-        if (target.closest('[role="dialog"]') !== null) return;
-      }
-
-      if (event.key === '/') {
-        event.preventDefault();
-        openNote(displayedDay);
-        return;
-      }
-
-      // D reaches the day from either board, like W and M reach theirs.
-      if (event.key === 'd' || event.key === 'D') {
-        event.preventDefault();
-        setView('day');
-        return;
-      }
-
-      // W switches between the day and the week. The header tabs are buttons, so
-      // the keyboard path exists without the shortcut; this only saves the reach.
-      if (event.key === 'w' || event.key === 'W') {
-        event.preventDefault();
-        setView((current) => (current === 'week' ? 'day' : 'week'));
-        return;
-      }
-
-      // M reaches the month grid the same way.
-      if (event.key === 'm' || event.key === 'M') {
-        event.preventDefault();
-        setView((current) => (current === 'month' ? 'day' : 'month'));
-        return;
-      }
-
-      // C is the Cadence archive: every note and every idea in one place.
-      // Arriving lands focus on the archive's section (the view-change effect
-      // does that), not in the search box: a box focused on open shows a ring
-      // nobody asked for and raises a keyboard on a phone. Pressing C again,
-      // while the archive is open, puts the cursor in that box.
-      if (event.key === 'c' || event.key === 'C') {
-        event.preventDefault();
-        if (view === 'cadence') {
-          cadenceSearchRef.current?.focus();
-          return;
-        }
-        setView('cadence');
-        return;
-      }
-
-      // The backlog is a disclosure, so its toggle is a button; B reaches the
-      // same button without a mouse. The panel moves focus itself.
-      if (event.key === 'b' || event.key === 'B') {
-        event.preventDefault();
-        setBacklogOpen((open) => !open);
-        return;
-      }
-
-      // H is the habits rail's way in and out, like B and L for their panels.
-      if (event.key === 'h' || event.key === 'H') {
-        event.preventDefault();
-        if (habitsOpen) closeHabits();
-        else setHabitsOpen(true);
-        return;
-      }
-
-      // L is the log's way in from anywhere the page is not being typed on.
-      // Closing by the same key puts focus back on the button, like the x.
-      if (event.key === 'l' || event.key === 'L') {
-        event.preventDefault();
-        if (logOpen) closeLog();
-        else setLogOpen(true);
-        return;
-      }
-
-      if (event.key !== 's' && event.key !== 'S') return;
-
-      // Nothing the strip can act on: the key does nothing at all.
-      if (!present.openSession && !present.named) return;
-      event.preventDefault();
-      toggleCurrent();
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    closeHabits,
-    closeLog,
-    displayedDay,
-    habitsOpen,
-    logOpen,
-    openNote,
-    present.named,
-    present.openSession,
-    toggleCurrent,
-    view,
-  ]);
-
+  useShortcut(GLOBAL_SHORTCUT_KEYS.day, () => setView('day'), {
+    when: globalAllowed,
+    description: shortcutDescription('day'),
+  });
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.week,
+    () => setView((current) => (current === 'week' ? 'day' : 'week')),
+    { when: globalAllowed, description: shortcutDescription('week') },
+  );
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.month,
+    () => setView((current) => (current === 'month' ? 'day' : 'month')),
+    { when: globalAllowed, description: shortcutDescription('month') },
+  );
+  // Arriving in Cadence lands focus on its section (the view-change effect),
+  // not in the search box. Pressing C again, with the archive open and no
+  // field focused, puts the cursor in that box.
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.cadence,
+    () => {
+      if (view === 'cadence') cadenceSearchRef.current?.focus();
+      else setView('cadence');
+    },
+    { when: globalAllowed, description: shortcutDescription('cadence') },
+  );
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.backlog,
+    () => setBacklogOpen((open) => !open),
+    { when: globalAllowed, description: shortcutDescription('backlog') },
+  );
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.habits,
+    () => (habitsOpen ? closeHabits() : setHabitsOpen(true)),
+    { when: globalAllowed, description: shortcutDescription('habits') },
+  );
+  // L opens the log anywhere on the page, and closes it again while the log
+  // is the topmost modal dialog (and nothing editable holds focus).
+  useShortcut(
+    GLOBAL_SHORTCUT_KEYS.log,
+    () => (logOpen ? closeLog() : setLogOpen(true)),
+    {
+      when: () =>
+        pageShortcutsAllowed(
+          typeof document === 'undefined' ? undefined : document,
+          logOpen ? { allowOpenDialogId: 'log-drawer' } : undefined,
+        ),
+      description: shortcutDescription('log'),
+    },
+  );
+  useShortcut(GLOBAL_SHORTCUT_KEYS.note, () => openNote(displayedDay), {
+    when: globalAllowed,
+    description: shortcutDescription('note'),
+  });
+  // A focused block handles S itself and marks the press handled before the
+  // page shortcut sees it; anywhere else S acts on the present moment.
+  useShortcut(GLOBAL_SHORTCUT_KEYS.session, toggleCurrent, {
+    when: globalAllowed,
+    description: shortcutDescription('session'),
+  });
   const handleCreate = useCallback(
     async (range: MinuteRange, title: string): Promise<DayBlock | null> => {
       mutated.current = true;
