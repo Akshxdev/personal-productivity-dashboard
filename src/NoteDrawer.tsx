@@ -120,13 +120,15 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
   // it is a modal dialog at every width: Tab is trapped inside it and the
   // page behind it is unreachable while it is open.
 
-  const [session, setSession] = useState<NoteSession>(() => createNoteSession(day));
-  const sessionDayRef = useRef(day);
-  const closedSessionRef = useRef<NoteSession | null>(null);
-  if (sessionDayRef.current !== day) {
-    sessionDayRef.current = day;
-    setSession(createNoteSession(day));
+  const [entry, setEntry] = useState<{ day: string; session: NoteSession }>(() => ({
+    day,
+    session: createNoteSession(day),
+  }));
+  if (entry.day !== day) {
+    setEntry({ day, session: createNoteSession(day) });
   }
+  const session = entry.session;
+  const closedSessionRef = useRef<NoteSession | null>(null);
 
   const view = useSyncExternalStore(
     session.subscribe,
@@ -182,7 +184,7 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     if (closedSessionRef.current === session) {
       // React StrictMode re-invokes effects after cleanup without remounting
       // state; replace the disposed session so reads, typing, and saves stay live.
-      setSession(createNoteSession(day));
+      setEntry({ day, session: createNoteSession(day) });
       return undefined;
     }
     void session.start();

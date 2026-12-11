@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { NoteDrawer, formatNoteDay, saveLabel, unreadCopy } from './NoteDrawer';
-import type { NoteSessionView } from './noteSession';
+import { NoteSession, type NoteSessionView } from './noteSession';
 
 /**
  * The drawer's shell as it is first drawn, before any effect runs: that is
@@ -101,11 +101,50 @@ describe('NoteDrawer', () => {
     );
   });
 
-  it('replaces a disposed NoteSession on StrictMode effect re-invocation instead of staying stuck loading', () => {
-    const source = Object.values(noteDrawerSources).join('\n');
-    expect(source).toContain('closedSessionRef.current === session');
-    expect(source).toContain('setSession(createNoteSession(day))');
-    expect(source).not.toContain('useMemo(');
+  it('creates a live replacement NoteSession after close() so reads, edits, and saves recover', async () => {
+    const read = vi.fn().mockResolvedValue({
+      day: '2026-12-04',
+      markdown: 'initial',
+      updatedAt: '2026-12-04T09:00:00.000Z',
+      saved: true,
+      checks: {},
+    });
+    const write = vi.fn().mockImplementation(async (markdown: string) => ({
+      day: '2026-12-04',
+      markdown,
+      updatedAt: '2026-12-04T09:05:00.000Z',
+      saved: true,
+      checks: {},
+    }));
+
+    const first = new NoteSession({ day: '2026-12-04', read, write, tab: 't1', debounceMs: 500 });
+    first.close();
+    // Disposed session is permanently inert (what StrictMode cleanup did before the fix).
+    await first.start();
+    first.adopt('ignored');
+    expect(first.getSnapshot().load).toBe('loading');
+    expect(first.getSnapshot().text).toBe('');
+
+    // Replacement session for the same day loads, adopts, and saves cleanly.
+    const replacement = new NoteSession({
+      day: '2026-12-04',
+      read,
+      write,
+      tab: 't1',
+      debounceMs: 500,
+    });
+    await replacement.start();
+    expect(replacement.getSnapshot().load).toBe('ready');
+    expect(replacement.getSnapshot().text).toBe('initial');
+
+    replacement.adopt('updated text');
+    expect(replacement.getSnapshot().text).toBe('updated text');
+    replacement.flush();
+    await vi.waitFor(() => {
+      expect(write).toHaveBeenCalledWith('updated text');
+      expect(replacement.getSnapshot().save).toBe('clean');
+    });
+    replacement.close();
   });
 
   it('gives the format strip one tab stop, the first button', () => {
