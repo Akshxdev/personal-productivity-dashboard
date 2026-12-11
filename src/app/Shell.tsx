@@ -535,6 +535,19 @@ export function Shell() {
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
 
+  // The note and log drawers are fixed panels; the rail sheets are popovers
+  // in the top layer. A drawer opened from inside a sheet therefore sits
+  // under the sheet's backdrop: visible through it, but unreachable by
+  // pointer or touch, and its trigger is inert to focus. Opening either
+  // drawer closes the sheets, so the drawer is the topmost surface and
+  // closing it returns focus through the drawer's own opener capture.
+  useEffect(() => {
+    if (ws.noteDay || ws.logOpen) {
+      setRightRailOpen(false);
+      setLeftRailOpen(false);
+    }
+  }, [ws.noteDay, ws.logOpen]);
+
   // Storage needs the shell for three things a surface inside a drawer cannot
   // do: a banner above the views, a line in the header, and a check on load.
   // Its log facts are only read once the drawer is open, so a new tab whose

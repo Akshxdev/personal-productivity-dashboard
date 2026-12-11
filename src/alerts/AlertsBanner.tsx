@@ -131,7 +131,7 @@ export function AlertsControl({
 
         <label className="alerts-control-field">
           <span>Alerts</span>
-          <Switch checked={enabled} onCheckedChange={onEnabledChange}>
+          <Switch aria-label="Alerts" checked={enabled} onCheckedChange={onEnabledChange}>
             <SwitchThumb />
           </Switch>
         </label>
@@ -139,6 +139,7 @@ export function AlertsControl({
         <label className="alerts-control-field">
           <span>Sound</span>
           <Switch
+            aria-label="Sound"
             checked={sound}
             onCheckedChange={onSoundChange}
             disabled={!enabled}

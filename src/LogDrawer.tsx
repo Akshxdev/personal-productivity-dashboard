@@ -144,6 +144,50 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
   const payloadRef = useRef<DayLogPayload | null>(payload);
   payloadRef.current = payload;
 
+  // Where the cursor came from, so closing puts it back. The same capture
+  // the note drawer makes, declared before the close button's own focus
+  // effect so the opener is read first: without it, closing dropped focus
+  // on the page whenever the trigger could not be found by the browser's
+  // own after-removal rules (a trigger inside a sheet, at phone width).
+  const openerRef = useRef<HTMLElement | null>(null);
+  const openerHandleRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      openerRef.current = active;
+      // An opener inside a rail sheet: the sheet closes when this drawer
+      // opens (the sheet is a top-layer popover, the drawer is not), so the
+      // opener is hidden or gone by the time the drawer closes. Its sheet's
+      // trigger, found by the aria-controls link between them, is where
+      // focus belongs then.
+      const content = active.closest('[data-slot="drawer-content"]');
+      if (content?.id) {
+        openerHandleRef.current = document.querySelector<HTMLElement>(
+          `button[aria-controls="${content.id}"]`,
+        );
+      }
+    }
+    return () => {
+      // Visible means laid out and not inert: an opener inside a closed
+      // sheet still has boxes (the popover keeps its layout while it
+      // exits) but lives in an inert subtree, where focus() is a no-op
+      // that drops the cursor on the page.
+      const focusable = (el: HTMLElement | null): el is HTMLElement =>
+        el?.isConnected === true &&
+        el.getClientRects().length > 0 &&
+        el.closest('[inert]') === null;
+      const opener = openerRef.current;
+      if (focusable(opener)) {
+        opener.focus({ preventScroll: true });
+        return;
+      }
+      const handle = openerHandleRef.current;
+      if (focusable(handle)) {
+        handle.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   // The drawer was opened by a person, so taking focus is expected. The close
   // button is the way out; the rows are next in the tab order.
   useEffect(() => {
