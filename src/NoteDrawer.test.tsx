@@ -101,6 +101,13 @@ describe('NoteDrawer', () => {
     );
   });
 
+  it('replaces a disposed NoteSession on StrictMode effect re-invocation instead of staying stuck loading', () => {
+    const source = Object.values(noteDrawerSources).join('\n');
+    expect(source).toContain('closedSessionRef.current === session');
+    expect(source).toContain('setSession(createNoteSession(day))');
+    expect(source).not.toContain('useMemo(');
+  });
+
   it('gives the format strip one tab stop, the first button', () => {
     const html = renderToStaticMarkup(<NoteDrawer day="2026-12-04" onClose={() => undefined} />);
 

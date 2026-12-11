@@ -3,7 +3,6 @@ import { FieldHint } from './app/FieldHint';
 import {
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -108,20 +107,26 @@ export interface NoteDrawerProps {
   revision?: number;
 }
 
+function createNoteSession(day: string): NoteSession {
+  return new NoteSession({
+    day,
+    read: () => fetchNote(day),
+    write: (text) => saveNote(day, text),
+  });
+}
+
 export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
   // The shell fixes this drawer over the page at every width (Shell.css), so
   // it is a modal dialog at every width: Tab is trapped inside it and the
   // page behind it is unreachable while it is open.
 
-  const session = useMemo(
-    () =>
-      new NoteSession({
-        day,
-        read: () => fetchNote(day),
-        write: (text) => saveNote(day, text),
-      }),
-    [day],
-  );
+  const [session, setSession] = useState<NoteSession>(() => createNoteSession(day));
+  const sessionDayRef = useRef(day);
+  const closedSessionRef = useRef<NoteSession | null>(null);
+  if (sessionDayRef.current !== day) {
+    sessionDayRef.current = day;
+    setSession(createNoteSession(day));
+  }
 
   const view = useSyncExternalStore(
     session.subscribe,
@@ -174,11 +179,20 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
   const asideRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    if (closedSessionRef.current === session) {
+      // React StrictMode re-invokes effects after cleanup without remounting
+      // state; replace the disposed session so reads, typing, and saves stay live.
+      setSession(createNoteSession(day));
+      return undefined;
+    }
     void session.start();
     // Leaving, or switching dates, writes what is owed before the old note
     // stops being painted: a date switch must not drop a pending debounce.
-    return () => session.close();
-  }, [session]);
+    return () => {
+      closedSessionRef.current = session;
+      session.close();
+    };
+  }, [day, session]);
 
   // The drawer was opened by a person, so taking focus is expected; the editor
   // is the thing they came to type in. Taking it must not scroll the page
