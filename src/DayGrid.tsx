@@ -1285,9 +1285,15 @@ export function DayGrid({
       id: block.id,
       startMin: block.startMin,
       endMin: block.endMin,
+      interrupted: Boolean(block.interrupted),
     }));
     if (draft) {
-      ranges.push({ id: draft.id, startMin: draft.startMin, endMin: draft.endMin });
+      ranges.push({
+        id: draft.id,
+        startMin: draft.startMin,
+        endMin: draft.endMin,
+        interrupted: false,
+      });
     }
     return conflictIds(ranges);
   }, [displayedBlocks, draft]);
