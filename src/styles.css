@@ -89,6 +89,14 @@
   color: var(--ui-muted);
 }
 
+/* QuickStart sits at the bottom of .shell-present, whose resting
+   overflow: hidden would otherwise clip the floating hint. */
+.shell .shell-present:has(> .quick-start:focus-within) {
+  position: relative;
+  z-index: 20;
+  overflow: visible;
+}
+
 html,
 body,
 #root {

@@ -98,6 +98,30 @@ test.describe('the frame at 923x836', () => {
 
     const quick = page.locator('.quick-start-input');
     const error = page.locator('.quick-start-error');
+    const hint = page.locator('#quick-start-keys');
+
+    // Focusing QuickStart reveals its field hint unclipped below .shell-present.
+    await quick.focus();
+    await expect(hint).toBeVisible();
+    const hintGeometry = await page.evaluate(() => {
+      const present = document.querySelector('.shell-present');
+      const hintEl = document.getElementById('quick-start-keys');
+      if (!present || !hintEl) return null;
+      const rect = hintEl.getBoundingClientRect();
+      return {
+        overflow: getComputedStyle(present).overflowY,
+        width: rect.width,
+        height: rect.height,
+        top: rect.top,
+        bottom: rect.bottom,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(hintGeometry).not.toBeNull();
+    expect(hintGeometry!.overflow).toBe('visible');
+    expect(hintGeometry!.width).toBeGreaterThan(40);
+    expect(hintGeometry!.height).toBeGreaterThan(10);
+    expect(hintGeometry!.bottom).toBeLessThanOrEqual(hintGeometry!.viewportHeight);
 
     // Whitespace cannot start anything, and says so before any request.
     await quick.fill('   ');
