@@ -12,6 +12,7 @@ import {
 import {
   cardListAction,
   isEditableTarget,
+  leaveEditableTarget,
   type CardListAction,
 } from './app/keyboard';
 import { FieldHint } from './app/FieldHint';
@@ -1182,7 +1183,7 @@ function ActionLine({
       event.stopPropagation();
       canceled.current = true;
       setDraft(idea.actionTaken);
-      event.currentTarget.blur();
+      leaveEditableTarget(event.currentTarget);
     }
   };
 

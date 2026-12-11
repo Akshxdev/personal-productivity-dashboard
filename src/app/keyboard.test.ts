@@ -4,6 +4,7 @@ import {
   KEYBOARD_MAP,
   cardListAction,
   escapeStage,
+  formatGlobalShortcutKeys,
   hasOpenModalDialog,
   hasOtherOpenModalDialog,
   isEditableTarget,
@@ -67,6 +68,7 @@ describe('the global table', () => {
       note: '/',
       manual: '?',
     });
+    expect(formatGlobalShortcutKeys()).toBe('D, W, M, C, B, H, L, S, / and ?');
   });
 
   it('guards every global shortcut via pageShortcutsAllowed when free vs typing vs behind a modal', () => {

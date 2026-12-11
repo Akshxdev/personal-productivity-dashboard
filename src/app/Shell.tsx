@@ -10,9 +10,11 @@ import {
 } from '@ui-sdk/react/drawer';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import {
+  BACKLOG_PANEL_SELECTOR,
   FIELD_ESCAPE_ATTR,
   GLOBAL_SHORTCUT_KEYS,
-  escapeStage,
+  HABITS_DISCLOSURE_SELECTOR,
+  executeShellEscape,
   isEditableTarget,
   leaveEditableTarget,
   pageShortcutsAllowed,
@@ -594,9 +596,9 @@ export function Shell() {
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
-      if (blurredPanelRef.current === 'habits' && !target.closest('[aria-label="Habits"]')) {
+      if (blurredPanelRef.current === 'habits' && !target.closest(HABITS_DISCLOSURE_SELECTOR)) {
         blurredPanelRef.current = null;
-      } else if (blurredPanelRef.current === 'backlog' && !target.closest('.backlog')) {
+      } else if (blurredPanelRef.current === 'backlog' && !target.closest(BACKLOG_PANEL_SELECTOR)) {
         blurredPanelRef.current = null;
       }
     };
@@ -617,38 +619,26 @@ export function Shell() {
   // double-closed.
   useShortcut('escape', (event) => {
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const desktopHabitsOpen =
-      !narrow &&
-      ws.habitsOpen &&
-      (target?.closest('[aria-label="Habits"]') != null ||
-        blurredPanelRef.current === 'habits');
-    const desktopBacklogOpen = !narrow && ws.backlogOpen;
-    const stage = escapeStage({
-      fieldOwnsEscape:
-        target?.closest('[' + FIELD_ESCAPE_ATTR + ']') != null,
-      editable: isEditableTarget(target),
-      drawerOpen:
-        manualOpen ||
-        ws.noteDay !== null ||
-        ws.logOpen ||
-        desktopHabitsOpen ||
-        desktopBacklogOpen,
+    executeShellEscape({
+      target,
+      narrow,
+      manualOpen,
+      noteOpen: ws.noteDay !== null,
+      logOpen: ws.logOpen,
+      habitsOpen: ws.habitsOpen,
+      backlogOpen: ws.backlogOpen,
+      blurredPanel: blurredPanelRef.current,
       view: ws.view,
+      onBlurredPanel: (panel) => {
+        blurredPanelRef.current = panel;
+      },
+      closeManual,
+      closeNote: () => ws.setNoteDay(null),
+      closeLog: ws.closeLog,
+      closeHabits: ws.closeHabits,
+      closeBacklog: () => ws.setBacklogOpen(false),
+      returnToDay: () => ws.setView('day'),
     });
-    if (stage === 'leave-field') {
-      const left = leaveEditableTarget(target);
-      blurredPanelRef.current = left === 'backlog' || left === 'habits' ? left : null;
-    } else if (stage === 'close-drawer') {
-      blurredPanelRef.current = null;
-      if (manualOpen) closeManual();
-      else if (ws.noteDay !== null) ws.setNoteDay(null);
-      else if (ws.logOpen) ws.closeLog();
-      else if (desktopHabitsOpen) ws.closeHabits();
-      else if (desktopBacklogOpen) ws.setBacklogOpen(false);
-    } else if (stage === 'return-day') {
-      blurredPanelRef.current = null;
-      ws.setView('day');
-    }
   }, { allowInInput: true, description: shortcutDescription('escape') });
 
   // `Export .ics` writes the view's own snapshot: the Day on the day surface,

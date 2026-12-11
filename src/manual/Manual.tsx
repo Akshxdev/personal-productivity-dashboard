@@ -16,7 +16,11 @@ import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
 import { addDays } from '../../service/day.mjs';
-import { KEYBOARD_MAP, KEYBOARD_SCOPES } from '../app/keyboard';
+import {
+  KEYBOARD_MAP,
+  KEYBOARD_SCOPES,
+  formatGlobalShortcutKeys,
+} from '../app/keyboard';
 
 // Rows whose parts are alternatives (J or K), drawn with a space rather
 // than a plus: every other multi-part row is a chord.
@@ -720,8 +724,8 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </p>
               <p>
                 A focused box owns your typing. While a search box, a line, a
-                date or an editor has focus, every letter types there — D, W,
-                M, C, B, H, L, S, / and ? rest until the box gives focus back,
+                date or an editor has focus, every letter types there —{' '}
+                {formatGlobalShortcutKeys()} rest until the box gives focus back,
                 and a typed d is never a surprise. Each field says so while it
                 has focus, in one quiet line under it.
               </p>

@@ -246,6 +246,18 @@ export function shortcutDescription(id: string): string {
   return KEYBOARD_MAP.find((row) => row.id === id)?.label ?? id;
 }
 
+/**
+ * The global shortcut keys formatted as a human-readable list directly from
+ * `KEYBOARD_MAP`, so field hints and the manual never drift from the table.
+ */
+export function formatGlobalShortcutKeys(): string {
+  const keys = KEYBOARD_MAP.filter((row) => row.scope === 'global').flatMap(
+    (row) => row.keys,
+  );
+  if (keys.length <= 1) return keys[0] ?? '';
+  return `${keys.slice(0, -1).join(', ')} and ${keys[keys.length - 1]}`;
+}
+
 export type GlobalShortcutId =
   | 'day'
   | 'week'
@@ -278,7 +290,10 @@ const NON_EDITABLE_INPUT_TYPES = new Set([
 ]);
 
 export const MODAL_DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
-export const DESKTOP_PANEL_SELECTOR = '.backlog, #habits-panel';
+export const BACKLOG_PANEL_SELECTOR = '.backlog';
+export const HABITS_PANEL_SELECTOR = '#habits-panel';
+export const HABITS_DISCLOSURE_SELECTOR = '[aria-label="Habits"]';
+export const DESKTOP_PANEL_SELECTOR = `${BACKLOG_PANEL_SELECTOR}, ${HABITS_PANEL_SELECTOR}`;
 
 /**
  * Whether a target is a field that owns its keys: a text box, a select, a
@@ -405,6 +420,73 @@ export function escapeStage(ctx: EscapeContext): EscapeStage | null {
   if (ctx.drawerOpen) return 'close-drawer';
   if (ctx.view !== 'day') return 'return-day';
   return null;
+}
+
+export interface EscapeTargetLike {
+  tagName?: string;
+  type?: string;
+  isContentEditable?: boolean;
+  closest?: (selector: string) => unknown;
+  blur: () => void;
+  ownerDocument?: { activeElement: unknown } | null;
+}
+
+/**
+ * Executes one step of the shell's Escape ladder: leaves a plain field
+ * (returning focus to its enclosing modal or desktop panel), closes an open
+ * hand-rolled drawer or desktop Backlog/Habits panel, or returns to the Day.
+ */
+export function executeShellEscape(args: {
+  target: EscapeTargetLike | null;
+  narrow: boolean;
+  manualOpen: boolean;
+  noteOpen: boolean;
+  logOpen: boolean;
+  habitsOpen: boolean;
+  backlogOpen: boolean;
+  blurredPanel: 'backlog' | 'habits' | null;
+  view: string;
+  onBlurredPanel: (panel: 'backlog' | 'habits' | null) => void;
+  closeManual: () => void;
+  closeNote: () => void;
+  closeLog: () => void;
+  closeHabits: () => void;
+  closeBacklog: () => void;
+  returnToDay: () => void;
+}): EscapeStage | null {
+  const { target } = args;
+  const desktopHabitsOpen =
+    !args.narrow &&
+    args.habitsOpen &&
+    (target?.closest?.(`${HABITS_PANEL_SELECTOR}, ${HABITS_DISCLOSURE_SELECTOR}`) != null ||
+      args.blurredPanel === 'habits');
+  const desktopBacklogOpen = !args.narrow && args.backlogOpen;
+  const stage = escapeStage({
+    fieldOwnsEscape: target?.closest?.('[' + FIELD_ESCAPE_ATTR + ']') != null,
+    editable: isEditableTarget(target),
+    drawerOpen:
+      args.manualOpen ||
+      args.noteOpen ||
+      args.logOpen ||
+      desktopHabitsOpen ||
+      desktopBacklogOpen,
+    view: args.view,
+  });
+  if (stage === 'leave-field') {
+    const left = leaveEditableTarget(target);
+    args.onBlurredPanel(left === 'backlog' || left === 'habits' ? left : null);
+  } else if (stage === 'close-drawer') {
+    args.onBlurredPanel(null);
+    if (args.manualOpen) args.closeManual();
+    else if (args.noteOpen) args.closeNote();
+    else if (args.logOpen) args.closeLog();
+    else if (desktopHabitsOpen) args.closeHabits();
+    else if (desktopBacklogOpen) args.closeBacklog();
+  } else if (stage === 'return-day') {
+    args.onBlurredPanel(null);
+    args.returnToDay();
+  }
+  return stage;
 }
 
 /** What a key press on a card list asks for, once it is allowed to act. */

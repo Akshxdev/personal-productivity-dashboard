@@ -14,7 +14,11 @@ import {
 } from '@ui-sdk/react/segmented-control';
 import type { IdeasStatus } from './IdeasPanel';
 import { FieldHint } from './app/FieldHint';
-import { cardListAction, isEditableTarget } from './app/keyboard';
+import {
+  cardListAction,
+  formatGlobalShortcutKeys,
+  isEditableTarget,
+} from './app/keyboard';
 import {
   CADENCE_FILTERS,
   CADENCE_RANGES,
@@ -541,7 +545,7 @@ export function CadenceView({
               spellCheck={false}
             />
             <FieldHint id="cadence-search-keys">
-              This box owns your typing: D, W, M, C, B, H, L, S, / and ? type here
+              This box owns your typing: {formatGlobalShortcutKeys()} type here
               instead of acting on the page. Esc leaves the box.
             </FieldHint>
             {searching ? (

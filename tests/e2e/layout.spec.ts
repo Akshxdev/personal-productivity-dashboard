@@ -105,7 +105,7 @@ test.describe('the frame at 923x836', () => {
     await expect(error).toBeVisible();
     await expect(error).toContainText('Type what you want to start.');
     await expect(quick).toHaveAttribute('aria-invalid', 'true');
-    await expect(quick).toHaveAttribute('aria-describedby', 'quick-start-error');
+    await expect(quick).toHaveAttribute('aria-describedby', /\bquick-start-error\b/);
 
     // The refusal is about the old text: editing clears it.
     await quick.fill('Read the book');
