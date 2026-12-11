@@ -323,7 +323,7 @@ body {
 .block {
   position: absolute;
   left: 0;
-  padding: 5px 10px 8px;
+  padding: 4px 10px 8px;
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--hairline);
@@ -553,7 +553,7 @@ body {
   position: relative;
   z-index: 7;
   padding: 0 var(--ui-space-1);
-  border-radius: 2px;
+  border-radius: var(--ui-radius-sm);
   background: var(--panel);
   text-align: right;
   font-size: var(--ui-type-data);
@@ -693,7 +693,7 @@ body {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 5px;
+  bottom: 4px;
   height: 2px;
   background: rgb(232 230 224 / 8%);
   pointer-events: none;
@@ -727,7 +727,7 @@ body {
 .block-coverage-label {
   position: absolute;
   right: 8px;
-  bottom: 8px;
+  bottom: 7px;
   z-index: 2;
   padding: 0 4px;
   border-radius: 2px;
@@ -5457,7 +5457,7 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 .block-actions-trigger {
   display: inline-flex;
   align-items: center;
-  min-block-size: 20px;
+  min-block-size: var(--ui-space-5);
   padding: 1px 7px;
   border: 1px solid var(--line-strong);
   border-radius: 6px;
@@ -5470,10 +5470,9 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 }
 
 .block[data-compact='true'] .block-actions-trigger {
-  min-block-size: 16px;
-  padding: 0 5px;
+  padding: 0 6px;
   font-size: var(--ui-type-data);
-  line-height: 1.3;
+  line-height: 1.2;
 }
 
 .block[data-compact='true'] .block-actions-chevron {
