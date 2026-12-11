@@ -387,14 +387,16 @@ export function readDaySchedule(db, dayKey) {
  * it is below the threshold by definition. The two clauses are spelled out here
  * anyway, because the ticket names both and the next reader should see both.
  *
- * A day that is still running cannot be judged yet: a block that has not ended
- * is not a miss. `judged` says whether the day can be answered at all.
+ * A day that is still running or in the future cannot be judged yet: a block
+ * that has not ended (or has not arrived) is not a miss. `judged` says whether
+ * the day can be answered at all.
  *
  * @param {{ scheduled: boolean, busy: Array<{ endMin: number, coverage: number }> }} schedule
- * @param {{ sealed: boolean, isToday: boolean, nowMinutes: number }} clock
+ * @param {{ sealed: boolean, isToday: boolean, isFuture?: boolean, nowMinutes: number }} clock
  * @returns {{ judged: boolean, met: boolean, misses: number, belowThreshold: number }}
  */
 export function cleanDayOf(schedule, clock) {
+  if (clock.isFuture) return { judged: false, met: false, misses: 0, belowThreshold: 0 };
   if (!schedule.scheduled) return { judged: true, met: false, misses: 0, belowThreshold: 0 };
 
   let misses = 0;
@@ -529,13 +531,15 @@ function sealedDays(db, toDay) {
 function judgeDay(day, todayKey, nowMinutes, sealed, schedules) {
   const schedule = schedules.get(day) ?? { scheduled: false, busy: [] };
   const isToday = day === todayKey;
+  const isFuture = day > todayKey;
   // A day in the past is over whether or not its seal was written: sealing is
   // the service's action, and a day the service was down for is still judged by
-  // its own blocks. Only the running day can be unjudgeable.
-  const daySealed = sealed.has(day);
+  // its own blocks. Only the running day and future days are unjudgeable.
+  const daySealed = isFuture ? false : sealed.has(day);
   const clean = cleanDayOf(schedule, {
-    sealed: daySealed || day < todayKey,
+    sealed: isFuture ? false : daySealed || day < todayKey,
     isToday,
+    isFuture,
     nowMinutes,
   });
   return {
@@ -593,7 +597,7 @@ export function readHabitsSurface(db, today, now = new Date()) {
     days.push({
       day,
       scheduled: judged.scheduled,
-      sealed: sealed.has(day),
+      sealed: day <= todayKey && sealed.has(day),
       clean: judged.met,
       judged: judged.judged,
       misses: judged.misses,
@@ -601,12 +605,14 @@ export function readHabitsSurface(db, today, now = new Date()) {
     });
   }
 
-  // The rule's input: every day from the first recorded one to today, oldest
-  // first. Days with no fact are off days and cost nothing but one iteration.
+  // The rule's input: every day from the first recorded one to at most todayKey,
+  // oldest first. Future days are never judged by the streak even when the
+  // window is opened on a future date.
   /** @type {Array<{ day: string, scheduled: boolean, judged: boolean, met: boolean }>} */
   const ruleInput = [];
+  const ruleEnd = today < todayKey ? today : todayKey;
   let day = walkFrom;
-  while (day <= today) {
+  while (day <= ruleEnd) {
     ruleInput.push(judgeDay(day, todayKey, currentMinutes, sealed, schedules));
     day = shiftDay(day, 1);
   }

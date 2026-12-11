@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { reconcileBacklogForBlock } from './backlog.mjs';
 import { isDayKey, weekDays } from './day.mjs';
 import {
   findBlock,
@@ -208,6 +209,12 @@ function move(db, block, target, startMin, now) {
     db.prepare(
       'UPDATE blocks SET day = ?, start_min = ?, end_min = ? WHERE id = ?',
     ).run(target, to.startMin, to.endMin, block.id);
+
+    reconcileBacklogForBlock(
+      db,
+      { ...block, day: target, startMin: to.startMin, endMin: to.endMin },
+      now,
+    );
 
     return { ok: /** @type {true} */ (true) };
   });

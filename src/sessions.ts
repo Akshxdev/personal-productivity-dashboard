@@ -26,12 +26,16 @@ export interface BlockWindow {
   id: string;
   startMin: number;
   endMin: number;
+  /** True when displaced via interruption and sent to the backlog. */
+  interrupted?: boolean;
 }
 
 /**
  * A block's window contains the moment when it starts at or before it and ends
  * after it: half-open, so back-to-back blocks never both cover the same minute.
  * When windows overlap, the earliest start wins, so the answer is stable.
+ * Interrupted blocks are excluded: they were displaced into the backlog and
+ * must not be recommended again as active scheduled work.
  */
 export function blockCovering(
   blocks: readonly BlockWindow[],
@@ -39,6 +43,7 @@ export function blockCovering(
 ): BlockWindow | null {
   let covering: BlockWindow | null = null;
   for (const block of blocks) {
+    if (block.interrupted) continue;
     if (block.startMin <= nowMinutes && nowMinutes < block.endMin) {
       if (!covering || block.startMin < covering.startMin) covering = block;
     }

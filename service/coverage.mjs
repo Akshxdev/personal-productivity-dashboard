@@ -74,19 +74,29 @@ export function outcomeOf(coverage) {
  * `null` means the outcome is not knowable yet, and it is not `missed`:
  *
  * - the block has an open session: it is in progress;
+ * - it is on a future day: it has not happened yet;
  * - it is today and the block has not ended: it is not due yet.
  *
  * A sealed day is over, so nothing on it can still be ahead of us: every block
  * gets a band, even one whose session is still open. Sealing is the one fact
  * that turns "not knowable yet" into "knowable now". A past block with no work
- * is still `missed`, and a block on another day is judged by its coverage.
+ * is still `missed`, and a block on another past day is judged by its coverage.
  *
- * @param {{ coverage: number, endMin: number, hasOpenSession: boolean, isToday: boolean, nowMinutes: number, sealed: boolean }} input
+ * @param {{ coverage: number, endMin: number, hasOpenSession: boolean, isToday: boolean, isFuture?: boolean, nowMinutes: number, sealed: boolean }} input
  * @returns {Outcome | null}
  */
-export function outcomeForBlock({ coverage, endMin, hasOpenSession, isToday, nowMinutes, sealed }) {
+export function outcomeForBlock({
+  coverage,
+  endMin,
+  hasOpenSession,
+  isToday,
+  isFuture = false,
+  nowMinutes,
+  sealed,
+}) {
   if (sealed) return outcomeOf(coverage);
   if (hasOpenSession) return null;
+  if (isFuture) return null;
   if (isToday && endMin > nowMinutes) return null;
   return outcomeOf(coverage);
 }

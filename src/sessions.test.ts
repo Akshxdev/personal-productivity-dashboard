@@ -75,6 +75,23 @@ describe('resolveCurrentState', () => {
       blockId: 'earlier',
     });
   });
+
+  it('never recommends an interrupted block sent to backlog as Scheduled (#56)', () => {
+    const withInterrupted = [
+      { id: 'displaced', startMin: 1200, endMin: 1260, interrupted: true },
+    ];
+    expect(blockCovering(withInterrupted, 1215)).toBeNull();
+    expect(resolveCurrentState(withInterrupted, null, 1215)).toEqual({
+      state: 'nothing',
+      blockId: null,
+    });
+
+    const alongsideActive = [
+      { id: 'displaced', startMin: 1200, endMin: 1260, interrupted: true },
+      { id: 'active', startMin: 1200, endMin: 1260 },
+    ];
+    expect(blockCovering(alongsideActive, 1215)?.id).toBe('active');
+  });
 });
 
 describe('elapsedSeconds', () => {

@@ -429,7 +429,10 @@ export function enterBacklogInTransaction(db, entry) {
   const blockId = block.id;
 
   const tracked = findBacklogItemByBlock(db, blockId);
-  if (tracked) {
+  if (
+    tracked &&
+    !(tracked.status === 'rescheduled' && tracked.rescheduledBlockId === blockId)
+  ) {
     return invalid(
       'already_in_backlog',
       'That block is already in the backlog.',
@@ -523,6 +526,75 @@ export function enterBacklogInTransaction(db, entry) {
     throw new Error('The backlog item was written but cannot be read.');
   }
   return { ok: /** @type {true} */ (true), item, reopened: false };
+}
+
+/**
+ * True when a block's end is still ahead of `now`. Matches `outcomeForBlock` so
+ * a missed block edited into the future leaves the open queue at once.
+ *
+ * @param {string} dayKey
+ * @param {number} endMin
+ * @param {Date} now
+ * @returns {boolean}
+ */
+function isFutureWindow(dayKey, endMin, now) {
+  const todayKey = dayOf(now);
+  if (dayKey > todayKey) return true;
+  if (dayKey < todayKey) return false;
+  return endMin > minutesSinceDayStart(now);
+}
+
+/**
+ * Reconcile a block's single backlog item when the block is edited (renamed,
+ * resized or moved), inside the caller's transaction. Keeps the one-item-per-
+ * block invariant intact: never creates a duplicate or leaves an old title
+ * behind, and resolves a `missed` open item when its window moves into the
+ * future (the same item reopens if that future window is later missed).
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {import('./blocks.mjs').ProjectedBlock} block
+ * @param {Date} [now]
+ */
+export function reconcileBacklogForBlock(db, block, now = new Date()) {
+  const tracked = findBacklogItemByBlock(db, block.id);
+  if (!tracked) return;
+
+  const tracksSelf =
+    tracked.status === 'open' ||
+    (tracked.status === 'rescheduled' && tracked.rescheduledBlockId === block.id);
+  if (!tracksSelf) return;
+
+  const at = now.toISOString();
+  if (
+    tracked.status === 'open' &&
+    tracked.cause === 'missed' &&
+    isFutureWindow(block.day, block.endMin, now)
+  ) {
+    db.prepare(
+      `UPDATE backlog_items
+          SET day = ?, start_min = ?, end_min = ?, title = ?,
+              status = 'rescheduled', rescheduled_block_id = ?,
+              rescheduled_day = ?, resolved_at = ?, updated_at = ?
+        WHERE id = ?`,
+    ).run(
+      block.day,
+      block.startMin,
+      block.endMin,
+      block.title,
+      block.id,
+      block.day,
+      at,
+      at,
+      tracked.id,
+    );
+    return;
+  }
+
+  db.prepare(
+    `UPDATE backlog_items
+        SET day = ?, start_min = ?, end_min = ?, title = ?, updated_at = ?
+      WHERE id = ?`,
+  ).run(block.day, block.startMin, block.endMin, block.title, at, tracked.id);
 }
 
 /**
@@ -1006,14 +1078,19 @@ export function rebuildBacklog(db) {
             'backlog_note_written',
             'block_rescheduled',
             'block_completed',
-            'block_dropped'
+            'block_dropped',
+            'block_moved',
+            'block_resized',
+            'block_renamed'
           )
           ORDER BY at, rowid`,
       )
       .all();
 
     const findById = db.prepare('SELECT id, status FROM backlog_items WHERE id = ?');
-    const findByBlock = db.prepare('SELECT id FROM backlog_items WHERE block_id = ?');
+    const findByBlock = db.prepare(
+      'SELECT id, status, cause, rescheduled_block_id FROM backlog_items WHERE block_id = ?',
+    );
     const findByRescheduledBlock = db.prepare(
       'SELECT id FROM backlog_items WHERE rescheduled_block_id = ?',
     );
@@ -1051,6 +1128,19 @@ export function rebuildBacklog(db) {
           SET status = 'dropped', drop_reason = ?, resolved_at = ?, updated_at = ?
         WHERE id = ?`,
     );
+    const updateBlockTitle = db.prepare(
+      'UPDATE backlog_items SET title = ?, updated_at = ? WHERE id = ?',
+    );
+    const updateBlockWindow = db.prepare(
+      'UPDATE backlog_items SET day = ?, start_min = ?, end_min = ?, updated_at = ? WHERE id = ?',
+    );
+    const resolveSelfRescheduled = db.prepare(
+      `UPDATE backlog_items
+          SET day = ?, start_min = ?, end_min = ?,
+              status = 'rescheduled', rescheduled_block_id = ?,
+              rescheduled_day = ?, resolved_at = ?, updated_at = ?
+        WHERE id = ?`,
+    );
 
     let replayed = 0;
 
@@ -1067,6 +1157,68 @@ export function rebuildBacklog(db) {
         continue;
       }
       if (!isRecord(payload)) continue;
+
+      if (type === 'block_renamed') {
+        const blockId = payload.blockId;
+        if (typeof blockId !== 'string') continue;
+        const title = validateTitle(payload.to);
+        if (!title.ok) continue;
+        const tracked = findByBlock.get(blockId);
+        if (!tracked) continue;
+        const tracksSelf =
+          String(tracked.status) === 'open' ||
+          (String(tracked.status) === 'rescheduled' &&
+            tracked.rescheduled_block_id === blockId);
+        if (!tracksSelf) continue;
+        const result = updateBlockTitle.run(title.value, at, String(tracked.id));
+        if (Number(result.changes) > 0) replayed += 1;
+        continue;
+      }
+
+      if (type === 'block_moved' || type === 'block_resized') {
+        const blockId = payload.blockId;
+        if (typeof blockId !== 'string') continue;
+        const to = payload.to;
+        if (!isRecord(to)) continue;
+        const range = validateRange(to.startMin, to.endMin);
+        if (!range.ok) continue;
+        const toDay = isDayKey(to.day) ? String(to.day) : String(event.day);
+        if (!isDayKey(toDay)) continue;
+        const tracked = findByBlock.get(blockId);
+        if (!tracked) continue;
+        const tracksSelf =
+          String(tracked.status) === 'open' ||
+          (String(tracked.status) === 'rescheduled' &&
+            tracked.rescheduled_block_id === blockId);
+        if (!tracksSelf) continue;
+
+        const eventMs = Date.parse(at);
+        const resolveForward =
+          String(tracked.status) === 'open' &&
+          String(tracked.cause) === 'missed' &&
+          Number.isFinite(eventMs) &&
+          isFutureWindow(toDay, range.value.endMin, new Date(eventMs));
+        const result = resolveForward
+          ? resolveSelfRescheduled.run(
+              toDay,
+              range.value.startMin,
+              range.value.endMin,
+              blockId,
+              toDay,
+              at,
+              at,
+              String(tracked.id),
+            )
+          : updateBlockWindow.run(
+              toDay,
+              range.value.startMin,
+              range.value.endMin,
+              at,
+              String(tracked.id),
+            );
+        if (Number(result.changes) > 0) replayed += 1;
+        continue;
+      }
 
       const backlogId = payload.backlogId;
       if (typeof backlogId !== 'string') continue;

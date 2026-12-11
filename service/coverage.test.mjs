@@ -226,6 +226,20 @@ describe('outcomeForBlock', () => {
       }),
     ).toBe('partial');
   });
+
+  it('never marks a future-day block missed even when its clock window is earlier than nowMinutes', () => {
+    expect(
+      outcomeForBlock({
+        coverage: 0,
+        endMin: 60,
+        hasOpenSession: false,
+        isToday: false,
+        isFuture: true,
+        nowMinutes: 1206,
+        sealed: false,
+      }),
+    ).toBeNull();
+  });
 });
 
 describe('a day with planned but unworked blocks', () => {

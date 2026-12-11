@@ -23,8 +23,9 @@ import {
   validateNote,
   writeBacklogNote,
 } from './backlog.mjs';
-import { createBlock, findBlock, rebuildDay } from './blocks.mjs';
+import { createBlock, findBlock, rebuildDay, updateBlock } from './blocks.mjs';
 import { DAY_MINUTES } from './blocks.mjs';
+import { moveBlockToDay } from './week.mjs';
 import { closeDb, openDb } from './db.mjs';
 import { dayOf, minutesSinceDayStart } from './day.mjs';
 import { appendEvent } from './events.mjs';
@@ -931,5 +932,148 @@ describe('the backlog routes', () => {
     const removed = await fetch(`${server.url}/api/backlog/${id}`, { method: 'DELETE' });
     expect(removed.status).toBe(404);
     await expect(removed.json()).resolves.toMatchObject({ error: 'not_found' });
+  });
+});
+
+describe('reconciling backlog items on block edit (#56)', () => {
+  it('updates the single backlog item title and window without duplicating or orphaning', () => {
+    const block = seedBlock(db, {
+      day: TODAY,
+      startMin: 975,
+      endMin: 1005,
+      title: 'Design review',
+    });
+    // Now is 20:00 on TODAY; 16:15-16:45 has already ended.
+    const eightPm = new Date(2026, 11, 4, 20, 0, 0);
+    expect(sweepMissedBacklog(db, TODAY, eightPm)).toMatchObject({ entered: 1 });
+    const [initial] = readBacklog(db);
+    writeBacklogNote(db, initial.id, { note: 'Wait for notes.' }, eightPm);
+
+    const edited = updateBlock(
+      db,
+      block.id,
+      { title: 'Design review v2', endMin: 1035 },
+      new Date(2026, 11, 4, 20, 1, 0),
+    );
+    expect(edited?.ok).toBe(true);
+
+    const afterEdit = readBacklog(db);
+    expect(afterEdit).toHaveLength(1);
+    expect(afterEdit[0]).toMatchObject({
+      id: initial.id,
+      blockId: block.id,
+      title: 'Design review v2',
+      startMin: 975,
+      endMin: 1035,
+      status: 'open',
+      note: 'Wait for notes.',
+    });
+
+    // Re-sweeping the day never creates a duplicate row.
+    expect(sweepMissedBacklog(db, TODAY, new Date(2026, 11, 4, 20, 2, 0))).toMatchObject({
+      entered: 0,
+      existing: 1,
+    });
+    expect(readBacklog(db)).toHaveLength(1);
+
+    // Rebuilding from events preserves the exact reconciled item.
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(readBacklog(db)).toEqual(afterEdit);
+  });
+
+  it('resolves an open missed item when edited into the future, and reopens it if missed again', () => {
+    const block = seedBlock(db, {
+      day: TODAY,
+      startMin: 975,
+      endMin: 1005,
+      title: 'Design review',
+    });
+    const eightPm = new Date(2026, 11, 4, 20, 0, 0);
+    expect(sweepMissedBacklog(db, TODAY, eightPm)).toMatchObject({ entered: 1 });
+    const [initial] = readBacklog(db);
+    writeBacklogNote(db, initial.id, { note: 'Keep this note.' }, eightPm);
+
+    // Move forward to 21:00-22:00 today (in the future at 20:01).
+    const movedForward = updateBlock(
+      db,
+      block.id,
+      { title: 'Design review v2', startMin: 1260, endMin: 1320 },
+      new Date(2026, 11, 4, 20, 1, 0),
+    );
+    expect(movedForward?.ok).toBe(true);
+
+    const payload = readBacklogPayload(db, new Date(2026, 11, 4, 20, 1, 0));
+    expect(payload.openCount).toBe(0);
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0]).toMatchObject({
+      id: initial.id,
+      blockId: block.id,
+      title: 'Design review v2',
+      startMin: 1260,
+      endMin: 1320,
+      status: 'rescheduled',
+      rescheduledBlockId: block.id,
+      note: 'Keep this note.',
+    });
+
+    // Rebuilding before 22:00 keeps it resolved.
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(readBacklog(db)).toMatchObject([
+      { id: initial.id, status: 'rescheduled', title: 'Design review v2', note: 'Keep this note.' },
+    ]);
+
+    // After 22:05, if still unworked, sweeping reopens the SAME item cleanly.
+    const lateSweep = sweepMissedBacklog(db, TODAY, new Date(2026, 11, 4, 22, 5, 0));
+    expect(lateSweep).toMatchObject({ entered: 1, existing: 0 });
+    const reopened = readBacklog(db);
+    expect(reopened).toHaveLength(1);
+    expect(reopened[0]).toMatchObject({
+      id: initial.id,
+      blockId: block.id,
+      title: 'Design review v2',
+      status: 'open',
+      rescheduledBlockId: null,
+      note: 'Keep this note.',
+    });
+
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(readBacklog(db)).toEqual(reopened);
+  });
+
+  it('resolves an open missed item when moved to a future day via week move', () => {
+    const block = seedBlock(db, {
+      day: TODAY,
+      startMin: 975,
+      endMin: 1005,
+      title: 'Design review',
+    });
+    const eightPm = new Date(2026, 11, 4, 20, 0, 0);
+    expect(sweepMissedBacklog(db, TODAY, eightPm)).toMatchObject({ entered: 1 });
+
+    const moved = moveBlockToDay(
+      db,
+      block.id,
+      { day: '2026-12-05' },
+      new Date(2026, 11, 4, 20, 1, 0),
+    );
+    expect(moved?.ok).toBe(true);
+
+    const payload = readBacklogPayload(db, new Date(2026, 11, 4, 20, 1, 0));
+    expect(payload.openCount).toBe(0);
+    expect(payload.items).toHaveLength(1);
+    expect(payload.items[0]).toMatchObject({
+      blockId: block.id,
+      day: '2026-12-05',
+      status: 'rescheduled',
+      rescheduledDay: '2026-12-05',
+    });
+
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(readBacklog(db)).toHaveLength(1);
+    expect(readBacklog(db)[0]).toMatchObject({
+      blockId: block.id,
+      day: '2026-12-05',
+      status: 'rescheduled',
+    });
   });
 });

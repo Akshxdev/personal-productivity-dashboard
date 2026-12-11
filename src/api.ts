@@ -275,6 +275,8 @@ export interface DayBlock {
   coverage: number | null;
   /** The band `coverage` falls in. Null only for a cached row from before bands. */
   outcome: Outcome | null;
+  /** True when displaced via interruption and sent to the backlog. */
+  interrupted?: boolean;
 }
 
 export interface NewBlockInput {
@@ -858,6 +860,7 @@ function parseBlock(value: unknown): DayBlock | null {
     workedMinutes: isFiniteNumber(value.workedMinutes) ? value.workedMinutes : 0,
     coverage,
     outcome,
+    ...(value.interrupted === true ? { interrupted: true } : {}),
   };
 }
 

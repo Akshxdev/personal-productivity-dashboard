@@ -317,4 +317,23 @@ describe('the month route', () => {
     expect(wrong.status).toBe(405);
     expect(wrong.headers.get('allow')).toBe('GET, OPTIONS');
   });
+
+  it('never marks a future day as slipped when a block is deferred to 00:00-01:00 tomorrow (#56)', () => {
+    const database = freshDb();
+    // FIXTURE_NOW is 2026-12-04 20:00; 2026-12-05 00:00-01:00 is in the future.
+    seed(database, '2026-12-05', { startMin: 0, endMin: 60, title: 'Tomorrow early' });
+
+    const month = readMonthProjection(database, DECEMBER, FIXTURE_NOW);
+    expect(month.ok).toBe(true);
+    if (!month.ok) return;
+
+    const tomorrow = month.value.days.find((entry) => entry.day === '2026-12-05');
+    expect(tomorrow).toMatchObject({
+      day: '2026-12-05',
+      sealed: false,
+      slips: 0,
+      stats: { plannedMinutes: 60, workedMinutes: 0 },
+    });
+    expect(month.value.stats.slips).toBe(0);
+  });
 });
