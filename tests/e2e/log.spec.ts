@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { DAY_START_HOUR } from '../../service/day.mjs';
 
 /**
  * The Log drawer, driven the way a person drives it: a real browser, real
@@ -19,9 +20,6 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
  */
 
 const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
-/** The app's own day boundary, so "yesterday" means what the page means. */
-const DAY_START_HOUR = 5;
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');

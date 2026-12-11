@@ -1067,17 +1067,11 @@ export function DayGrid({
       }
 
       const target = roundRangeToGrid({ startMin: current.startMin, endMin: current.endMin });
-      const first = overlapsOf(target, blocks)[0];
-      if (first) {
-        const next: DraftBlock = {
-          ...current,
-          ...target,
-          error: `“${first.title}” is already at ${rangeLabel(first)}. Choose a free time.`,
-        };
-        draftRef.current = next;
-        setDraft(next);
-        return;
-      }
+      // A fresh block may share time with another one: stacking at a minute is
+      // how a burst is planned, and the day already marks the overlap. The
+      // refusal rule belongs to resizing and moving, which change a block that
+      // was somewhere else. The new overlap is named, never silent.
+      const overlaps = overlapsOf(target, blocks);
 
       const saving: DraftBlock = { ...current, ...target, status: 'saving', error: null };
       draftRef.current = saving;
@@ -1092,6 +1086,13 @@ export function DayGrid({
         window.setTimeout(() => {
           setJustCreatedId((current) => (current === created.id ? null : current));
         }, 220);
+        const first = overlaps[0];
+        if (first) {
+          setNotice({
+            kind: 'status',
+            text: `“${title}” overlaps “${first.title}”${overlaps.length > 1 ? ` and ${overlaps.length - 1} more` : ''} · both are marked.`,
+          });
+        }
         // The block arrives from the caller's state; focus it on the next paint.
         requestAnimationFrame(() => focusBlock(created.id));
         return;

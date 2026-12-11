@@ -230,12 +230,19 @@ describe('the timeline editor', () => {
     expect(gridSource).toContain("event.key === 'r' || event.key === 'R'");
   });
 
-  it('refuses a draft that would overlap instead of creating it', () => {
+  it('names a fresh draft overlap instead of hiding it, and still creates it', () => {
     const body = handlerBody(gridSource, 'commitDraft');
 
     expect(body).toContain('overlapsOf(target, blocks)');
-    expect(body).toContain('error:');
-    expect(body.indexOf('overlapsOf')).toBeLessThan(body.indexOf('onCreate'));
+    expect(body).toContain('both are marked');
+    expect(body.indexOf('await onCreate')).toBeLessThan(body.indexOf('both are marked'));
+  });
+
+  it('refuses a resize into another block with a reason', () => {
+    const body = handlerBody(gridSource, 'commitResize');
+
+    expect(body).toContain('resizeRefusal(block, target)');
+    expect(body).toContain("setNotice({ kind: 'error', text: refusal })");
   });
 
   it('rounds a Shift preview back to the quarter-hour record on commit', () => {
