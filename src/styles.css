@@ -303,11 +303,12 @@ body {
 .hour-label {
   position: absolute;
   left: calc(-1 * var(--gutter));
-  top: -6px;
+  top: 2px;
   width: 34px;
   text-align: right;
   font-family: var(--mono);
   font-size: var(--ui-type-data);
+  line-height: 1;
   font-variant-numeric: tabular-nums;
   /* Ink, not muted: at 10px the hour labels are read against the ground
      all day, and ink clears 14:1 there where muted sat near 7:1. */
@@ -817,16 +818,37 @@ body {
   pointer-events: none;
 }
 
-/* The first run is a sentence, not a screen: quiet, and never a click target. */
+/* The empty-day state stays visible inside the scrolled viewport, states what
+   is missing, and offers the one action that fixes it without blocking grid clicks.
+   Solid panel background keeps the now line from striking through the words. */
 .grid-empty {
-  position: absolute;
-  top: 18px;
-  left: 12px;
-  right: 12px;
-  margin: 0;
+  position: sticky;
+  top: var(--ui-space-4);
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-inner);
+  max-width: 34rem;
+  margin: var(--ui-space-3) auto;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
   font-size: var(--ui-type-meta);
   color: var(--muted);
   pointer-events: none;
+}
+
+.grid-empty-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--ui-type-meta);
+}
+
+.grid-empty-action {
+  pointer-events: auto;
 }
 
 /* ---------- the quick-start line ---------- */
@@ -3241,16 +3263,23 @@ body {
 .week-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--ui-gap-panel);
+  align-items: center;
+  gap: var(--ui-gap-inner) var(--ui-gap-panel);
   padding-block-end: var(--ui-gap-inner);
   border-bottom: 1px solid var(--hairline);
 }
 
 .week-nav {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--ui-gap-inner);
+}
+
+.week-nav .panel-button,
+.week-nav .panel-link {
+  flex: none;
+  white-space: nowrap;
 }
 
 .week-range {
@@ -3281,15 +3310,16 @@ body {
 .week-copy {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--ui-gap-inner);
   margin-left: auto;
 }
 
 .week-field {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   color: var(--muted);
@@ -3353,7 +3383,7 @@ body {
   display: grid;
   flex: 1;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(118px, 1fr);
+  grid-auto-columns: minmax(110px, 1fr);
   gap: var(--ui-gap-inner);
   min-width: 0;
   min-height: 0;
@@ -3636,10 +3666,10 @@ body {
    week is being planned. */
 .week-backlog {
   display: flex;
-  flex: 0 0 268px;
+  flex: 0 0 224px;
   flex-direction: column;
   gap: var(--ui-gap-inner);
-  width: 268px;
+  width: 224px;
   min-height: 0;
   /* Its border is the --ui-gap-panel gutter from the columns (week-main's
      gap); the content inside starts one panel gap further in. */
@@ -3881,6 +3911,11 @@ body {
     gap: var(--ui-gap-inner);
   }
 
+  .week-range {
+    flex: 1 1 100%;
+    order: -1;
+  }
+
   .week-copy {
     margin-left: 0;
   }
@@ -3998,9 +4033,9 @@ body {
 .month-nav {
   display: grid;
   grid-template-areas: 'main' 'actions';
-  flex: 1 1 240px;
+  flex: 0 1 28rem;
   inline-size: 100%;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -4019,7 +4054,7 @@ body {
     'title title title'
     'prev . next';
   align-items: center;
-  gap: 6px 9px;
+  gap: 4px 8px;
   inline-size: 100%;
   min-width: 0;
 }
@@ -4162,33 +4197,21 @@ body {
   color: var(--muted);
 }
 
-/* The selected day: the whole cell filled solid, ink on the dark ground.
-   It is the one clear selected state, and it is not today: today is only
-   the hollow ring round its number, drawn over this fill when the selected
-   day is today. Text and marks on the fill take the ground colour so they
-   stay legible and keep their shapes. */
+/* The selected day: dark ground with a warm accent fill tint and border,
+   matching DESIGN.md and Stitch (`queue-rail.html`) instead of a bright-white
+   box. Today's hollow accent ring remains legible over the tint. */
 .month-cell[data-selected='true'] {
-  background: var(--ink);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
 }
 
 .month-cell[data-selected='true'] .month-cell-day {
-  color: var(--ground);
+  color: var(--ink);
+  font-weight: 600;
 }
 
-.month-cell[data-selected='true'] .month-entries-dot {
-  background: var(--ground);
-}
-
-.month-cell[data-selected='true'] .month-bar-planned {
-  box-shadow: inset 0 0 0 1px var(--ground);
-}
-
-.month-cell[data-selected='true'] .month-bar-planned > span {
-  background: var(--ground);
-}
-
-.month-cell[data-selected='true'] .month-bar-worked > span {
-  background: var(--ground);
+.month-cell[data-selected='true'][data-today='true'] .month-cell-day {
+  border-color: var(--accent);
 }
 
 /* The one hover state, on ordinary and selected cells alike. Today adds
@@ -4392,8 +4415,9 @@ body {
 .month-key[data-kind='selected'] {
   width: 14px;
   height: 10px;
+  border: 1px solid var(--accent);
   border-radius: 3px;
-  background: var(--ink);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
 }
 
 .month-key[data-kind='today'] {
@@ -4742,11 +4766,11 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-1);
-  padding: var(--ui-gap-inner);
-  border: 1px solid var(--hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--panel);
+  gap: var(--ui-space-2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .cadence-capture-input,
@@ -4897,10 +4921,10 @@ body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--ui-space-1);
-  padding: var(--ui-edge-panel);
-  border: 1px dashed var(--hairline);
-  border-radius: var(--ui-radius-md);
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) 0;
+  border: 0;
+  border-radius: 0;
 }
 
 .cadence-pane-lead {
@@ -5340,13 +5364,6 @@ html[data-input-modality='pointer'] a:active {
   color: var(--warning);
 }
 
-/* The empty-day sentence sits on solid ground so the now line never
-   strikes through its words. */
-.day-grid .grid-empty {
-  padding: 2px 4px;
-  background: var(--ground);
-}
-
 /* One small button shape for every block action, in every state. */
 .block-action-btn {
   padding: 4px 10px;
@@ -5429,7 +5446,7 @@ html[data-input-modality='pointer'] .block-action-btn:active {
   background: var(--raised);
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.5;
   cursor: pointer;
 }
@@ -5472,7 +5489,7 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   padding: 6px 10px;
   border-radius: 6px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--ui-type-label);
   line-height: 1.4;
   cursor: pointer;
   outline: none;
@@ -5525,7 +5542,7 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   flex-direction: column;
   gap: 2px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.4;
 }
 
@@ -5534,7 +5551,7 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   border: 1px solid var(--line-strong);
   border-radius: 6px;
   background: var(--panel);
-  font-size: 13px;
+  font-size: var(--ui-type-label);
   user-select: text;
 }
 
@@ -5550,7 +5567,7 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   background: var(--panel);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5563,14 +5580,14 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
 .block-editor-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
   line-height: 1.4;
 }
 
 .block-editor-error {
   margin: 0;
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--ui-type-meta);
   line-height: 1.45;
 }
 
@@ -5584,7 +5601,7 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
 .block-editor-keys {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-type-meta);
 }
 
 /* A block with an action in flight says so where its other marks live. */

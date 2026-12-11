@@ -597,25 +597,24 @@ describe('one mark per fact', () => {
     expect(styleSource).not.toMatch(/\.month-cell\[data-today='true'\]\s*\{/);
   });
 
-  it('selected: one solid fill, distinct from today\u2019s ring, even on today itself', () => {
+  it('selected: dark ground with warm accent fill and border, distinct from today\u2019s ring, even on today itself', () => {
     const html = render({ selectedDay: '2026-12-03' });
     expect(html.match(/data-selected="true"/g)).toHaveLength(1);
     expect(html).toContain('selected, open the day and its note');
-    expect(rule(styleSource, ".month-cell[data-selected='true']")).toContain(
-      'background: var(--ink)',
-    );
+    const selectedRule = rule(styleSource, ".month-cell[data-selected='true']");
+    expect(selectedRule).toContain('border-color: var(--accent)');
+    expect(selectedRule).toContain('var(--accent)');
     expect(
       rule(styleSource, ".month-cell[data-selected='true'] .month-cell-day"),
-    ).toContain('color: var(--ground)');
-    // When today is the selected day both facts show, in their two shapes:
-    // the filled cell and the hollow ring, the ring redrawn in the ground
-    // colour so it still reads on the fill.
+    ).toContain('color: var(--ink)');
+    // When today is the selected day both facts show: the warm accent cell
+    // border/tint and the hollow accent ring round the number.
     const both = render({ selectedDay: TODAY });
     expect(both.match(/data-selected="true"/g)).toHaveLength(1);
     expect(both.match(/data-today="true"/g)).toHaveLength(1);
     expect(
       rule(styleSource, ".month-cell[data-selected='true'][data-today='true'] .month-cell-day"),
-    ).toContain('border-color: var(--ground)');
+    ).toContain('border-color: var(--accent)');
   });
 
   it('sealed: text and fill muted, no word, no glyph, still a button with its bars', () => {
@@ -692,11 +691,11 @@ describe('one mark per fact', () => {
     expect(html).not.toContain('data-kind="sealed"');
     expect(html).not.toContain('data-kind="slip"');
     expect(html).not.toContain('data-kind="note"');
-    // Shape, not colour alone: filled square, hollow ring, filled dot,
+    // Shape, not colour alone: bordered warm-tinted square, hollow ring, filled dot,
     // hollow bar, solid bar — no two agree in greyscale.
-    expect(rule(styleSource, ".month-key[data-kind='selected']")).toContain(
-      'background: var(--ink)',
-    );
+    const selectedKey = rule(styleSource, ".month-key[data-kind='selected']");
+    expect(selectedKey).toContain('border: 1px solid var(--accent)');
+    expect(selectedKey).toContain('var(--accent)');
     const todayKey = rule(styleSource, ".month-key[data-kind='today']");
     expect(todayKey).toContain('border-radius: 50%');
     expect(todayKey).toContain('background: transparent');

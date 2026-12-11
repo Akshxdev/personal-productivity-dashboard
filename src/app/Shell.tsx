@@ -8,6 +8,7 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from '@ui-sdk/react/drawer';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import {
   BACKLOG_PANEL_SELECTOR,
@@ -106,6 +107,13 @@ const VIEWS: readonly ViewDefinition[] = [
   { value: 'cadence', label: 'Cadence', keys: 'c', icon: 'cadence' },
 ];
 
+const VIEW_TITLE: Record<ShellView, string> = {
+  day: 'Day',
+  week: 'Week',
+  month: 'Month',
+  cadence: 'Cadence',
+};
+
 /** A day key (`YYYY-MM-DD`) as a local-noon date, or null when it is not a day key. Noon keeps DST edges off the label. */
 function dateForDayKey(key: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
@@ -189,6 +197,7 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
 function DaySurface({ ws }: { ws: Workspace }) {
   return (
     <div className="shell-day">
+      <h2 className="visually-hidden">Day schedule</h2>
       {/* One present-moment panel, outside the timeline: the strip says what
           is current and the quick-start line starts it. The timeline's own
           now line is the only mark of the present minute inside the grid, so
@@ -450,6 +459,7 @@ interface RailDrawerProps {
   title: string;
   /** The trigger's accessible name, which may be shorter than `title`. */
   triggerLabel: string;
+  triggerTitle?: string;
   triggerText: ReactNode;
   triggerClassName: string;
   open: boolean;
@@ -468,6 +478,7 @@ function RailDrawer({
   side,
   title,
   triggerLabel,
+  triggerTitle,
   triggerText,
   triggerClassName,
   open,
@@ -477,7 +488,7 @@ function RailDrawer({
 }: RailDrawerProps) {
   return (
     <Drawer side={side} open={open} onOpenChange={onOpenChange}>
-      <DrawerTrigger className={triggerClassName} aria-label={triggerLabel}>
+      <DrawerTrigger className={triggerClassName} aria-label={triggerLabel} title={triggerTitle}>
         {triggerText}
       </DrawerTrigger>
       <DrawerBackdrop className="shell-scrim" />
@@ -713,29 +724,42 @@ export function Shell() {
               </div>
             </div>
 
-            <div className="shell-head-actions">
-              <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
-                {VIEWS.map((definition) => (
-                  <ViewTab key={definition.value} {...definition} />
-                ))}
-              </TabsList>
-              <div className="shell-tools">
-                {snapshotScope === null ? null : (
-                  <div className="shell-export">
-                    <button
-                      type="button"
-                      className="shell-tool"
-                      onClick={exportSnapshot}
-                      disabled={!canExport}
-                      title={`Static snapshot of the ${snapshotScope}. Does not update.`}
-                    >
-                      Export .ics
-                    </button>
-                    <span className="shell-export-note">
-                      static snapshot · does not update
-                    </span>
-                  </div>
-                )}
+            <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
+              {VIEWS.map((definition) => (
+                <ViewTab key={definition.value} {...definition} />
+              ))}
+            </TabsList>
+
+            <div className="shell-head-right">
+              {ws.sealed || ws.status !== 'ok' ? (
+                <div className="shell-marks">
+                  {ws.sealed ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      sealed · read only
+                    </p>
+                  ) : null}
+                  {ws.status !== 'ok' ? (
+                    <p className="shell-mark" role="status">
+                      <span className="shell-mark-dot" aria-hidden="true" />
+                      {STATUS_MARK[ws.status]}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="shell-head-controls">
+                {!narrow && snapshotScope !== null ? (
+                  <button
+                    type="button"
+                    className="shell-tool"
+                    onClick={exportSnapshot}
+                    disabled={!canExport}
+                    title={`Static snapshot of the ${snapshotScope}. Does not update.`}
+                    aria-description="Static snapshot. Does not update."
+                  >
+                    Export .ics
+                  </button>
+                ) : null}
                 <AlertsControl
                   enabled={pageAlerts.enabled}
                   sound={pageAlerts.sound}
@@ -744,20 +768,6 @@ export function Shell() {
                   onSoundChange={pageAlerts.setSound}
                   onRequestNotifications={pageAlerts.requestNotifications}
                 />
-              </div>
-              <div className="shell-marks">
-                {ws.sealed ? (
-                  <p className="shell-mark" role="status">
-                    <span className="shell-mark-dot" aria-hidden="true" />
-                    sealed · read only
-                  </p>
-                ) : null}
-                {ws.status !== 'ok' ? (
-                  <p className="shell-mark" role="status">
-                    <span className="shell-mark-dot" aria-hidden="true" />
-                    {STATUS_MARK[ws.status]}
-                  </p>
-                ) : null}
                 <ManualButton
                   buttonRef={manualButtonRef}
                   onOpen={() => {
@@ -766,19 +776,17 @@ export function Shell() {
                   }}
                 />
                 {/* The gear entry: the record's location, its export and the
-                    wipe. It sits beside `?` because both are about the page
-                    rather than about the day, and it says when the last export
-                    was, because that is the one number a person needs to see
-                    without opening anything. */}
+                    wipe. Keeping it single-line preserves header alignment while
+                    `aria-label` and `title` still report the last export age. */}
                 <RailDrawer
                   side="end"
                   title="Storage"
                   triggerLabel={`Storage, last export ${storage.lastExportLabel}`}
+                  triggerTitle={`Storage, last export ${storage.lastExportLabel}`}
                   triggerText={
                     <>
                       <Icon name="storage" size={16} />
-                      <span>Storage</span>
-                      <span className="shell-tool-note">last export {storage.lastExportLabel}</span>
+                      <span className="shell-storage-label">Storage</span>
                     </>
                   }
                   triggerClassName="shell-tool shell-storage-trigger"
@@ -787,6 +795,25 @@ export function Shell() {
                 >
                   <StoragePanel storage={storage} />
                 </RailDrawer>
+                {narrow && snapshotScope !== null ? (
+                  <Menu
+                    onAction={(value) => {
+                      if (value === 'export') exportSnapshot();
+                    }}
+                  >
+                    <MenuTrigger
+                      className="shell-tool shell-more-trigger"
+                      aria-label="More actions"
+                    >
+                      <span aria-hidden="true">⋯</span>
+                    </MenuTrigger>
+                    <MenuContent className="shell-menu" align="end" aria-label="More actions">
+                      <MenuItem value="export" disabled={!canExport}>
+                        Export .ics (static snapshot)
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                ) : null}
               </div>
             </div>
           </header>
@@ -802,6 +829,9 @@ export function Shell() {
             )}
 
             <main className="shell-main">
+              <h1 className="visually-hidden">
+                {VIEW_TITLE[ws.view]} — {headerDateLabel(ws.displayedDay)}
+              </h1>
               {/* A backup that stopped happening outranks today's blocks: the
                   banner is above the alerts for exactly that reason. */}
               <StorageBanners storage={storage} />

@@ -1203,6 +1203,16 @@ export function DayGrid({
 
   const pending = pendingPatches ?? EMPTY_PATCHES;
 
+  const defaultCreateMinute = useMemo(() => {
+    const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
+    if (nowMinutes === null) return 9 * 60;
+    const clamped = Math.min(Math.max(nowMinutes, 0), latest);
+    return Math.min(
+      Math.ceil(clamped / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
+      latest,
+    );
+  }, [nowMinutes]);
+
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       // A block or a title input owns its own keys; only the grid itself acts.
@@ -1219,13 +1229,7 @@ export function DayGrid({
       if (event.key === 'Enter') {
         event.preventDefault();
         if (sealed || nowMinutes === null) return;
-        const latest = DAY_MINUTES - MIN_DURATION_MINUTES;
-        const now = Math.min(Math.max(nowMinutes, 0), latest);
-        const nextQuarter = Math.min(
-          Math.ceil(now / MIN_DURATION_MINUTES) * MIN_DURATION_MINUTES,
-          latest,
-        );
-        startDraft(nextQuarter);
+        startDraft(defaultCreateMinute);
         return;
       }
 
@@ -1238,7 +1242,7 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
+    [defaultCreateMinute, lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
   );
 
   const onGridClick = useCallback(
@@ -1861,11 +1865,25 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <p className="grid-empty" id={sealed ? sealedNoteId : undefined}>
-            {sealed
-              ? 'This day is sealed. Its plan cannot change.'
-              : 'No blocks yet. Click an hour, or focus the grid and press Enter.'}
-          </p>
+          <div className="grid-empty" id={sealed ? sealedNoteId : undefined}>
+            <p className="grid-empty-text">
+              {sealed
+                ? 'This day is sealed. Its plan cannot change.'
+                : 'No blocks yet. Click an hour, or add one now.'}
+            </p>
+            {!sealed ? (
+              <Button
+                type="button"
+                className="block-action-btn grid-empty-action"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  startDraft(defaultCreateMinute);
+                }}
+              >
+                Add a block
+              </Button>
+            ) : null}
+          </div>
         ) : sealed ? (
           <p className="grid-sealed" id={sealedNoteId} role="status">
             Sealed · this plan cannot change

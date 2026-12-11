@@ -132,6 +132,18 @@ describe('the grid a screen reader is given', () => {
     expect(html).toContain('aria-keyshortcuts="Control+Z"');
   });
 
+  it('shows a quiet empty state with one action on an empty unsealed day', () => {
+    const html = render({ blocks: [] });
+
+    expect(html).toContain('grid-empty');
+    expect(html).toContain('No blocks yet');
+    expect(html).toContain('>Add a block<');
+
+    const sealedHtml = render({ blocks: [], sealed: true });
+    expect(sealedHtml).toContain('This day is sealed.');
+    expect(sealedHtml).not.toContain('>Add a block<');
+  });
+
   it('marks a refused block as not saved, and never as saving', () => {
     const html = render({ unsavedIds: new Set(['b1']) });
 
