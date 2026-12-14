@@ -1511,6 +1511,27 @@
   margin-block-start: auto;
 }
 
+.shell-streak-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.shell-streak-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-kicker {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .shell-streak-line {
   display: flex;
   align-items: baseline;
@@ -1520,9 +1541,9 @@
 }
 
 .shell-streak-value {
-  color: var(--ui-accent);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-text-lg);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xl);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -1532,13 +1553,41 @@
   font-size: var(--ui-type-meta);
 }
 
-/* The streak panel's note is status prose at 12px on raised: ink, scoped
-   to this panel so other panels' notes keep their own treatment. */
-.shell-streak .shell-panel-note {
-  color: var(--ui-ink);
+.shell-streak-dot {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--ui-line-strong);
 }
 
-/* ---------- the month, compacted for the rail ---------- */
+.shell-streak-dot[data-active='true'] {
+  background: var(--ui-accent);
+}
+
+/* ---------- habits rail header ---------- */
+
+.shell-panel-habits .shell-panel-head {
+  align-items: center;
+}
+
+.shell-panel-habits .shell-panel-title {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.shell-panel-habits .shell-panel-toggle {
+  min-block-size: 24px;
+  padding: 2px var(--ui-space-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+}
+
+/* ---------- the month, borderless Stitch mini-calendar ---------- */
 
 .shell-panel-month {
   padding: 0;
@@ -1556,9 +1605,65 @@
   border-block-end: 0;
 }
 
-/* The rail inherits the one header grid from styles.css — title line,
-   Previous/Next line, This month grouped on the line below — and only
-   compacts it. */
+.month-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  inline-size: 100%;
+}
+
+.month-compact-head .month-range {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+
+.month-compact-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.month-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-text-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .month-icon-btn:hover {
+    border-color: var(--ui-line-strong);
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+}
+
+.month-today-pill {
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* Keep legacy rail nav hooks compact when compact=false */
 .shell-panel-month .month-nav {
   inline-size: 100%;
   gap: var(--ui-space-1);
@@ -1597,29 +1702,95 @@
 }
 
 .shell-panel-month .month-grid {
-  border-spacing: 2px;
+  border-collapse: collapse;
+  border-spacing: 0;
 }
 
 .shell-panel-month .month-weekday-head {
-  padding-block-end: 2px;
+  padding-block-end: var(--ui-space-1);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
   text-align: center;
 }
 
-.shell-panel-month .month-cell-button,
-.shell-panel-month .month-cell-static {
+.shell-panel-month .month-weekday-head abbr {
+  text-decoration: none;
+}
+
+.shell-panel-month .month-board-compact .month-cell {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.shell-panel-month .month-board-compact .month-week[data-active-week='true'] .month-cell {
+  background: var(--ui-accent-soft);
+  border-block: 1px solid color-mix(in srgb, var(--ui-accent) 45%, transparent);
+}
+
+.shell-panel-month .month-board-compact .month-week[data-active-week='true'] .month-cell:first-child {
+  border-inline-start: 1px solid color-mix(in srgb, var(--ui-accent) 45%, transparent);
+  border-start-start-radius: var(--ui-radius-sm);
+  border-end-start-radius: var(--ui-radius-sm);
+}
+
+.shell-panel-month .month-board-compact .month-week[data-active-week='true'] .month-cell:last-child {
+  border-inline-end: 1px solid color-mix(in srgb, var(--ui-accent) 45%, transparent);
+  border-start-end-radius: var(--ui-radius-sm);
+  border-end-end-radius: var(--ui-radius-sm);
+}
+
+.shell-panel-month .month-board-compact .month-cell-button,
+.shell-panel-month .month-board-compact .month-cell-static {
+  align-items: center;
+  justify-content: center;
   gap: 2px;
-  min-block-size: 36px;
-  padding: 3px 2px;
+  min-block-size: 30px;
+  padding: 2px;
+  border-radius: var(--ui-radius-sm);
+}
+
+.shell-panel-month .month-board-compact .month-cell[data-selected='true'] .month-cell-button {
+  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--ui-accent);
+}
+
+.shell-panel-month .month-board-compact .month-cell[data-today='true'] .month-cell-day {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.shell-panel-month .month-board-compact .month-cell[data-selected='true'][data-today='true'] .month-cell-day {
+  border-color: transparent;
+  color: var(--ui-ink);
 }
 
 .shell-panel-month .month-cell-day {
   min-inline-size: 18px;
+  block-size: 18px;
   padding: 0 2px;
   font-size: var(--ui-type-meta);
 }
 
-.shell-panel-month .month-bars {
+.shell-panel-month .month-board-compact .month-entries-dot {
+  display: none;
+}
+
+.shell-panel-month .month-board-compact .month-bars {
+  display: none;
+  inline-size: 75%;
   gap: 1px;
+  margin-top: 0;
+}
+
+.shell-panel-month .month-board-compact .month-cell[data-has-planned='true'] .month-bars,
+.shell-panel-month .month-board-compact .month-cell[data-has-worked='true'] .month-bars {
+  display: flex;
+}
+
+.shell-panel-month .month-board-compact .month-bar {
+  block-size: 2px;
 }
 
 /* ---------- the backlog and radio, flat on the rail grid ---------- */
@@ -1789,8 +1960,8 @@
   inline-size: 46%;
 }
 
-.shell-rail .habits-rail button,
-.shell-sheet-body .habits-rail button {
+.shell-rail .habits-rail .habits-grid button,
+.shell-sheet-body .habits-rail .habits-grid button {
   inline-size: 100%;
   min-block-size: 24px;
 }

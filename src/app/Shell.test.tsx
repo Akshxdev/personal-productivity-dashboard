@@ -706,7 +706,6 @@ describe('the token file is the only place a colour is written', () => {
       ['.habits-day-head', habits, '--ui-raised'],
       [".habits-day-head[data-verdict='off']", habits, '--ui-raised'],
       ['.shell-streak-unit', shellCss, '--ui-raised'],
-      ['.shell-streak .shell-panel-note', shellCss, '--ui-raised'],
     ];
     for (const [selector, source, background] of textCases) {
       const body = ruleBody(source, selector);

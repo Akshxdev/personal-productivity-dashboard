@@ -70,6 +70,15 @@ const STATUS_MARK: Record<Exclude<MonthStatus, 'ok'>, string> = {
 };
 
 const WEEKDAY_HEAD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const WEEKDAY_COMPACT = [
+  { short: 'M', full: 'Monday' },
+  { short: 'T', full: 'Tuesday' },
+  { short: 'W', full: 'Wednesday' },
+  { short: 'T', full: 'Thursday' },
+  { short: 'F', full: 'Friday' },
+  { short: 'S', full: 'Saturday' },
+  { short: 'S', full: 'Sunday' },
+];
 
 /**
  * The class every cell button carries. The grid's key handler finds the focused
@@ -169,7 +178,9 @@ export interface MonthBoardProps {
   onThisMonth: () => void;
   onBackToDay: () => void;
   onRetry: () => void;
-  /** A cell was chosen: that day on the schedule, and its note open. */
+  /** Compact Stitch rail mode: single-row header, borderless cells, active week band. */
+  compact?: boolean;
+  /** A cell was chosen: that day on the schedule. */
   onOpenDay: (day: string) => void;
 }
 
@@ -185,6 +196,7 @@ export function MonthBoard({
   onThisMonth,
   onBackToDay,
   onRetry,
+  compact = false,
   onOpenDay,
 }: MonthBoardProps) {
   const gridRef = useRef<HTMLTableElement | null>(null);
@@ -255,33 +267,77 @@ export function MonthBoard({
           : 'bad answer · nothing cached for this month'
         : STATUS_MARK[status];
 
+  const activeAnchor = selectedDay ?? today;
+  const isCurrentMonth = month.month === today.slice(0, 7);
+
   return (
-    <section className="month-board" ref={boardRef} tabIndex={-1} aria-label="Month">
+    <section
+      className={compact ? 'month-board month-board-compact' : 'month-board'}
+      ref={boardRef}
+      tabIndex={-1}
+      aria-label="Month"
+    >
       <div className="month-toolbar">
-        <div className="month-nav" role="group" aria-label="Choose the month">
-          <div className="month-nav-main">
-            <button type="button" className="panel-button" onClick={onPrevMonth}>
-              ‹ Previous
-            </button>
+        {compact ? (
+          <div className="month-compact-head" role="group" aria-label="Choose the month">
             <h2 className="month-range">{monthLabel(month.month)}</h2>
-            <button type="button" className="panel-button" onClick={onNextMonth}>
-              Next ›
-            </button>
+            <div className="month-compact-nav">
+              {!isCurrentMonth ? (
+                <button
+                  type="button"
+                  className="month-today-pill motion-press"
+                  onClick={onThisMonth}
+                  title="Jump to this month"
+                >
+                  This month
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="month-icon-btn motion-press"
+                onClick={onPrevMonth}
+                aria-label="Previous month"
+                title="Previous month"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="month-icon-btn motion-press"
+                onClick={onNextMonth}
+                aria-label="Next month"
+                title="Next month"
+              >
+                ›
+              </button>
+            </div>
           </div>
-          <div className="month-nav-actions">
-            <button type="button" className="panel-link" onClick={onThisMonth}>
-              This month
-            </button>
-            <button
-              type="button"
-              className="panel-link month-back"
-              onClick={onBackToDay}
-              title="Back to the day (d)"
-            >
-              Back to the day
-            </button>
+        ) : (
+          <div className="month-nav" role="group" aria-label="Choose the month">
+            <div className="month-nav-main">
+              <button type="button" className="panel-button" onClick={onPrevMonth}>
+                ‹ Previous
+              </button>
+              <h2 className="month-range">{monthLabel(month.month)}</h2>
+              <button type="button" className="panel-button" onClick={onNextMonth}>
+                Next ›
+              </button>
+            </div>
+            <div className="month-nav-actions">
+              <button type="button" className="panel-link" onClick={onThisMonth}>
+                This month
+              </button>
+              <button
+                type="button"
+                className="panel-link month-back"
+                onClick={onBackToDay}
+                title="Back to the day (d)"
+              >
+                Back to the day
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
         <p className="month-total mono" data-known={hasRead ? 'true' : 'false'}>
           <span>
@@ -348,16 +404,26 @@ export function MonthBoard({
           </caption>
           <thead>
             <tr>
-              {WEEKDAY_HEAD.map((label) => (
-                <th key={label} scope="col" className="month-weekday-head">
-                  {label}
-                </th>
-              ))}
+              {compact
+                ? WEEKDAY_COMPACT.map((day) => (
+                    <th key={day.full} scope="col" className="month-weekday-head">
+                      <abbr title={day.full}>{day.short}</abbr>
+                    </th>
+                  ))
+                : WEEKDAY_HEAD.map((label) => (
+                    <th key={label} scope="col" className="month-weekday-head">
+                      {label}
+                    </th>
+                  ))}
             </tr>
           </thead>
           <tbody>
             {weeks.map((week) => (
-              <tr key={week[0]} className="month-week">
+              <tr
+                key={week[0]}
+                className="month-week"
+                data-active-week={week.includes(activeAnchor) ? 'true' : undefined}
+              >
                 {week.map((day) => (
                   <MonthCell
                     key={day}
@@ -448,6 +514,8 @@ function MonthCell({
       data-selected={showSelected ? 'true' : undefined}
       data-sealed={interactive && entry.sealed ? 'true' : undefined}
       data-known={entry.known ? 'true' : 'false'}
+      data-has-planned={entry.known && entry.stats.plannedMinutes > 0 ? 'true' : undefined}
+      data-has-worked={entry.known && entry.stats.workedMinutes > 0 ? 'true' : undefined}
       data-before={before ? 'true' : undefined}
     >
       {interactive ? (

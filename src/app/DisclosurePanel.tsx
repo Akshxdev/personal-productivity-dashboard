@@ -39,6 +39,8 @@ export interface DisclosurePanelProps {
   className?: string | undefined;
   /** Optional icon, decorative beside the title. */
   icon?: IconName | undefined;
+  /** Compact Stitch rail header: uppercase kicker and short Hide/Show toggle. */
+  compact?: boolean | undefined;
   children: ReactNode;
 }
 
@@ -53,15 +55,17 @@ export function DisclosurePanel({
   closedNote,
   className = 'shell-panel',
   icon,
+  compact = false,
   children,
 }: DisclosurePanelProps) {
   const name = title.toLowerCase();
+  const fullLabel = open ? `Hide ${name}` : `Show ${name}`;
 
   return (
     <section className={className} aria-label={title} data-open={open ? 'true' : 'false'}>
       <div className="shell-panel-head">
         <h2 className="shell-panel-title">
-          {icon ? <Icon name={icon} size={16} /> : null}
+          {!compact && icon ? <Icon name={icon} size={16} /> : null}
           <span>{title}</span>
         </h2>
         {meta ? <span className="shell-panel-meta">{meta}</span> : null}
@@ -72,9 +76,10 @@ export function DisclosurePanel({
           aria-expanded={open}
           aria-controls={open ? controls : undefined}
           aria-keyshortcuts={shortcut}
+          aria-label={fullLabel}
           onClick={onToggle}
         >
-          {open ? `Hide ${name}` : `Show ${name}`}
+          {compact ? (open ? 'Hide' : 'Show') : fullLabel}
         </button>
       </div>
       {open ? (

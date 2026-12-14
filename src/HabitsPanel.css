@@ -418,3 +418,390 @@
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
 }
+
+/* ---------- Compact Stitch Rail Mode & @ui-sdk Dialogs ---------- */
+
+.habits-rail-compact {
+  gap: var(--ui-space-2);
+}
+
+.habits-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.habits-compact-kicker {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.habits-compact-empty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.habits-compact-empty-row .habits-empty {
+  white-space: nowrap;
+}
+
+.habits-compact-foot {
+  display: flex;
+  justify-content: flex-start;
+  padding-block-start: var(--ui-space-1);
+}
+
+.habits-add-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-block-size: 26px;
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-add-toggle:hover {
+    border-color: var(--ui-line-strong);
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+}
+
+.habits-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+}
+
+.habits-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+  padding-block: 3px;
+}
+
+.habits-compact-name-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ui-space-1);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 2px 4px;
+  margin-inline-start: -4px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-compact-name-btn:hover {
+    background: var(--ui-panel);
+    color: var(--ui-accent);
+  }
+}
+
+.habits-compact-title {
+  overflow: hidden;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habits-compact-streak {
+  flex: none;
+  color: var(--ui-accent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.habits-compact-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  flex: 0 0 auto;
+}
+
+.habits-compact-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Stitch 14x14 rounded square habit ticks in rail mode */
+.habits-rail-compact .habits-tick {
+  flex: 0 0 14px;
+  inline-size: 14px;
+  block-size: 14px;
+  min-block-size: 14px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid var(--ui-line-strong);
+  background: transparent;
+}
+
+.habits-rail-compact .habits-tick[data-ticked='true'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+}
+
+.habits-rail-compact .habits-tick-mark {
+  display: none;
+}
+
+.habits-rail-compact .habits-tick[data-unsaved='true'] {
+  border-color: var(--ui-warn);
+  background: var(--ui-warn);
+}
+
+.habits-rail-compact .habits-retire-details {
+  position: relative;
+  margin-block-start: 0;
+}
+
+.habits-rail-compact .habits-retire {
+  min-block-size: 18px;
+  padding-inline: 4px;
+  color: var(--ui-ink-muted);
+  opacity: 0.7;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-compact-row:hover .habits-retire {
+    opacity: 1;
+  }
+}
+
+.habits-rail-compact .habits-retire-confirm {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  z-index: 20;
+  inline-size: 196px;
+  box-shadow: var(--ui-shadow);
+}
+
+/* ---------- @ui-sdk/react/dialog modals ---------- */
+
+.habits-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--ui-scrim);
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.habits-dialog-backdrop[data-starting-style],
+.habits-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.habits-dialog {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  z-index: 61;
+  inline-size: min(22rem, calc(100vw - var(--ui-space-6)));
+  block-size: auto;
+  max-block-size: calc(100dvh - var(--ui-space-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow);
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+
+.habits-dialog[data-starting-style],
+.habits-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
+}
+
+.habits-dialog[data-ending-style] {
+  transition-duration: var(--ui-motion-fast);
+}
+
+.habits-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.habits-dialog-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.habits-dialog-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-text-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.habits-dialog-desc {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.habits-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.habits-dialog-label {
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+}
+
+.habits-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
+  margin-block-start: var(--ui-space-1);
+}
+
+.habits-dialog-submit {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 600;
+}
+
+.habits-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--ui-space-1);
+  text-align: center;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+}
+
+.habits-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--ui-space-1);
+}
+
+.habits-cal-empty {
+  aspect-ratio: 1;
+}
+
+.habits-cal-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font-size: var(--ui-type-meta);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.habits-cal-cell[data-ticked='true'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 600;
+}
+
+.habits-cal-cell[data-today='true']:not([data-ticked='true']) {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+.habits-cal-cell[data-before='true'],
+.habits-cal-cell[data-future='true'] {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  cursor: default;
+}
+
+.habits-cal-cell:disabled {
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .habits-add-toggle,
+  .habits-compact-name-btn,
+  .habits-dialog-backdrop,
+  .habits-dialog {
+    transition: none;
+    transform: none;
+  }
+}

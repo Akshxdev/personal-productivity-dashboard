@@ -51,7 +51,6 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
-import { streakUnit, streakZeroReason } from '../habits';
 import { shiftWeek } from '../week';
 import { Icon, type IconName } from '../ui/Icon';
 import '../ui/tokens.css';
@@ -287,37 +286,42 @@ function RailMonth({ ws }: { ws: Workspace }) {
         onBackToDay={() => ws.setView('day')}
         onRetry={() => ws.setMonthReload((count) => count + 1)}
         onOpenDay={ws.openDay}
+        compact
       />
     </section>
   );
 }
 
-/** The streak is a fact about habits, shown once beside them. */
+/** The streak is a fact about habits, pinned cleanly at the bottom-left. */
 function RailStreak({ ws }: { ws: Workspace }) {
   const streak = ws.habits?.streak ?? null;
-  const zeroReason =
-    ws.habits !== null && ws.habits.streak.current === 0
-      ? streakZeroReason(ws.habits.lastJudgedDay)
-      : null;
+  const count = streak ? streak.current : null;
 
   return (
-    <section className="shell-panel shell-streak" aria-label="Streak">
-      <div className="shell-panel-head">
-        <h2 className="shell-panel-title">
-          <Icon name="habits" size={16} />
-          <span>Streak</span>
-        </h2>
-        <span className="shell-panel-meta">{streak ? `${streak.best} best` : '—'}</span>
+    <section
+      className="shell-panel shell-streak"
+      aria-label="Streak"
+      title={streak ? `Best streak: ${streak.best} ${streak.best === 1 ? 'day' : 'days'}` : undefined}
+    >
+      <div className="shell-streak-row">
+        <div className="shell-streak-copy">
+          <div className="shell-panel-head">
+            <h2 className="shell-panel-title shell-kicker">Streak</h2>
+          </div>
+          <p className="shell-streak-line">
+            <span className="shell-streak-value">{count !== null ? count : '—'}</span>
+            <span className="shell-streak-unit">
+              {count === null ? '—' : count === 1 ? 'day' : 'days'}
+            </span>
+          </p>
+        </div>
+        <span
+          className="shell-streak-dot"
+          data-active={streak && streak.current > 0 ? 'true' : 'false'}
+          role="status"
+          aria-label={streak && streak.current > 0 ? 'Streak active' : 'Streak at zero'}
+        />
       </div>
-      <p className="shell-streak-line">
-        <span className="shell-streak-value">{streak ? streak.current : '—'}</span>
-        <span className="shell-streak-unit">
-          {streak ? streakUnit(streak.current) : 'not read yet'}
-        </span>
-      </p>
-      <p className="shell-panel-note">
-        {zeroReason ?? 'An off day neither extends nor breaks the streak.'}
-      </p>
     </section>
   );
 }
@@ -370,12 +374,13 @@ function LeftRail({ ws }: { ws: Workspace }) {
           shell forgets to keep. */}
       <DisclosurePanel
         title="Habits"
-        icon="habits"
+        className="shell-panel shell-panel-habits"
         open={ws.habitsOpen}
         onToggle={() => (ws.habitsOpen ? ws.closeHabits() : ws.setHabitsOpen(true))}
         toggleRef={ws.habitsToggleRef}
         shortcut="h"
         controls="habits-panel"
+        compact
       >
         <HabitsPanel
           payload={ws.habits}
@@ -386,6 +391,8 @@ function LeftRail({ ws }: { ws: Workspace }) {
           onCreate={ws.handleCreateHabit}
           onRetire={ws.handleRetireHabit}
           onRetry={ws.retryHabits}
+          compact
+          hideHeading
         />
       </DisclosurePanel>
       <RailStreak ws={ws} />
