@@ -123,9 +123,9 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
-    // The right rail is focus slot, backlog, radio and the minimal utilities.
+    // The right rail is focus timer, backlog, radio and the minimal utilities.
     for (const surface of [
-      'shell-rail-focus',
+      'data-slot="focus-timer"',
       'class="backlog"',
       'class="radio"',
       'shell-utility-bar',
@@ -137,8 +137,8 @@ describe('Shell at the three widths', () => {
     expect(rightRail).not.toContain('rail-log');
     expect(rightRail).not.toContain('shell-rail-preview');
     expect(rightRail).not.toContain('month-board');
-    // Order: focus slot first, backlog, radio, then the pinned utility bar.
-    expect(rightRail.indexOf('shell-rail-focus')).toBeLessThan(
+    // Order: focus timer first, backlog, radio, then the pinned utility bar.
+    expect(rightRail.indexOf('data-slot="focus-timer"')).toBeLessThan(
       rightRail.indexOf('class="backlog"'),
     );
     expect(rightRail.indexOf('class="backlog"')).toBeLessThan(
@@ -346,40 +346,25 @@ describe("the day view's present panel, rail and drawers", () => {
     return css.slice(start, end + 1);
   }
 
-  it('groups the strip and the quick-start in one present panel, outside the timeline', () => {
+  it('groups the strip and the quick-start in the right-rail focus card, outside the timeline', () => {
     const html = renderShell(1280, SEEN);
-    // Structure, not presence: one present panel holding the strip first and
-    // the quick-start second, with the timeline after and outside it. Every
-    // class string could survive in the page while the grouping is lost;
-    // the slices below fail then, which a page-wide search would not.
-    expect(occurrences(html, 'class="shell-present"')).toBe(1);
-    const presentStart = html.indexOf('<div class="shell-present">');
+    expect(occurrences(html, 'data-slot="focus-timer"')).toBe(1);
+    const presentStart = html.indexOf('class="shell-present shell-focus-card"');
     const scrollStart = html.indexOf('class="shell-day-scroll"');
     expect(presentStart).toBeGreaterThan(-1);
-    expect(scrollStart).toBeGreaterThan(presentStart);
-    // The panel's own contents, by tag balance: a sibling after the panel
-    // is in the same document-order slice but outside the grouping.
-    let depth = 0;
-    let presentEnd = -1;
-    for (const match of html.slice(presentStart).matchAll(/<div\b[^>]*>|<\/div>/g)) {
-      depth += match[0].startsWith('</') ? -1 : 1;
-      if (depth === 0) {
-        presentEnd = presentStart + (match.index ?? 0);
-        break;
-      }
-    }
-    expect(presentEnd, 'the present panel closes').toBeGreaterThan(presentStart);
-    const present = html.slice(presentStart, presentEnd);
+    expect(scrollStart).toBeGreaterThan(-1);
+    expect(presentStart).toBeGreaterThan(scrollStart);
+    const present = html.slice(presentStart);
     const stripAt = present.indexOf('current-strip');
     const quickAt = present.indexOf('quick-start');
     expect(stripAt).toBeGreaterThan(-1);
     expect(quickAt).toBeGreaterThan(stripAt);
     expect(present).not.toContain('now-line');
     expect(present).not.toContain('day-grid');
-    // The timeline keeps the only mark of the present minute, after the panel.
-    // (`now-line-tab` rides inside it, so the exact class is what is counted.)
+    // The timeline keeps the only mark of the present minute inside the day scroll.
     expect(occurrences(html, 'class="now-line"')).toBe(1);
     expect(html.indexOf('class="now-line"')).toBeGreaterThan(scrollStart);
+    expect(html.indexOf('class="now-line"')).toBeLessThan(presentStart);
     expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
     expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
   });

@@ -273,30 +273,13 @@
   background: var(--ui-rail);
 }
 
-/* Reserved slot at the top of the right rail (Issue #60's Focus Timer). It
-   takes no space, border or gap until a surface is mounted inside it. */
-.shell-rail > .shell-rail-focus:empty,
-.shell-sheet-body > .shell-rail-focus:empty {
-  display: none;
-}
-
-.shell-rail > .shell-rail-focus:empty + *,
-.shell-sheet-body > .shell-rail-focus:empty + * {
-  padding-block-start: 0;
-  border-block-start: 0;
-}
-
-/* A rail panel never shrinks below its content: the rail (and the sheet
-   body at narrow widths) is the scroll port, so overflow scrolls instead
-   of compressing a panel — the streak row at the bottom included — until
-   its own rows clip inside its box. */
 .shell-rail > *,
 .shell-sheet-body > * {
   flex: 0 0 auto;
 }
 
-.shell-rail > * + *,
-.shell-sheet-body > * + * {
+.shell-rail > :not(:first-child),
+.shell-sheet-body > :not(:first-child) {
   padding-block-start: var(--ui-space-3);
   border-block-start: 1px solid var(--ui-hairline);
 }
@@ -1793,6 +1776,40 @@
   block-size: 2px;
 }
 
+.month-compact-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-2);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+}
+
+.month-compact-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.month-compact-swatch-day {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 1.5px solid var(--ui-accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+}
+
+.month-compact-swatch-week {
+  display: inline-block;
+  inline-size: 16px;
+  block-size: 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 60%, transparent);
+  border-radius: 2px;
+  background: var(--ui-accent-soft);
+}
+
 /* ---------- the backlog and radio, flat on the rail grid ---------- */
 
 .shell-rail .backlog,
@@ -1891,8 +1908,10 @@
 
 .shell-rail .radio,
 .shell-sheet-body .radio {
-  padding: 0;
-  border: 0;
+  padding-inline: 0;
+  padding-block-end: 0;
+  border-inline: 0;
+  border-block-end: 0;
   border-radius: 0;
   background: transparent;
 }

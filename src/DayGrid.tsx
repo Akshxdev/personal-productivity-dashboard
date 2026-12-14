@@ -254,6 +254,7 @@ export function DayGrid({
   const [undoError, setUndoError] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftBlock | null>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
+  const [hoverMin, setHoverMin] = useState<number | null>(null);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [sessionStartId, setSessionStartId] = useState<string | null>(null);
   const prevRunningId = useRef<string | null>(null);
@@ -1365,6 +1366,40 @@ export function DayGrid({
   const ghostBelow = drag ? drag.range.startMin < 60 : false;
   const titleOfBlock = (id: string) => blocks.find((block) => block.id === id)?.title ?? 'the next block';
 
+  const onBlockLayerPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (
+        sealed ||
+        draft !== null ||
+        drag !== null ||
+        event.pointerType !== 'mouse' ||
+        event.target !== event.currentTarget
+      ) {
+        if (hoverMin !== null) setHoverMin(null);
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const y = event.clientY - rect.top;
+      if (y < 0 || y > GRID_HEIGHT) {
+        if (hoverMin !== null) setHoverMin(null);
+        return;
+      }
+      const snapped = snappedMinutesAtOffset(y, HOUR_HEIGHT, SNAP_MINUTES);
+      const clamped = Math.max(0, Math.min(DAY_MINUTES - MIN_DURATION_MINUTES, snapped));
+      if (clamped !== hoverMin) setHoverMin(clamped);
+    },
+    [drag, draft, hoverMin, sealed],
+  );
+
+  const onBlockLayerPointerLeave = useCallback(() => {
+    setHoverMin(null);
+  }, []);
+
+  const hoverRange =
+    hoverMin !== null && !sealed && draft === null && drag === null
+      ? createRange(hoverMin)
+      : null;
+
   return (
     <div
       className="day-grid"
@@ -1506,7 +1541,25 @@ export function DayGrid({
         })}
       </div>
 
-      <div className="block-layer" onClick={onGridClick}>
+      <div
+        className="block-layer"
+        onClick={onGridClick}
+        onPointerMove={onBlockLayerPointerMove}
+        onPointerLeave={onBlockLayerPointerLeave}
+      >
+        {hoverRange ? (
+          <div
+            className="grid-hover-slot"
+            style={{
+              top: blockTop(hoverRange.startMin, HOUR_HEIGHT),
+              height: blockHeight(hoverRange, HOUR_HEIGHT),
+            }}
+            aria-hidden="true"
+          >
+            <span className="grid-hover-slot-time mono">{rangeLabel(hoverRange)}</span>
+            <span className="grid-hover-slot-cta">+ Schedule</span>
+          </div>
+        ) : null}
         {displayedBlocks.map((block, index) => {
           const conflict = conflicts.has(block.id);
           const selected = selectedId === block.id;
@@ -1837,7 +1890,7 @@ export function DayGrid({
 
         {draft && draftRange ? (
           <article
-            className={`block block-draft${conflicts.has(draft.id) ? ' block-conflict' : ''}${draft.status === 'failed' ? ' block-unsaved' : ''}`}
+            className={`block block-draft motion-slot-enter${conflicts.has(draft.id) ? ' block-conflict' : ''}${draft.status === 'failed' ? ' block-unsaved' : ''}`}
             style={{
               ...columnStyle(draft.id),
               top: blockTop(draftRange.startMin, HOUR_HEIGHT),

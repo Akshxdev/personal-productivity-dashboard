@@ -454,8 +454,18 @@
 
 .habits-compact-foot {
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
   padding-block-start: var(--ui-space-1);
+}
+
+.habits-all-toggle {
+  color: var(--ui-accent);
+}
+
+.habits-all-dialog {
+  inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
 }
 
 .habits-add-toggle {

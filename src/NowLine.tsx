@@ -23,6 +23,7 @@ export function NowLine({ minutes }: NowLineProps) {
       aria-hidden="true"
     >
       <span className="now-line-tab">{formatDayMinutes(minutes)}</span>
+      <span className="now-line-dot motion-live-pulse" />
     </div>
   );
 }

@@ -45,14 +45,8 @@
   border: 0;
 }
 
-/* The line a focused field shows about the keys it owns. It stays
-   out of document flow both hidden and shown, floating directly under
-   the focused wrapper so revealing or blurring it never shifts sibling
-   controls out from under a click. */
-:where(*:has(> .keyboard-hint):not(.block-draft)) {
-  position: relative;
-}
-
+/* Screen-reader-only field hints attached via aria-describedby (never pop
+   a floating tooltip box over adjacent UI on :focus-within). */
 .keyboard-hint {
   position: absolute;
   width: 1px;
@@ -65,36 +59,6 @@
   white-space: nowrap;
   border: 0;
   pointer-events: none;
-}
-
-*:focus-within > .keyboard-hint {
-  top: calc(100% + var(--ui-space-1));
-  left: 0;
-  z-index: 10;
-  width: max-content;
-  max-width: 100%;
-  height: auto;
-  margin: 0;
-  padding: var(--ui-space-1) var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
-  box-shadow: var(--ui-shadow);
-  overflow: visible;
-  clip: auto;
-  clip-path: none;
-  white-space: normal;
-  font-size: var(--ui-type-meta);
-  line-height: 1.4;
-  color: var(--ui-muted);
-}
-
-/* QuickStart sits at the bottom of .shell-present, whose resting
-   overflow: hidden would otherwise clip the floating hint. */
-.shell .shell-present:has(> .quick-start:focus-within) {
-  position: relative;
-  z-index: 20;
-  overflow: visible;
 }
 
 html,
@@ -320,21 +284,59 @@ body {
   inset: 0;
 }
 
+.grid-hover-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border: 1px dashed color-mix(in srgb, var(--ui-action) 55%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-action) 8%, transparent);
+  color: var(--ui-action);
+  font-size: var(--ui-type-meta);
+  pointer-events: none;
+  transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .grid-hover-slot {
+    display: flex;
+  }
+
+  .block:hover {
+    border-color: color-mix(in srgb, var(--ui-action) 50%, var(--hairline));
+    background: color-mix(in srgb, var(--ui-action) 7%, var(--panel));
+  }
+}
+
+.grid-hover-slot-time,
+.grid-hover-slot-cta {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
 .block {
   position: absolute;
   left: 0;
   padding: 4px 10px 8px;
   overflow: hidden;
-  background: var(--panel);
+  background: color-mix(in srgb, var(--ui-action) 4%, var(--panel));
   border: 1px solid var(--hairline);
-  /* The left edge is the outcome band: one colour per band, glancing only. */
-  border-left-width: 2px;
+  /* The left edge is the status/outcome band: Stitch sage by default,
+     upgrading on outcome or live running state. */
+  border-left-width: 3px;
+  border-left-color: var(--ui-action-strong);
   border-radius: 6px;
   cursor: grab;
   touch-action: none;
   user-select: none;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     box-shadow var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
@@ -572,7 +574,10 @@ body {
 }
 
 .block[data-running='true'] {
-  border-color: var(--accent);
+  border-color: var(--ui-accent);
+  border-left-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 9%, var(--panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-accent) 28%, transparent);
 }
 
 .block-title {
@@ -857,24 +862,23 @@ body {
   pointer-events: none;
 }
 
-/* The empty-day state stays visible inside the scrolled viewport, states what
-   is missing, and offers the one action that fixes it without blocking grid clicks.
-   Solid panel background keeps the now line from striking through the words. */
+/* The empty-day state stays quiet and non-intrusive at the top of the day
+   timeline without dropping a heavy bordered card across early hours. */
 .grid-empty {
   position: sticky;
-  top: var(--ui-space-4);
+  top: var(--ui-space-2);
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-gap-inner);
-  max-width: 34rem;
-  margin: var(--ui-space-3) auto;
+  max-width: 30rem;
+  margin: var(--ui-space-2) auto;
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-md);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
   font-size: var(--ui-type-meta);
   color: var(--muted);
   pointer-events: none;
@@ -1597,7 +1601,7 @@ body {
   left: 0;
   right: 0;
   height: 0;
-  border-top: 1px solid var(--accent);
+  border-top: 1px solid var(--ui-live);
   z-index: 6;
   pointer-events: none;
 }
@@ -1610,13 +1614,23 @@ body {
   text-align: center;
   font-family: var(--mono);
   font-size: var(--ui-type-data);
+  font-weight: 600;
   line-height: 14px;
   font-variant-numeric: tabular-nums;
-  color: var(--ground);
-  background: var(--accent);
-  border-radius: 2px;
-  /* The tab sits in the same gutter as the hour labels; the ring cuts it clear. */
+  color: var(--ui-ground);
+  background: var(--ui-live);
+  border-radius: 3px;
   box-shadow: 0 0 0 2px var(--ground);
+}
+
+.now-line-dot {
+  position: absolute;
+  left: -3px;
+  top: -3.5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-live);
 }
 
 /* ---------- the log ---------- */

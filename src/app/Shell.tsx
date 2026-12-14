@@ -187,58 +187,64 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   );
 }
 
-/** The centre's Day view: the plan, the present moment, and the way in. */
-function DaySurface({ ws }: { ws: Workspace }) {
+/** Stitch Focus Timer card: current session/block + sleek quick-start line. */
+function FocusTimerCard({ ws, compact = false }: { ws: Workspace; compact?: boolean }) {
+  return (
+    <div
+      className={compact ? 'shell-present shell-focus-card shell-focus-card-compact' : 'shell-present shell-focus-card'}
+      data-slot="focus-timer"
+    >
+      <CurrentStrip
+        state={ws.present.state}
+        loading={ws.visiblePlan === null && ws.status === 'ok'}
+        title={ws.stripTitle}
+        windowLabel={ws.stripWindow}
+        note={ws.stripNote}
+        queued={ws.present.state === 'current' ? ws.present.queued : null}
+        elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
+        busy={ws.sessionBusy}
+        error={ws.sessionError}
+        canStart={ws.canStart}
+        onStart={() => {
+          if (ws.present.named) ws.toggleSession(ws.present.named);
+        }}
+        onStop={() => {
+          const running = ws.present.openSession?.blockId;
+          if (running) ws.runSessionWrite('stop', running);
+        }}
+      />
+
+      <QuickStart
+        title={ws.quickTitle}
+        busy={ws.quickBusy || ws.interrupt !== null}
+        error={ws.quickError}
+        running={
+          ws.present.state === 'current'
+            ? {
+                title:
+                  ws.present.named?.title ??
+                  ws.present.openSession?.title ??
+                  'This block',
+              }
+            : null
+        }
+        inputRef={ws.quickInputRef}
+        onTitleChange={(value) => {
+          ws.setQuickTitle(value);
+          if (ws.quickError) ws.setQuickError(null);
+        }}
+        onStart={ws.handleQuickStart}
+      />
+    </div>
+  );
+}
+
+/** The centre's Day view: full-height breathing timeline on desktop; compact focus card on narrow screens. */
+function DaySurface({ ws, showFocus = false }: { ws: Workspace; showFocus?: boolean }) {
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
-      {/* One present-moment panel, outside the timeline: the strip says what
-          is current and the quick-start line starts it. The timeline's own
-          now line is the only mark of the present minute inside the grid, so
-          the input no longer pretends to sit at that minute. */}
-      <div className="shell-present">
-        <CurrentStrip
-          state={ws.present.state}
-          loading={ws.visiblePlan === null && ws.status === 'ok'}
-          title={ws.stripTitle}
-          windowLabel={ws.stripWindow}
-          note={ws.stripNote}
-          queued={ws.present.state === 'current' ? ws.present.queued : null}
-          elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
-          busy={ws.sessionBusy}
-          error={ws.sessionError}
-          canStart={ws.canStart}
-          onStart={() => {
-            if (ws.present.named) ws.toggleSession(ws.present.named);
-          }}
-          onStop={() => {
-            const running = ws.present.openSession?.blockId;
-            if (running) ws.runSessionWrite('stop', running);
-          }}
-        />
-
-        <QuickStart
-          title={ws.quickTitle}
-          busy={ws.quickBusy || ws.interrupt !== null}
-          error={ws.quickError}
-          running={
-            ws.present.state === 'current'
-              ? {
-                  title:
-                    ws.present.named?.title ??
-                    ws.present.openSession?.title ??
-                    'This block',
-                }
-              : null
-          }
-          inputRef={ws.quickInputRef}
-          onTitleChange={(value) => {
-            ws.setQuickTitle(value);
-            if (ws.quickError) ws.setQuickError(null);
-          }}
-          onStart={ws.handleQuickStart}
-        />
-      </div>
+      {showFocus ? <FocusTimerCard ws={ws} compact /> : null}
 
       <div className="shell-day-scroll" ref={ws.scrollRef}>
         <DayGrid
@@ -400,12 +406,11 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The right rail: focus slot, backlog, radio, and the minimal Notes/Log bar. */
+/** The right rail: focus timer, backlog, radio, and the minimal Notes/Log bar. */
 function RightRail({ ws }: { ws: Workspace }) {
   return (
     <>
-      {/* Reserved for Issue #60's Focus Timer; empty and hidden until then. */}
-      <div className="shell-rail-focus" data-slot="focus-timer" aria-hidden="true" />
+      <FocusTimerCard ws={ws} />
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -713,7 +718,7 @@ export function Shell() {
         onDismiss={pageAlerts.dismiss}
       />
       <TabsPanel className="shell-view" value="day">
-        <DaySurface ws={ws} />
+        <DaySurface ws={ws} showFocus={narrow} />
       </TabsPanel>
       <TabsPanel className="shell-view" value="week">
         <WeekBoard

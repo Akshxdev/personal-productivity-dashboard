@@ -447,13 +447,26 @@ export function MonthBoard({
           row (has entries), then its two bars (planned, worked). Sealed
           has no glyph to list — it only mutes — and a dimmed cell is the
           absence of marks, not a mark. */}
-      <p className="month-legend mono">
-        <span className="month-key" data-kind="selected" aria-hidden="true" /> selected
-        <span className="month-key" data-kind="today" aria-hidden="true" /> today
-        <span className="month-key" data-kind="entries" aria-hidden="true" /> has entries
-        <span className="month-key" data-kind="planned" aria-hidden="true" /> planned
-        <span className="month-key" data-kind="worked" aria-hidden="true" /> worked
-      </p>
+      {compact ? (
+        <div className="month-compact-legend" aria-hidden="true">
+          <span className="month-compact-legend-item">
+            <span className="month-compact-swatch-day" />
+            <span>Active day</span>
+          </span>
+          <span className="month-compact-legend-item">
+            <span className="month-compact-swatch-week" />
+            <span>Current week</span>
+          </span>
+        </div>
+      ) : (
+        <p className="month-legend mono">
+          <span className="month-key" data-kind="selected" aria-hidden="true" /> selected
+          <span className="month-key" data-kind="today" aria-hidden="true" /> today
+          <span className="month-key" data-kind="entries" aria-hidden="true" /> has entries
+          <span className="month-key" data-kind="planned" aria-hidden="true" /> planned
+          <span className="month-key" data-kind="worked" aria-hidden="true" /> worked
+        </p>
+      )}
     </section>
   );
 }

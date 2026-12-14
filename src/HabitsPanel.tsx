@@ -54,6 +54,8 @@ const STATUS_MARK: Record<Exclude<HabitsStatus, 'ok'>, string> = {
   'not-cached': 'not cached · storage full',
 };
 
+const MAX_RAIL_HABITS = 4;
+
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'narrow' });
 
 function weekdayLetter(day: string): string {
@@ -115,6 +117,7 @@ export function HabitsPanel({
   const [newError, setNewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [allOpen, setAllOpen] = useState(false);
   const [calendarHabitId, setCalendarHabitId] = useState<string | null>(null);
   const [retiringId, setRetiringId] = useState<string | null>(null);
   const [justTicked, setJustTicked] = useState<string | null>(null);
@@ -370,8 +373,13 @@ export function HabitsPanel({
           </p>
         )
       ) : compact ? (
-        <div className="habits-compact-list" role="list" aria-label="Daily habits">
-          {habits.map((habit, habitIndex) => {
+        (() => {
+          const visibleHabits = habits.slice(0, MAX_RAIL_HABITS);
+          const hasOverflow = habits.length > MAX_RAIL_HABITS;
+          const renderCompactHabitRow = (
+            habit: (typeof habits)[number],
+            habitIndex: number,
+          ) => {
             const sortedTicks = [...habit.ticks].sort();
             const startDay = sortedTicks[0] ?? today ?? '';
             const visibleDays = days.filter((entry) => !startDay || entry.day >= startDay);
@@ -396,7 +404,10 @@ export function HabitsPanel({
                   type="button"
                   className="habits-compact-name-btn"
                   title="View streak calendar"
-                  onClick={() => setCalendarHabitId(habit.id)}
+                  onClick={() => {
+                    setAllOpen(false);
+                    setCalendarHabitId(habit.id);
+                  }}
                 >
                   <span className="habits-compact-title">{habit.title}</span>
                   {habitStreak > 0 ? (
@@ -482,103 +493,137 @@ export function HabitsPanel({
                 </div>
               </div>
             );
-          })}
-          {hideHeading ? <div className="habits-compact-foot">{addHabitDialog}</div> : null}
-          {(() => {
-            const calHabit = habits.find((h) => h.id === calendarHabitId) ?? null;
-            if (!calHabit) return null;
-            const tickSet = new Set(calHabit.ticks);
-            const startDay = [...calHabit.ticks].sort()[0] ?? today ?? '';
-            const anchorDay = today ?? days[days.length - 1]?.day ?? '2026-12-15';
-            const [yearStr, monthStr] = anchorDay.split('-');
-            const year = Number(yearStr) || 2026;
-            const monthIdx = (Number(monthStr) || 12) - 1;
-            const firstOfMonth = new Date(year, monthIdx, 1);
-            const monthTitle = new Intl.DateTimeFormat('en-GB', {
-              month: 'long',
-              year: 'numeric',
-            }).format(firstOfMonth);
-            const startOffset = (firstOfMonth.getDay() + 6) % 7;
-            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-            const calCells: Array<string | null> = [
-              ...Array.from({ length: startOffset }, () => null),
-              ...Array.from(
-                { length: daysInMonth },
-                (_, idx) => `${yearStr}-${monthStr}-${String(idx + 1).padStart(2, '0')}`,
-              ),
-            ];
-            const dayByKey = new Map(days.map((entry) => [entry.day, entry]));
-            return (
-              <Dialog
-                open
-                onOpenChange={(next) => {
-                  if (!next) setCalendarHabitId(null);
-                }}
-              >
-                <DialogBackdrop className="habits-dialog-backdrop" />
-                <DialogContent className="habits-dialog habits-cal-dialog">
-                  <div className="habits-dialog-head">
-                    <DialogTitle className="habits-dialog-title">{calHabit.title}</DialogTitle>
-                    <DialogClose className="habits-dialog-close" aria-label="Close">
-                      ×
-                    </DialogClose>
-                  </div>
-                  <DialogDescription className="habits-dialog-desc">
-                    {monthTitle} · {calHabit.ticks.length}{' '}
-                    {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · started{' '}
-                    {startDay || anchorDay}
-                  </DialogDescription>
-                  <div className="habits-cal-weekdays mono" aria-hidden="true">
-                    <span>M</span>
-                    <span>T</span>
-                    <span>W</span>
-                    <span>T</span>
-                    <span>F</span>
-                    <span>S</span>
-                    <span>S</span>
-                  </div>
-                  <div className="habits-cal-grid">
-                    {calCells.map((dayKey, idx) => {
-                      if (!dayKey) {
-                        return (
-                          <span key={`empty-${idx}`} className="habits-cal-empty" aria-hidden="true" />
-                        );
-                      }
-                      const liveEntry = dayByKey.get(dayKey);
-                      const isTicked = liveEntry
-                        ? liveEntry.ticks[calHabit.id] === true
-                        : tickSet.has(dayKey);
-                      const isTodayCell = dayKey === anchorDay;
-                      const beforeStart = Boolean(startDay && dayKey < startDay);
-                      const isFuture = dayKey > anchorDay;
-                      const canToggle = Boolean(liveEntry && !liveEntry.sealed && !busy && !beforeStart);
-                      return (
-                        <button
-                          key={dayKey}
-                          type="button"
-                          className="habits-cal-cell mono"
-                          data-ticked={isTicked ? 'true' : undefined}
-                          data-today={isTodayCell ? 'true' : undefined}
-                          data-before={beforeStart ? 'true' : undefined}
-                          data-future={isFuture ? 'true' : undefined}
-                          disabled={!canToggle}
-                          aria-label={`${calHabit.title} on ${dayKey}: ${
-                            isTicked ? 'completed' : 'not completed'
-                          }`}
-                          onClick={() => {
-                            if (canToggle) onTick(calHabit.id, dayKey, !isTicked);
-                          }}
-                        >
-                          {Number(dayKey.slice(8, 10))}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </DialogContent>
-              </Dialog>
-            );
-          })()}
-        </div>
+          };
+
+          return (
+            <div className="habits-compact-list" role="list" aria-label="Daily habits">
+              {visibleHabits.map(renderCompactHabitRow)}
+              {hideHeading || hasOverflow ? (
+                <div className="habits-compact-foot">
+                  {hideHeading ? addHabitDialog : null}
+                  {hasOverflow ? (
+                    <Dialog open={allOpen} onOpenChange={setAllOpen}>
+                      <DialogTrigger className="habits-add-toggle habits-all-toggle motion-press">
+                        <span>Open all ({habits.length})</span>
+                      </DialogTrigger>
+                      <DialogBackdrop className="habits-dialog-backdrop" />
+                      <DialogContent className="habits-dialog habits-all-dialog">
+                        <div className="habits-dialog-head">
+                          <DialogTitle className="habits-dialog-title">
+                            All habits ({habits.length})
+                          </DialogTitle>
+                          <DialogClose className="habits-dialog-close" aria-label="Close">
+                            ×
+                          </DialogClose>
+                        </div>
+                        <DialogDescription className="habits-dialog-desc">
+                          Click any habit to inspect its streak calendar, or tick recent days.
+                        </DialogDescription>
+                        <div className="habits-compact-list" role="list" aria-label="All daily habits">
+                          {habits.map(renderCompactHabitRow)}
+                        </div>
+                      </DialogContent>
+                    </Dialog>
+                  ) : null}
+                </div>
+              ) : null}
+              {(() => {
+                const calHabit = habits.find((h) => h.id === calendarHabitId) ?? null;
+                if (!calHabit) return null;
+                const tickSet = new Set(calHabit.ticks);
+                const startDay = [...calHabit.ticks].sort()[0] ?? today ?? '';
+                const anchorDay = today ?? days[days.length - 1]?.day ?? '2026-12-15';
+                const [yearStr, monthStr] = anchorDay.split('-');
+                const year = Number(yearStr) || 2026;
+                const monthIdx = (Number(monthStr) || 12) - 1;
+                const firstOfMonth = new Date(year, monthIdx, 1);
+                const monthTitle = new Intl.DateTimeFormat('en-GB', {
+                  month: 'long',
+                  year: 'numeric',
+                }).format(firstOfMonth);
+                const startOffset = (firstOfMonth.getDay() + 6) % 7;
+                const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+                const calCells: Array<string | null> = [
+                  ...Array.from({ length: startOffset }, () => null),
+                  ...Array.from(
+                    { length: daysInMonth },
+                    (_, idx) => `${yearStr}-${monthStr}-${String(idx + 1).padStart(2, '0')}`,
+                  ),
+                ];
+                const dayByKey = new Map(days.map((entry) => [entry.day, entry]));
+                return (
+                  <Dialog
+                    open
+                    onOpenChange={(next) => {
+                      if (!next) setCalendarHabitId(null);
+                    }}
+                  >
+                    <DialogBackdrop className="habits-dialog-backdrop" />
+                    <DialogContent className="habits-dialog habits-cal-dialog">
+                      <div className="habits-dialog-head">
+                        <DialogTitle className="habits-dialog-title">{calHabit.title}</DialogTitle>
+                        <DialogClose className="habits-dialog-close" aria-label="Close">
+                          ×
+                        </DialogClose>
+                      </div>
+                      <DialogDescription className="habits-dialog-desc">
+                        {monthTitle} · {calHabit.ticks.length}{' '}
+                        {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · started{' '}
+                        {startDay || anchorDay}
+                      </DialogDescription>
+                      <div className="habits-cal-weekdays mono" aria-hidden="true">
+                        <span>M</span>
+                        <span>T</span>
+                        <span>W</span>
+                        <span>T</span>
+                        <span>F</span>
+                        <span>S</span>
+                        <span>S</span>
+                      </div>
+                      <div className="habits-cal-grid">
+                        {calCells.map((dayKey, idx) => {
+                          if (!dayKey) {
+                            return (
+                              <span key={`empty-${idx}`} className="habits-cal-empty" aria-hidden="true" />
+                            );
+                          }
+                          const liveEntry = dayByKey.get(dayKey);
+                          const isTicked = liveEntry
+                            ? liveEntry.ticks[calHabit.id] === true
+                            : tickSet.has(dayKey);
+                          const isTodayCell = dayKey === anchorDay;
+                          const beforeStart = Boolean(startDay && dayKey < startDay);
+                          const isFuture = dayKey > anchorDay;
+                          const canToggle = Boolean(liveEntry && !liveEntry.sealed && !busy && !beforeStart);
+                          return (
+                            <button
+                              key={dayKey}
+                              type="button"
+                              className="habits-cal-cell mono"
+                              data-ticked={isTicked ? 'true' : undefined}
+                              data-today={isTodayCell ? 'true' : undefined}
+                              data-before={beforeStart ? 'true' : undefined}
+                              data-future={isFuture ? 'true' : undefined}
+                              disabled={!canToggle}
+                              aria-label={`${calHabit.title} on ${dayKey}: ${
+                                isTicked ? 'completed' : 'not completed'
+                              }`}
+                              onClick={() => {
+                                if (canToggle) onTick(calHabit.id, dayKey, !isTicked);
+                              }}
+                            >
+                              {Number(dayKey.slice(8, 10))}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                );
+              })()}
+            </div>
+          );
+        })()
       ) : (
         <table className="habits-grid" ref={gridRef} onKeyDown={onGridKeyDown}>
           <caption className="visually-hidden">
