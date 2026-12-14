@@ -30,6 +30,14 @@ export type EngineRequest =
       readonly path: string
       readonly body?: unknown
     }
+  | { readonly type: 'webmcp-list'; readonly requestId: string }
+  | {
+      readonly type: 'webmcp-call'
+      readonly requestId: string
+      readonly name: string
+      readonly args?: unknown
+      readonly confirmed?: boolean
+    }
 
 export type EngineResponse =
   | ({ readonly type: 'ready' } & BootReport)

@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { startDataWorker } from './worker-boot';
+import { installWebMcp } from './webmcp';
 import { installPressModality } from './app/pressModality';
 import { Shell } from './app/Shell';
 
@@ -22,7 +23,13 @@ if (!container) {
  * `?legacy=1` keeps `fetch` instead (#34): the worker is not started at all, so
  * there is no port for `api.ts` to prefer.
  */
-startDataWorker(window.location.search);
+const worker = startDataWorker(window.location.search);
+
+/**
+ * WebMCP is a strict no-op unless the browser exposes a model context and the
+ * data worker is running; the tool schemas live in the worker's lazy chunk.
+ */
+void installWebMcp({ port: worker });
 
 /**
  * Records the last input modality on <html> so the press scale applies to

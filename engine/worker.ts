@@ -60,7 +60,24 @@ export function startWorker(
   let engine: Engine | null = null
   let bootFailure: string | null = null
   let router: Promise<Router> | null = null
+  let webmcpTools: Promise<typeof import('./webmcp-tools')> | null = null
   const queued: EngineRequest[] = []
+
+  /**
+   * The WebMCP registry is a lazy ES-module worker chunk: it is imported only
+   * when an agent asks for tools or calls one, so the verbose schemas and
+   * dispatcher never join the page's classic IIFE entry bundle (ADR 0008).
+   */
+  function webmcpToolsFor(): Promise<typeof import('./webmcp-tools')> {
+    if (!webmcpTools) {
+      const loading = import('./webmcp-tools')
+      webmcpTools = loading
+      loading.catch(() => {
+        if (webmcpTools === loading) webmcpTools = null
+      })
+    }
+    return webmcpTools
+  }
 
   /**
    * The router is built on first use, not at boot: a page that only asks the
@@ -217,6 +234,35 @@ export function startWorker(
             },
             reply.transfer,
           )
+          return
+        }
+        case 'webmcp-list': {
+          const tools = await webmcpToolsFor()
+          post({
+            type: 'result',
+            requestId: request.requestId,
+            value: { tools: tools.listWebMcpTools() },
+          })
+          return
+        }
+        case 'webmcp-call': {
+          const tools = await webmcpToolsFor()
+          // Build the service-shaped mirror only when a valid call reaches
+          // the router: an unknown tool, bad arguments or a refused
+          // confirmation must not pay for (or depend on) opening it.
+          const surface = {
+            handle: async (next: {
+              readonly method: string
+              readonly path: string
+              readonly body?: unknown
+            }) => (await routerFor(running)).handle(next),
+          }
+          const result = await tools.callWebMcpTool(surface, {
+            name: request.name,
+            ...(request.args !== undefined ? { args: request.args } : {}),
+            ...(request.confirmed !== undefined ? { confirmed: request.confirmed } : {}),
+          })
+          post({ type: 'result', requestId: request.requestId, value: result })
           return
         }
         default: {
