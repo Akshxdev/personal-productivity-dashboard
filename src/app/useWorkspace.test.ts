@@ -43,13 +43,35 @@ describe('a write in another tab', () => {
     // workspace's when guard adds the hand-rolled modal dialogs (manual,
     // note, log) that are not SDK layers, and focused selects. No global
     // key is dispatched by a hand-rolled window listener any more.
-    for (const id of ['day', 'week', 'month', 'cadence', 'backlog', 'habits', 'log', 'note', 'session']) {
+    for (const id of ['day', 'week', 'cadence', 'backlog', 'habits', 'log', 'note', 'session']) {
       expect(workspaceSource).toContain(`GLOBAL_SHORTCUT_KEYS.${id}`);
       expect(workspaceSource).toContain(`shortcutDescription('${id}')`);
     }
+    expect(workspaceSource).not.toContain('GLOBAL_SHORTCUT_KEYS.month');
     expect(workspaceSource).toContain("import { useShortcut } from '@ui-sdk/react/shortcuts'");
     expect(workspaceSource).toContain('pageShortcutsAllowed');
     expect(workspaceSource).toContain("allowOpenDialogId: 'log-drawer'");
     expect(workspaceSource).not.toContain("window.addEventListener('keydown', onKeyDown)");
+  });
+
+  it('exposes the Add block request signal and keeps the backlog open by default', () => {
+    expect(workspaceSource).toContain('const [backlogOpen, setBacklogOpen] = useState(true)');
+    expect(workspaceSource).toContain('const [addBlockSignal, setAddBlockSignal] = useState(0)');
+    expect(workspaceSource).toContain('const requestAddBlock = useCallback');
+    expect(workspaceSource).toContain("setView('day')");
+    expect(workspaceSource).toContain('addBlockSignal');
+    expect(workspaceSource).toContain('requestAddBlock');
+    expect(workspaceSource).toContain('progress');
+  });
+
+  it('derives the rail progress summary from existing day/week payloads', () => {
+    const start = workspaceSource.indexOf('const progress = useMemo');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = workspaceSource.slice(start, workspaceSource.indexOf('return {', start));
+    expect(body).toContain('readWeek?.stats');
+    expect(body).toContain('visiblePlan?.stats');
+    expect(body).toContain('weekRangeLabel');
+    expect(body).toContain('formatDuration');
+    expect(body).not.toContain('fetch');
   });
 });

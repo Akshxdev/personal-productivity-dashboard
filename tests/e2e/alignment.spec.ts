@@ -49,18 +49,22 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const leftRail = document.querySelector('.shell-rail-left')!;
       const leftRailRect = leftRail.getBoundingClientRect();
       const leftPad = parseFloat(getComputedStyle(leftRail).paddingLeft);
-      const leftPanels = Array.from(leftRail.children).map((el) => {
-        const r = el.getBoundingClientRect();
-        return { left: r.left, right: r.right };
-      });
+      const leftPanels = Array.from(leftRail.children)
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right };
+        });
 
       const rightRail = document.querySelector('.shell-rail-right')!;
       const rightRailRect = rightRail.getBoundingClientRect();
       const rightPad = parseFloat(getComputedStyle(rightRail).paddingLeft);
-      const rightPanels = Array.from(rightRail.children).map((el) => {
-        const r = el.getBoundingClientRect();
-        return { left: r.left, right: r.right };
-      });
+      const rightPanels = Array.from(rightRail.children)
+        .filter((el) => getComputedStyle(el).display !== 'none')
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right };
+        });
 
       const main = document.querySelector('.shell-main')!;
       const mainRect = main.getBoundingClientRect();
@@ -158,10 +162,12 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     expect(desktop.headings).toEqual(expect.arrayContaining(['H1', 'H2']));
     await expect(page.locator('.grid-empty-action')).toHaveText('Add a block');
 
-    // Verify shared left/right edges + <main> headings on Week, Month, Cadence.
+    // Verify shared left/right edges + <main> headings on Week and Cadence.
+    // The redundant Month tab was removed; the rail mini-calendar owns month
+    // navigation and day selection.
+    await expect(page.getByRole('tab', { name: /^Month/ })).toHaveCount(0);
     for (const [tabName, selector] of [
       ['Week', '.week-board'],
-      ['Month', '.month-board'],
       ['Cadence', '.cadence'],
     ] as const) {
       await page.getByRole('tab', { name: new RegExp(`^${tabName}`) }).click();
@@ -271,20 +277,20 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     expect(sheetCheck.overflowX).toBe(0);
     expect(sheetCheck.clipped).toEqual([]);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Month, habits, backlog and streak' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Calendar, habits and streak' })).toBeHidden();
 
     // Panels bottom sheet: zero horizontal overflow.
     await page.locator('button.shell-sheet-trigger', { hasText: 'Panels' }).click();
-    await expect(page.getByRole('dialog', { name: 'Notes, ideas, log and radio' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Backlog, radio, notes and log' })).toBeVisible();
     const panelsOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(panelsOverflow).toBe(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Notes, ideas, log and radio' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Backlog, radio, notes and log' })).toBeHidden();
 
-    // Week, Month, Cadence at 375x812: zero horizontal overflow.
-    for (const tabName of ['Week', 'Month', 'Cadence']) {
+    // Week and Cadence at 375x812: zero horizontal overflow.
+    for (const tabName of ['Week', 'Cadence']) {
       await page.getByRole('tab', { name: new RegExp(`^${tabName}`) }).click();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

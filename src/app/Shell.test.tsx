@@ -97,19 +97,56 @@ describe('Shell at the three widths', () => {
     expect(html).not.toContain('shell-sheets');
     expect(html).not.toContain('shell-sheet-trigger');
 
-    // The left rail's four surfaces and the right rail's four.
+    // The left rail is orientation and rhythm: progress, mini-calendar,
+    // habits and the streak at the foot. The backlog moved to the right rail.
+    const leftStart = html.indexOf('shell-rail shell-rail-left');
+    const mainStart = html.indexOf('<main class="shell-main">');
+    const rightStart = html.indexOf('shell-rail shell-rail-right');
+    expect(leftStart).toBeGreaterThan(-1);
+    expect(mainStart).toBeGreaterThan(leftStart);
+    expect(rightStart).toBeGreaterThan(mainStart);
+    const leftRail = html.slice(leftStart, mainStart);
+    const rightRail = html.slice(rightStart);
+
     for (const surface of [
+      'shell-progress-card',
       'month-board',
       'habits-rail',
-      'class="backlog"',
       'shell-streak',
-      'rail-notes',
-      'ideas-rail',
-      'rail-log',
-      'class="radio"',
     ]) {
-      expect(html).toContain(surface);
+      expect(leftRail).toContain(surface);
     }
+    expect(leftRail).not.toContain('class="backlog"');
+    expect(leftRail.indexOf('shell-progress-card')).toBeLessThan(
+      leftRail.indexOf('month-board'),
+    );
+    expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
+    expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
+
+    // The right rail is focus slot, backlog, radio and the minimal utilities.
+    for (const surface of [
+      'shell-rail-focus',
+      'class="backlog"',
+      'class="radio"',
+      'shell-utility-bar',
+    ]) {
+      expect(rightRail).toContain(surface);
+    }
+    expect(rightRail).not.toContain('rail-notes');
+    expect(rightRail).not.toContain('ideas-rail');
+    expect(rightRail).not.toContain('rail-log');
+    expect(rightRail).not.toContain('shell-rail-preview');
+    expect(rightRail).not.toContain('month-board');
+    // Order: focus slot first, backlog, radio, then the pinned utility bar.
+    expect(rightRail.indexOf('shell-rail-focus')).toBeLessThan(
+      rightRail.indexOf('class="backlog"'),
+    );
+    expect(rightRail.indexOf('class="backlog"')).toBeLessThan(
+      rightRail.indexOf('class="radio"'),
+    );
+    expect(rightRail.indexOf('class="radio"')).toBeLessThan(
+      rightRail.indexOf('shell-utility-bar'),
+    );
 
     // The centre is the real day: strip, quick start, grid and now line.
     expect(html).toContain('current-strip');
@@ -118,12 +155,18 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('now-line');
     expect(html).toContain('00:00');
 
-    // The header's four tabs — the three boards and the archive — and the
-    // manual button.
+    // The header's three tabs — Day, Week and Cadence — with no visual keycap
+    // glyphs, plus the sage primary action and the manual button.
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-label="View"');
-    expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(4);
-    expect(html).toContain('Cadence');
+    expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(3);
+    expect(html).toContain('>Day<');
+    expect(html).toContain('>Week<');
+    expect(html).toContain('>Cadence<');
+    expect(html).not.toContain('>Month<');
+    expect(html).not.toContain('shell-tab-key');
+    expect(html).toContain('class="shell-add-block motion-press"');
+    expect(html).toContain('aria-label="Add block"');
     expect(html).toContain('aria-label="Open the manual"');
   });
 
@@ -170,7 +213,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('shell-rail shell-rail-left');
     expect(html).not.toContain('shell-rail shell-rail-right');
     expect(html).toContain('shell-handle');
-    expect(html).toContain('aria-label="Open notes, ideas, log and radio"');
+    expect(html).toContain('aria-label="Open backlog, radio, notes and log"');
     expect(html).not.toContain('shell-sheets');
 
     expect(html).toContain('class="day-grid"');
@@ -201,12 +244,13 @@ describe('Shell at the three widths', () => {
 
     expect(html).toContain('Reading the day');
     expect(html).toContain('No blocks yet');
-    expect(html).toContain('Reading ideas…');
     expect(html).toContain('Reading habits…');
     expect(html).toContain('reading…');
     expect(html).toContain('reading the month…');
-    expect(html).toContain('data-slot="rail-notes"');
-    expect(html).toContain('data-slot="rail-log"');
+    expect(html).toContain('shell-progress-card');
+    expect(html).toContain('worked / planned');
+    expect(html).toContain('aria-label="Notes · Open the note for');
+    expect(html).toContain('aria-label="Open the log"');
   });
 
   it('carries a loading state for a slot that is still reading', () => {
@@ -340,13 +384,17 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
   });
 
-  it('reads the note and log previews in the rail before either is opened', () => {
+  it('keeps Notes and Log one click away in the right-rail utility bar', () => {
     const html = renderShell(1280, SEEN);
-    expect(html).toContain('shell-rail-preview');
-    expect(html).toContain('Reading the note…');
-    expect(html).toContain('events…');
-    expect(html).toContain('Open the note for');
-    expect(html).toContain('Open the log');
+    expect(html).not.toContain('shell-rail-preview');
+    expect(html).not.toContain('Reading the note…');
+    expect(html).toContain('shell-utility-bar');
+    expect(html).toContain('class="shell-utility-button motion-press"');
+    expect(html).toMatch(/aria-label="Notes · Open the note for \d{4}-\d{2}-\d{2} \(\/\)"/);
+    expect(html).toContain('aria-label="Open the log"');
+    expect(html).toContain('aria-keyshortcuts="/"');
+    expect(html).toContain('aria-keyshortcuts="l"');
+    expect(html).toContain('shell-utility-key');
   });
 
   it('provides accessible h1 and h2 headings inside main on Day view', () => {
@@ -358,22 +406,59 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(mainHtml).toMatch(/<h2\b[^>]*>Day schedule<\/h2>/);
   });
 
-  it('puts the planned/worked labels in measured ink and removes header subcaption bloat', () => {
+  it('puts the progress summary labels in measured ink and removes header subcaption bloat', () => {
     expect(css).not.toContain('.shell-export-note');
-    expect(ownRule('.shell-stat-label')).toContain('var(--ui-ink)');
-    // Measured, not guessed: ink on the panel the header sits on clears 7:1,
-    // where the muted it replaces sat well below it at the same size.
+    expect(ownRule('.shell-progress-caption')).toContain('var(--ui-ink)');
+    // Measured, not guessed: ink on the rail plane the summary sits on clears
+    // 7:1, where the muted it replaces sat well below it at the same size.
     const tokens = uiSources['../ui/tokens.css'] ?? '';
-    const inkOnPanel = contrast(
+    const inkOnRail = contrast(
       tokenColour(tokens, '--ui-ink'),
-      tokenColour(tokens, '--ui-panel'),
+      tokenColour(tokens, '--ui-rail'),
     );
-    const mutedOnPanel = contrast(
+    const mutedOnRail = contrast(
       tokenColour(tokens, '--ui-muted'),
-      tokenColour(tokens, '--ui-panel'),
+      tokenColour(tokens, '--ui-rail'),
     );
-    expect(inkOnPanel).toBeGreaterThanOrEqual(7);
-    expect(inkOnPanel).toBeGreaterThan(mutedOnPanel);
+    expect(inkOnRail).toBeGreaterThanOrEqual(7);
+    expect(inkOnRail).toBeGreaterThan(mutedOnRail);
+  });
+
+  it('frames the rails on the rail plane and pins the streak and utility bar to the bottom', () => {
+    expect(ownRule('.shell-rail')).toContain('background: var(--ui-rail)');
+    expect(ownRule('.shell-rail-left')).toContain(
+      'border-inline-end: 1px solid var(--ui-hairline)',
+    );
+    expect(ownRule('.shell-rail-right')).toContain(
+      'border-inline-start: 1px solid var(--ui-hairline)',
+    );
+    expect(ownRule('.shell-rail .shell-streak')).toContain('margin-block-start: auto');
+    expect(ownRule('.shell-utility-bar')).toContain('margin-block-start: auto');
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    expect(tokens).toContain('--ui-rail-left: 268px');
+    expect(tokens).toContain('--ui-rail-right: 308px');
+  });
+
+  it('draws the progress summary with amber accent fill on a raised track', () => {
+    const html = renderShell(1280, SEEN);
+    expect(html).toContain('role="progressbar"');
+    expect(html).toContain('class="shell-progress-track"');
+    expect(html).toContain('class="shell-progress-fill"');
+    expect(html).toContain('style="transform:scaleX(0)"');
+    const track = ownRule('.shell-progress-track');
+    const fill = ownRule('.shell-progress-fill');
+    expect(track).toContain('background: var(--ui-raised)');
+    expect(fill).toContain('background: var(--ui-accent)');
+    expect(fill).toContain('transform-origin: left center');
+    expect(fill).not.toMatch(/transition:[^;]*\bwidth\b/);
+    expect(ownRule('.shell-progress-pct')).toContain('color: var(--ui-accent)');
+  });
+
+  it('styles the Add block primary action with botanical sage and press motion', () => {
+    expect(css).toMatch(/\.shell-add-block \{[^}]*background: var\(--ui-action\)/);
+    expect(css).toMatch(/\.shell-add-block \{[^}]*color: var\(--ui-on-action\)/);
+    const html = renderShell(1280, SEEN);
+    expect(html).toContain('class="shell-add-block motion-press"');
   });
 
   it('gives the month header one grid at every width, so the title never meets a control', () => {
@@ -730,47 +815,51 @@ describe('the rails read the workspace for what they draw', () => {
    * that decides it. The disclosure's own behaviour is tested beside it, in
    * `DisclosurePanel.test.tsx`.
    */
-  it('draws the habits and ideas panels from the workspace state', () => {
+  it('draws the habits panel and wires the rail controls from workspace state', () => {
     const shell = Object.entries(shellSources).find(
       ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
     )?.[1];
     expect(shell).toBeTruthy();
 
     expect(shell).toContain('open={ws.habitsOpen}');
-    expect(shell).toContain('open={ws.ideasOpen}');
+    expect(shell).not.toContain('open={ws.ideasOpen}');
     // The toggles exist in both states, so a close has somewhere to put focus.
     expect(shell).toContain('toggleRef={ws.habitsToggleRef}');
-    expect(shell).toContain('toggleRef={ws.ideasToggleRef}');
     expect(shell).toContain('ref={ws.logToggleRef}');
     expect(shell).toContain('ref={ws.viewTabsRef}');
     expect(shell).toContain('boardRef={ws.weekRef}');
-    expect(shell).toContain('boardRef={ws.monthRef}');
+    expect(shell).not.toContain('boardRef={ws.monthRef}');
+    expect(shell).toContain('createSignal={ws.addBlockSignal}');
+    expect(shell).toContain('onConsumeCreateSignal={ws.consumeAddBlockSignal}');
+    expect(shell).toContain('onClick={ws.requestAddBlock}');
   });
 
-  it('wires both month boards to the workspace month navigation', () => {
+  it('wires the rail month board to the workspace month navigation', () => {
     const shell =
       Object.entries(shellSources).find(
         ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
       )?.[1] ?? '';
-    // The rail board and the month tab share the workspace press handlers:
-    // the anchor arithmetic lives in one place, so neither board can drift
-    // into feeding a day-key anchor to a month-key shifter again.
-    expect(shell.match(/onPrevMonth=\{ws\.prevMonth\}/g)).toHaveLength(2);
-    expect(shell.match(/onNextMonth=\{ws\.nextMonth\}/g)).toHaveLength(2);
-    expect(shell.match(/onThisMonth=\{ws\.thisMonth\}/g)).toHaveLength(2);
+    // The rail board owns the workspace press handlers: the anchor arithmetic
+    // lives in one place, so the board cannot drift into feeding a day-key
+    // anchor to a month-key shifter again.
+    expect(shell.match(/onPrevMonth=\{ws\.prevMonth\}/g)).toHaveLength(1);
+    expect(shell.match(/onNextMonth=\{ws\.nextMonth\}/g)).toHaveLength(1);
+    expect(shell.match(/onThisMonth=\{ws\.thisMonth\}/g)).toHaveLength(1);
     expect(shell).not.toContain('shiftMonth(');
   });
 
-  it('numbers the closed ideas note from the queue, never a hard-coded Q1', () => {
+  it('removes the redundant Month tab and the permanent notes/ideas/log rail panels', () => {
     const shell = Object.entries(shellSources).find(
       ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
     )?.[1];
     expect(shell).toBeTruthy();
-    // The panel numbers by index in the full sorted queue; the closed note
-    // reads that same number through firstOpenInQueue (ideas.ts).
-    expect(shell).toContain('firstOpenInQueue');
-    expect(shell).not.toContain('`Q1');
-    expect(shell).not.toContain('Q1 ·');
+    expect(shell).not.toContain("value: 'month'");
+    expect(shell).not.toContain('<TabsPanel className="shell-view" value="month">');
+    expect(shell).not.toContain('NoteRailPreview');
+    expect(shell).not.toContain('LogRailPreview');
+    expect(shell).not.toContain('<IdeasPanel');
+    expect(shell).not.toContain('rail-notes');
+    expect(shell).not.toContain('rail-log');
   });
 });
 
@@ -868,9 +957,9 @@ describe('ticket 52: the header names the day being viewed', () => {
     expect(shell).toContain('onToday={backToToday}');
     expect(shell).not.toContain('dayLabel(today)');
     expect(shell).not.toContain('dateTime={dayKey(today)}');
-    // And the week board opens days through the same workspace path the
-    // month grids already used (ticket 51): rail month, centre month, week.
-    expect(occurrences(shell, 'onOpenDay={ws.openDay}')).toBe(3);
+    // And the week board opens days through the same workspace path the rail
+    // month grid already used (ticket 51): rail month, week.
+    expect(occurrences(shell, 'onOpenDay={ws.openDay}')).toBe(2);
   });
 
   it('returns the viewed day — and the week or month on show — to today', () => {
@@ -997,7 +1086,7 @@ describe('the Shell keyboard guard and Escape ladder', () => {
       habitsOpen: true,
       backlogOpen: false,
       blurredPanel: null as 'backlog' | 'habits' | null,
-      view: 'month',
+      view: 'cadence',
       onBlurredPanel: () => undefined,
       closeManual: () => actions.push('closeManual'),
       closeNote: () => actions.push('closeNote'),

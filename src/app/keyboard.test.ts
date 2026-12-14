@@ -46,7 +46,6 @@ describe('the global table', () => {
     expect(globals.map((row) => row.id)).toEqual([
       'day',
       'week',
-      'month',
       'cadence',
       'backlog',
       'habits',
@@ -55,11 +54,14 @@ describe('the global table', () => {
       'note',
       'manual',
     ]);
+    // The redundant Month tab and its `m` shortcut are gone; the rail
+    // mini-calendar handles month navigation.
+    expect(globals.map((row) => row.id)).not.toContain('month');
+    expect(globals.some((row) => row.keys.includes('M'))).toBe(false);
     // The sdk keys the registrations dispatch from are the table's own.
     expect(GLOBAL_SHORTCUT_KEYS).toEqual({
       day: 'd',
       week: 'w',
-      month: 'm',
       cadence: 'c',
       backlog: 'b',
       habits: 'h',
@@ -68,7 +70,7 @@ describe('the global table', () => {
       note: '/',
       manual: '?',
     });
-    expect(formatGlobalShortcutKeys()).toBe('D, W, M, C, B, H, L, S, / and ?');
+    expect(formatGlobalShortcutKeys()).toBe('D, W, C, B, H, L, S, / and ?');
   });
 
   it('guards every global shortcut via pageShortcutsAllowed when free vs typing vs behind a modal', () => {
@@ -245,7 +247,7 @@ describe('the Escape ladder', () => {
   });
 
   it('returns to the Day last, from any other view', () => {
-    for (const view of ['week', 'month', 'cadence']) {
+    for (const view of ['week', 'cadence']) {
       expect(escapeStage({ ...base, view })).toBe('return-day');
     }
   });

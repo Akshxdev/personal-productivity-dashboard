@@ -197,6 +197,13 @@ export interface DayGridProps {
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
   sealedNoteId?: string | undefined;
+  /**
+   * Bumped by the header's `+ Add block` action. Each change opens a fresh
+   * draft (or focuses the open one), even when the grid was hidden behind
+   * another view on the previous paint.
+   */
+  createSignal?: number | undefined;
+  onConsumeCreateSignal?: (() => void) | undefined;
 }
 
 /**
@@ -228,6 +235,8 @@ export function DayGrid({
   onBacklogDropTargetChange,
   children,
   sealedNoteId = SEALED_NOTE_ID,
+  createSignal = 0,
+  onConsumeCreateSignal,
 }: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1213,6 +1222,25 @@ export function DayGrid({
       latest,
     );
   }, [nowMinutes]);
+
+  // The header's `+ Add block`: a signal from outside the grid. It starts at
+  // zero so a first mount never opens a draft by itself; any later bump (or a
+  // remount while a click is pending) opens one on the default quarter hour.
+  const createSignalRef = useRef(0);
+  useEffect(() => {
+    const previous = createSignalRef.current;
+    createSignalRef.current = createSignal;
+    if (createSignal === previous || createSignal === 0) return;
+    onConsumeCreateSignal?.();
+    if (sealed) return;
+    const input = gridRef.current?.querySelector<HTMLInputElement>('.block-title-input');
+    if (input) {
+      input.focus();
+      input.select();
+      return;
+    }
+    startDraft(defaultCreateMinute);
+  }, [createSignal, defaultCreateMinute, onConsumeCreateSignal, sealed, startDraft]);
 
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {

@@ -101,8 +101,11 @@ import { formatDuration } from '../coverage';
 import {
   applyBlockMove,
   applyCopiedBlocks,
+  dayMonthLabel,
   emptyWeek,
   mondayOf,
+  weekRangeLabel,
+  weekdayLabel,
   type WeekWriteResult,
 } from '../week';
 import {
@@ -233,7 +236,6 @@ export function useWorkspace() {
   const [unsavedIdeaIds, setUnsavedIdeaIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [ideasOpen, setIdeasOpen] = useState(true);
   const [ideasReload, setIdeasReload] = useState(0);
   // Habits are standing like ideas, and the streak is a history, so the panel
   // has its own cached surface and its own read. The window follows the day on
@@ -261,7 +263,9 @@ export function useWorkspace() {
     backlogSnapshot ? sortBacklog(backlogSnapshot.payload.items) : null,
   );
   const [backlogStatus, setBacklogStatus] = useState<BacklogFeedStatus>('loading');
-  const [backlogOpen, setBacklogOpen] = useState(false);
+  // The queue is flat and immediately scannable in the right rail. `B` and
+  // the panel's own Hide button still collapse it when the person asks.
+  const [backlogOpen, setBacklogOpen] = useState(true);
   const [backlogReload, setBacklogReload] = useState(0);
   // A block is over the backlog: the panel lights up so the target is a
   // visible fact before the pointer is released.
@@ -303,11 +307,14 @@ export function useWorkspace() {
   const [logOpen, setLogOpen] = useState(false);
   // The week is a second view of the same facts, never a second store: it reads
   // seven day projections and draws them side by side. It reads only when the
-  // tab is open, so the page's first paint never waits on seven days. The
-  // month is a third view over the same day projections, read the same way.
-  // Cadence is a fourth view, over the log and the ideas list; it reads the log
-  // only while it is open.
-  const [view, setView] = useState<'day' | 'week' | 'month' | 'cadence'>('day');
+  // tab is open, so the page's first paint never waits on seven days. The month
+  // stays a rail calendar (the mini-calendar), always reading day projections.
+  // Cadence is the archive view over the log and the ideas list; it reads the
+  // log only while it is open.
+  const [view, setView] = useState<'day' | 'week' | 'cadence'>('day');
+  // A click on the header's `+ Add block` asks the Day grid to open a fresh
+  // block draft. A counter, so asking twice in a row is two distinct signals.
+  const [addBlockSignal, setAddBlockSignal] = useState(0);
   // The day the Day surface shows. It defaults to today, and a Month cell or
   // a week column heading sets it: opening either must open that day's
   // schedule, not just its note beside today's. `today` below stays the
@@ -348,7 +355,6 @@ export function useWorkspace() {
   // The archive's own section, so a first arrival can land focus inside the
   // panel that just replaced the one that had it.
   const cadenceRef = useRef<HTMLElement | null>(null);
-  const ideasToggleRef = useRef<HTMLButtonElement | null>(null);
   const habitsToggleRef = useRef<HTMLButtonElement | null>(null);
   const logToggleRef = useRef<HTMLButtonElement | null>(null);
   // Whether a full list has ever been read. A write that succeeds before that
@@ -382,7 +388,7 @@ export function useWorkspace() {
   // The view as of the last render, mirrored for the broadcast listener: it
   // must refresh the board that is open without re-subscribing (and losing a
   // pending timer) on every view change.
-  const viewRef = useRef<'day' | 'week' | 'month' | 'cadence'>('day');
+  const viewRef = useRef<'day' | 'week' | 'cadence'>('day');
   // Bumped whenever the record grows, by this tab or another one. Surfaces that
   // read the log (the archive, an open note) follow it instead of polling.
   const [logRevision, setLogRevision] = useState(0);
@@ -457,9 +463,9 @@ export function useWorkspace() {
   }, [today]);
 
   // Switching views is a change the person made, so focus follows it: the
-  // board's own element when the week or the month opens, the archive's
-  // section when it opens, and a tab when the day comes back. `w`, `m`, `c`
-  // and the header tabs share this path. The refs are attached in
+  // board's own element when the week opens, the archive's section when it
+  // opens, and a tab when the day comes back. `w`, `c` and the header tabs
+  // share this path. The refs are attached in
   // `Shell.tsx`; `focusForView` owns the decision, including the fallback for
   // a view that is not mounted.
   // Focus follows a deliberate view change, never a re-render. If the keyboard
@@ -487,6 +493,17 @@ export function useWorkspace() {
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
+  }, []);
+
+  // The header's primary action: land on the Day (if the Week or Cadence is
+  // open) and ask the grid to start a new block on the displayed day.
+  const requestAddBlock = useCallback(() => {
+    setView('day');
+    setAddBlockSignal((count) => count + 1);
+  }, []);
+
+  const consumeAddBlockSignal = useCallback(() => {
+    setAddBlockSignal(0);
   }, []);
 
   // A Month cell or a week column heading opens that day on the Day surface,
@@ -734,10 +751,10 @@ export function useWorkspace() {
     if (!writeWeekSnapshot(week)) setWeekStatus('not-cached');
   }, [week, weekStartKey, weekStatus]);
 
-  // The month reads once per month, for the rail and for its own tab, and again
+  // The month reads once per month for the rail mini-calendar, and again
   // whenever the view changes: the grid is read-only, so a write can only have
   // happened in the day or the week that was open before it. Without this a
-  // plan made minutes ago would be missing from the month that is opened next.
+  // plan made minutes ago would be missing from the calendar when it changes.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -1161,11 +1178,6 @@ export function useWorkspace() {
     GLOBAL_SHORTCUT_KEYS.week,
     () => setView((current) => (current === 'week' ? 'day' : 'week')),
     { when: globalAllowed, description: shortcutDescription('week') },
-  );
-  useShortcut(
-    GLOBAL_SHORTCUT_KEYS.month,
-    () => setView((current) => (current === 'month' ? 'day' : 'month')),
-    { when: globalAllowed, description: shortcutDescription('month') },
   );
   // Arriving in Cadence lands focus on its section (the view-change effect),
   // not in the search box. Pressing C again, with the archive open and no
@@ -1984,11 +1996,6 @@ export function useWorkspace() {
     setWeekReload((count) => count + 1);
   }, []);
 
-  const closeIdeas = useCallback(() => {
-    setIdeasOpen(false);
-    ideasToggleRef.current?.focus();
-  }, []);
-
   const label = useMemo(() => {
     const { start } = dayBounds(displayedDay);
     return { weekday: WEEKDAY.format(start), rest: DAY_MONTH.format(start) };
@@ -2016,6 +2023,29 @@ export function useWorkspace() {
   const plannedLabel = dayStats ? formatDuration(dayStats.plannedMinutes) : '—';
   const workedLabel = dayStats ? formatDuration(dayStats.workedMinutes) : '—';
 
+  // The left rail's progress summary: the displayed day's worked/planned, or
+  // the selected week's when the Week view is open. Both come from payloads
+  // already read for the day and week surfaces; no extra request is made.
+  const progress = useMemo(() => {
+    const isWeek = view === 'week';
+    const stats = isWeek ? (readWeek?.stats ?? null) : (visiblePlan?.stats ?? null);
+    const label = isWeek
+      ? weekRangeLabel(boardWeek.start, boardWeek.end)
+      : `${weekdayLabel(displayedDay)} ${dayMonthLabel(displayedDay, true)}`;
+    const planned = stats ? formatDuration(stats.plannedMinutes) : '—';
+    const worked = stats ? formatDuration(stats.workedMinutes) : '—';
+    const percent = stats
+      ? stats.plannedMinutes > 0
+        ? Math.round((stats.workedMinutes / stats.plannedMinutes) * 100)
+        : 0
+      : null;
+    const ratio =
+      stats && stats.plannedMinutes > 0
+        ? Math.min(1, Math.max(0, stats.workedMinutes / stats.plannedMinutes))
+        : 0;
+    return { scope: isWeek ? 'week' : 'day', label, planned, worked, percent, ratio };
+  }, [boardWeek.end, boardWeek.start, displayedDay, readWeek, view, visiblePlan]);
+
   return {
     snapshot,
     ideasSnapshot,
@@ -2035,8 +2065,6 @@ export function useWorkspace() {
     setIdeasStatus,
     unsavedIdeaIds,
     setUnsavedIdeaIds,
-    ideasOpen,
-    setIdeasOpen,
     ideasReload,
     setIdeasReload,
     habitsSnapshot,
@@ -2098,6 +2126,9 @@ export function useWorkspace() {
     setLogOpen,
     view,
     setView,
+    addBlockSignal,
+    requestAddBlock,
+    consumeAddBlockSignal,
     weekAnchor,
     setWeekAnchor,
     weekSnapshot,
@@ -2121,7 +2152,6 @@ export function useWorkspace() {
     weekRef,
     monthRef,
     viewTabsRef,
-    ideasToggleRef,
     habitsToggleRef,
     logToggleRef,
     ideasRead,
@@ -2200,7 +2230,6 @@ export function useWorkspace() {
     prevMonth,
     nextMonth,
     thisMonth,
-    closeIdeas,
     label,
     sealed,
     stripTitle,
@@ -2210,6 +2239,7 @@ export function useWorkspace() {
     dayStats,
     plannedLabel,
     workedLabel,
+    progress,
   };
 }
 

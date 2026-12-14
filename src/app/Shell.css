@@ -212,13 +212,6 @@
   color: var(--ui-ink);
 }
 
-.shell-tab-key {
-  color: var(--ui-muted);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-type-meta);
-  line-height: 1;
-}
-
 .shell-manual {
   display: inline-flex;
   align-items: center;
@@ -279,7 +272,21 @@
      default overlay bar only appears while scrolling. */
   scrollbar-width: thin;
   scrollbar-color: var(--ui-line-strong) transparent;
-  background: var(--ui-panel);
+  /* The rails are the deep quiet obsidian-sage frame around the ground canvas. */
+  background: var(--ui-rail);
+}
+
+/* Reserved slot at the top of the right rail (Issue #60's Focus Timer). It
+   takes no space, border or gap until a surface is mounted inside it. */
+.shell-rail > .shell-rail-focus:empty,
+.shell-sheet-body > .shell-rail-focus:empty {
+  display: none;
+}
+
+.shell-rail > .shell-rail-focus:empty + *,
+.shell-sheet-body > .shell-rail-focus:empty + * {
+  padding-block-start: 0;
+  border-block-start: 0;
 }
 
 /* A rail panel never shrinks below its content: the rail (and the sheet
@@ -402,7 +409,7 @@
   padding: var(--ui-space-2) 0;
   border: 0;
   border-inline-start: 1px solid var(--ui-hairline);
-  background: var(--ui-panel);
+  background: var(--ui-rail);
   color: var(--ui-muted);
   font: inherit;
   font-size: var(--ui-type-meta);
@@ -442,7 +449,7 @@
   padding: var(--ui-gap-inner) var(--ui-edge-page)
     max(var(--ui-gap-inner), env(safe-area-inset-bottom));
   border-block-start: 1px solid var(--ui-hairline);
-  background: var(--ui-panel);
+  background: var(--ui-rail);
 }
 
 .shell-sheet-trigger {
@@ -484,7 +491,7 @@
   padding: var(--ui-edge-panel);
   overflow: hidden;
   border: 1px solid var(--ui-hairline);
-  background: var(--ui-panel);
+  background: var(--ui-rail);
   color: var(--ui-ink);
   box-shadow: var(--ui-shadow);
   transition:
@@ -737,23 +744,31 @@
   padding-inline: var(--ui-space-2);
 }
 
-/* Four views at 375 px: a 4-column equal row below the compact top bar,
-   dropping key hints so no tab clips and the Day view starts near the top. */
+/* The primary action stays a 32px icon button in the compact top bar so the
+   date keeps its room and the header stays two rows tall. Its accessible name
+   is still "Add block". */
+.shell[data-viewport='narrow'] .shell-add-block {
+  inline-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  padding: 0;
+}
+
+.shell[data-viewport='narrow'] .shell-add-block-word {
+  display: none;
+}
+
+/* Three views at 375 px: a 3-column equal row below the compact top bar,
+   with no keycap glyphs, so no tab clips and the Day view starts near the top. */
 .shell[data-viewport='narrow'] .shell-tabs {
   order: 4;
   flex: 1 1 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   inline-size: 100%;
 }
 
 .shell[data-viewport='narrow'] .shell-tab {
   justify-content: center;
   padding: var(--ui-space-1) var(--ui-space-2);
-}
-
-.shell[data-viewport='narrow'] .shell-tab-key {
-  display: none;
 }
 
 .shell-menu {
@@ -986,6 +1001,42 @@
   block-size: calc(var(--ui-space-6) + var(--ui-space-1));
   border-color: var(--ui-hairline);
   background: var(--ui-raised);
+}
+
+/* The one commit action in the header: botanical sage fill with dark ink.
+   The .motion-press hover tint is overridden so the fill stays sage. */
+.shell-add-block {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-1);
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-action);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font: inherit;
+  font-size: var(--ui-type-label);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shell-add-block:disabled {
+  border-color: var(--ui-hairline);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-add-block.motion-press:not(:disabled):hover {
+    background-color: var(--ui-action);
+    color: var(--ui-on-action);
+  }
 }
 
 .shell-more-trigger {
@@ -1383,7 +1434,132 @@
   align-self: flex-start;
 }
 
+/* ---------- the left-rail progress summary ---------- */
+
+.shell-progress-card {
+  gap: var(--ui-gap-inner);
+}
+
+.shell-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.shell-progress-date {
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+  overflow-wrap: anywhere;
+}
+
+.shell-progress-pct {
+  flex: none;
+  color: var(--ui-accent);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-progress-figures {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.shell-progress-value {
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xl);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-progress-total {
+  color: var(--ui-ink-2);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-progress-caption {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.shell-progress-track {
+  block-size: var(--ui-space-1);
+  margin-block-start: var(--ui-space-1);
+  overflow: hidden;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+}
+
+.shell-progress-fill {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  transform-origin: left center;
+  transition: transform var(--ui-motion-slow) var(--ui-ease-out);
+}
+
+/* ---------- the right-rail utility bar ---------- */
+
+.shell-utility-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-block-start: auto;
+}
+
+.shell-utility-button {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-lg);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-type-label);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shell-utility-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--ui-space-4);
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-tight);
+}
+
 /* ---------- the streak ---------- */
+
+.shell-rail .shell-streak {
+  margin-block-start: auto;
+}
 
 .shell-streak-line {
   display: flex;
@@ -1513,7 +1689,9 @@
   gap: var(--ui-space-1) var(--ui-space-2);
   inline-size: 100%;
   padding: var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
+  background: transparent;
   box-shadow: none;
   text-align: start;
   white-space: normal;
@@ -1546,6 +1724,7 @@
 .shell-rail .backlog-head,
 .shell-sheet-body .backlog-head {
   flex-wrap: wrap;
+  align-items: baseline;
   row-gap: var(--ui-space-1);
 }
 
@@ -1556,9 +1735,26 @@
 
 .shell-rail .backlog-head .backlog-count,
 .shell-sheet-body .backlog-head .backlog-count {
-  order: 3;
-  flex: 1 0 100%;
+  order: initial;
+  flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.shell-rail .backlog-head .backlog-hide,
+.shell-sheet-body .backlog-head .backlog-hide {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  line-height: 1;
+}
+
+.shell-rail .backlog-head .backlog-hide:hover,
+.shell-sheet-body .backlog-head .backlog-hide:hover {
+  background: var(--ui-raised);
+  color: var(--ui-ink);
 }
 
 .shell-rail .backlog-panel,

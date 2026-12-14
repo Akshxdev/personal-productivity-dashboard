@@ -178,9 +178,12 @@ function row(page: Page, title: string) {
 }
 
 async function openPanel(page: Page): Promise<void> {
-  const toggle = page.locator('.backlog-toggle');
-  await expect(toggle).toBeVisible();
-  await toggle.click();
+  const backlog = page.locator('.backlog');
+  if ((await backlog.getAttribute('data-open')) !== 'true') {
+    const toggle = page.locator('.backlog-toggle');
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+  }
   await expect(page.locator('.backlog[data-open="true"]')).toBeVisible();
 }
 
@@ -199,13 +202,18 @@ test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss g
 
   await page.reload();
   await waitReady(page);
-  await expect(page.locator('.backlog-toggle')).toContainText('1 ·');
+  // The right rail opens flat and immediately scannable; `Hide` collapses it.
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('.backlog-count')).toContainText('1');
+  await expect(page.locator('.backlog-panel')).toBeVisible();
 
+  await page.locator('.backlog-hide').click();
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
   const toggle = page.locator('.backlog-toggle');
   // The collapsed disclosure controls nothing that is mounted, so it must not
   // claim a relationship with a panel that does not exist.
   expect(await toggle.getAttribute('aria-controls')).toBeNull();
-  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
+  await expect(page.locator('.backlog-panel')).toHaveCount(0);
 
   await toggle.focus();
   await page.keyboard.press('Escape');
@@ -329,7 +337,8 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
 
   await page.reload();
   await waitReady(page);
-  await expect(page.locator('.backlog-toggle')).toContainText('3 ·');
+  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('.backlog-count')).toContainText('3 ·');
   await openPanel(page);
 
   // ---- Dismiss: a blank reason writes nothing --------------------------------

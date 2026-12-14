@@ -23,8 +23,6 @@ import {
 } from './keyboard';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
-import { PanelSlot } from './PanelSlot';
-import { LogRailPreview, NoteRailPreview } from './RailPreviews';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
 import { STATUS_MARK } from './dayStatus';
@@ -45,7 +43,6 @@ import { MonthBoard } from '../MonthBoard';
 import { WeekBoard } from '../WeekBoard';
 import { HabitsPanel } from '../HabitsPanel';
 import { BacklogPanel } from '../BacklogPanel';
-import { IdeasPanel } from '../IdeasPanel';
 import { RadioPlayer } from '../radio/RadioPlayer';
 import { useStorage } from '../storage/useStorage';
 import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
@@ -53,7 +50,6 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
-import { countOpen, firstOpenInQueue } from '../ideas';
 import { streakUnit, streakZeroReason } from '../habits';
 import { shiftWeek } from '../week';
 import { Icon, type IconName } from '../ui/Icon';
@@ -66,11 +62,12 @@ import './Shell.css';
  * The shell: the app. One frame, three layout shapes, and the real surfaces in
  * every slot.
  *
- * Wide is three columns — the left rail (month, habits, backlog, streak), the
- * centre view, the right rail (notes, ideas, log, radio). Medium keeps the left
- * rail and moves the right one into a drawer whose handle sits on the shell's
- * right edge. Narrow is one column, and both rails become bottom sheets with a
- * trigger each in a bar that stays at the bottom of the screen.
+ * Wide is three columns — the left rail (progress, month mini-calendar, habits,
+ * streak), the centre view, the right rail (focus slot, backlog, radio, and the
+ * minimal Notes/Log utility bar). Medium keeps the left rail and moves the
+ * right one into a drawer whose handle sits on the shell's right edge. Narrow
+ * is one column, and both rails become bottom sheets with a trigger each in a
+ * bar that stays at the bottom of the screen.
  *
  * The data lives in `useWorkspace`: this file is the layout and the two things
  * a layout owns — which view is open and whether the manual is showing. The
@@ -90,7 +87,7 @@ import './Shell.css';
  * act on the view rather than on a surface inside it.
  */
 
-export type ShellView = 'day' | 'week' | 'month' | 'cadence';
+export type ShellView = 'day' | 'week' | 'cadence';
 
 interface ViewDefinition {
   value: ShellView;
@@ -103,14 +100,12 @@ interface ViewDefinition {
 const VIEWS: readonly ViewDefinition[] = [
   { value: 'day', label: 'Day', keys: 'd', icon: 'day' },
   { value: 'week', label: 'Week', keys: 'w', icon: 'week' },
-  { value: 'month', label: 'Month', keys: 'm', icon: 'month' },
   { value: 'cadence', label: 'Cadence', keys: 'c', icon: 'cadence' },
 ];
 
 const VIEW_TITLE: Record<ShellView, string> = {
   day: 'Day',
   week: 'Week',
-  month: 'Month',
   cadence: 'Cadence',
 };
 
@@ -176,6 +171,8 @@ export function HeaderDate({
 }
 
 function ViewTab({ value, label, keys, icon }: ViewDefinition) {
+  // The shortcut stays in the accessibility tree as `aria-keyshortcuts`, but
+  // the keycap glyph is not drawn inside the tab any more: three clean words.
   const hint = useShortcutHint(keys);
 
   return (
@@ -186,9 +183,6 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
     >
       <Icon name={icon} size={16} />
       <span className="shell-tab-label">{label}</span>
-      <kbd className="shell-tab-key" aria-hidden="true">
-        {hint.text}
-      </kbd>
     </TabsTab>
   );
 }
@@ -266,6 +260,8 @@ function DaySurface({ ws }: { ws: Workspace }) {
           onDismissRemoved={ws.dismissRemoved}
           onSendToBacklog={ws.handleSendToBacklog}
           onBacklogDropTargetChange={ws.setBacklogDropActive}
+          createSignal={ws.addBlockSignal}
+          onConsumeCreateSignal={ws.consumeAddBlockSignal}
         >
           {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
         </DayGrid>
@@ -325,10 +321,48 @@ function RailStreak({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The left rail: the month, the habits, the backlog and the streak. */
+/** Stitch's progress summary at the top of the left rail: day or week. */
+function ProgressSummary({ ws }: { ws: Workspace }) {
+  const { progress } = ws;
+  const percentLabel = progress.percent === null ? '—' : `${progress.percent}%`;
+
+  return (
+    <section
+      className="shell-panel shell-progress-card"
+      aria-label={progress.scope === 'week' ? 'Weekly progress' : 'Daily progress'}
+    >
+      <div className="shell-progress-head">
+        <span className="shell-progress-date">{progress.label}</span>
+        <span className="shell-progress-pct">{percentLabel}</span>
+      </div>
+      <p className="shell-progress-figures">
+        <span className="shell-progress-value">{progress.worked}</span>
+        <span className="shell-progress-total">/ {progress.planned}</span>
+      </p>
+      <p className="shell-progress-caption">worked / planned</p>
+      <div
+        className="shell-progress-track"
+        role="progressbar"
+        aria-label="Worked against planned"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.min(100, progress.percent ?? 0)}
+        aria-valuetext={`${progress.worked} of ${progress.planned}`}
+      >
+        <span
+          className="shell-progress-fill"
+          style={{ transform: `scaleX(${progress.ratio})` }}
+        />
+      </div>
+    </section>
+  );
+}
+
+/** The left rail: progress, the mini-calendar, the habits and the streak. */
 function LeftRail({ ws }: { ws: Workspace }) {
   return (
     <>
+      <ProgressSummary ws={ws} />
       <RailMonth ws={ws} />
       {/* `H` and the toggle are the same fact: the panel is only in the tree
           while the workspace says it is open, so the key is not a promise the
@@ -353,6 +387,17 @@ function LeftRail({ ws }: { ws: Workspace }) {
           onRetry={ws.retryHabits}
         />
       </DisclosurePanel>
+      <RailStreak ws={ws} />
+    </>
+  );
+}
+
+/** The right rail: focus slot, backlog, radio, and the minimal Notes/Log bar. */
+function RightRail({ ws }: { ws: Workspace }) {
+  return (
+    <>
+      {/* Reserved for Issue #60's Focus Timer; empty and hidden until then. */}
+      <div className="shell-rail-focus" data-slot="focus-timer" aria-hidden="true" />
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -368,87 +413,40 @@ function LeftRail({ ws }: { ws: Workspace }) {
         focusNoteId={ws.backlogFocusId}
         onNoteFocused={ws.clearBacklogFocus}
       />
-      <RailStreak ws={ws} />
-    </>
-  );
-}
-
-/** The note and log drawers' triggers, and the ideas list, in the right rail. */
-function RightRail({ ws }: { ws: Workspace }) {
-  const openIdeas = countOpen(ws.ideas ?? []);
-  const firstOpen = firstOpenInQueue(ws.ideas ?? []);
-
-  return (
-    <>
-      <PanelSlot
-        id="rail-notes"
-        title="Notes"
-        icon="notes"
-        empty="No note is open."
-        state="ready"
-      >
-        <NoteRailPreview day={ws.displayedDay} revision={ws.logRevision} />
+      <RadioPlayer />
+      <div className="shell-utility-bar" role="group" aria-label="Notes and log">
         <button
           type="button"
-          className="shell-link shell-link-panel"
+          className="shell-utility-button motion-press"
           aria-keyshortcuts="/"
+          aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
+          title="Notes (/)"
           onClick={() => ws.openNote(ws.displayedDay)}
         >
           <Icon name="notes" size={16} />
-          <span>Open the note for {ws.displayedDay}</span>
+          <span>Notes</span>
+          <kbd className="shell-utility-key" aria-hidden="true">
+            /
+          </kbd>
         </button>
-      </PanelSlot>
-
-      <DisclosurePanel
-        title="Ideas"
-        icon="ideas"
-        meta={`${openIdeas} open`}
-        open={ws.ideasOpen}
-        onToggle={() => (ws.ideasOpen ? ws.closeIdeas() : ws.setIdeasOpen(true))}
-        toggleRef={ws.ideasToggleRef}
-        controls="ideas-panel"
-        closedNote={
-          firstOpen ? `Q${firstOpen.number} · ${firstOpen.idea.title}.` : undefined
-        }
-      >
-        <IdeasPanel
-          day={ws.displayedDay}
-          sealed={ws.sealed}
-          ideas={ws.ideas}
-          status={ws.ideasStatus}
-          unsavedIds={ws.unsavedIdeaIds}
-          onCreate={ws.handleCreateIdea}
-          onPatch={ws.handlePatchIdea}
-          onPick={ws.handlePickIdea}
-          onReorder={ws.handleReorderIdeas}
-          onRetry={ws.retryIdeas}
-          onClose={ws.closeIdeas}
-        />
-      </DisclosurePanel>
-
-      <PanelSlot
-        id="rail-log"
-        title="Log"
-        icon="log"
-        empty="Nothing has happened yet today."
-        state="ready"
-      >
-        <LogRailPreview day={ws.displayedDay} revision={ws.logRevision} />
         <button
           type="button"
           ref={ws.logToggleRef}
-          className="shell-link shell-link-panel"
+          className="shell-utility-button motion-press"
           aria-keyshortcuts="l"
           aria-expanded={ws.logOpen}
           aria-controls={ws.logOpen ? 'log-drawer' : undefined}
+          aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
+          title="Log (L)"
           onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
         >
           <Icon name="log" size={16} />
-          <span>{ws.logOpen ? 'Close the log' : 'Open the log'}</span>
+          <span>Log</span>
+          <kbd className="shell-utility-key" aria-hidden="true">
+            L
+          </kbd>
         </button>
-      </PanelSlot>
-
-      <RadioPlayer />
+      </div>
     </>
   );
 }
@@ -653,8 +651,8 @@ export function Shell() {
   }, { allowInInput: true, description: shortcutDescription('escape') });
 
   // `Export .ics` writes the view's own snapshot: the Day on the day surface,
-  // the Week on the week board. A month has no snapshot in this ticket, so it
-  // offers none rather than exporting something the label did not name.
+  // the Week on the week board. Cadence has no snapshot, so it offers none
+  // rather than exporting something the label did not name.
   const snapshotScope = ws.view === 'week' ? 'week' : ws.view === 'day' ? 'day' : null;
   const canExport =
     snapshotScope === 'week'
@@ -664,11 +662,11 @@ export function Shell() {
         : false;
 
   // The header's Today chip (ticket 52): return the day being viewed to
-  // today, and the week or month on show with it in those views.
+  // today, the week on show with it, and the rail mini-calendar to today's month.
   const backToToday = () => {
     ws.setSelectedDay(null);
     if (ws.view === 'week') ws.setWeekAnchor(ws.today);
-    if (ws.view === 'month') ws.setMonthAnchor(ws.today);
+    ws.setMonthAnchor(ws.today);
   };
 
   const exportSnapshot = () => {
@@ -712,16 +710,6 @@ export function Shell() {
           <header className="shell-head">
             <div className="shell-head-date">
               <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
-              <div className="shell-stats">
-                <span className="shell-stat">
-                  <span className="shell-stat-label">planned</span>
-                  <span className="shell-stat-value">{ws.plannedLabel}</span>
-                </span>
-                <span className="shell-stat">
-                  <span className="shell-stat-label">worked</span>
-                  <span className="shell-stat-value">{ws.workedLabel}</span>
-                </span>
-              </div>
             </div>
 
             <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
@@ -748,6 +736,19 @@ export function Shell() {
                 </div>
               ) : null}
               <div className="shell-head-controls">
+                <button
+                  type="button"
+                  className="shell-add-block motion-press"
+                  onClick={ws.requestAddBlock}
+                  disabled={ws.sealed}
+                  aria-label="Add block"
+                  title={ws.sealed ? 'This day is sealed' : 'Add a block to the day on screen'}
+                >
+                  <span className="shell-add-block-plus" aria-hidden="true">
+                    +
+                  </span>
+                  <span className="shell-add-block-word">Add block</span>
+                </button>
                 {!narrow && snapshotScope !== null ? (
                   <button
                     type="button"
@@ -822,7 +823,7 @@ export function Shell() {
             {narrow ? null : (
               <aside
                 className="shell-rail shell-rail-left"
-                aria-label="Month, habits, backlog and streak"
+                aria-label="Progress, calendar, habits and streak"
               >
                 <LeftRail ws={ws} />
               </aside>
@@ -871,22 +872,6 @@ export function Shell() {
                   onPickIdea={ws.handleWeekPickIdea}
                 />
               </TabsPanel>
-              <TabsPanel className="shell-view" value="month">
-                <MonthBoard
-                  boardRef={ws.monthRef}
-                  month={ws.boardMonth}
-                  hasRead={ws.readMonth !== null}
-                  status={ws.monthStatus}
-                  today={ws.today}
-                  selectedDay={ws.displayedDay}
-                  onPrevMonth={ws.prevMonth}
-                  onNextMonth={ws.nextMonth}
-                  onThisMonth={ws.thisMonth}
-                  onBackToDay={() => ws.setView('day')}
-                  onRetry={() => ws.setMonthReload((count) => count + 1)}
-                  onOpenDay={ws.openDay}
-                />
-              </TabsPanel>
               <TabsPanel className="shell-view" value="cadence">
                 {/* The archive reads the whole log, so it waits for the page to
                     be open. Opening an entry's day puts its note beside it. */}
@@ -908,7 +893,7 @@ export function Shell() {
             {wide ? (
               <aside
                 className="shell-rail shell-rail-right"
-                aria-label="Notes, ideas, log and radio"
+                aria-label="Backlog, radio, notes and log"
               >
                 <RightRail ws={ws} />
               </aside>
@@ -917,9 +902,9 @@ export function Shell() {
             {viewport === 'medium' ? (
               <RailDrawer
                 side="end"
-                title="Notes, ideas, log and radio"
-                triggerLabel="Open notes, ideas, log and radio"
-                triggerText="Notes · Ideas · Log · Radio"
+                title="Backlog, radio, notes and log"
+                triggerLabel="Open backlog, radio, notes and log"
+                triggerText="Backlog · Radio · Notes · Log"
                 triggerClassName="shell-handle"
                 open={rightRailOpen}
                 onOpenChange={setRightRailOpen}
@@ -934,8 +919,8 @@ export function Shell() {
             <div className="shell-sheets">
               <RailDrawer
                 side="bottom"
-                title="Month, habits, backlog and streak"
-                triggerLabel="Open the calendar, habits, backlog and streak"
+                title="Calendar, habits and streak"
+                triggerLabel="Open the calendar, habits and streak"
                 triggerText="Plan"
                 triggerClassName="shell-sheet-trigger"
                 open={leftRailOpen}
@@ -945,8 +930,8 @@ export function Shell() {
               </RailDrawer>
               <RailDrawer
                 side="bottom"
-                title="Notes, ideas, log and radio"
-                triggerLabel="Open notes, ideas, log and radio"
+                title="Backlog, radio, notes and log"
+                triggerLabel="Open backlog, radio, notes and log"
                 triggerText="Panels"
                 triggerClassName="shell-sheet-trigger"
                 open={rightRailOpen}

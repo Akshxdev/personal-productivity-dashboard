@@ -185,7 +185,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
     await page.goto('/');
     await expect(page.locator('.day-grid')).toBeVisible();
     await page
-      .getByRole('button', { name: 'Open the calendar, habits, backlog and streak' })
+      .getByRole('button', { name: 'Open the calendar, habits and streak' })
       .click();
     await expect(page.locator('.shell-panel-month .month-range')).toBeVisible();
     expectHeaderDisjoint(await headerBoxes(page));

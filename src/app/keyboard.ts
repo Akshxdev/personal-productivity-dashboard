@@ -52,13 +52,6 @@ export const KEYBOARD_MAP: readonly KeyboardRow[] = [
     label: 'Opens the Week; press W again for the Day.',
   },
   {
-    id: 'month',
-    keys: ['M'],
-    sdkKeys: 'm',
-    scope: 'global',
-    label: 'Opens the Month; press M again for the Day.',
-  },
-  {
     id: 'cadence',
     keys: ['C'],
     sdkKeys: 'c',
@@ -261,7 +254,6 @@ export function formatGlobalShortcutKeys(): string {
 export type GlobalShortcutId =
   | 'day'
   | 'week'
-  | 'month'
   | 'cadence'
   | 'backlog'
   | 'habits'
