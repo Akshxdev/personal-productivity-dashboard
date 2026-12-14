@@ -328,4 +328,14 @@ describe('the shell banners', () => {
       /<div class="storage-file-field">[\s\S]*<label class="storage-file">[\s\S]*<input id="storage-archive-file"[\s\S]*<\/label>[\s\S]*<p class="keyboard-hint" id="storage-file-keys">[\s\S]*<\/div>/,
     );
   });
+
+  it('says Estimate unavailable instead of 0 B when events exist and estimate is zero', () => {
+    const html = render({
+      usageBytes: 0,
+      quotaBytes: null,
+      facts: { eventCount: 4, firstDay: '2026-12-01', lastDay: '2026-12-06' },
+    });
+    expect(html).toContain('Estimate unavailable');
+    expect(html).not.toContain('0 B');
+  });
 });

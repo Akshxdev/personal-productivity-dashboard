@@ -678,9 +678,13 @@
   margin: 0 0 var(--ui-space-3);
 }
 
-/* Prevent the 10:12 now-line (z-index 6) from slicing through the running
-   block's title or 00:12:35 timer text: both sit above it on the block surface
-   so the line stays visible only in the open span between them. */
+/* Keep the preview's now-line behind the running block card so it never
+   slices horizontally across "Write the week notes" or the live timer. */
+.manual-preview .now-line,
+.manual-walk-preview .now-line {
+  z-index: 1;
+}
+
 .manual-preview .block[data-running='true'] .block-title,
 .manual-walk-preview .block[data-running='true'] .block-title {
   position: relative;

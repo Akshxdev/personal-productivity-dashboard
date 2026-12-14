@@ -1726,7 +1726,8 @@ export function DayGrid({
                               <span>Edit title and time</span>
                             </MenuItem>
                             <MenuItem value="reschedule" shortcut="R" disabled={sealed || moveBusy}>
-                              Reschedule to the next free slot
+                              <Icon name="day" size={16} />
+                              <span>Reschedule to the next free slot</span>
                             </MenuItem>
                             <MenuItem
                               value="duplicate"

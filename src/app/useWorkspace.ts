@@ -506,12 +506,10 @@ export function useWorkspace() {
     setAddBlockSignal(0);
   }, []);
 
-  // A Month cell or a week column heading opens that day on the Day surface,
-  // with its note beside it. Selecting the day is the whole point: the note
-  // alone would open yesterday's words next to today's schedule.
+  // Selecting a day in the calendar or week opens that day on the Day surface
+  // without popping open a side note drawer (Notes live in Cadence).
   const openDay = useCallback((day: string) => {
     setSelectedDay(day);
-    setNoteDay(day);
     setView('day');
   }, []);
 

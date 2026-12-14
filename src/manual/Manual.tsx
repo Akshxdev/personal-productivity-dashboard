@@ -6,13 +6,11 @@ import { NowLine } from '../NowLine';
 import { CurrentStrip } from '../CurrentStrip';
 import { QuickStart } from '../QuickStart';
 import { BacklogPanel } from '../BacklogPanel';
-import { IdeasPanel } from '../IdeasPanel';
 import { HabitsPanel } from '../HabitsPanel';
 import { RadioView } from '../radio/RadioPlayer';
 import { STATIONS } from '../radio/radio';
 import { LogRailPreview, NoteRailPreview } from '../app/RailPreviews';
-import type { BacklogItem, DayBlock, HabitsPayload, Idea } from '../api';
-import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
+import type { BacklogItem, DayBlock, HabitsPayload } from '../api';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
 import { addDays } from '../../service/day.mjs';
@@ -178,31 +176,12 @@ function LandingPreview() {
     },
   ];
 
-  const ideas: Idea[] = [
-    {
-      id: 'manual-preview-idea-1',
-      title: 'A slower Sunday plan',
-      body: '',
-      status: 'open',
-      actionTaken: '',
-      qOrder: 0,
-      tags: ['weekend'],
-      dropReason: null,
-      createdAt: enteredAt,
-      updatedAt: enteredAt,
-      droppedAt: null,
-      picks: [],
-    },
-  ];
-
   const refuseBacklog = async (): Promise<BacklogWriteResult> => previewRefused();
-  const refuseIdea = async (): Promise<IdeaWriteResult> => previewRefused();
-  const refuseReorder = async (): Promise<IdeaListWriteResult> => previewRefused();
 
   return (
     <div
       className="manual-preview"
-      aria-label="Example dashboard. A running block on the day timeline, with the backlog and an idea beside it. Nothing in this preview writes to your record."
+      aria-label="Example dashboard. A running block on the day timeline, with the backlog and radio beside it. Nothing in this preview writes to your record."
     >
       <div className="manual-preview-head">
         <p className="manual-preview-title">Example day</p>
@@ -256,18 +235,18 @@ function LandingPreview() {
               onDrop={refuseBacklog}
               onRetry={() => undefined}
             />
-            <IdeasPanel
-              day={today}
-              sealed={false}
-              ideas={ideas}
-              status="ok"
-              unsavedIds={new Set<string>()}
-              onCreate={refuseIdea}
-              onPatch={refuseIdea}
-              onPick={refuseIdea}
-              onReorder={refuseReorder}
+            <RadioView
+              state={{
+                station: STATIONS[0]?.id ?? 'lofi',
+                volume: 0.65,
+                status: 'off',
+                online: true,
+              }}
+              onPlay={() => undefined}
+              onPause={() => undefined}
               onRetry={() => undefined}
-              onClose={() => undefined}
+              onStation={() => undefined}
+              onVolume={() => undefined}
             />
           </div>
         </div>

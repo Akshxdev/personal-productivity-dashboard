@@ -1,8 +1,7 @@
 /**
  * The Radio's rules, kept apart from React.
  *
- * The page streams from Nightride FM. Their site refuses to be framed
- * (`X-Frame-Options: DENY`), so there is no player to embed: the stream is an
+ * The page streams free, ad-free HTTPS audio from FluxFM. The stream is an
  * `audio/mpeg` endpoint that a plain `Audio` element can play. This module owns
  * the four facts that must not drift apart:
  *
@@ -22,24 +21,21 @@ export interface Station {
   readonly label: string;
 }
 
-/** The public Icecast list, default station first. */
+/** FluxFM free, ad-free HTTPS lo-fi, chillhop & deep focus streams (verified live in Chromium). */
 export const STATIONS: readonly Station[] = [
-  { id: 'chillsynth', label: 'Chillsynth' },
-  { id: 'darksynth', label: 'Darksynth' },
-  { id: 'datawave', label: 'Datawave' },
-  { id: 'ebsm', label: 'EBSM' },
-  { id: 'horrorsynth', label: 'Horrorsynth' },
-  { id: 'nightride', label: 'Nightride' },
-  { id: 'rekt', label: 'Rekt' },
-  { id: 'rektify', label: 'Rektify' },
-  { id: 'rektory', label: 'Rektory' },
-  { id: 'd-notive', label: 'D-Notive' },
+  { id: 'lofi', label: 'Lo-Fi Beats' },
+  { id: 'Chillhop', label: 'Chillhop' },
+  { id: 'studying', label: 'Deep Focus · Study' },
+  { id: 'ambient', label: 'Ambient' },
+  { id: 'downtempo', label: 'Downtempo' },
+  { id: 'chillout', label: 'Chillout' },
+  { id: 'yoga', label: 'Calm & Yoga' },
 ];
 
-export const DEFAULT_STATION = 'chillsynth';
+export const DEFAULT_STATION = 'lofi';
 export const DEFAULT_VOLUME = 0.65;
-export const STREAM_ORIGIN = 'https://stream.nightride.fm';
-export const SITE_URL = 'https://nightride.fm';
+export const STREAM_ORIGIN = 'https://streams.fluxfm.de';
+export const SITE_URL = 'https://www.fluxfm.de';
 
 /** One key, one object: station, volume and the playing flag. */
 export const RADIO_STORAGE_KEY = 'ppd.radio';
@@ -59,7 +55,7 @@ export function stationLabel(id: string): string {
  */
 export function streamUrl(station: string): string {
   const id = isStation(station) ? station : DEFAULT_STATION;
-  return `${STREAM_ORIGIN}/${id}.mp3`;
+  return `${STREAM_ORIGIN}/${id}/mp3-128/streams.fluxfm.de/`;
 }
 
 export function clampVolume(volume: unknown): number {

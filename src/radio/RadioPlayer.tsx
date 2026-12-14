@@ -57,7 +57,7 @@ import './RadioPlayer.css';
  *     input.radio-slider[type=range][aria-label="Volume"]
  *     span.radio-percent[aria-hidden]             "65%"
  *     button.radio-retry                          only when unavailable
- *     a.radio-credit[href][rel=noopener noreferrer]   nightride.fm
+ *     a.radio-credit[href][rel=noopener noreferrer]   fluxfm.de
  */
 
 const STATION_ITEMS = STATIONS.map((station) => ({ value: station.id, label: station.label }));
@@ -171,7 +171,7 @@ export function RadioView({
           </button>
         ) : null}
         <a className="radio-credit" href={SITE_URL} target="_blank" rel="noopener noreferrer">
-          nightride.fm<span className="visually-hidden"> (opens in a new tab)</span>
+          fluxfm.de<span className="visually-hidden"> (opens in a new tab)</span>
         </a>
       </span>
     </section>

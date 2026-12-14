@@ -159,13 +159,13 @@ describe('the dashboard', () => {
     expect(html).toContain('This preview writes nothing.');
     expect(html).toContain('inert=""');
     // Real components, not a drawn mock: strip, grid with a block and the
-    // now line, the backlog rail and the ideas rail.
+    // now line, the backlog rail and the radio player.
     expect(html).toContain('current-strip');
     expect(html).toContain('class="day-grid"');
     expect(html).toContain('Write the week notes');
     expect(html).toContain('now-line');
     expect(html).toContain('backlog');
-    expect(html).toContain('ideas-rail');
+    expect(html).toContain('class="radio"');
     expect(html.indexOf('manual-preview')).toBeLessThan(html.indexOf('manual-walk'));
   });
 

@@ -129,8 +129,11 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           <div className="storage-fact">
             <dt>Space used</dt>
             <dd>
-              {formatBytes(storage.usageBytes)}
-              {storage.quotaBytes === null ? '' : ` of ${formatBytes(storage.quotaBytes)}`}
+              {storage.usageBytes === 0 && facts !== null && facts.eventCount > 0
+                ? 'Estimate unavailable'
+                : `${formatBytes(storage.usageBytes)}${
+                    storage.quotaBytes === null ? '' : ` of ${formatBytes(storage.quotaBytes)}`
+                  }`}
             </dd>
           </div>
         </dl>
