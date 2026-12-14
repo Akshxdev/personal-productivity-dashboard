@@ -9,31 +9,66 @@
  * The names are prefixed `--ui-` on purpose: v1's `styles.css` is still loaded
  * for the default route and owns the unprefixed names. Nothing here changes it.
  *
- * Palette measured from the Stitch design. Dark only: the page is the ground,
- * panels sit on it, raised things sit on panels, and one accent marks the
- * present moment. `action` is for a control that commits, `warn` is for a fact
- * the person should look at, never decoration.
+ * Palette measured from the Stitch design (`docs/design/stitch/queue-rail.html`).
+ * Warm obsidian-sage planes, dark only: the rail is the quietest plane, the
+ * ground is the timeline canvas, panels sit on it, raised things sit on
+ * panels, and one warm amber accent marks the present moment. `action` is the
+ * lively botanical sage for a control that commits, `live` is the coral-red
+ * signal for a running session, and `warn` is for a fact the person should
+ * look at, never decoration.
  */
 
 :root {
+  /* Surface depth planes, darkest to lightest. --ui-rail is a distinct plane
+     from --ui-ground so the frame reads as a desk, not one flat slab. */
+  --ui-rail: #0d0f0d;
   --ui-ground: #121412;
   --ui-panel: #1a1c1a;
   --ui-raised: #222524;
-  --ui-hairline: #424842;
-  /* Measured pairs for interactive text and non-text bars that must clear
-     WCAG AA on panel and raised (see styles.css): neighbouring-month text
-     and the planned twin bars. */
-  --ui-quiet-ink: #878d87;
-  --ui-planned: #8a9087;
-  /* A control's own line, not a divider. 3.71:1 on a panel, 3.35:1 on a
-     raised surface and 4.00:1 on the ground, so a text input or a quiet
-     button is a visible control rather than a shape found by hovering
-     (WCAG 1.4.11); the hairline is for dividing between surfaces. */
-  --ui-line-strong: #6f776f;
+  /* Whisper-quiet divider: a warm sage-white at 14% alpha. It separates
+     surfaces without drawing a gray cage; control edges use line-strong. */
+  --ui-hairline: rgb(194 200 191 / 14%);
+
+  /* Measured text inks. All clear WCAG AA 4.5:1 on every surface plane
+     (rail, ground, panel and raised); the lightest quiet ink is 4.56:1 on
+     --ui-raised. --ui-ink-2 and --ui-ink-muted are the Stitch secondary and
+     muted text roles, kept alongside the legacy --ui-muted/--ui-quiet-ink
+     names so no existing surface breaks. */
   --ui-ink: #e3e3de;
+  --ui-ink-2: #c2c8bf;
   --ui-muted: #9aa09a;
-  --ui-accent: #d8a657;
-  --ui-action: #7fb58f;
+  --ui-quiet-ink: #878d87;
+  --ui-ink-muted: #9aa09a;
+
+  /* Measured non-text marks: planned twin bars and the neighbouring-month
+     text clear WCAG AA on panel and raised (see styles.css). */
+  --ui-planned: #8a9087;
+
+  /* A control's own line, not a divider. The darkest sage-gray that clears
+     WCAG 1.4.11 3:1 on the raised surface: 3.16:1 on raised, 3.50:1 on
+     panel, 3.78:1 on ground and 3.93:1 on rail. A text input or quiet
+     button stays a visible control rather than a shape found by hovering;
+     the hairline is only for dividing between surfaces. */
+  --ui-line-strong: #6b736b;
+
+  /* Warm amber accent marks the present moment and focus. on-accent is the
+     dark ink for text on amber fills (8.03:1). accent-soft is the container
+     wash for the current-week band and active tints. */
+  --ui-accent: #e09f3e;
+  --ui-accent-soft: #2b2212;
+  --ui-on-accent: #1a1405;
+
+  /* Lively Stitch botanical sage for primary CTA fills, completed habits and
+     block accents. on-action clears 7:1 on the sage fill (7.66:1);
+     action-strong is the sage container / active border. */
+  --ui-action: #accfae;
+  --ui-action-strong: #78997a;
+  --ui-on-action: #18371f;
+
+  /* Semantic life: live coral-red for the running-session pill and urgent
+     focus signal (>= 3:1 non-text on every plane), warn for a fact to look
+     at, never decoration. */
+  --ui-live: #d9534f;
   --ui-warn: #e08a5c;
 
   /* Surfaces that are not a flat colour. The sheet components animate the
@@ -101,8 +136,12 @@
   --ui-motion-fast: 140ms;
   --ui-motion-slow: 180ms;
   --ui-motion-press: 160ms;
+  --ui-motion-enter: 160ms;
   --ui-motion-drag: 220ms;
+  --ui-motion-pulse: 2400ms;
+  --ui-motion-bar: 1100ms;
   --ui-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ui-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ui-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
@@ -138,6 +177,9 @@
     --ui-motion-fast: 0ms;
     --ui-motion-slow: 0ms;
     --ui-motion-press: 0ms;
+    --ui-motion-enter: 0ms;
     --ui-motion-drag: 0ms;
+    --ui-motion-pulse: 0ms;
+    --ui-motion-bar: 0ms;
   }
 }

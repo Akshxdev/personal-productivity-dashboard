@@ -3,12 +3,14 @@
  * tokens; nothing here owns a duration or easing of its own.
  *
  * Names: motion-block-create, motion-drag-lift, motion-panel-slide,
- *        motion-habit-tick, motion-session-start.
+ *        motion-habit-tick, motion-session-start, motion-slot-enter,
+ *        motion-live-pulse, motion-radio-bar, motion-press.
  *
  * Rules: 120-180ms (the tokens), ease from the tokens, nothing on first paint,
  * off (or opacity only) under prefers-reduced-motion, never on a keyboard-
- * repeat action. Press feedback is gated on pointer modality in styles.css;
- * this file does not animate key-repeat actions.
+ * repeat action. New primitives animate transform/opacity only, never layout
+ * properties and never `transition: all`. Press feedback is gated on pointer
+ * modality; hover is gated on a fine hover-capable pointer.
  */
 
 @keyframes motion-block-create {
@@ -78,6 +80,90 @@
   animation: motion-session-start var(--ui-motion-slow) var(--ui-ease-out) both;
 }
 
+/* ---------- Emil motion primitives ---------- */
+
+/* slot enter: a slot opts in once and arrives from 4px down at 97% scale,
+   never scale(0). @starting-style keeps the entrance off the initial paint
+   unless the slot actually enters after mount. */
+.motion-slot-enter {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--ui-motion-enter) var(--ui-ease-out),
+    transform var(--ui-motion-enter) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+/* live pulse: a quiet breath for the now-line indicator dot (opacity and a
+   subtle scale only). */
+@keyframes motion-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+
+.motion-live-pulse {
+  transform-origin: center;
+  animation: motion-live-pulse var(--ui-motion-pulse) var(--ui-ease-in-out) infinite;
+}
+
+/* radio bar: calm equalizer bars while the radio plays. scaleY only, so the
+   compositor does the work and no layout is touched. */
+@keyframes motion-radio-bar {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.motion-radio-bar {
+  transform-origin: center bottom;
+  animation: motion-radio-bar var(--ui-motion-bar) var(--ui-ease-in-out) infinite;
+}
+
+.motion-radio-bar:nth-child(2) {
+  animation-delay: calc(var(--ui-motion-bar) * -0.25);
+}
+
+.motion-radio-bar:nth-child(3) {
+  animation-delay: calc(var(--ui-motion-bar) * -0.5);
+}
+
+/* press: tactile 97% scale on pointer press only (keyboard activation is
+   repeated hundreds of times a day and must not animate). Hover lift and
+   tint live behind a real fine pointer query. */
+.motion-press {
+  transition:
+    transform var(--ui-motion-press) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+html[data-input-modality='pointer'] .motion-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .motion-press:not(:disabled):hover {
+    transform: translateY(-1px);
+    background-color: var(--ui-raised);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .block[data-just-created='true'],
   .habits-tick[data-just-ticked='true'] .habits-tick-mark,
@@ -92,5 +178,24 @@
 
   .motion-panel-slide {
     transition: opacity var(--ui-motion-slow) var(--ui-ease-drawer);
+  }
+
+  .motion-slot-enter {
+    transition: none;
+    transform: none;
+  }
+
+  .motion-live-pulse,
+  .motion-radio-bar {
+    animation: none;
+    animation-play-state: paused;
+    transform: none;
+  }
+
+  .motion-press,
+  .motion-press:not(:disabled):hover,
+  html[data-input-modality='pointer'] .motion-press:active:not(:disabled) {
+    transition: none;
+    transform: none;
   }
 }

@@ -494,14 +494,22 @@ describe('the token file is the only place a colour is written', () => {
     const tokens = uiSources['../ui/tokens.css'] ?? '';
 
     for (const colour of [
+      '#0D0F0D',
       '#121412',
       '#1A1C1A',
       '#222524',
-      '#424842',
       '#E3E3DE',
+      '#C2C8BF',
       '#9AA09A',
-      '#D8A657',
-      '#7FB58F',
+      '#878D87',
+      '#6B736B',
+      '#E09F3E',
+      '#2B2212',
+      '#1A1405',
+      '#ACCFAE',
+      '#78997A',
+      '#18371F',
+      '#D9534F',
       '#E08A5C',
     ]) {
       expect(tokens.toLowerCase()).toContain(colour.toLowerCase());
