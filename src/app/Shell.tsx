@@ -9,6 +9,7 @@ import {
   DrawerTrigger,
 } from '@ui-sdk/react/drawer';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
+import { Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import {
   BACKLOG_PANEL_SELECTOR,
@@ -688,6 +689,69 @@ export function Shell() {
     }
   };
 
+  const mainContent = (
+    <>
+      <h1 className="visually-hidden">
+        {VIEW_TITLE[ws.view]} — {headerDateLabel(ws.displayedDay)}
+      </h1>
+      {/* A backup that stopped happening outranks today's blocks: the
+          banner is above the alerts for exactly that reason. */}
+      <StorageBanners storage={storage} />
+      {/* An alert is about the day's blocks, not about which view is
+          open. It stays mounted above all three, so planning the week
+          never swallows one. */}
+      <AlertsBanner
+        alert={pageAlerts.alert}
+        pending={pageAlerts.pending}
+        onDismiss={pageAlerts.dismiss}
+      />
+      <TabsPanel className="shell-view" value="day">
+        <DaySurface ws={ws} />
+      </TabsPanel>
+      <TabsPanel className="shell-view" value="week">
+        <WeekBoard
+          boardRef={ws.weekRef}
+          week={ws.boardWeek}
+          hasRead={ws.readWeek !== null}
+          status={ws.weekStatus}
+          today={ws.today}
+          now={ws.now}
+          ideas={ws.ideas}
+          ideasStatus={ws.ideasStatus}
+          backlog={ws.backlog}
+          backlogStatus={ws.backlogStatus}
+          onBackToDay={() => ws.setView('day')}
+          onOpenDay={ws.openDay}
+          onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
+          onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
+          onThisWeek={() => ws.setWeekAnchor(ws.today)}
+          onRetry={ws.retryWeek}
+          onMoveBlock={ws.handleWeekMove}
+          onCopyPlan={ws.handleWeekCopy}
+          onRescheduleBacklog={ws.handleWeekReschedule}
+          onRetryBacklog={ws.retryBacklog}
+          onPickIdea={ws.handleWeekPickIdea}
+        />
+      </TabsPanel>
+      <TabsPanel className="shell-view" value="cadence">
+        {/* The archive reads the whole log, so it waits for the page to
+            be open. Opening an entry's day puts its note beside it. */}
+        <Cadence
+          ideas={ws.ideas}
+          ideasStatus={ws.ideasStatus}
+          unsavedIds={ws.unsavedIdeaIds}
+          active={ws.view === 'cadence'}
+          revision={ws.logRevision}
+          searchRef={ws.cadenceSearchRef}
+          sectionRef={ws.cadenceRef}
+          onOpenDay={ws.openNote}
+          onCreateIdea={ws.handleCreateIdea}
+          onRetryIdeas={ws.retryIdeas}
+        />
+      </TabsPanel>
+    </>
+  );
+
   return (
     <>
       {/* The manual is a dialog over the page, so the page behind it is inert:
@@ -819,101 +883,71 @@ export function Shell() {
             </div>
           </header>
 
-          <div className="shell-body">
-            {narrow ? null : (
-              <aside
-                className="shell-rail shell-rail-left"
-                aria-label="Progress, calendar, habits and streak"
+          {wide ? (
+            <Resizable className="shell-body shell-body-resizable" autoSaveId="ppd.rails">
+              <ResizablePanel
+                id="left-rail"
+                defaultSize="272px"
+                minSize="220px"
+                maxSize="380px"
+                render={
+                  <aside
+                    className="shell-rail shell-rail-left"
+                    aria-label="Progress, calendar, habits and streak"
+                  />
+                }
               >
                 <LeftRail ws={ws} />
-              </aside>
-            )}
-
-            <main className="shell-main">
-              <h1 className="visually-hidden">
-                {VIEW_TITLE[ws.view]} — {headerDateLabel(ws.displayedDay)}
-              </h1>
-              {/* A backup that stopped happening outranks today's blocks: the
-                  banner is above the alerts for exactly that reason. */}
-              <StorageBanners storage={storage} />
-              {/* An alert is about the day's blocks, not about which view is
-                  open. It stays mounted above all three, so planning the week
-                  never swallows one. */}
-              <AlertsBanner
-                alert={pageAlerts.alert}
-                pending={pageAlerts.pending}
-                onDismiss={pageAlerts.dismiss}
-              />
-              <TabsPanel className="shell-view" value="day">
-                <DaySurface ws={ws} />
-              </TabsPanel>
-              <TabsPanel className="shell-view" value="week">
-                <WeekBoard
-                  boardRef={ws.weekRef}
-                  week={ws.boardWeek}
-                  hasRead={ws.readWeek !== null}
-                  status={ws.weekStatus}
-                  today={ws.today}
-                  now={ws.now}
-                  ideas={ws.ideas}
-                  ideasStatus={ws.ideasStatus}
-                  backlog={ws.backlog}
-                  backlogStatus={ws.backlogStatus}
-                  onBackToDay={() => ws.setView('day')}
-                  onOpenDay={ws.openDay}
-                  onPrevWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, -1))}
-                  onNextWeek={() => ws.setWeekAnchor((anchor) => shiftWeek(anchor, 1))}
-                  onThisWeek={() => ws.setWeekAnchor(ws.today)}
-                  onRetry={ws.retryWeek}
-                  onMoveBlock={ws.handleWeekMove}
-                  onCopyPlan={ws.handleWeekCopy}
-                  onRescheduleBacklog={ws.handleWeekReschedule}
-                  onRetryBacklog={ws.retryBacklog}
-                  onPickIdea={ws.handleWeekPickIdea}
-                />
-              </TabsPanel>
-              <TabsPanel className="shell-view" value="cadence">
-                {/* The archive reads the whole log, so it waits for the page to
-                    be open. Opening an entry's day puts its note beside it. */}
-                <Cadence
-                  ideas={ws.ideas}
-                  ideasStatus={ws.ideasStatus}
-                  unsavedIds={ws.unsavedIdeaIds}
-                  active={ws.view === 'cadence'}
-                  revision={ws.logRevision}
-                  searchRef={ws.cadenceSearchRef}
-                  sectionRef={ws.cadenceRef}
-                  onOpenDay={ws.openNote}
-                  onCreateIdea={ws.handleCreateIdea}
-                  onRetryIdeas={ws.retryIdeas}
-                />
-              </TabsPanel>
-            </main>
-
-            {wide ? (
-              <aside
-                className="shell-rail shell-rail-right"
-                aria-label="Backlog, radio, notes and log"
+              </ResizablePanel>
+              <ResizableHandle className="shell-rail-resizer" aria-label="Resize left rail" />
+              <ResizablePanel id="main-workspace" minSize={35} render={<main className="shell-main" />}>
+                {mainContent}
+              </ResizablePanel>
+              <ResizableHandle className="shell-rail-resizer" aria-label="Resize right rail" />
+              <ResizablePanel
+                id="right-rail"
+                defaultSize="316px"
+                minSize="260px"
+                maxSize="440px"
+                render={
+                  <aside
+                    className="shell-rail shell-rail-right"
+                    aria-label="Backlog, radio, notes and log"
+                  />
+                }
               >
                 <RightRail ws={ws} />
-              </aside>
-            ) : null}
+              </ResizablePanel>
+            </Resizable>
+          ) : (
+            <div className="shell-body">
+              {narrow ? null : (
+                <aside
+                  className="shell-rail shell-rail-left"
+                  aria-label="Progress, calendar, habits and streak"
+                >
+                  <LeftRail ws={ws} />
+                </aside>
+              )}
 
-            {viewport === 'medium' ? (
-              <RailDrawer
-                side="end"
-                title="Backlog, radio, notes and log"
-                triggerLabel="Open backlog, radio, notes and log"
-                triggerText="Backlog · Radio · Notes · Log"
-                triggerClassName="shell-handle"
-                open={rightRailOpen}
-                onOpenChange={setRightRailOpen}
-                keepMounted
-              >
-                <RightRail ws={ws} />
-              </RailDrawer>
-            ) : null}
-          </div>
+              <main className="shell-main">{mainContent}</main>
+
+              {viewport === 'medium' ? (
+                <RailDrawer
+                  side="end"
+                  title="Backlog, radio, notes and log"
+                  triggerLabel="Open backlog, radio, notes and log"
+                  triggerText="Backlog · Radio · Notes · Log"
+                  triggerClassName="shell-handle"
+                  open={rightRailOpen}
+                  onOpenChange={setRightRailOpen}
+                  keepMounted
+                >
+                  <RightRail ws={ws} />
+                </RailDrawer>
+              ) : null}
+            </div>
+          )}
 
           {narrow ? (
             <div className="shell-sheets">

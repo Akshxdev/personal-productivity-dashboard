@@ -100,7 +100,7 @@ describe('Shell at the three widths', () => {
     // The left rail is orientation and rhythm: progress, mini-calendar,
     // habits and the streak at the foot. The backlog moved to the right rail.
     const leftStart = html.indexOf('shell-rail shell-rail-left');
-    const mainStart = html.indexOf('<main class="shell-main">');
+    const mainStart = html.search(/<main\b[^>]*\bshell-main\b/);
     const rightStart = html.indexOf('shell-rail shell-rail-right');
     expect(leftStart).toBeGreaterThan(-1);
     expect(mainStart).toBeGreaterThan(leftStart);
@@ -399,7 +399,7 @@ describe("the day view's present panel, rail and drawers", () => {
 
   it('provides accessible h1 and h2 headings inside main on Day view', () => {
     const html = renderShell(1280, SEEN);
-    const mainStart = html.indexOf('<main class="shell-main">');
+    const mainStart = html.search(/<main\b[^>]*\bshell-main\b/);
     expect(mainStart).toBeGreaterThan(-1);
     const mainHtml = html.slice(mainStart);
     expect(mainHtml).toMatch(/<h1\b[^>]*>Day — /);

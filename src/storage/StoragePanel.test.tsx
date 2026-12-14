@@ -333,7 +333,7 @@ describe('the shell banners', () => {
     const html = render({
       usageBytes: 0,
       quotaBytes: null,
-      facts: { eventCount: 4, firstDay: '2026-12-01', lastDay: '2026-12-06' },
+      facts: { eventCount: 4, firstDay: '2026-12-01', lastDay: '2026-12-06', lastSeq: 4 },
     });
     expect(html).toContain('Estimate unavailable');
     expect(html).not.toContain('0 B');
