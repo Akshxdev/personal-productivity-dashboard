@@ -7,6 +7,7 @@ import {
 } from '@ui-sdk/react/popover';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
 import type { PermissionState } from '../notification';
+import { Icon } from '../ui/Icon';
 import { formatDayMinutes } from '../time';
 import type { InPageAlert } from './schedule';
 
@@ -112,10 +113,14 @@ export function AlertsControl({
   return (
     <Popover>
       <PopoverTrigger
-        className="shell-tool alerts-control-trigger"
+        className="shell-tool shell-icon-btn alerts-control-trigger"
         aria-label="Alert settings"
+        title="Alert settings"
+        data-alerts-on={enabled ? 'true' : 'false'}
       >
-        Alerts
+        <Icon name="alerts" size={16} />
+        <span className="visually-hidden">Alerts</span>
+        {enabled ? <span className="alerts-trigger-dot" aria-hidden="true" /> : null}
       </PopoverTrigger>
       <PopoverContent
         className="alerts-control"

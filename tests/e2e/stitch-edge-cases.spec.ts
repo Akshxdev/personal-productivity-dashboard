@@ -199,7 +199,8 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.mouse.up();
 
     await expect(block).toHaveCount(0);
-    await expect(page.locator('#right-rail [data-backlog-row]', { hasText: 'Drag target' })).toBeVisible();
+    await expect(page.locator('#right-rail .backlog-count')).toContainText('1');
+    await expect(page.locator('#right-rail .backlog-card-preview')).toContainText('Drag target');
     await expect(page.locator('.backlog-detail-dialog')).toHaveCount(0);
     await expect(page.locator('.block-notice[data-kind="status"]')).toHaveCount(0);
   });
@@ -308,13 +309,14 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.keyboard.press('Escape');
     await expect(habitsModal).toHaveCount(0);
 
-    // 5. Backlog right rail caps at 3 compact rows with zero inline expansion, opens Detail modal & Open all (8)
-    await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(3);
+    // 5. Backlog right rail renders standalone fixed-height summary card and opens all 8 items in modal
+    await expect(page.locator('#right-rail .backlog-card')).toBeVisible();
+    await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(0);
     await expect(page.locator('#right-rail .backlog-detail-body')).toHaveCount(0);
     await expect(page.locator('#right-rail .backlog-note-input')).toHaveCount(0);
-    await expect(page.locator('.backlog-all-toggle')).toContainText('Open all (8)');
+    await expect(page.locator('.backlog-open-trigger')).toContainText('Open backlog (8)');
 
-    await page.locator('.backlog-all-toggle').click();
+    await page.locator('.backlog-open-trigger').click();
     const allDialog = page.locator('.backlog-all-dialog');
     await expect(allDialog).toBeVisible();
     await expect(allDialog.locator('[data-backlog-row]')).toHaveCount(8);

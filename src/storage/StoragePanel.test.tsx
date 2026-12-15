@@ -66,16 +66,17 @@ function render(overrides: Partial<StorageEngine> = {}): string {
 describe('where the data is', () => {
   it('names the count, the span and the space, and what deletes it', () => {
     const html = render();
-    expect(html).toContain('132 events, to seq 132');
+    expect(html).toContain('132 events');
+    expect(html).not.toContain('to seq 132');
     // The span is formatted for the reader's locale, so only the shape is
     // asserted here; `formatSpan` has its own test for the words.
     expect(html).toContain('2026 → ');
     expect(html).toContain('2.3 MB');
-    expect(html).toContain('Clearing this site');
+    expect(html).toContain('Clearing site data');
   });
 
   it('writes the reading, empty and unreadable states', () => {
-    expect(render({ factsState: 'reading', facts: null })).toContain('Reading the record');
+    expect(render({ factsState: 'reading', facts: null })).toContain('Reading…');
     expect(
       render({
         facts: { eventCount: 0, lastSeq: 0, firstDay: null, lastDay: null },
@@ -86,7 +87,7 @@ describe('where the data is', () => {
       facts: null,
       factsError: 'the data worker did not answer',
     });
-    expect(unreadable).toContain('The record could not be read');
+    expect(unreadable).toContain('Could not be read');
     expect(unreadable).toContain('the data worker did not answer');
   });
 });
@@ -94,19 +95,19 @@ describe('where the data is', () => {
 describe('the persist() status', () => {
   it('says what a granted promise means and offers nothing to ask for', () => {
     const html = render({ persist: 'persisted' });
-    expect(html).toContain('The browser has promised to keep this data');
+    expect(html).toContain('Protected from automatic browser cleanup');
     expect(html).not.toContain('Ask the browser to keep it');
   });
 
   it('says what best-effort means and offers the one-click request', () => {
     const html = render({ persist: 'best-effort' });
-    expect(html).toContain('The browser may delete this data if the disk fills');
+    expect(html).toContain('May be cleared if disk space runs low');
     expect(html).toContain('Ask the browser to keep it');
   });
 
   it('does not offer a request the browser cannot answer', () => {
     const html = render({ persist: 'unsupported', supportsPersist: false });
-    expect(html).toContain('This browser cannot promise to keep data');
+    expect(html).toContain('Browser cleanup protection is unsupported');
     expect(html).not.toContain('Ask the browser to keep it');
   });
 });
@@ -139,8 +140,8 @@ describe('the backup folder, where there is one', () => {
   it('offers to choose a folder and says what it will do', () => {
     const html = render({ supportsFolder: true, folder: 'none' });
     expect(html).toContain('Choose backup folder');
-    expect(html).toContain('backup-YYYY-MM-DD.zip');
-    expect(html).toContain('The last 14 are');
+    expect(html).toContain('Saves <code>backup-YYYY-MM-DD.zip</code>');
+    expect(html).toContain('keeps the last 14');
   });
 
   it('offers one click to re-authorise a forgotten permission', () => {
@@ -149,7 +150,7 @@ describe('the backup folder, where there is one', () => {
       folder: 'needs-permission',
       folderName: 'Backups',
     });
-    expect(html).toContain('has forgotten the permission');
+    expect(html).toContain('Permission is needed');
     expect(html).toContain('Re-authorise backup folder');
     expect(html).toContain('<strong>Backups</strong>');
   });
@@ -184,7 +185,7 @@ describe('elsewhere, the nudge', () => {
       daysSinceExport: null,
       nudgeDays: 16,
     });
-    expect(html).toContain('It has been 16 days.');
+    expect(html).toContain('It has been 16 days since your last backup.');
     expect(html).not.toContain('0+ days');
   });
 });
@@ -202,7 +203,7 @@ describe('import', () => {
       },
     });
     expect(html).toContain('<strong>41 events</strong>');
-    expect(html).toContain('to seq 41');
+    expect(html).not.toContain('to seq 41');
     expect(html).toContain('<strong>132 events</strong>');
     expect(html).toContain('Replace everything · 41 events');
     expect(html).toContain('backup-2026-12-01.zip');
@@ -230,7 +231,7 @@ describe('import', () => {
       importStage: 'reading',
       importPreview: preview,
     });
-    expect(reading).toContain('Reading and checking the archive');
+    expect(reading).toContain('Checking backup archive');
     expect(reading).toMatch(
       /<button[^>]*disabled=""[^>]*>Replace everything · 41 events<\/button>/,
     );
@@ -245,7 +246,7 @@ describe('import', () => {
       importStage: 'replacing',
       importPreview: preview,
     });
-    expect(replacing).toContain('Replacing the record');
+    expect(replacing).toContain('Replacing local data');
     expect(replacing).toMatch(/<button[^>]*disabled=""[^>]*>Cancel<\/button>/);
     expect(replacing).toMatch(/<input[^>]*type="file"[^>]*disabled=""/);
   });

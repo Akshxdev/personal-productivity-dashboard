@@ -182,6 +182,14 @@ function detailDialog(page: Page) {
 }
 
 async function openItemDetail(page: Page, title: string) {
+  const allDialog = page.locator('.backlog-all-dialog');
+  if (!(await allDialog.isVisible())) {
+    const openBtn = page.locator('.backlog-open-trigger');
+    await expect(openBtn).toBeVisible();
+    await expect(openBtn).toBeEnabled();
+    await openBtn.click();
+    await expect(allDialog).toBeVisible();
+  }
   const trigger = row(page, title).locator('.backlog-row-trigger');
   await expect(trigger).toBeVisible();
   await trigger.click();
@@ -215,14 +223,15 @@ test('the keyboard path: click opens detail modal, Enter/Cancel handle note and 
 
   await page.reload();
   await waitReady(page);
-  // Right rail stays compact and shows the 1-line row without inline expansion.
+  // Right rail stays a compact fixed-height summary card without inline rows.
   await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('.backlog-card')).toBeVisible();
   await expect(page.locator('.backlog-count')).toContainText('1');
   await expect(page.locator('.backlog-panel')).toBeVisible();
+  await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(0);
   await expect(page.locator('#right-rail .backlog-note-input')).toHaveCount(0);
 
-  const item = row(page, 'Keyboard work');
-  await expect(item).toBeVisible();
+  await expect(page.locator('.backlog-card-preview')).toContainText('Keyboard work');
 
   const dialog = await openItemDetail(page, 'Keyboard work');
   const noteField = dialog.locator('.backlog-note-input');

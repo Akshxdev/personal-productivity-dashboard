@@ -4535,6 +4535,8 @@ body {
   justify-content: space-between;
   gap: var(--ui-gap-inner) var(--ui-gap-panel);
   min-inline-size: 0;
+  padding-block-end: var(--ui-space-3);
+  border-block-end: 1px solid var(--hairline);
 }
 
 .cadence-head-title {
@@ -4735,7 +4737,7 @@ body {
 .cadence-column {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-panel);
+  gap: var(--ui-space-3);
   min-inline-size: 0;
   min-block-size: 0;
 }
@@ -4776,16 +4778,26 @@ body {
 .cadence-column-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--ui-space-1) var(--ui-space-2);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
   min-inline-size: 0;
+}
+
+.cadence-column-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
 }
 
 .cadence-column-title {
   margin: 0;
-  font-size: var(--ui-type-section);
+  font-family: var(--mono);
+  font-size: var(--ui-type-meta);
   font-weight: 600;
-  color: var(--ink);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
 .cadence-column-count {
@@ -5023,12 +5035,19 @@ body {
 .cadence-note-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-inner);
+  gap: var(--ui-space-2);
   min-inline-size: 0;
-  padding: var(--ui-edge-panel);
+  padding: var(--ui-space-3) var(--ui-edge-panel);
   border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-md);
   background: var(--panel);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cadence-note-card:hover {
+    border-color: var(--line-strong);
+  }
 }
 
 .cadence-note-card-head {
@@ -5131,10 +5150,17 @@ body {
   flex-direction: column;
   gap: var(--ui-space-1);
   min-inline-size: 0;
-  padding: var(--ui-edge-panel);
-  border: 1px solid color-mix(in srgb, var(--sage) 40%, var(--hairline));
+  padding: var(--ui-space-3) var(--ui-edge-panel);
+  border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-md);
   background: var(--panel);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cadence-idea-card:hover {
+    border-color: color-mix(in srgb, var(--sage) 55%, var(--hairline));
+  }
 }
 
 .cadence-idea-title {

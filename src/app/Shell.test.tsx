@@ -123,29 +123,34 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
-    // The right rail is focus timer, backlog, and the pinned bottom dock (utility bar + radio).
+    // The right rail is the standalone backlog card, bounded notes & ideas previews,
+    // and the pinned bottom dock (Event log + FluxFM radio).
     for (const surface of [
-      'data-slot="focus-timer"',
       'class="backlog backlog-compact"',
+      'rail-notes-card',
+      'rail-ideas-card',
       'shell-right-bottom',
-      'shell-utility-bar',
+      'shell-log-link',
       'class="radio"',
     ]) {
       expect(rightRail).toContain(surface);
     }
-    expect(rightRail).not.toContain('rail-notes');
+    expect(rightRail).not.toContain('data-slot="focus-timer"');
     expect(rightRail).not.toContain('ideas-rail');
     expect(rightRail).not.toContain('rail-log');
     expect(rightRail).not.toContain('shell-rail-preview');
     expect(rightRail).not.toContain('month-board');
-    // Order: focus timer first, backlog, then the pinned bottom dock (utility bar + radio).
-    expect(rightRail.indexOf('data-slot="focus-timer"')).toBeLessThan(
-      rightRail.indexOf('class="backlog backlog-compact"'),
-    );
+    // Order: backlog card first, then notes & ideas previews, then the pinned bottom dock.
     expect(rightRail.indexOf('class="backlog backlog-compact"')).toBeLessThan(
+      rightRail.indexOf('rail-notes-card'),
+    );
+    expect(rightRail.indexOf('rail-notes-card')).toBeLessThan(
+      rightRail.indexOf('rail-ideas-card'),
+    );
+    expect(rightRail.indexOf('rail-ideas-card')).toBeLessThan(
       rightRail.indexOf('shell-right-bottom'),
     );
-    expect(rightRail.indexOf('shell-utility-bar')).toBeLessThan(
+    expect(rightRail.indexOf('shell-log-link')).toBeLessThan(
       rightRail.indexOf('class="radio"'),
     );
 
@@ -171,14 +176,11 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('aria-label="Open the manual"');
   });
 
-  it('carries the alerts control and the static snapshot in the header', () => {
+  it('carries the alerts control and more-actions export menu in the header', () => {
     const html = renderShell(1280, SEEN);
 
-    // The two things that act on the view rather than on a surface inside it.
     expect(html).toContain('aria-label="Alert settings"');
-    expect(html).toContain('Export .ics');
-    expect(html).toContain('Static snapshot. Does not update.');
-    // Ticket #53: visible subcaption removed so header controls share one baseline.
+    expect(html).toContain('aria-label="More actions"');
     expect(html).not.toContain('shell-export-note');
 
     // With no plan read there is nothing to say, so the banner draws nothing.
@@ -214,7 +216,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('shell-rail shell-rail-left');
     expect(html).not.toContain('shell-rail shell-rail-right');
     expect(html).toContain('shell-handle');
-    expect(html).toContain('aria-label="Open backlog, radio, notes and log"');
+    expect(html).toContain('aria-label="Open backlog, notes, ideas, log and radio"');
     expect(html).not.toContain('shell-sheets');
 
     expect(html).toContain('class="day-grid"');
@@ -347,15 +349,15 @@ describe("the day view's present panel, rail and drawers", () => {
     return css.slice(start, end + 1);
   }
 
-  it('groups the strip and the quick-start in the right-rail focus card, outside the timeline', () => {
+  it('groups the strip and the quick-start in the top-of-timeline bar above the grid', () => {
     const html = renderShell(1280, SEEN);
     expect(occurrences(html, 'data-slot="focus-timer"')).toBe(1);
-    const presentStart = html.indexOf('class="shell-present shell-focus-card"');
+    const presentStart = html.indexOf('class="shell-present shell-timeline-bar"');
     const scrollStart = html.indexOf('class="shell-day-scroll"');
     expect(presentStart).toBeGreaterThan(-1);
     expect(scrollStart).toBeGreaterThan(-1);
-    expect(presentStart).toBeGreaterThan(scrollStart);
-    const present = html.slice(presentStart);
+    expect(presentStart).toBeLessThan(scrollStart);
+    const present = html.slice(presentStart, scrollStart);
     const stripAt = present.indexOf('current-strip');
     const quickAt = present.indexOf('quick-start');
     expect(stripAt).toBeGreaterThan(-1);
@@ -365,18 +367,18 @@ describe("the day view's present panel, rail and drawers", () => {
     // The timeline keeps the only mark of the present minute inside the day scroll.
     expect(occurrences(html, 'class="now-line"')).toBe(1);
     expect(html.indexOf('class="now-line"')).toBeGreaterThan(scrollStart);
-    expect(html.indexOf('class="now-line"')).toBeLessThan(presentStart);
     expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
     expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
   });
 
-  it('keeps Notes and Log one click away in the right-rail utility bar', () => {
+  it('keeps Notes preview, Ideas preview, and Log one click away in the right rail', () => {
     const html = renderShell(1280, SEEN);
     expect(html).not.toContain('shell-rail-preview');
     expect(html).not.toContain('Reading the note…');
+    expect(html).toContain('rail-notes-card');
+    expect(html).toContain('rail-ideas-card');
     expect(html).toContain('shell-right-bottom');
-    expect(html).toContain('shell-utility-bar');
-    expect(html).toContain('class="shell-utility-button motion-press"');
+    expect(html).toContain('class="shell-log-link motion-press"');
     expect(html).toMatch(/aria-label="Notes · Open the note for \d{4}-\d{2}-\d{2} \(\/\)"/);
     expect(html).toContain('aria-label="Open the log"');
     expect(html).toContain('aria-keyshortcuts="/"');
@@ -525,9 +527,12 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(css).not.toMatch(/\b160px\b/);
     expect(css).not.toMatch(/\b380px\b/);
     expect(css).not.toMatch(/\b400px\b/);
-    expect(ownRule('.shell-present .quick-start-input')).toContain(
-      'var(--ui-quick-start-input-basis)',
-    );
+    const basisRule =
+      '.shell-present .quick-start-input,\n.shell-timeline-bar .quick-start-input';
+    const basisStart = css.indexOf(basisRule);
+    expect(basisStart, 'quick-start-input has a rule').toBeGreaterThanOrEqual(0);
+    const basisBody = css.slice(basisStart, css.indexOf('}', basisStart) + 1);
+    expect(basisBody).toContain('var(--ui-quick-start-input-basis)');
     expect(ownRule('.shell .note-drawer')).toContain('min(var(--ui-note-drawer-width), 92vw)');
     expect(ownRule('.shell .log-drawer')).toContain('min(var(--ui-log-drawer-width), 92vw)');
   });
@@ -833,7 +838,7 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).not.toContain('shiftMonth(');
   });
 
-  it('removes the redundant Month tab and the permanent notes/ideas/log rail panels', () => {
+  it('removes the redundant Month tab and keeps right-rail previews bounded', () => {
     const shell = Object.entries(shellSources).find(
       ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
     )?.[1];
@@ -843,7 +848,8 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).not.toContain('NoteRailPreview');
     expect(shell).not.toContain('LogRailPreview');
     expect(shell).not.toContain('<IdeasPanel');
-    expect(shell).not.toContain('rail-notes');
+    expect(shell).toContain('RailNotesCard');
+    expect(shell).toContain('RailIdeasCard');
     expect(shell).not.toContain('rail-log');
   });
 });

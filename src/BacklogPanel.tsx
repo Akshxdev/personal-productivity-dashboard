@@ -144,8 +144,6 @@ export async function flushNoteOnPageHide(args: {
   }
 }
 
-const MAX_RAIL_BACKLOG = 3;
-
 export interface BacklogPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   items: readonly BacklogItem[] | null;
@@ -368,158 +366,153 @@ export function BacklogPanel({
             </button>
           ) : null}
 
-          {items === null ? (
-            <p className="backlog-empty">
-              {status === 'offline'
-                ? 'The record is not answering and nothing is cached. The queue will appear when it does.'
-                : status === 'bad-answer'
-                  ? 'The record answered with something unreadable. The queue will appear after a good read.'
-                  : 'Reading the backlog…'}
-            </p>
-          ) : openItems && openItems.length === 0 ? (
-            <p className="backlog-empty backlog-empty-clear" role="status">
-              {compact ? (
-                'All clear.'
-              ) : (
-                <>
-                  <span className="backlog-empty-title">Queue clear.</span>{' '}
-                  Nothing is waiting — everything that slipped has been scheduled,
-                  deferred or dismissed.
-                </>
-              )}
-            </p>
-          ) : (
+          {compact ? (
             (() => {
               const allItems = openItems ?? [];
-              const visibleItems = compact ? allItems.slice(0, MAX_RAIL_BACKLOG) : allItems;
-              const hasOverflow = compact && allItems.length > MAX_RAIL_BACKLOG;
+              const firstItem = allItems[0] ?? null;
               const activeItem =
-                compact && modalMode === 'detail' && detailId
+                modalMode === 'detail' && detailId
                   ? allItems.find((candidate) => candidate.id === detailId) ?? null
                   : null;
               return (
                 <>
-                  <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
-                    {visibleItems.map((item) => (
-                      <li key={item.id}>
-                        <BacklogRow
-                          item={item}
-                          now={now}
-                          today={today}
-                          onNote={onNote}
-                          onReschedule={onReschedule}
-                          onDrop={onDrop}
-                          onSettled={settled}
-                          focusNote={focusNoteId === item.id}
-                          onNoteFocused={onNoteFocused}
-                          compact={compact}
-                          expanded={!compact}
-                          onToggleExpand={() => {
-                            setCameFromList(false);
-                            setDetailId(item.id);
-                            setModalMode('detail');
-                          }}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                  {hasOverflow ? (
-                    <div className="backlog-compact-foot">
+                  <div className="backlog-card">
+                    {items === null ? (
+                      <p className="backlog-card-empty">
+                        {status === 'offline'
+                          ? 'Offline · nothing cached.'
+                          : status === 'bad-answer'
+                            ? 'Unreadable answer.'
+                            : 'Reading the backlog…'}
+                      </p>
+                    ) : firstItem === null ? (
+                      <p className="backlog-card-empty" role="status">
+                        All clear · drag a block here to park it
+                      </p>
+                    ) : (
                       <button
                         type="button"
-                        className="backlog-all-toggle motion-press"
+                        className="backlog-card-preview motion-press"
+                        onClick={() => {
+                          setCameFromList(false);
+                          setDetailId(firstItem.id);
+                          setModalMode('detail');
+                        }}
+                      >
+                        <span
+                          className="backlog-cause-dot"
+                          data-cause={firstItem.cause}
+                          aria-hidden="true"
+                        />
+                        <span className="backlog-card-title">{firstItem.title}</span>
+                        <span className="backlog-card-meta mono">
+                          {allItems.length > 1
+                            ? `+${allItems.length - 1} more`
+                            : formatAge(ageDays(firstItem.enteredAt, now))}
+                        </span>
+                      </button>
+                    )}
+
+                    <div className="backlog-card-actions">
+                      <button
+                        type="button"
+                        className="backlog-open-trigger motion-press"
+                        disabled={allItems.length === 0}
                         onClick={() => {
                           setCameFromList(false);
                           setDetailId(null);
                           setModalMode('list');
                         }}
                       >
-                        Open all ({allItems.length})
+                        {allItems.length > 0 ? `Open backlog (${allItems.length})` : 'Open backlog'}
                       </button>
                     </div>
-                  ) : null}
-                  {compact ? (
-                    <Dialog
-                      open={modalMode === 'list' || activeItem !== null}
-                      onOpenChange={(next) => {
-                        if (!next) {
-                          setModalMode('closed');
-                          setDetailId(null);
-                          setCameFromList(false);
-                        }
-                      }}
-                    >
-                      <DialogBackdrop className="habits-dialog-backdrop" />
-                      {modalMode === 'detail' && activeItem ? (
-                        <DialogContent className="habits-dialog backlog-detail-dialog">
-                          <div className="habits-dialog-head">
-                            {cameFromList ? (
-                              <button
-                                type="button"
-                                className="habits-dialog-back motion-press"
-                                onClick={() => {
-                                  setDetailId(null);
-                                  setModalMode('list');
-                                }}
-                              >
-                                ← All ({allItems.length})
-                              </button>
-                            ) : null}
-                            <DialogTitle className="habits-dialog-title">
-                              {activeItem.title}
-                            </DialogTitle>
-                            <span
-                              className="backlog-detail-cause mono"
-                              data-cause={activeItem.cause}
+                  </div>
+
+                  <Dialog
+                    open={modalMode === 'list' || activeItem !== null}
+                    onOpenChange={(next) => {
+                      if (!next) {
+                        setModalMode('closed');
+                        setDetailId(null);
+                        setCameFromList(false);
+                      }
+                    }}
+                  >
+                    <DialogBackdrop className="habits-dialog-backdrop" />
+                    {modalMode === 'detail' && activeItem ? (
+                      <DialogContent className="habits-dialog backlog-detail-dialog">
+                        <div className="habits-dialog-head">
+                          {cameFromList ? (
+                            <button
+                              type="button"
+                              className="habits-dialog-back motion-press"
+                              onClick={() => {
+                                setDetailId(null);
+                                setModalMode('list');
+                              }}
                             >
-                              {activeItem.cause}
-                            </span>
-                            <DialogClose className="habits-dialog-close" aria-label="Close">
-                              ×
-                            </DialogClose>
-                          </div>
-                          <DialogDescription className="habits-dialog-desc backlog-detail-when mono">
-                            Planned {activeItem.day === today ? 'today' : activeItem.day}{' '}
-                            {formatDayMinutes(activeItem.startMin)}–
-                            {formatDayMinutes(activeItem.endMin)} · waiting{' '}
-                            {formatAge(ageDays(activeItem.enteredAt, now))}
-                          </DialogDescription>
-                          <BacklogRow
-                            item={activeItem}
-                            now={now}
-                            today={today}
-                            onNote={onNote}
-                            onReschedule={onReschedule}
-                            onDrop={onDrop}
-                            onSettled={() => {
-                              settled();
-                              setModalMode('closed');
-                              setDetailId(null);
-                              setCameFromList(false);
-                            }}
-                            focusNote={focusNoteId === activeItem.id}
-                            onNoteFocused={onNoteFocused}
-                            compact={false}
-                            detailModal
-                            expanded
-                            onToggleExpand={() => undefined}
-                          />
-                        </DialogContent>
-                      ) : modalMode === 'list' ? (
-                        <DialogContent className="habits-dialog backlog-all-dialog">
-                          <div className="habits-dialog-head">
-                            <DialogTitle className="habits-dialog-title">
-                              Backlog ({allItems.length})
-                            </DialogTitle>
-                            <DialogClose className="habits-dialog-close" aria-label="Close">
-                              ×
-                            </DialogClose>
-                          </div>
-                          <DialogDescription className="habits-dialog-desc">
-                            Click any item to schedule, annotate, defer, or dismiss it.
-                          </DialogDescription>
-                          <div className="habits-modal-list">
-                            <ul className="backlog-list" onKeyDown={onListKeyDown}>
+                              ← All ({allItems.length})
+                            </button>
+                          ) : null}
+                          <DialogTitle className="habits-dialog-title">
+                            {activeItem.title}
+                          </DialogTitle>
+                          <span
+                            className="backlog-detail-cause mono"
+                            data-cause={activeItem.cause}
+                          >
+                            {activeItem.cause}
+                          </span>
+                          <DialogClose className="habits-dialog-close" aria-label="Close">
+                            ×
+                          </DialogClose>
+                        </div>
+                        <DialogDescription className="habits-dialog-desc backlog-detail-when mono">
+                          Planned {activeItem.day === today ? 'today' : activeItem.day}{' '}
+                          {formatDayMinutes(activeItem.startMin)}–
+                          {formatDayMinutes(activeItem.endMin)} · waiting{' '}
+                          {formatAge(ageDays(activeItem.enteredAt, now))}
+                        </DialogDescription>
+                        <BacklogRow
+                          item={activeItem}
+                          now={now}
+                          today={today}
+                          onNote={onNote}
+                          onReschedule={onReschedule}
+                          onDrop={onDrop}
+                          onSettled={() => {
+                            settled();
+                            setModalMode('closed');
+                            setDetailId(null);
+                            setCameFromList(false);
+                          }}
+                          focusNote={focusNoteId === activeItem.id}
+                          onNoteFocused={onNoteFocused}
+                          compact={false}
+                          detailModal
+                          expanded
+                          onToggleExpand={() => undefined}
+                        />
+                      </DialogContent>
+                    ) : modalMode === 'list' ? (
+                      <DialogContent className="habits-dialog backlog-all-dialog">
+                        <div className="habits-dialog-head">
+                          <DialogTitle className="habits-dialog-title">
+                            Backlog ({allItems.length})
+                          </DialogTitle>
+                          <DialogClose className="habits-dialog-close" aria-label="Close">
+                            ×
+                          </DialogClose>
+                        </div>
+                        <DialogDescription className="habits-dialog-desc">
+                          Click any item to schedule, annotate, defer, or dismiss it.
+                        </DialogDescription>
+                        <div className="habits-modal-list">
+                          {allItems.length === 0 ? (
+                            <p className="backlog-empty">Queue clear.</p>
+                          ) : (
+                            <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
                               {allItems.map((item) => (
                                 <li key={item.id}>
                                   <BacklogRow
@@ -543,14 +536,49 @@ export function BacklogPanel({
                                 </li>
                               ))}
                             </ul>
-                          </div>
-                        </DialogContent>
-                      ) : null}
-                    </Dialog>
-                  ) : null}
+                          )}
+                        </div>
+                      </DialogContent>
+                    ) : null}
+                  </Dialog>
                 </>
               );
             })()
+          ) : items === null ? (
+            <p className="backlog-empty">
+              {status === 'offline'
+                ? 'The record is not answering and nothing is cached. The queue will appear when it does.'
+                : status === 'bad-answer'
+                  ? 'The record answered with something unreadable. The queue will appear after a good read.'
+                  : 'Reading the backlog…'}
+            </p>
+          ) : openItems && openItems.length === 0 ? (
+            <p className="backlog-empty backlog-empty-clear" role="status">
+              <span className="backlog-empty-title">Queue clear.</span>{' '}
+              Nothing is waiting — everything that slipped has been scheduled,
+              deferred or dismissed.
+            </p>
+          ) : (
+            <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
+              {(openItems ?? []).map((item) => (
+                <li key={item.id}>
+                  <BacklogRow
+                    item={item}
+                    now={now}
+                    today={today}
+                    onNote={onNote}
+                    onReschedule={onReschedule}
+                    onDrop={onDrop}
+                    onSettled={settled}
+                    focusNote={focusNoteId === item.id}
+                    onNoteFocused={onNoteFocused}
+                    compact={false}
+                    expanded
+                    onToggleExpand={() => undefined}
+                  />
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       ) : (

@@ -592,25 +592,23 @@ export function CadenceView({
             aria-labelledby="cadence-notes-title"
           >
             <header className="cadence-column-head">
-              <h3 className="cadence-column-title" id="cadence-notes-title">
-                Notes
-              </h3>
-              {/* Shown beside the title only while a range or the search
-                  actually narrows this column: at the whole archive it
-                  would only restate the Notes count on the filter above. */}
-              {notesShown > 0 && notesShown !== notesTotal ? (
-                <span className="cadence-column-count">{notesShown}</span>
-              ) : null}
-              {/* No «attached to a day» beside the title: every entry below
-                  sits under its day heading, and the capture line above
-                  already says «Attach a note to a day…». */}
+              <div className="cadence-column-title-group">
+                <h3 className="cadence-column-title" id="cadence-notes-title">
+                  Notes
+                </h3>
+                {/* Shown beside the title only while a range or the search
+                    actually narrows this column: at the whole archive it
+                    would only restate the Notes count on the filter above. */}
+                {notesShown > 0 && notesShown !== notesTotal ? (
+                  <span className="cadence-column-count">{notesShown}</span>
+                ) : null}
+              </div>
+              <RangeControl
+                label="Notes range"
+                value={notesRange}
+                onChange={setNotesRange}
+              />
             </header>
-
-            <RangeControl
-              label="Notes range"
-              value={notesRange}
-              onChange={setNotesRange}
-            />
 
             <form className="cadence-capture" onSubmit={addNote}>
               <label className="visually-hidden" htmlFor="cadence-note-text">
@@ -758,21 +756,20 @@ export function CadenceView({
             aria-labelledby="cadence-ideas-title"
           >
             <header className="cadence-column-head">
-              <h3 className="cadence-column-title" id="cadence-ideas-title">
-                Ideas
-              </h3>
-              {ideasShown > 0 && ideasShown !== ideasTotal ? (
-                <span className="cadence-column-count">{ideasShown}</span>
-              ) : null}
-              {/* No «the Q queue» beside the title: every card below carries
-                  its Q number, which is the queue stated where it counts. */}
+              <div className="cadence-column-title-group">
+                <h3 className="cadence-column-title" id="cadence-ideas-title">
+                  Ideas
+                </h3>
+                {ideasShown > 0 && ideasShown !== ideasTotal ? (
+                  <span className="cadence-column-count">{ideasShown}</span>
+                ) : null}
+              </div>
+              <RangeControl
+                label="Ideas range"
+                value={ideasRange}
+                onChange={setIdeasRange}
+              />
             </header>
-
-            <RangeControl
-              label="Ideas range"
-              value={ideasRange}
-              onChange={setIdeasRange}
-            />
 
             {ideaTags.length > 0 ? (
               <div className="cadence-tags" role="group" aria-label="Filter ideas by tag">

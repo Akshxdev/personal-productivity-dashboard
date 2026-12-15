@@ -41,7 +41,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const headDate = document.querySelector('.shell-head-date')!.getBoundingClientRect();
       const headRight = document.querySelector('.shell-head-right')!.getBoundingClientRect();
       const tabs = document.querySelector('.shell-tabs')!.getBoundingClientRect();
-      const exportBtn = document.querySelector('.shell-head-controls .shell-tool')!.getBoundingClientRect();
+      const moreBtn = document.querySelector('.shell-more-trigger')!.getBoundingClientRect();
       const alertsBtn = document.querySelector('.alerts-control-trigger')!.getBoundingClientRect();
       const manualBtn = document.querySelector('.shell-head .manual-open')!.getBoundingClientRect();
       const storageBtn = document.querySelector('.shell-storage-trigger')!.getBoundingClientRect();
@@ -97,7 +97,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
         tabsCenterX: (tabs.left + tabs.right) / 2,
         centersY: [
           (tabs.top + tabs.height / 2),
-          (exportBtn.top + exportBtn.height / 2),
+          (moreBtn.top + moreBtn.height / 2),
           (alertsBtn.top + alertsBtn.height / 2),
           (manualBtn.top + manualBtn.height / 2),
           (storageBtn.top + storageBtn.height / 2),
@@ -147,8 +147,8 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       expect(Math.abs(panel.left - desktop.rightExpected.left)).toBeLessThanOrEqual(1);
       expect(Math.abs(panel.right - desktop.rightExpected.right)).toBeLessThanOrEqual(1);
     }
-    expect(Math.abs(desktop.presentRect.left - desktop.rightExpected.left)).toBeLessThanOrEqual(1);
-    expect(Math.abs(desktop.presentRect.right - desktop.rightExpected.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.presentRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.presentRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
     expect(Math.abs(desktop.dayScrollRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(desktop.dayScrollRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
     expect(desktop.dayGridRect.left).toBeGreaterThanOrEqual(desktop.mainExpected.left - 1);
@@ -281,13 +281,13 @@ test.describe('ticket #53 alignment and overflow proof', () => {
 
     // Panels bottom sheet: zero horizontal overflow.
     await page.locator('button.shell-sheet-trigger', { hasText: 'Panels' }).click();
-    await expect(page.getByRole('dialog', { name: 'Backlog, radio, notes and log' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Backlog, notes, ideas, log and radio' })).toBeVisible();
     const panelsOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(panelsOverflow).toBe(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Backlog, radio, notes and log' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Backlog, notes, ideas, log and radio' })).toBeHidden();
 
     // Week and Cadence at 375x812: zero horizontal overflow.
     for (const tabName of ['Week', 'Cadence']) {

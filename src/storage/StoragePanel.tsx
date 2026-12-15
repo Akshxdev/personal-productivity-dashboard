@@ -20,20 +20,20 @@ import { FieldHint } from '../app/FieldHint';
  */
 
 const PERSIST_SENTENCE: Record<StorageEngine['persist'], string> = {
-  reading: 'Asking the browser whether it will keep this data…',
-  persisted: 'The browser has promised to keep this data when space is short.',
-  'best-effort': 'The browser may delete this data if the disk fills.',
-  unsupported: 'This browser cannot promise to keep data, so clearing it deletes it.',
-  asking: 'Waiting for the browser to answer…',
+  reading: 'Checking browser protection…',
+  persisted: 'Protected from automatic browser cleanup.',
+  'best-effort': 'May be cleared if disk space runs low.',
+  unsupported: 'Browser cleanup protection is unsupported.',
+  asking: 'Waiting for browser answer…',
 };
 
 const FOLDER_SENTENCE: Record<StorageEngine['folder'], string> = {
-  unsupported: 'This browser cannot write to a folder you choose.',
-  none: 'No backup folder yet.',
-  granted: 'Backing up into the folder you chose.',
-  'needs-permission': 'The browser has forgotten the permission for the backup folder.',
-  denied: 'Permission to write to the backup folder was refused.',
-  asking: 'Waiting for the browser…',
+  unsupported: 'Automatic folder backup is not supported here.',
+  none: 'No backup folder chosen yet.',
+  granted: 'Saving daily backups to your chosen folder.',
+  'needs-permission': 'Permission is needed to write to your backup folder again.',
+  denied: 'Permission to write to the backup folder was declined.',
+  asking: 'Waiting for folder permission…',
 };
 
 /** A local timestamp, to the minute: enough to tell two exports apart. */
@@ -88,73 +88,57 @@ export function StoragePanel({ storage }: StoragePanelProps) {
   }, [storage.importPreview]);
   const countSentence =
     storage.factsState === 'reading'
-      ? 'Reading the record…'
+      ? 'Reading…'
       : storage.factsState === 'unavailable'
-        ? `The record could not be read: ${storage.factsError ?? 'the data worker did not answer'}`
+        ? `Could not be read: ${storage.factsError ?? 'data worker unavailable'}`
         : facts === null
           ? 'Not read yet.'
           : facts.eventCount === 0
             ? 'No events yet.'
-            : `${facts.eventCount} events, to seq ${facts.lastSeq}`;
+            : `${facts.eventCount} events`;
 
   const lastExportAt = formatWhen(storage.preferences.lastExportAt);
 
   return (
     <div className="storage-panel" data-testid="storage-panel">
       <p className="storage-lede">
-        Everything here lives in this browser, on this device. There is no account,
-        no server and no sync.
+        Stored locally in this browser with no account, server, or cloud sync.
       </p>
 
       <section className="storage-block" aria-labelledby="storage-where">
         <h3 className="storage-title" id="storage-where">
-          Where it lives
+          Local data
         </h3>
-        <p className="storage-body">
-          IndexedDB in this browser&rsquo;s profile, under this page&rsquo;s address,
-          with a SQLite view rebuilt from it every time the page opens. It is not in
-          a file you can find in a folder.
-        </p>
         <dl className="storage-facts">
           <div className="storage-fact">
-            <dt>Record</dt>
+            <dt>Items</dt>
             <dd>{countSentence}</dd>
           </div>
           <div className="storage-fact">
-            <dt>Covers</dt>
+            <dt>Span</dt>
             <dd>
               {facts === null ? '—' : formatSpan(facts.firstDay, facts.lastDay)}
             </dd>
           </div>
           <div className="storage-fact">
-            <dt>Space used</dt>
+            <dt>Used</dt>
             <dd>
               {storage.usageBytes === 0 && facts !== null && facts.eventCount > 0
                 ? 'Estimate unavailable'
-                : `${formatBytes(storage.usageBytes)}${
-                    storage.quotaBytes === null ? '' : ` of ${formatBytes(storage.quotaBytes)}`
-                  }`}
+                : formatBytes(storage.usageBytes)}
+            </dd>
+          </div>
+          <div className="storage-fact">
+            <dt>Safety</dt>
+            <dd
+              data-persist={storage.persist}
+              ref={persistStatusRef}
+              tabIndex={-1}
+            >
+              {PERSIST_SENTENCE[storage.persist]}
             </dd>
           </div>
         </dl>
-        <p className="storage-warn">
-          Clearing this site&rsquo;s data, clearing browsing data, or uninstalling the
-          browser deletes every event. An export is the only copy that survives it.
-        </p>
-      </section>
-
-      <section className="storage-block" aria-labelledby="storage-keep">
-        <h3 className="storage-title" id="storage-keep">
-          Kept on this device
-        </h3>
-        <p
-          className="storage-body"
-          data-persist={storage.persist}
-          ref={persistStatusRef}
-          tabIndex={-1}
-        >
-          {PERSIST_SENTENCE[storage.persist]}
-        </p>
         {storage.persist === 'best-effort' && storage.supportsPersist ? (
           <button
             type="button"
@@ -164,16 +148,17 @@ export function StoragePanel({ storage }: StoragePanelProps) {
             Ask the browser to keep it
           </button>
         ) : null}
+        <p className="storage-hint">
+          Clearing site data in your browser deletes everything here. Export regularly for a copy.
+        </p>
       </section>
 
       <section className="storage-block" aria-labelledby="storage-export">
         <h3 className="storage-title" id="storage-export">
-          Export
+          Backup
         </h3>
         <p className="storage-body">
-          One <code>.zip</code>: <code>events.jsonl</code>, <code>state.sqlite</code>,
-          and a <code>manifest.json</code> with the counts and a SHA-256 of each file.
-          The page checks the archive&rsquo;s own bytes before it hands you the file.
+          Downloads a verified <code>.zip</code> backup of your schedule, notes, and habits.
         </p>
 
         <p className="storage-last">
@@ -207,8 +192,7 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         )}
         {storage.preferencesWritable ? null : (
           <p className="storage-warn">
-            This browser will not remember when you last exported, so the line above
-            will read &ldquo;never&rdquo; next time.
+            This browser cannot save preferences, so the last export time resets on reload.
           </p>
         )}
 
@@ -222,9 +206,8 @@ export function StoragePanel({ storage }: StoragePanelProps) {
               </p>
             )}
             <p className="storage-hint">
-              Once a day, on the first open of the day, whenever the record is not
-              empty, into <code>backup-YYYY-MM-DD.zip</code>. The last{' '}
-              {storage.backupsKept} are kept.
+              Saves <code>backup-YYYY-MM-DD.zip</code> once per day (keeps the last{' '}
+              {storage.backupsKept}).
             </p>
             <div className="storage-actions">
               {storage.folder === 'none' || storage.folder === 'unsupported' ? null : (
@@ -256,8 +239,8 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           <div className="storage-nudge" role="note">
             <p className="storage-body">
               {storage.nudgeDays === null
-                ? 'A backup is the only copy that survives a cleared browser; this one cannot write to a folder by itself.'
-                : `It has been ${storage.nudgeDays} days. A backup is the only copy that survives a cleared browser; this one cannot write to a folder by itself.`}
+                ? 'Back up occasionally so browser cleanup cannot erase your data.'
+                : `It has been ${storage.nudgeDays} days since your last backup.`}
             </p>
             <div className="storage-actions">
               <button type="button" className="storage-action" onClick={storage.runExport}>
@@ -280,13 +263,10 @@ export function StoragePanel({ storage }: StoragePanelProps) {
 
       <section className="storage-block" aria-labelledby="storage-import">
         <h3 className="storage-title" id="storage-import">
-          Import
+          Restore from backup
         </h3>
         <p className="storage-body">
-          Replaces everything with an archive&rsquo;s record. The file is checked
-          first — its hashes, its counts, its seq order and its database header — and
-          a file that fails any check is refused without touching what is here. Every
-          other open tab reloads, so no tab keeps drawing a record that is gone.
+          Verified before replacing anything currently on this device.
         </p>
 
         <div className="storage-file-field">
@@ -303,33 +283,31 @@ export function StoragePanel({ storage }: StoragePanelProps) {
             />
           </label>
           <FieldHint id="storage-file-keys">
-            Choosing opens the file picker; the archive is checked before anything is
-            replaced. Esc leaves this control.
+            Verified before any data changes. Esc leaves this control.
           </FieldHint>
         </div>
 
         {storage.importBusy ? (
           <p className="storage-note" role="status">
             {storage.importStage === 'replacing'
-              ? 'Replacing the record…'
-              : 'Reading and checking the archive…'}
+              ? 'Replacing local data…'
+              : 'Checking backup archive…'}
           </p>
         ) : null}
 
         {storage.importPreview === null ? null : (
           <div className="storage-preview" ref={previewRef} tabIndex={-1}>
             <p className="storage-fact-line">
-              Incoming: <strong>{storage.importPreview.eventCount} events</strong>, to
-              seq {storage.importPreview.lastSeq} ·{' '}
+              Incoming: <strong>{storage.importPreview.eventCount} events</strong> ·{' '}
               {formatSpan(storage.importPreview.firstTs, storage.importPreview.lastTs)}
             </p>
             <p className="storage-fact-line">
-              Now: <strong>{facts?.eventCount ?? 0} events</strong>, to seq{' '}
-              {facts?.lastSeq ?? 0} · {formatSpan(facts?.firstDay ?? null, facts?.lastDay ?? null)}
+              Current: <strong>{facts?.eventCount ?? 0} events</strong> ·{' '}
+              {formatSpan(facts?.firstDay ?? null, facts?.lastDay ?? null)}
             </p>
             <p className="storage-hint">
-              Written {formatWhen(storage.importPreview.exportedAt) ?? 'at an unknown time'} by{' '}
-              {storage.importPreview.filename}.
+              Saved {formatWhen(storage.importPreview.exportedAt) ?? 'unknown time'} ·{' '}
+              {storage.importPreview.filename}
             </p>
             <div className="storage-actions">
               <button
@@ -369,11 +347,10 @@ export function StoragePanel({ storage }: StoragePanelProps) {
 
       <section className="storage-block storage-wipe" aria-labelledby="storage-wipe">
         <h3 className="storage-title" id="storage-wipe">
-          Wipe all local data
+          Reset
         </h3>
         <p className="storage-body">
-          Deletes every event and the checkpoint in this browser. There is no undo. A
-          backup taken first is the only way back.
+          Permanently deletes all local data in this browser. There is no undo.
         </p>
 
         <div className="storage-actions">
@@ -401,8 +378,7 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           />
         </label>
         <p className="storage-hint" id="storage-wipe-hint">
-          The button stays disabled until the word matches exactly: lower case, no
-          spaces. Letters type here; Esc leaves the box.
+          Lowercase, no spaces. Esc leaves the box.
         </p>
 
         <div className="storage-actions">

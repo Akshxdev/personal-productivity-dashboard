@@ -51,6 +51,9 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
+import { fetchNote } from '../api';
+import { plainNoteText } from '../cadence';
+import { sortIdeas } from '../ideas';
 import { shiftWeek } from '../week';
 import { Icon, type IconName } from '../ui/Icon';
 import '../ui/tokens.css';
@@ -187,11 +190,11 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   );
 }
 
-/** Stitch Focus Timer card: current session/block + sleek quick-start line. */
-function FocusTimerCard({ ws, compact = false }: { ws: Workspace; compact?: boolean }) {
+/** Top-of-timeline status strip and inline quick-start bar. */
+function FocusTimerCard({ ws }: { ws: Workspace }) {
   return (
     <div
-      className={compact ? 'shell-present shell-focus-card shell-focus-card-compact' : 'shell-present shell-focus-card'}
+      className="shell-present shell-timeline-bar"
       data-slot="focus-timer"
     >
       <CurrentStrip
@@ -239,12 +242,12 @@ function FocusTimerCard({ ws, compact = false }: { ws: Workspace; compact?: bool
   );
 }
 
-/** The centre's Day view: full-height breathing timeline on desktop; compact focus card on narrow screens. */
-function DaySurface({ ws, showFocus = false }: { ws: Workspace; showFocus?: boolean }) {
+/** The centre's Day view: sleek top bar above the scrollable 24-hour timeline. */
+function DaySurface({ ws }: { ws: Workspace }) {
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
-      {showFocus ? <FocusTimerCard ws={ws} compact /> : null}
+      <FocusTimerCard ws={ws} />
 
       <div className="shell-day-scroll" ref={ws.scrollRef}>
         <DayGrid
@@ -406,11 +409,122 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The right rail: focus timer, clean backlog, and bottom-right utilities + FluxFM radio. */
-function RightRail({ ws, includeFocus = true }: { ws: Workspace; includeFocus?: boolean }) {
+/** Bounded right-rail Day Note preview: click opens the day note drawer, `All` jumps to Cadence. */
+function RailNotesCard({ ws }: { ws: Workspace }) {
+  const [excerpt, setExcerpt] = useState<string>('');
+  const [loadedDay, setLoadedDay] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNote(ws.displayedDay)
+      .then((note) => {
+        if (cancelled) return;
+        setExcerpt(plainNoteText(note.markdown));
+        setLoadedDay(ws.displayedDay);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setExcerpt('');
+        setLoadedDay(ws.displayedDay);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ws.displayedDay, ws.logRevision]);
+
+  const reading = loadedDay !== ws.displayedDay && excerpt.length === 0;
+  const hasNote = excerpt.trim().length > 0;
+
+  return (
+    <section className="rail-card rail-notes-card" aria-label="Day notes preview">
+      <header className="rail-card-head">
+        <h2 className="rail-card-kicker">Notes</h2>
+        <button
+          type="button"
+          className="rail-card-all motion-press"
+          onClick={() => ws.setView('cadence')}
+          aria-label="Open all notes in Cadence"
+        >
+          All →
+        </button>
+      </header>
+      <button
+        type="button"
+        className="rail-note-preview motion-press"
+        aria-keyshortcuts="/"
+        aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
+        title="Open note (/)"
+        onClick={() => ws.openNote(ws.displayedDay)}
+      >
+        <span className={hasNote ? 'rail-note-excerpt' : 'rail-note-excerpt rail-note-empty'}>
+          {reading
+            ? 'Loading note…'
+            : hasNote
+              ? excerpt
+              : 'No note for this day yet. Click to write…'}
+        </span>
+      </button>
+    </section>
+  );
+}
+
+/** Bounded right-rail Ideas queue preview: max 2 single-line items, click opens Cadence. */
+function RailIdeasCard({ ws }: { ws: Workspace }) {
+  const sorted = ws.ideas ? sortIdeas(ws.ideas) : null;
+  const preview = sorted ? sorted.slice(0, 2) : [];
+
+  return (
+    <section className="rail-card rail-ideas-card" aria-label="Ideas queue preview">
+      <header className="rail-card-head">
+        <h2 className="rail-card-kicker">Ideas</h2>
+        <span className="rail-card-count mono">
+          {sorted ? String(sorted.length) : '—'}
+        </span>
+        <button
+          type="button"
+          className="rail-card-all motion-press"
+          onClick={() => ws.setView('cadence')}
+          aria-label="Open all ideas in Cadence"
+        >
+          All →
+        </button>
+      </header>
+      {sorted === null ? (
+        <p className="rail-card-muted">
+          {ws.ideasStatus === 'offline' ? 'Offline' : 'Reading ideas…'}
+        </p>
+      ) : preview.length === 0 ? (
+        <button
+          type="button"
+          className="rail-idea-empty motion-press"
+          onClick={() => ws.setView('cadence')}
+        >
+          No ideas queued yet. Capture in Cadence →
+        </button>
+      ) : (
+        <ul className="rail-ideas-list">
+          {preview.map((idea, index) => (
+            <li key={idea.id}>
+              <button
+                type="button"
+                className="rail-idea-row motion-press"
+                onClick={() => ws.setView('cadence')}
+              >
+                <span className="rail-idea-q mono">Q{index + 1}</span>
+                <span className="rail-idea-title">{idea.title}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The right rail: standalone Backlog card, Notes & Ideas previews, and bottom Log + FluxFM radio. */
+function RightRail({ ws }: { ws: Workspace }) {
   return (
     <>
-      {includeFocus ? <FocusTimerCard ws={ws} /> : null}
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -427,34 +541,26 @@ function RightRail({ ws, includeFocus = true }: { ws: Workspace; includeFocus?: 
         focusNoteId={ws.backlogFocusId}
         onNoteFocused={ws.clearBacklogFocus}
       />
+      <RailNotesCard ws={ws} />
+      <RailIdeasCard ws={ws} />
       <div className="shell-right-bottom">
-        <div className="shell-utility-bar" role="group" aria-label="Notes and log">
-          <button
-            type="button"
-            className="shell-utility-button motion-press"
-            aria-keyshortcuts="/"
-            aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
-            title="Notes (/)"
-            onClick={() => ws.openNote(ws.displayedDay)}
-          >
-            <Icon name="notes" size={16} />
-            <span>Notes</span>
-          </button>
-          <button
-            type="button"
-            ref={ws.logToggleRef}
-            className="shell-utility-button motion-press"
-            aria-keyshortcuts="l"
-            aria-expanded={ws.logOpen}
-            aria-controls={ws.logOpen ? 'log-drawer' : undefined}
-            aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
-            title="Log (L)"
-            onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
-          >
-            <Icon name="log" size={16} />
-            <span>Log</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          ref={ws.logToggleRef}
+          className="shell-log-link motion-press"
+          aria-keyshortcuts="l"
+          aria-expanded={ws.logOpen}
+          aria-controls={ws.logOpen ? 'log-drawer' : undefined}
+          aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
+          title="Log (L)"
+          onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
+        >
+          <Icon name="log" size={16} />
+          <span>Event log</span>
+          <span className="shell-log-shortcut mono" aria-hidden="true">
+            L
+          </span>
+        </button>
         <RadioPlayer />
       </div>
     </>
@@ -715,7 +821,7 @@ export function Shell() {
         onDismiss={pageAlerts.dismiss}
       />
       <TabsPanel className="shell-view" value="day">
-        <DaySurface ws={ws} showFocus={!wide} />
+        <DaySurface ws={ws} />
       </TabsPanel>
       <TabsPanel className="shell-view" value="week">
         <WeekBoard
@@ -822,18 +928,7 @@ export function Shell() {
                   </span>
                   <span className="shell-add-block-word">Add block</span>
                 </button>
-                {!narrow && snapshotScope !== null ? (
-                  <button
-                    type="button"
-                    className="shell-tool"
-                    onClick={exportSnapshot}
-                    disabled={!canExport}
-                    title={`Static snapshot of the ${snapshotScope}. Does not update.`}
-                    aria-description="Static snapshot. Does not update."
-                  >
-                    Export .ics
-                  </button>
-                ) : null}
+                <span className="shell-head-divider" aria-hidden="true" />
                 <AlertsControl
                   enabled={pageAlerts.enabled}
                   sound={pageAlerts.sound}
@@ -849,9 +944,6 @@ export function Shell() {
                     setManualOpen(true);
                   }}
                 />
-                {/* The gear entry: the record's location, its export and the
-                    wipe. Keeping it single-line preserves header alignment while
-                    `aria-label` and `title` still report the last export age. */}
                 <RailDrawer
                   side="end"
                   title="Storage"
@@ -860,26 +952,28 @@ export function Shell() {
                   triggerText={
                     <>
                       <Icon name="storage" size={16} />
-                      <span className="shell-storage-label">Storage</span>
+                      <span className="visually-hidden">Storage</span>
                     </>
                   }
-                  triggerClassName="shell-tool shell-storage-trigger"
+                  triggerClassName="shell-tool shell-icon-btn shell-storage-trigger"
                   open={storageOpen}
                   onOpenChange={setStorageOpen}
                 >
                   <StoragePanel storage={storage} />
                 </RailDrawer>
-                {narrow && snapshotScope !== null ? (
+                {snapshotScope !== null ? (
                   <Menu
                     onAction={(value) => {
                       if (value === 'export') exportSnapshot();
                     }}
                   >
                     <MenuTrigger
-                      className="shell-tool shell-more-trigger"
+                      className="shell-tool shell-icon-btn shell-more-trigger"
                       aria-label="More actions"
+                      title="More actions"
                     >
-                      <span aria-hidden="true">⋯</span>
+                      <Icon name="more" size={16} />
+                      <span className="visually-hidden">More actions</span>
                     </MenuTrigger>
                     <MenuContent className="shell-menu" align="end" aria-label="More actions">
                       <MenuItem value="export" disabled={!canExport}>
@@ -944,15 +1038,15 @@ export function Shell() {
               {viewport === 'medium' ? (
                 <RailDrawer
                   side="end"
-                  title="Backlog, radio, notes and log"
-                  triggerLabel="Open backlog, radio, notes and log"
-                  triggerText="Backlog · Radio · Notes · Log"
+                  title="Backlog, notes, ideas, log and radio"
+                  triggerLabel="Open backlog, notes, ideas, log and radio"
+                  triggerText="Backlog · Notes · Log"
                   triggerClassName="shell-handle"
                   open={rightRailOpen}
                   onOpenChange={setRightRailOpen}
                   keepMounted
                 >
-                  <RightRail ws={ws} includeFocus={false} />
+                  <RightRail ws={ws} />
                 </RailDrawer>
               ) : null}
             </div>
@@ -973,15 +1067,15 @@ export function Shell() {
               </RailDrawer>
               <RailDrawer
                 side="bottom"
-                title="Backlog, radio, notes and log"
-                triggerLabel="Open backlog, radio, notes and log"
+                title="Backlog, notes, ideas, log and radio"
+                triggerLabel="Open backlog, notes, ideas, log and radio"
                 triggerText="Panels"
                 triggerClassName="shell-sheet-trigger"
                 open={rightRailOpen}
                 onOpenChange={setRightRailOpen}
                 keepMounted
               >
-                <RightRail ws={ws} includeFocus={false} />
+                <RightRail ws={ws} />
               </RailDrawer>
             </div>
           ) : null}

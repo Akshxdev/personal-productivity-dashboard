@@ -7,7 +7,7 @@
 .storage-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-5);
+  gap: var(--ui-space-4);
   color: var(--ui-ink);
   font-size: var(--ui-text-sm);
   line-height: var(--ui-leading-body);
@@ -93,7 +93,7 @@
 
 .storage-fact {
   display: grid;
-  grid-template-columns: 8rem minmax(0, 1fr);
+  grid-template-columns: 5rem minmax(0, 1fr);
   gap: var(--ui-space-2);
   align-items: baseline;
 }

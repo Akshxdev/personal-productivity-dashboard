@@ -432,7 +432,7 @@ describe('the block drop target and the row drag', () => {
   });
 });
 
-describe('the compact right-rail backlog and modal overflow', () => {
+describe('the compact right-rail backlog card and modal overflow', () => {
   function renderCompact(
     items: readonly BacklogItem[] | null,
     status: 'ok' | 'loading' | 'offline' = 'ok',
@@ -454,7 +454,7 @@ describe('the compact right-rail backlog and modal overflow', () => {
     );
   }
 
-  it('caps inline right-rail rows at 3 with zero inline expansion card and exposes Open all (N)', () => {
+  it('renders a fixed-height summary card without inline rail lists and opens all items in a modal', () => {
     const six = Array.from({ length: 6 }, (_, index) =>
       item({
         id: `b-${index}`,
@@ -464,18 +464,22 @@ describe('the compact right-rail backlog and modal overflow', () => {
     );
     const html = renderCompact(six);
 
-    expect(html.match(/data-backlog-row="/g)).toHaveLength(3);
-    expect(html).not.toContain('backlog-item-body');
+    expect(html).toContain('class="backlog-card"');
+    expect(html).toContain('class="backlog-card-preview motion-press"');
+    expect(html).toContain('Task 1');
+    expect(html).toContain('+5 more');
+    expect(html).not.toContain('backlog-list');
     expect(html).not.toContain('backlog-note-input');
-    expect(text(html)).toContain('Open all (6)');
+    expect(text(html)).toContain('Open backlog (6)');
   });
 
   it('shows All clear when empty and handles offline without cache cleanly', () => {
     const empty = renderCompact([]);
-    expect(text(empty)).toContain('All clear.');
+    expect(text(empty)).toContain('All clear · drag a block here to park it');
+    expect(text(empty)).toContain('Open backlog');
 
     const offline = renderCompact(null, 'offline');
-    expect(text(offline)).toContain('offline · nothing cached');
+    expect(text(offline)).toContain('Offline · nothing cached');
     expect(text(offline)).toContain('Try again');
   });
 });
