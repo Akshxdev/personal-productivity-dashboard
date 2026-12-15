@@ -508,6 +508,34 @@ describe('startUrgent', () => {
     expect(result.error).toBe('invalid_title');
     expect(countEvents(db)).toBe(0);
   });
+
+  it('honours custom durationMinutes (30 and 90), clamps near midnight, and rejects invalid values', () => {
+    const short = startedDay(
+      db,
+      startUrgent(db, { title: 'Quick fix', durationMinutes: 30 }, NOON),
+    );
+    expect(short.block.startMin).toBe(URGENT_WINDOW.startMin);
+    expect(short.block.endMin).toBe(URGENT_WINDOW.startMin + 30);
+
+    const late = new Date(2026, 11, 4, 23, 30, 0);
+    const extended = startedDay(
+      db,
+      startUrgent(db, { title: 'Late deploy', durationMinutes: 90 }, late),
+    );
+    expect(extended.block.startMin).toBe(1440 - 90);
+    expect(extended.block.endMin).toBe(1440);
+
+    for (const badDuration of [0, 10, 2000, 30.5]) {
+      const bad = startUrgent(
+        db,
+        { title: 'Invalid duration', durationMinutes: badDuration },
+        NOON,
+      );
+      expect(bad.ok).toBe(false);
+      if (bad.ok) throw new Error('invalid durationMinutes should have been refused');
+      expect(bad.error).toBe('invalid_duration');
+    }
+  });
 });
 
 describe('POST /api/urgent', () => {

@@ -90,17 +90,19 @@ function isRecord(value) {
 }
 
 /**
- * The urgent block's window: the quarter hour the person is in, sixty minutes
- * long, kept inside the day. A quick start at 04:58 of the day still gets a
- * full block at the end of the grid rather than an invalid one.
+ * The urgent block's window: the quarter hour the person is in, `durationMinutes`
+ * long (defaulting to sixty minutes), kept inside the day. A quick start at
+ * 23:45 still gets a full valid block at the end of the grid rather than an
+ * invalid one.
  *
  * @param {Date} now
+ * @param {number} [durationMinutes]
  * @returns {{ startMin: number, endMin: number }}
  */
-export function urgentRange(now) {
+export function urgentRange(now, durationMinutes = URGENT_MINUTES) {
   const raw = Math.floor(minutesSinceDayStart(now) / GRID_MINUTES) * GRID_MINUTES;
-  const startMin = Math.min(Math.max(0, raw), DAY_MINUTES - URGENT_MINUTES);
-  return { startMin, endMin: startMin + URGENT_MINUTES };
+  const startMin = Math.min(Math.max(0, raw), DAY_MINUTES - durationMinutes);
+  return { startMin, endMin: startMin + durationMinutes };
 }
 
 /**
@@ -449,6 +451,22 @@ export function startUrgent(db, input, now = new Date()) {
     );
   }
 
+  let durationMinutes = URGENT_MINUTES;
+  if (input.durationMinutes !== undefined) {
+    if (
+      !Number.isInteger(input.durationMinutes) ||
+      input.durationMinutes < GRID_MINUTES ||
+      input.durationMinutes > DAY_MINUTES ||
+      input.durationMinutes % GRID_MINUTES !== 0
+    ) {
+      return invalid(
+        'invalid_duration',
+        'durationMinutes must be a multiple of 15 between 15 and 1440.',
+      );
+    }
+    durationMinutes = input.durationMinutes;
+  }
+
   const day = dayOf(now);
   const at = now.toISOString();
   const interruptId =
@@ -485,7 +503,7 @@ export function startUrgent(db, input, now = new Date()) {
     // over: nothing new starts on it.
     if (isDaySealed(db, day)) return sealedDayFailure(day);
 
-    const urgent = urgentRange(now);
+    const urgent = urgentRange(now, durationMinutes);
     const running = findOpenSession(db);
 
     if (!running) {

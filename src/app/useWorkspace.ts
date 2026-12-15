@@ -289,6 +289,7 @@ export function useWorkspace() {
   const [pendingUrgent, setPendingUrgent] = useState<{
     title: string;
     interruptId: string;
+    durationMinutes?: number;
   } | null>(null);
   // The queue item whose note the page should open after an interruption.
   const [backlogFocusId, setBacklogFocusId] = useState<string | null>(null);
@@ -1019,7 +1020,7 @@ export function useWorkspace() {
   /** One place for both quick-start outcomes, so the sheet and the line agree. */
   const runUrgent = useCallback(
     (
-      request: { title: string; interruptId: string },
+      request: { title: string; interruptId: string; durationMinutes?: number },
       answer?: { resolution: InterruptResolution; startMin?: number },
     ) => {
       if (urgentInFlight.current) return;
@@ -1040,6 +1041,9 @@ export function useWorkspace() {
       startUrgent({
         title: request.title,
         interruptId: request.interruptId,
+        ...(request.durationMinutes !== undefined
+          ? { durationMinutes: request.durationMinutes }
+          : {}),
         ...(answer?.resolution ? { answer: answer.resolution } : {}),
         ...(answer?.startMin !== undefined ? { startMin: answer.startMin } : {}),
       })
@@ -1088,11 +1092,18 @@ export function useWorkspace() {
    * is answered from the record, so a double submit cannot start the work
    * twice or queue the displaced block twice.
    */
-  const handleQuickStart = useCallback(() => {
-    const title = quickTitle.trim();
-    if (title.length === 0 || quickBusy || interrupt !== null) return;
-    runUrgent({ title, interruptId: newInterruptId() });
-  }, [interrupt, quickBusy, quickTitle, runUrgent]);
+  const handleQuickStart = useCallback(
+    (durationMinutes?: number) => {
+      const title = quickTitle.trim();
+      if (title.length === 0 || quickBusy || interrupt !== null) return;
+      runUrgent({
+        title,
+        interruptId: newInterruptId(),
+        ...(durationMinutes !== undefined ? { durationMinutes } : {}),
+      });
+    },
+    [interrupt, quickBusy, quickTitle, runUrgent],
+  );
 
   const resolveInterruption = useCallback(
     (resolution: InterruptResolution, startMin?: number) => {

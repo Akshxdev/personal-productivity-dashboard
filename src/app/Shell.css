@@ -1400,10 +1400,71 @@
   }
 }
 
+.habits-dialog.urgent-dialog .quick-start-duration {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.habits-dialog.urgent-dialog .quick-start-duration-label {
+  color: var(--ui-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.habits-dialog.urgent-dialog .quick-start-durations {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.habits-dialog.urgent-dialog .quick-start-dur-btn {
+  min-block-size: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.habits-dialog.urgent-dialog .quick-start-dur-btn[data-active='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-dialog.urgent-dialog .quick-start-dur-btn:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
+    color: var(--ui-ink);
+  }
+}
+
 .habits-dialog.urgent-dialog .quick-start-notice {
   margin: 0;
-  font-size: var(--ui-type-meta);
-  color: var(--ui-ink-2);
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  font-size: 12px;
+  color: var(--ui-ink-muted);
+}
+
+.habits-dialog.urgent-dialog .quick-start-notice-title {
+  color: var(--ui-ink);
+  font-weight: 500;
 }
 
 .shell-present .quick-start-input,

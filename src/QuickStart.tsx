@@ -15,6 +15,8 @@ import type { FormEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from '
 
 export const MAX_QUICK_TITLE_LENGTH = 200;
 
+export const URGENT_DURATION_OPTIONS = [15, 30, 45, 60, 90] as const;
+
 const START_IN_FLIGHT_ERROR = 'The last start is still in flight. Wait for its answer.';
 
 /** What the line will start, or why it cannot start anything. */
@@ -58,6 +60,8 @@ export interface QuickStartProps {
   placeholder?: string | undefined;
   submitLabel?: string | undefined;
   onCancel?: (() => void) | undefined;
+  durationMinutes?: number | undefined;
+  onDurationChange?: ((minutes: number) => void) | undefined;
 }
 
 export function QuickStart({
@@ -73,6 +77,8 @@ export function QuickStart({
   placeholder = 'Start something now…',
   submitLabel = 'Start',
   onCancel,
+  durationMinutes = 60,
+  onDurationChange,
 }: QuickStartProps) {
   const errorId = inputId === 'quick-start-input' ? 'quick-start-error' : inputId + '-error';
   const keysId = inputId === 'quick-start-input' ? 'quick-start-keys' : inputId + '-keys';
@@ -139,6 +145,29 @@ export function QuickStart({
         }}
         onKeyDown={onKeyDown}
       />
+      {onDurationChange ? (
+        <div className="quick-start-duration">
+          <span className="quick-start-duration-label">Duration</span>
+          <div className="quick-start-durations" role="group" aria-label="Duration">
+            {URGENT_DURATION_OPTIONS.map((mins) => {
+              const active = durationMinutes === mins;
+              return (
+                <button
+                  key={mins}
+                  type="button"
+                  className="quick-start-dur-btn"
+                  aria-pressed={active}
+                  data-active={active ? 'true' : undefined}
+                  disabled={busy}
+                  onClick={() => onDurationChange(mins)}
+                >
+                  {mins}m
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       <div className="quick-start-actions">
         {onCancel ? (
           <button type="button" className="quick-start-cancel" onClick={onCancel}>

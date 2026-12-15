@@ -342,11 +342,13 @@ function DaySurface({
   onCancelPlace: () => void;
 }) {
   const [urgentOpen, setUrgentOpen] = useState(false);
+  const [urgentDuration, setUrgentDuration] = useState<number>(60);
   const wasUrgentBusy = useRef(false);
 
   useEffect(() => {
     if (ws.interrupt !== null) {
       setUrgentOpen(false);
+      setUrgentDuration(60);
       wasUrgentBusy.current = false;
       return;
     }
@@ -354,6 +356,7 @@ function DaySurface({
     wasUrgentBusy.current = ws.quickBusy;
     if (prevBusy && !ws.quickBusy && !ws.quickError && ws.quickTitle === '') {
       setUrgentOpen(false);
+      setUrgentDuration(60);
     }
   }, [ws.interrupt, ws.quickBusy, ws.quickError, ws.quickTitle]);
 
@@ -370,7 +373,10 @@ function DaySurface({
         open={urgentOpen}
         onOpenChange={(next) => {
           setUrgentOpen(next);
-          if (!next && ws.quickError) ws.setQuickError(null);
+          if (!next) {
+            setUrgentDuration(60);
+            if (ws.quickError) ws.setQuickError(null);
+          }
         }}
       >
         <DialogBackdrop className="habits-dialog-backdrop" />
@@ -406,12 +412,17 @@ function DaySurface({
             autoFocus
             placeholder="What needs attention right now?"
             submitLabel="Start now"
-            onCancel={() => setUrgentOpen(false)}
+            durationMinutes={urgentDuration}
+            onDurationChange={setUrgentDuration}
+            onCancel={() => {
+              setUrgentOpen(false);
+              setUrgentDuration(60);
+            }}
             onTitleChange={(value) => {
               ws.setQuickTitle(value);
               if (ws.quickError) ws.setQuickError(null);
             }}
-            onStart={ws.handleQuickStart}
+            onStart={() => ws.handleQuickStart(urgentDuration)}
           />
         </DialogContent>
       </Dialog>

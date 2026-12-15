@@ -188,6 +188,7 @@ describe('startUrgent', () => {
       startUrgent({
         title: 'Urgent thing',
         interruptId: 'key-1',
+        durationMinutes: 30,
         answer: 'backlog',
       }),
     ).resolves.toMatchObject({ interruption: { resolution: 'backlog' } });
@@ -199,6 +200,7 @@ describe('startUrgent', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       title: 'Urgent thing',
       interruptId: 'key-1',
+      durationMinutes: 30,
       answer: 'backlog',
     });
   });

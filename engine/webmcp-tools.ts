@@ -300,11 +300,13 @@ async function startUrgentBlock(router: WebMcpRouter, args: Args): Promise<ToolR
   const title = requireString(args, 'title')
   if (title.trim().length === 0) invalid('title must not be blank.')
   const interruptId = optionalString(args, 'interruptId')
+  const durationMinutes = optionalInt(args, 'durationMinutes')
   const answer = optionalEnum(args, 'answer', ['reschedule', 'backlog', 'end', 'keep'])
   const startMin = optionalInt(args, 'startMin')
   return call(router, 'POST', '/api/urgent', {
     title,
     ...(interruptId !== undefined ? { interruptId } : {}),
+    ...(durationMinutes !== undefined ? { durationMinutes } : {}),
     ...(answer !== undefined ? { answer } : {}),
     ...(startMin !== undefined ? { startMin } : {}),
   })
@@ -687,6 +689,12 @@ const CATALOG: readonly ToolDefinition[] = [
         interruptId: {
           type: 'string',
           description: 'Optional caller key for idempotent retries.',
+        },
+        durationMinutes: {
+          type: 'integer',
+          minimum: 15,
+          maximum: 1440,
+          description: 'Duration in minutes (multiple of 15, defaults to 60).',
         },
         answer: { type: 'string', enum: ['reschedule', 'backlog', 'end', 'keep'] },
         startMin: { type: 'integer', minimum: 0, maximum: 1440 },

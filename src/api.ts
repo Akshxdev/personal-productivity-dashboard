@@ -757,6 +757,8 @@ export interface UrgentStartInput {
   title: string;
   /** Deduplicates a double submit; the service answers the first result. */
   interruptId: string;
+  /** Planned duration in minutes (15-min grid multiple, defaults to 60). */
+  durationMinutes?: number;
   /** The person's answer to the interruption question, when there was one. */
   answer?: InterruptResolution;
   /** For `reschedule`; absent asks the service for the suggested slot. */
