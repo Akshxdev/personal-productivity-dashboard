@@ -237,7 +237,7 @@ function LandingPreview() {
             />
             <RadioView
               state={{
-                station: STATIONS[0]?.id ?? 'lofi',
+                station: STATIONS[0]?.id ?? 'Chillhop',
                 volume: 0.65,
                 status: 'off',
                 online: true,

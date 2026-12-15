@@ -21,18 +21,17 @@ export interface Station {
   readonly label: string;
 }
 
-/** FluxFM free, ad-free HTTPS lo-fi, chillhop & deep focus streams (verified live in Chromium). */
+/** FluxFM free, ad-free HTTPS streams verified live with distinct stream endpoints. */
 export const STATIONS: readonly Station[] = [
-  { id: 'lofi', label: 'Lo-Fi Beats' },
-  { id: 'Chillhop', label: 'Chillhop' },
-  { id: 'studying', label: 'Deep Focus · Study' },
-  { id: 'ambient', label: 'Ambient' },
-  { id: 'downtempo', label: 'Downtempo' },
+  { id: 'Chillhop', label: 'Chillhop · Lo-Fi' },
   { id: 'chillout', label: 'Chillout' },
-  { id: 'yoga', label: 'Calm & Yoga' },
+  { id: 'lounge', label: 'FluxLounge' },
+  { id: 'yogasounds', label: 'Ambient · Yoga' },
+  { id: 'xjazz', label: 'XJAZZ' },
+  { id: 'clubsandwich', label: 'Club · Electronic' },
 ];
 
-export const DEFAULT_STATION = 'lofi';
+export const DEFAULT_STATION = 'Chillhop';
 export const DEFAULT_VOLUME = 0.65;
 export const STREAM_ORIGIN = 'https://streams.fluxfm.de';
 export const SITE_URL = 'https://www.fluxfm.de';

@@ -221,7 +221,11 @@ export function RadioPlayer() {
     audio.current = element;
     element.preload = 'none';
     element.volume = state.volume;
-    if (element.src !== source) element.src = source;
+    if (element.src !== source) {
+      element.pause();
+      element.src = source;
+      element.load();
+    }
 
     let live = true;
     const onError = () => {
