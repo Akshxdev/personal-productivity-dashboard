@@ -29,6 +29,26 @@ cannot prove:
    and has no local service says the log could not be read, offers Try again,
    and still closes on Escape.
 
+## Additional ticket E2E specs
+
+Alongside the numbered gates above, `tests/e2e/` holds the ticket-specific
+browser proofs:
+
+- `alignment.spec.ts` — ticket #53 header alignment, shared panel edges,
+  headings and overflow at 1440×900 and 375×812.
+- `backlog.spec.ts` — the backlog panel's Schedule/Defer/Dismiss verbs,
+  keyboard path, focus return and refusal path against the data worker.
+- `cadence.spec.ts` — the Cadence archive's note and idea capture lines,
+  including the single-POST create-with-tag for ideas.
+- `day-ui.spec.ts` — Day-view layout and contrast fixes: mini-calendar header
+  tracks, 4.5:1 microtext contrast and the habits legend/streak row.
+- `layout.spec.ts` — the frame at 923×836: left-rail scrolling, quick-start
+  validation, accessible names and the running-session label.
+- `notes.spec.ts` — the Day Note drawer: open, markdown formatting, save,
+  committed-state preview and reload persistence (ticket #55).
+- `stitch-edge-cases.spec.ts` — drag/resize/Escape on the Day grid, drag to
+  backlog, populated rails without scrollbars, habits modal and backlog detail.
+
 ## Run it
 
 ```sh

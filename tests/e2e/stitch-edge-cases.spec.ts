@@ -122,7 +122,6 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.mouse.move(startX, startY);
     await page.mouse.down();
     await page.mouse.move(startX, startY - 54, { steps: 6 });
-    await page.waitForTimeout(40);
     await expect(page.locator('.block-ghost-time')).toContainText('09:00 – 10:00');
     await page.mouse.up();
     await expect(block.locator('.block-time')).toContainText('09:00 – 10:00');
@@ -136,7 +135,6 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.mouse.move(midX2, midY2);
     await page.mouse.down();
     await page.mouse.move(midX2, midY2 + 81, { steps: 6 });
-    await page.waitForTimeout(40);
     await expect(page.locator('.block-ghost-time')).toContainText('10:30 – 11:30');
     await page.mouse.up();
     await expect(block.locator('.block-time')).toContainText('10:30 – 11:30');
@@ -150,7 +148,6 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.mouse.move(topBox!.x + topBox!.width / 2, topBox!.y + topBox!.height / 2 - 27, {
       steps: 5,
     });
-    await page.waitForTimeout(40);
     await expect(page.locator('.block-ghost-time')).toContainText('10:00 – 11:30');
     await page.mouse.up();
     await expect(block.locator('.block-time')).toContainText('10:00 – 11:30');
@@ -164,7 +161,6 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.mouse.move(endBox!.x + endBox!.width / 2, endBox!.y + endBox!.height / 2 - 54, {
       steps: 5,
     });
-    await page.waitForTimeout(40);
     await expect(page.locator('.block-ghost-time')).toContainText('10:00 – 10:30');
     await page.mouse.up();
     await expect(block.locator('.block-time')).toContainText('10:00 – 10:30');
@@ -242,7 +238,7 @@ test.describe('Stitch UI + logic edge cases', () => {
     for (const width of [1280, 1440]) {
       const height = width === 1280 ? 800 : 900;
       await page.setViewportSize({ width, height });
-      await page.waitForTimeout(50);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const railMetrics = await page.evaluate(() => {
         const left = document.getElementById('left-rail')!;
         const right = document.getElementById('right-rail')!;

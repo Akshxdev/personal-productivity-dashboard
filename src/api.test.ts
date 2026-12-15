@@ -1029,6 +1029,14 @@ describe('fetchDayLog', () => {
 
     vi.useFakeTimers();
     try {
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+        const controller = new AbortController();
+        setTimeout(
+          () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+          ms,
+        );
+        return controller.signal;
+      });
       const silentPort = {
         postMessage: vi.fn(),
         addEventListener: vi.fn(),
@@ -1047,11 +1055,17 @@ describe('fetchDayLog', () => {
       expect(settled).toBe(false);
 
       // Explicit timeoutMs still wins for callers/tests that set one.
-      await expect(fetchDayLog('2026-12-04', { timeoutMs: 25 })).rejects.toThrow();
+      const explicit = fetchDayLog('2026-12-04', { timeoutMs: 25 });
+      const explicitRejection = expect(explicit).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(25);
+      await explicitRejection;
+      expect(timeoutSpy).toHaveBeenCalledWith(LOG_WORKER_TIMEOUT_MS);
+      expect(timeoutSpy).toHaveBeenCalledWith(25);
 
       await vi.advanceTimersByTimeAsync(LOG_WORKER_TIMEOUT_MS);
       await expect(pending).rejects.toThrow();
     } finally {
+      vi.restoreAllMocks();
       vi.useRealTimers();
     }
   });
