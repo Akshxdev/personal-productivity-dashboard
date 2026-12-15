@@ -407,12 +407,14 @@ export function useWorkspace() {
     const line = container.querySelector<HTMLElement>('.now-line');
     if (!line) return;
 
+    const gridTop = parseFloat(getComputedStyle(container).paddingTop) || 0;
     const lineTop =
       line.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    const target = lineTop - container.clientHeight / 3;
-    if (target > 0) container.scrollTop = target;
+    const rawTarget = lineTop - container.clientHeight / 3;
+    const snappedHour = Math.floor((rawTarget - gridTop) / 54) * 54 + gridTop;
+    if (snappedHour > 0) container.scrollTop = snappedHour;
   }, []);
 
   const today = dayOf(now);
