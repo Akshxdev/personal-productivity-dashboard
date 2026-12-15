@@ -1569,6 +1569,7 @@
 
 .shell-rail .shell-streak {
   margin-block-start: auto;
+  padding-block-end: 4px;
 }
 
 .shell-streak-row {
