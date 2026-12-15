@@ -68,10 +68,42 @@ interface AudioWindow extends Window {
 }
 
 /**
- * One soft tone, made with the Web Audio API: no audio file, no dependency and
- * no binary. Off unless the person switches it on. A browser that refuses to
- * start audio simply stays silent; it never throws into the page.
+ * One soft chime, made with the Web Audio API: no audio file, no dependency and
+ * no binary. Off unless the person switches it on. Schedules the tones once the
+ * AudioContext is running so suspended contexts never drop a chime silently. A
+ * browser that refuses to start audio simply stays silent; it never throws.
  */
+function scheduleBellNotes(context: AudioContext): void {
+  const notes = [
+    { freq: 528, offset: 0, length: 0.42 },
+    { freq: 660, offset: 0.14, length: 0.5 },
+  ];
+  const base = context.currentTime;
+  let lastOsc: OscillatorNode | null = null;
+
+  for (const note of notes) {
+    const start = base + note.offset;
+    const osc = context.createOscillator();
+    const gain = context.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(note.freq, start);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + note.length);
+    osc.connect(gain);
+    gain.connect(context.destination);
+    osc.start(start);
+    osc.stop(start + note.length + 0.02);
+    lastOsc = osc;
+  }
+
+  if (lastOsc) {
+    lastOsc.onended = () => {
+      void context.close().catch(() => undefined);
+    };
+  }
+}
+
 export function playChime(): boolean {
   if (!hasWindow()) return false;
   const scope = window as AudioWindow;
@@ -80,26 +112,18 @@ export function playChime(): boolean {
 
   try {
     const context = new AudioCtor();
-    const now = context.currentTime;
-    const oscillator = context.createOscillator();
-    const gain = context.createGain();
-
-    // A short, low sine with a soft attack and a faded tail: a bell, not a beep.
-    oscillator.type = 'sine';
-    oscillator.frequency.setValueAtTime(528, now);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.07, now + 0.025);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
-
-    oscillator.connect(gain);
-    gain.connect(context.destination);
-    oscillator.start(now);
-    oscillator.stop(now + 0.6);
-    oscillator.onended = () => {
-      void context.close().catch(() => undefined);
-    };
-
-    if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    if (context.state === 'suspended') {
+      void context
+        .resume()
+        .then(() => {
+          scheduleBellNotes(context);
+        })
+        .catch(() => {
+          void context.close().catch(() => undefined);
+        });
+    } else {
+      scheduleBellNotes(context);
+    }
     return true;
   } catch {
     return false;

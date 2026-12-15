@@ -1087,6 +1087,7 @@ export function Shell() {
                   onEnabledChange={pageAlerts.setEnabled}
                   onSoundChange={pageAlerts.setSound}
                   onRequestNotifications={pageAlerts.requestNotifications}
+                  onTestAlert={pageAlerts.sendTestAlert}
                 />
                 <ManualButton
                   buttonRef={manualButtonRef}

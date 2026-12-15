@@ -36,10 +36,10 @@ const WHEN: Record<InPageAlert['type'], string> = {
 };
 
 const PERMISSION_NOTE: Record<PermissionState, string> = {
-  granted: 'Browser notifications on.',
-  denied: 'Blocked in the browser · the banner still shows.',
-  default: 'Shown on this page only.',
-  unsupported: 'No browser notifications here · the banner still shows.',
+  granted: 'Desktop notifications on — alerts pop up even in another tab.',
+  denied: 'Blocked in browser settings — on-screen banners still show.',
+  default: 'On-screen only until desktop notifications are enabled.',
+  unsupported: 'Not supported in this browser — on-screen banners still show.',
 };
 
 export interface AlertsBannerProps {
@@ -56,20 +56,21 @@ export interface AlertsBannerProps {
 export function AlertsBanner({ alert, pending, onDismiss }: AlertsBannerProps) {
   if (!alert) return null;
 
-  const when = alert.catchUp ? 'Under way' : WHEN[alert.type];
+  const isTest = alert.test === true;
+  const when = isTest ? 'Test alert' : alert.catchUp ? 'Under way' : WHEN[alert.type];
   const time = `${formatDayMinutes(alert.startMin)} – ${formatDayMinutes(alert.endMin)}`;
 
   return (
     <div
       className="alerts-banner"
-      data-type={alert.catchUp ? 'catch-up' : alert.type}
+      data-type={isTest ? 'test' : alert.catchUp ? 'catch-up' : alert.type}
       role="status"
       aria-live="polite"
       aria-atomic="true"
     >
       <span className="alerts-banner-when mono">{when}</span>
       <span className="alerts-banner-title">{alert.title}</span>
-      <span className="alerts-banner-time mono">{time}</span>
+      {!isTest ? <span className="alerts-banner-time mono">{time}</span> : null}
       {alert.catchUp ? (
         <span className="alerts-banner-note">
           already under way when the page opened
@@ -100,6 +101,7 @@ export interface AlertsControlProps {
   onEnabledChange: (on: boolean) => void;
   onSoundChange: (on: boolean) => void;
   onRequestNotifications: () => void;
+  onTestAlert?: () => void;
 }
 
 export function AlertsControl({
@@ -109,6 +111,7 @@ export function AlertsControl({
   onEnabledChange,
   onSoundChange,
   onRequestNotifications,
+  onTestAlert,
 }: AlertsControlProps) {
   return (
     <Popover>
@@ -128,23 +131,29 @@ export function AlertsControl({
         align="end"
         keepMounted
       >
-        <PopoverTitle className="alerts-control-title">Alerts</PopoverTitle>
+        <PopoverTitle className="alerts-control-title">Alerts &amp; reminders</PopoverTitle>
         <PopoverDescription className="alerts-control-note">
-          While this page is open. At each block&rsquo;s start and end, and one
-          check-in while a session runs.
+          Active while this tab is open. Reminds you when a block starts, when it
+          ends, and 25 min into a running session.
         </PopoverDescription>
 
         <label className="alerts-control-field">
-          <span>Alerts</span>
-          <Switch aria-label="Alerts" checked={enabled} onCheckedChange={onEnabledChange}>
+          <span className="alerts-control-field-copy">
+            <span className="alerts-control-field-label">On-screen banners</span>
+            <span className="alerts-control-field-sub">Show a banner at the top of the page</span>
+          </span>
+          <Switch aria-label="On-screen banners" checked={enabled} onCheckedChange={onEnabledChange}>
             <SwitchThumb />
           </Switch>
         </label>
 
         <label className="alerts-control-field">
-          <span>Sound</span>
+          <span className="alerts-control-field-copy">
+            <span className="alerts-control-field-label">Chime sound</span>
+            <span className="alerts-control-field-sub">Play a soft tone when a reminder fires</span>
+          </span>
           <Switch
-            aria-label="Sound"
+            aria-label="Chime sound"
             checked={sound}
             onCheckedChange={onSoundChange}
             disabled={!enabled}
@@ -153,23 +162,32 @@ export function AlertsControl({
           </Switch>
         </label>
 
-        {permission === 'default' ? (
-          <button
-            type="button"
-            className="alerts-control-button"
-            onClick={onRequestNotifications}
-          >
-            Enable browser notifications
-          </button>
-        ) : (
-          <p className="alerts-control-permission" data-permission={permission}>
-            {PERMISSION_NOTE[permission]}
-          </p>
-        )}
+        <div className="alerts-control-actions">
+          {permission === 'default' ? (
+            <button
+              type="button"
+              className="alerts-control-button"
+              onClick={onRequestNotifications}
+            >
+              Enable desktop notifications
+            </button>
+          ) : (
+            <p className="alerts-control-permission" data-permission={permission}>
+              {PERMISSION_NOTE[permission]}
+            </p>
+          )}
 
-        <p className="alerts-control-note">
-          The chime is generated by the page. No sound file is loaded.
-        </p>
+          {onTestAlert ? (
+            <button
+              type="button"
+              className="alerts-control-button alerts-control-test"
+              disabled={!enabled}
+              onClick={onTestAlert}
+            >
+              Send test alert
+            </button>
+          ) : null}
+        </div>
       </PopoverContent>
     </Popover>
   );

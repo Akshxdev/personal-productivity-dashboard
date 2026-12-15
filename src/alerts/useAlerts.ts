@@ -63,6 +63,8 @@ export interface PageAlerts {
   setSound: (on: boolean) => void;
   /** Ask the browser once, from a click. Never asked on the page's own. */
   requestNotifications: () => void;
+  /** Preview active alert channels on demand from settings. */
+  sendTestAlert: () => void;
   dismiss: () => void;
 }
 
@@ -183,13 +185,37 @@ export function usePageAlerts(input: PageAlertInput): PageAlerts {
   );
 
   const setSound = useCallback(
-    (on: boolean) => update({ ...settings, sound: on }),
+    (on: boolean) => {
+      update({ ...settings, sound: on });
+      if (on && settings.enabled) playChime();
+    },
     [settings, update],
   );
 
   const requestNotifications = useCallback(() => {
     void askPermission().then(setPermission);
   }, []);
+
+  const sendTestAlert = useCallback(() => {
+    if (!settings.enabled) return;
+    const now = Date.now();
+    push([
+      {
+        type: 'block-start',
+        blockId: 'test-alert',
+        sessionId: null,
+        title: 'Alerts are working',
+        startMin: 0,
+        endMin: 0,
+        triggerTs: now,
+        test: true,
+      },
+    ]);
+    if (settings.sound) playChime();
+    if (permission === 'granted') {
+      showNotification('Test alert', 'Your desktop notifications are working.');
+    }
+  }, [permission, push, settings.enabled, settings.sound]);
 
   const dismiss = useCallback(() => {
     setQueue((previous) => previous.slice(1));
@@ -204,6 +230,7 @@ export function usePageAlerts(input: PageAlertInput): PageAlerts {
     setEnabled,
     setSound,
     requestNotifications,
+    sendTestAlert,
     dismiss,
   };
 }

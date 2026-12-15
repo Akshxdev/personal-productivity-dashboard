@@ -55,6 +55,20 @@ describe('AlertsBanner', () => {
     expect(html).not.toContain('Starts now');
   });
 
+  it('renders an explicit test alert without a synthetic clock range', () => {
+    const html = renderToStaticMarkup(
+      <AlertsBanner
+        alert={{ ...alert, title: 'Alerts are working', test: true }}
+        pending={1}
+        onDismiss={() => undefined}
+      />,
+    );
+    expect(html).toContain('Test alert');
+    expect(html).toContain('Alerts are working');
+    expect(html).toContain('data-type="test"');
+    expect(html).not.toContain('10:00 – 11:00');
+  });
+
   it('draws nothing when there is nothing to say', () => {
     const html = renderToStaticMarkup(
       <AlertsBanner alert={null} pending={0} onDismiss={() => undefined} />,
@@ -71,22 +85,25 @@ describe('AlertsControl', () => {
     onEnabledChange: () => undefined,
     onSoundChange: () => undefined,
     onRequestNotifications: () => undefined,
+    onTestAlert: () => undefined,
   };
 
-  it('offers the two switches and the opt-in, and asks for nothing by itself', () => {
+  it('offers the two clear switches, notification opt-in, and test trigger', () => {
     const html = renderToStaticMarkup(<AlertsControl {...props} />);
 
     expect(html).toContain('Alert settings');
-    expect(html).toContain('Alerts');
-    expect(html).toContain('Sound');
+    expect(html).toContain('Alerts &amp; reminders');
+    expect(html).toContain('On-screen banners');
+    expect(html).toContain('Chime sound');
     // The permission is asked for only by this button, and only on a click.
-    expect(html).toContain('Enable browser notifications');
+    expect(html).toContain('Enable desktop notifications');
+    expect(html).toContain('Send test alert');
   });
 
   it('says where the alert shows when permission is refused', () => {
     const html = renderToStaticMarkup(<AlertsControl {...props} permission="denied" />);
 
-    expect(html).not.toContain('Enable browser notifications');
-    expect(html).toContain('Blocked in the browser');
+    expect(html).not.toContain('Enable desktop notifications');
+    expect(html).toContain('Blocked in browser settings');
   });
 });

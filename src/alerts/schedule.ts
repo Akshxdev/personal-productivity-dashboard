@@ -67,6 +67,8 @@ export interface InPageAlert extends ScheduledAlert {
    * start alert: nothing announced the start, and this says so.
    */
   catchUp?: true;
+  /** True for an explicit on-demand test alert triggered from alert settings. */
+  test?: true;
 }
 
 /**

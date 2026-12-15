@@ -1708,8 +1708,8 @@
   z-index: 50;
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
-  inline-size: 280px;
+  gap: var(--ui-space-3);
+  inline-size: 304px;
   max-inline-size: calc(100vw - 32px);
   padding: 14px 16px;
   border: 1px solid var(--ui-border-hover);
@@ -1758,6 +1758,27 @@
   justify-content: space-between;
   gap: var(--ui-space-3);
   font-size: var(--ui-type-label);
+  cursor: pointer;
+}
+
+.alerts-control-field-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.alerts-control-field-label {
+  color: var(--ui-ink);
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.alerts-control-field-sub {
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .alerts-control-field [data-slot='switch'] {
@@ -1802,11 +1823,19 @@
   background: var(--ui-on-action);
 }
 
+.alerts-control-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-2);
+  border-block-start: 1px solid var(--ui-hairline);
+}
+
 .alerts-control-permission {
   margin: 0;
   color: var(--ui-muted);
-  font-family: var(--ui-mono);
   font-size: var(--ui-type-meta);
+  line-height: 1.4;
 }
 
 .alerts-control-permission[data-permission='denied'] {
@@ -1815,21 +1844,40 @@
 
 .alerts-control-button {
   align-self: flex-start;
-  padding: var(--ui-space-1) var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
+  padding: 6px 12px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-raised);
   color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-type-meta);
+  font-weight: 500;
   cursor: pointer;
-  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
+.alerts-control-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.alerts-control-test {
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border-subtle));
+  color: var(--ui-accent);
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .alerts-control-button:hover {
+  .alerts-control-button:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
     background: var(--ui-ground);
+  }
+
+  .alerts-control-test:hover:not(:disabled) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-tint);
   }
 }
 
