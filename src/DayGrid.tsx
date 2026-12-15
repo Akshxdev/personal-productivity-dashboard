@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -1182,13 +1183,20 @@ export function DayGrid({
     [cancelDraft, commitDraft, updateDraftRange],
   );
 
-  const onDraftBlur = useCallback(() => {
-    if (draftRef.current?.status === 'editing') void commitDraft({ emptyCancels: true });
-  }, [commitDraft]);
+  const onDraftBlur = useCallback(
+    (event: ReactFocusEvent<HTMLInputElement>) => {
+      const related = event.relatedTarget;
+      if (related instanceof Node && event.currentTarget.closest('.block-draft')?.contains(related)) {
+        return;
+      }
+      if (draftRef.current?.status === 'editing') void commitDraft({ emptyCancels: true });
+    },
+    [commitDraft],
+  );
 
-  /** The draft's two edges, resized before it is committed. */
+  /** The draft's two edges (or body to reposition) before it is committed. */
   const beginDraftResize = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, edge: 'start' | 'end') => {
+    (event: ReactPointerEvent<HTMLElement>, edge: 'start' | 'end' | 'move') => {
       const current = draftRef.current;
       if (!current || current.status !== 'editing' || sealed) return;
       if (event.button !== 0) return;
@@ -1211,7 +1219,11 @@ export function DayGrid({
           const scrollDelta = (scrollContainer?.scrollTop ?? 0) - downScrollTop;
           const delta = snappedDeltaMinutes(sample.y - downY + scrollDelta, HOUR_HEIGHT, step);
           updateDraftRange(
-            edge === 'end' ? resizeRange(origin, delta, step) : resizeRangeTop(origin, delta, step),
+            edge === 'move'
+              ? moveRange(origin, delta, step)
+              : edge === 'end'
+                ? resizeRange(origin, delta, step)
+                : resizeRangeTop(origin, delta, step),
           );
         },
         onEnd: (_up, canceled) => {
@@ -1710,7 +1722,7 @@ export function DayGrid({
                   <div className="block-editor-actions">
                     <Button
                       type="submit"
-                      className="block-action-btn"
+                      className="block-action-btn block-action-primary"
                       disabled={editBusy || editingInvalid}
                       aria-busy={editBusy || undefined}
                     >
@@ -1765,8 +1777,7 @@ export function DayGrid({
                             className="block-actions-trigger"
                             aria-label={`Actions for ${block.title}`}
                           >
-                            <span className="block-actions-trigger-label">Actions</span>
-                            <Icon name="chevron" size={16} className="block-actions-chevron" />
+                            <Icon name="more" size={16} />
                           </MenuTrigger>
                           <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
                             <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
@@ -1913,7 +1924,18 @@ export function DayGrid({
             data-conflict={conflicts.has(draft.id) ? 'true' : undefined}
             data-draft-status={draft.status}
             data-compact={blockHeight(draftRange, HOUR_HEIGHT) < 44 ? 'true' : undefined}
+            data-composer-side={draftRange.endMin >= 22 * 60 ? 'top' : undefined}
             aria-label={`New block, ${formatDayMinutes(draftRange.startMin)} to ${formatDayMinutes(draftRange.endMin)}`}
+            onPointerDown={(event) => {
+              if (draft.status !== 'editing') return;
+              if (
+                event.target instanceof Element &&
+                event.target.closest('input, button, .block-draft-composer, .block-handle')
+              ) {
+                return;
+              }
+              beginDraftResize(event, 'move');
+            }}
           >
             {draft.status === 'editing' ? (
               <>
@@ -1933,9 +1955,58 @@ export function DayGrid({
                   onKeyDown={onDraftKeyDown}
                   onBlur={onDraftBlur}
                 />
-                <FieldHint id="draft-keys">
-                  Enter creates the block. Esc throws the draft away.
-                </FieldHint>
+                <div
+                  className="block-draft-composer"
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  <div className="block-draft-durations" role="group" aria-label="Duration">
+                    {[15, 30, 45, 60, 90].map((mins) => {
+                      const activeDur = draftRange.endMin - draftRange.startMin === mins;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          className="block-draft-dur-btn"
+                          data-active={activeDur ? 'true' : undefined}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() =>
+                            updateDraftRange(
+                              clampRange({
+                                startMin: draftRange.startMin,
+                                endMin: draftRange.startMin + mins,
+                              }),
+                            )
+                          }
+                        >
+                          {mins}m
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="block-draft-actions">
+                    <FieldHint id="draft-keys">
+                      {rangeLabel(draftRange)} · Enter saves · Esc discards
+                    </FieldHint>
+                    <div className="block-draft-action-group">
+                      <button
+                        type="button"
+                        className="block-draft-cancel"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={cancelDraft}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="block-draft-save"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => void commitDraft()}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </>
             ) : (
               <h2 className="block-title">{draft.title}</h2>

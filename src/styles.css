@@ -69,6 +69,25 @@ body,
 
 html {
   background: var(--ground);
+  color-scheme: dark;
+}
+
+::selection {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
+input[type='date']::-webkit-calendar-picker-indicator,
+input[type='time']::-webkit-calendar-picker-indicator {
+  opacity: 0.72;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  input[type='date']::-webkit-calendar-picker-indicator:hover,
+  input[type='time']::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
 }
 
 /* No surface may create horizontal scroll at any width. Clip, never hidden. */
@@ -322,15 +341,16 @@ body {
 .block {
   position: absolute;
   left: 0;
-  padding: 4px 10px 8px;
+  padding: 5px 10px 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--ui-action) 4%, var(--panel));
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--ui-border-subtle);
   /* The left edge is the status/outcome band: Stitch sage by default,
      upgrading on outcome or live running state. */
   border-left-width: 3px;
   border-left-color: var(--ui-action-strong);
-  border-radius: 6px;
+  border-radius: 8px;
+  box-shadow: var(--ui-shadow-sm);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -401,27 +421,30 @@ body {
   box-shadow: 0 0 0 3px rgb(216 166 87 / 16%);
 }
 
-/* The block being dragged stays where the record has it, dimmed: the ghost
-   above it is the promise, this is the fact it would replace. */
+/* The block being dragged leaves a quiet recessed dashed footprint at its
+   original slot while the solid elevated preview tracks the pointer. */
 .block[data-dragging='true'] {
   cursor: grabbing;
   z-index: 4;
-  opacity: 0.4;
+  opacity: 0.24;
+  border-style: dashed;
+  background: transparent;
+  box-shadow: none;
 }
 
-/* The drag ghost: the range the block would land on, with the time it would
-   take and what the drop would do. It never takes the pointer. */
+/* The drag preview: solid lifted card tracking the destination slot cleanly. */
 .block-ghost {
   position: absolute;
-  z-index: 6;
-  padding: 5px 9px;
-  border: 1px dashed var(--accent);
-  border-radius: 6px;
-  background: var(--ground);
+  z-index: 10;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--raised);
   color: var(--ink);
   pointer-events: none;
   overflow: visible;
-  box-shadow: 0 10px 26px rgb(0 0 0 / 40%);
+  box-shadow: var(--ui-shadow-popover);
 }
 
 .block-ghost[data-refused='true'] {
@@ -494,22 +517,53 @@ body {
    so a short block drops the size of its type and hides the caption. The dashed
    edge and the aria-label still carry the overlap. */
 .block[data-compact='true'] {
+  container-type: inline-size;
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
 }
 
 .block[data-compact='true'] .block-head {
-  width: 100%;
+  flex: 1 1 0%;
+  min-width: 0;
   align-items: center;
+  gap: 6px;
 }
 
 .block[data-compact='true'] .block-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--ui-type-meta);
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.block[data-compact='true'] .block-head-right {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.block[data-compact='true'] .block-time {
+  display: inline-block;
+  flex: 0 0 auto;
+  order: 1;
+  margin: 0;
+  white-space: nowrap;
+  font-size: var(--ui-type-data);
   line-height: 1.2;
 }
 
-.block[data-compact='true'] .block-time,
+@container (max-width: 240px) {
+  .block[data-compact='true'] .block-time,
+  .block[data-compact='true'] .block-later-mark {
+    display: none;
+  }
+}
+
 .block[data-compact='true'] .block-overlap {
   display: none;
 }
@@ -524,13 +578,7 @@ body {
 }
 
 .block[data-compact='true'] .block-later-mark {
-  display: inline-block;
-  font-family: var(--mono);
-  font-size: var(--ui-type-data);
-  line-height: 1.2;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  pointer-events: none;
+  display: none;
 }
 
 .block-overlap {
@@ -777,11 +825,113 @@ body {
 }
 
 .block-draft {
-  border-style: dashed;
-  background: var(--panel);
-  /* A refusal sentence sits under a short draft; clipping it would hide the
-     only reason the commit did not happen. */
+  z-index: 20;
+  border: 1.5px solid var(--ui-action);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-action) 12%, var(--ui-panel));
+  box-shadow: var(--ui-shadow-sm);
+  cursor: grab;
+  /* A floating composer sits under/inside the draft; clipping it would hide
+     the quick duration chips and Save/Cancel controls. */
   overflow: visible;
+}
+
+.block-draft-composer {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(320px, 90vw);
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-popover);
+  cursor: default;
+}
+
+.block-draft[data-composer-side='top'] .block-draft-composer {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+.block-draft-durations {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.block-draft-dur-btn {
+  min-block-size: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.block-draft-dur-btn[data-active='true'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+  font-weight: 600;
+}
+
+.block-draft-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.block-draft-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.block-draft-save {
+  min-block-size: 28px;
+  padding: 3px 12px;
+  border: 1px solid var(--ui-action);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.block-draft-cancel {
+  min-block-size: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block-draft-cancel:hover {
+    border-color: var(--ui-border-hover);
+    color: var(--ui-ink);
+  }
 }
 
 /* A compact draft has no room for the time caption, so the duration rides
@@ -1687,23 +1837,30 @@ body {
 }
 
 .log-close {
-  min-width: 24px;
-  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
   margin-left: auto;
-  padding: 0 4px;
-  border: 0;
-  background: transparent;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
   color: var(--muted);
   font: inherit;
   font-size: var(--ui-type-section);
   line-height: 1;
   cursor: pointer;
-  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .log-close:hover {
+    border-color: var(--ui-border-hover);
     color: var(--ink);
   }
 }
@@ -1729,10 +1886,10 @@ body {
 }
 
 .log-day-input {
-  min-height: 24px;
-  padding: 2px 6px;
+  min-height: 30px;
+  padding: 3px 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 2px;
+  border-radius: var(--ui-radius-sm);
   background: var(--ground);
   color: var(--ink);
   font: inherit;
@@ -1813,23 +1970,24 @@ body {
 .log-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
   margin: 14px 0 0;
 }
 
 .log-filter {
-  min-height: 24px;
-  padding: 5px 8px;
+  min-height: 26px;
+  padding: 3px 10px;
   border: 1px solid var(--line-strong);
-  border-radius: 2px;
-  background: transparent;
+  border-radius: 6px;
+  background: var(--ground);
   color: var(--muted);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--ui-type-meta);
-  line-height: 1.5;
+  line-height: 1.4;
   cursor: pointer;
   transition:
     color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
@@ -1842,7 +2000,9 @@ body {
 
 .log-filter[aria-pressed='true'] {
   border-color: var(--accent);
+  background: var(--raised);
   color: var(--ink);
+  font-weight: 500;
 }
 
 .log-filter:focus-visible {
@@ -2103,20 +2263,24 @@ body {
 
 .log-annotate {
   min-height: 24px;
-  margin-top: 2px;
-  padding: 4px 2px;
-  border: 0;
-  background: transparent;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--ground);
   color: var(--muted);
-  font-family: var(--mono);
-  font-size: var(--ui-type-meta);
+  font-family: var(--sans);
+  font-size: 11px;
   cursor: pointer;
-  transition: color var(--ui-motion-fast) var(--ui-ease-out),
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .log-annotate:hover {
+    border-color: var(--accent);
     color: var(--accent);
   }
 }
@@ -3380,15 +3544,44 @@ body {
 }
 
 .week-select {
-  min-block-size: var(--ui-space-5);
-  padding: 2px 4px;
-  border: 1px solid var(--line-strong);
-  border-radius: 3px;
-  background: var(--ground);
+  min-block-size: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
   color: var(--ink);
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.week-span-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ground);
+}
+
+.week-span-btn {
+  min-block-size: 24px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.week-span-btn[aria-pressed='true'] {
+  border-color: var(--ui-border-subtle);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -3439,7 +3632,7 @@ body {
 .week-columns {
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: repeat(7, minmax(100px, 1fr));
+  grid-template-columns: repeat(var(--week-span, 7), minmax(0, 1fr));
   gap: var(--ui-gap-inner);
   min-width: 0;
   min-height: 260px;
@@ -3612,10 +3805,17 @@ body {
 }
 
 .week-bar-figures {
-  margin: 1px 0 0;
-  font-size: var(--ui-type-meta);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 6px;
+  margin: 2px 0 0;
+  font-size: 11px;
   line-height: 1.35;
   color: var(--muted);
+}
+
+.week-bar-figures-sep {
+  display: none;
 }
 
 .week-bars[data-known='false'] .week-bar-figures {
@@ -3684,6 +3884,7 @@ body {
 .week-block-time {
   font-size: var(--ui-type-meta);
   color: var(--muted);
+  white-space: nowrap;
 }
 
 .week-block-flag {
@@ -4663,9 +4864,9 @@ body {
 }
 
 .cadence-filter[aria-pressed='true'] {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  font-weight: 600;
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 500;
 }
 
 .cadence-filter-count {
@@ -4714,13 +4915,14 @@ body {
 }
 
 .cadence-range-item[data-checked] {
-  background: var(--accent);
-  color: var(--ground);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 500;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .cadence-range-item[data-checked]:hover {
-    color: var(--ground);
+    color: var(--ink);
   }
 }
 
@@ -5501,22 +5703,22 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 .block-actions-trigger {
   display: inline-flex;
   align-items: center;
-  min-block-size: var(--ui-space-5);
-  padding: 1px 7px;
-  border: 1px solid var(--line-strong);
+  justify-content: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: 6px;
   background: var(--raised);
-  color: var(--ink);
+  color: var(--ui-ink-2);
   font: inherit;
-  font-size: var(--ui-type-meta);
-  line-height: 1.3;
   cursor: pointer;
 }
 
 .block[data-compact='true'] .block-actions-trigger {
-  padding: 0 6px;
-  font-size: var(--ui-type-data);
-  line-height: 1.2;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
 }
 
 .block[data-compact='true'] .block-actions-chevron {
@@ -5601,62 +5803,75 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   background: var(--hairline);
 }
 
-/* The inline editor replaces the block's own words and times, in place. It
-   grows instead of squeezing: height auto, above its neighbours. */
+/* The inline editor elevates above its neighbours as an opaque floating card
+   so fields, selects, and buttons breathe at full width without bleed-through. */
 .block[data-editing='true'] {
-  z-index: 6;
+  z-index: 30;
   overflow: visible;
   height: auto;
-  min-width: min(280px, 92vw);
-  padding-bottom: 10px;
-  background: var(--raised);
+  min-width: min(320px, 92vw);
+  max-width: 400px;
+  padding: 14px;
+  border: 1px solid var(--ui-border-hover);
+  border-left-width: 3px;
+  border-radius: var(--ui-radius-md);
+  background: var(--panel);
+  box-shadow: var(--ui-shadow-popover);
   cursor: default;
 }
 
 .block-editor {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .block-editor-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   color: var(--muted);
   font-size: var(--ui-type-meta);
+  font-weight: 500;
   line-height: 1.4;
 }
 
 .block-editor .block-title-input {
-  padding: 4px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--panel);
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ground);
   font-size: var(--ui-type-label);
   user-select: text;
 }
 
 .block-editor-times {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
 }
 
 .block-editor-times select {
-  padding: 4px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  background: var(--panel);
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ground);
   color: var(--ink);
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
+  color-scheme: dark;
 }
 
 .block-editor select:focus-visible,
 .block-editor .block-title-input:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
+  border-color: var(--accent);
 }
 
 .block-editor-hint {
@@ -5678,6 +5893,22 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+.block-action-primary {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block-action-primary:hover:not(:disabled) {
+    background: var(--ui-action);
+    filter: brightness(1.06);
+  }
 }
 
 .block-editor-keys {

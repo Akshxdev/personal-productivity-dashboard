@@ -73,7 +73,15 @@
 
   /* Surfaces that are not a flat colour. The sheet components animate the
      backdrop's opacity from 0 to 1, so the scrim carries its own alpha. */
+  --ui-surface-header: rgb(18 20 18 / 86%);
+  --ui-border-subtle: rgb(194 200 191 / 11%);
+  --ui-border-hover: rgb(194 200 191 / 24%);
+  --ui-action-soft: rgb(172 207 174 / 14%);
+  --ui-live-soft: rgb(217 83 79 / 14%);
+  --ui-warn-soft: rgb(224 138 92 / 14%);
   --ui-scrim: rgb(6 8 7 / 62%);
+  --ui-shadow-sm: 0 1px 2px rgb(0 0 0 / 32%), inset 0 1px 0 rgb(255 255 255 / 4%);
+  --ui-shadow-popover: 0 18px 44px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 5%);
   --ui-shadow: 0 24px 64px rgb(0 0 0 / 45%);
 
   /* Type scale: 12 / 13 / 14 / 16 / 20 / 28 / 44. */

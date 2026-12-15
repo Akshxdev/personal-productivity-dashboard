@@ -26,7 +26,6 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
-import { STATUS_MARK } from './dayStatus';
 import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
 import { DayGrid } from '../DayGrid';
 import { NowLine } from '../NowLine';
@@ -51,9 +50,7 @@ import { NoteDrawer } from '../NoteDrawer';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
-import { fetchNote } from '../api';
-import { plainNoteText } from '../cadence';
-import { sortIdeas } from '../ideas';
+import { addDays } from '../../service/day.mjs';
 import { shiftWeek } from '../week';
 import { Icon, type IconName } from '../ui/Icon';
 import '../ui/tokens.css';
@@ -167,7 +164,7 @@ export function HeaderDate({
         title="Back to today"
         onClick={onToday}
       >
-        Today
+        Back to today
       </button>
     </span>
   );
@@ -190,32 +187,66 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   );
 }
 
-/** Top-of-timeline status strip and inline quick-start bar. */
-function FocusTimerCard({ ws }: { ws: Workspace }) {
+/** Top-of-timeline status strip, day switcher, and inline quick-start bar. */
+function FocusTimerCard({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
   return (
     <div
       className="shell-present shell-timeline-bar"
       data-slot="focus-timer"
     >
-      <CurrentStrip
-        state={ws.present.state}
-        loading={ws.visiblePlan === null && ws.status === 'ok'}
-        title={ws.stripTitle}
-        windowLabel={ws.stripWindow}
-        note={ws.stripNote}
-        queued={ws.present.state === 'current' ? ws.present.queued : null}
-        elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
-        busy={ws.sessionBusy}
-        error={ws.sessionError}
-        canStart={ws.canStart}
-        onStart={() => {
-          if (ws.present.named) ws.toggleSession(ws.present.named);
-        }}
-        onStop={() => {
-          const running = ws.present.openSession?.blockId;
-          if (running) ws.runSessionWrite('stop', running);
-        }}
-      />
+      <div className="shell-timeline-bar-left">
+        <div className="shell-day-nav" role="group" aria-label="Change day">
+          <button
+            type="button"
+            className="shell-day-nav-btn"
+            aria-label="Previous day"
+            title="Previous day"
+            onClick={() => ws.openDay(addDays(ws.displayedDay, -1))}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="shell-day-nav-btn"
+            aria-label="Next day"
+            title="Next day"
+            onClick={() => ws.openDay(addDays(ws.displayedDay, 1))}
+          >
+            ›
+          </button>
+        </div>
+
+        {!ws.isToday ? (
+          <button
+            type="button"
+            className="shell-day-nav-today"
+            aria-label="Go back to today"
+            onClick={onToday}
+          >
+            ↩ Go back to today
+          </button>
+        ) : null}
+
+        <CurrentStrip
+          state={ws.present.state}
+          loading={ws.visiblePlan === null && ws.status === 'ok'}
+          title={ws.stripTitle}
+          windowLabel={ws.stripWindow}
+          note={ws.stripNote}
+          queued={ws.present.state === 'current' ? ws.present.queued : null}
+          elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
+          busy={ws.sessionBusy}
+          error={ws.sessionError}
+          canStart={ws.canStart}
+          onStart={() => {
+            if (ws.present.named) ws.toggleSession(ws.present.named);
+          }}
+          onStop={() => {
+            const running = ws.present.openSession?.blockId;
+            if (running) ws.runSessionWrite('stop', running);
+          }}
+        />
+      </div>
 
       <QuickStart
         title={ws.quickTitle}
@@ -243,11 +274,11 @@ function FocusTimerCard({ ws }: { ws: Workspace }) {
 }
 
 /** The centre's Day view: sleek top bar above the scrollable 24-hour timeline. */
-function DaySurface({ ws }: { ws: Workspace }) {
+function DaySurface({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
-      <FocusTimerCard ws={ws} />
+      <FocusTimerCard ws={ws} onToday={onToday} />
 
       <div className="shell-day-scroll" ref={ws.scrollRef}>
         <DayGrid
@@ -296,6 +327,7 @@ function RailMonth({ ws }: { ws: Workspace }) {
         onRetry={() => ws.setMonthReload((count) => count + 1)}
         onOpenDay={ws.openDay}
         compact
+        hideOfflineMark
       />
     </section>
   );
@@ -346,7 +378,13 @@ function ProgressSummary({ ws }: { ws: Workspace }) {
       aria-label={progress.scope === 'week' ? 'Weekly progress' : 'Daily progress'}
     >
       <div className="shell-progress-head">
-        <span className="shell-progress-date">{progress.label}</span>
+        <span className="shell-progress-date">
+          {progress.scope === 'week'
+            ? 'Week progress'
+            : ws.isToday
+              ? "Today's progress"
+              : 'Day progress'}
+        </span>
         <span className="shell-progress-pct">{percentLabel}</span>
       </div>
       <p className="shell-progress-figures">
@@ -402,6 +440,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
           onRetry={ws.retryHabits}
           compact
           hideHeading
+          hideOfflineMark
         />
       </DisclosurePanel>
       <RailStreak ws={ws} />
@@ -409,119 +448,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** Bounded right-rail Day Note preview: click opens the day note drawer, `All` jumps to Cadence. */
-function RailNotesCard({ ws }: { ws: Workspace }) {
-  const [excerpt, setExcerpt] = useState<string>('');
-  const [loadedDay, setLoadedDay] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchNote(ws.displayedDay)
-      .then((note) => {
-        if (cancelled) return;
-        setExcerpt(plainNoteText(note.markdown));
-        setLoadedDay(ws.displayedDay);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setExcerpt('');
-        setLoadedDay(ws.displayedDay);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [ws.displayedDay, ws.logRevision]);
-
-  const reading = loadedDay !== ws.displayedDay && excerpt.length === 0;
-  const hasNote = excerpt.trim().length > 0;
-
-  return (
-    <section className="rail-card rail-notes-card" aria-label="Day notes preview">
-      <header className="rail-card-head">
-        <h2 className="rail-card-kicker">Notes</h2>
-        <button
-          type="button"
-          className="rail-card-all motion-press"
-          onClick={() => ws.setView('cadence')}
-          aria-label="Open all notes in Cadence"
-        >
-          All →
-        </button>
-      </header>
-      <button
-        type="button"
-        className="rail-note-preview motion-press"
-        aria-keyshortcuts="/"
-        aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
-        title="Open note (/)"
-        onClick={() => ws.openNote(ws.displayedDay)}
-      >
-        <span className={hasNote ? 'rail-note-excerpt' : 'rail-note-excerpt rail-note-empty'}>
-          {reading
-            ? 'Loading note…'
-            : hasNote
-              ? excerpt
-              : 'No note for this day yet. Click to write…'}
-        </span>
-      </button>
-    </section>
-  );
-}
-
-/** Bounded right-rail Ideas queue preview: max 2 single-line items, click opens Cadence. */
-function RailIdeasCard({ ws }: { ws: Workspace }) {
-  const sorted = ws.ideas ? sortIdeas(ws.ideas) : null;
-  const preview = sorted ? sorted.slice(0, 2) : [];
-
-  return (
-    <section className="rail-card rail-ideas-card" aria-label="Ideas queue preview">
-      <header className="rail-card-head">
-        <h2 className="rail-card-kicker">Ideas</h2>
-        <span className="rail-card-count mono">
-          {sorted ? String(sorted.length) : '—'}
-        </span>
-        <button
-          type="button"
-          className="rail-card-all motion-press"
-          onClick={() => ws.setView('cadence')}
-          aria-label="Open all ideas in Cadence"
-        >
-          All →
-        </button>
-      </header>
-      {sorted === null ? (
-        <p className="rail-card-muted">
-          {ws.ideasStatus === 'offline' ? 'Offline' : 'Reading ideas…'}
-        </p>
-      ) : preview.length === 0 ? (
-        <button
-          type="button"
-          className="rail-idea-empty motion-press"
-          onClick={() => ws.setView('cadence')}
-        >
-          No ideas queued yet. Capture in Cadence →
-        </button>
-      ) : (
-        <ul className="rail-ideas-list">
-          {preview.map((idea, index) => (
-            <li key={idea.id}>
-              <button
-                type="button"
-                className="rail-idea-row motion-press"
-                onClick={() => ws.setView('cadence')}
-              >
-                <span className="rail-idea-q mono">Q{index + 1}</span>
-                <span className="rail-idea-title">{idea.title}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/** The right rail: standalone Backlog card, Notes & Ideas previews, and bottom Log + FluxFM radio. */
+/** The right rail: directly draggable Backlog queue, Activity log trigger, and FluxFM radio. */
 function RightRail({ ws }: { ws: Workspace }) {
   return (
     <>
@@ -532,6 +459,7 @@ function RightRail({ ws }: { ws: Workspace }) {
         today={ws.displayedDay}
         open={true}
         compact
+        hideOfflineMark
         dropActive={ws.backlogDropActive}
         onToggle={() => ws.setBacklogOpen((open) => !open)}
         onNote={ws.handleBacklogNote}
@@ -541,8 +469,6 @@ function RightRail({ ws }: { ws: Workspace }) {
         focusNoteId={ws.backlogFocusId}
         onNoteFocused={ws.clearBacklogFocus}
       />
-      <RailNotesCard ws={ws} />
-      <RailIdeasCard ws={ws} />
       <div className="shell-right-bottom">
         <button
           type="button"
@@ -552,14 +478,14 @@ function RightRail({ ws }: { ws: Workspace }) {
           aria-expanded={ws.logOpen}
           aria-controls={ws.logOpen ? 'log-drawer' : undefined}
           aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
-          title="Log (L)"
+          title="Activity log (L)"
           onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
         >
           <Icon name="log" size={16} />
-          <span>Event log</span>
-          <span className="shell-log-shortcut mono" aria-hidden="true">
+          <span>Activity log</span>
+          <kbd className="shell-log-shortcut mono" aria-hidden="true">
             L
-          </span>
+          </kbd>
         </button>
         <RadioPlayer />
       </div>
@@ -821,7 +747,7 @@ export function Shell() {
         onDismiss={pageAlerts.dismiss}
       />
       <TabsPanel className="shell-view" value="day">
-        <DaySurface ws={ws} />
+        <DaySurface ws={ws} onToday={backToToday} />
       </TabsPanel>
       <TabsPanel className="shell-view" value="week">
         <WeekBoard
@@ -898,22 +824,59 @@ export function Shell() {
             </TabsList>
 
             <div className="shell-head-right">
-              {ws.sealed || ws.status !== 'ok' ? (
-                <div className="shell-marks">
-                  {ws.sealed ? (
-                    <p className="shell-mark" role="status">
-                      <span className="shell-mark-dot" aria-hidden="true" />
-                      sealed · read only
-                    </p>
-                  ) : null}
-                  {ws.status !== 'ok' ? (
-                    <p className="shell-mark" role="status">
-                      <span className="shell-mark-dot" aria-hidden="true" />
-                      {STATUS_MARK[ws.status]}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
+              {(() => {
+                const statuses = [ws.status, ws.monthStatus, ws.habitsStatus, ws.backlogStatus];
+                const anyOffline = statuses.includes('offline');
+                const anyBadAnswer = !anyOffline && statuses.includes('bad-answer');
+                const anyNotCached =
+                  !anyOffline && !anyBadAnswer && statuses.includes('not-cached');
+                const hasAnyCache = Boolean(
+                  ws.visiblePlan || ws.backlog || ws.habits || ws.readMonth,
+                );
+                const unifiedStatus = anyOffline
+                  ? hasAnyCache
+                    ? 'offline · cached'
+                    : 'offline · read only'
+                  : anyBadAnswer
+                    ? 'sync issue'
+                    : anyNotCached
+                      ? 'not cached'
+                      : null;
+                if (!ws.sealed && !unifiedStatus) return null;
+                return (
+                  <div className="shell-marks">
+                    {ws.sealed ? (
+                      <p className="shell-mark" role="status">
+                        <span className="shell-mark-dot" aria-hidden="true" />
+                        sealed · read only
+                      </p>
+                    ) : null}
+                    {unifiedStatus ? (
+                      <p className="shell-mark" role="status">
+                        <span className="shell-mark-dot" aria-hidden="true" />
+                        <span>{unifiedStatus}</span>
+                        {anyOffline || anyBadAnswer ? (
+                          <button
+                            type="button"
+                            className="shell-mark-retry"
+                            onClick={() => {
+                              if (!(window as unknown as { __ppdWorker?: unknown }).__ppdWorker) {
+                                window.location.reload();
+                                return;
+                              }
+                              ws.retryBacklog();
+                              ws.retryHabits();
+                              ws.setMonthReload((count) => count + 1);
+                            }}
+                          >
+                            Retry
+                          </button>
+                        ) : null}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })()}
               <div className="shell-head-controls">
                 <button
                   type="button"
@@ -976,8 +939,12 @@ export function Shell() {
                       <span className="visually-hidden">More actions</span>
                     </MenuTrigger>
                     <MenuContent className="shell-menu" align="end" aria-label="More actions">
-                      <MenuItem value="export" disabled={!canExport}>
-                        Export .ics (static snapshot)
+                      <MenuItem
+                        value="export"
+                        disabled={!canExport}
+                        title="One-way calendar snapshot for Google, Apple, or Outlook Calendar"
+                      >
+                        Export calendar (.ics)
                       </MenuItem>
                     </MenuContent>
                   </Menu>
@@ -1038,9 +1005,9 @@ export function Shell() {
               {viewport === 'medium' ? (
                 <RailDrawer
                   side="end"
-                  title="Backlog, notes, ideas, log and radio"
-                  triggerLabel="Open backlog, notes, ideas, log and radio"
-                  triggerText="Backlog · Notes · Log"
+                  title="Backlog, activity log and radio"
+                  triggerLabel="Open backlog, activity log and radio"
+                  triggerText="Backlog · Log · Radio"
                   triggerClassName="shell-handle"
                   open={rightRailOpen}
                   onOpenChange={setRightRailOpen}
@@ -1067,8 +1034,8 @@ export function Shell() {
               </RailDrawer>
               <RailDrawer
                 side="bottom"
-                title="Backlog, notes, ideas, log and radio"
-                triggerLabel="Open backlog, notes, ideas, log and radio"
+                title="Backlog, activity log and radio"
+                triggerLabel="Open backlog, activity log and radio"
                 triggerText="Panels"
                 triggerClassName="shell-sheet-trigger"
                 open={rightRailOpen}
@@ -1081,6 +1048,16 @@ export function Shell() {
           ) : null}
         </Tabs>
 
+        {ws.noteDay || ws.logOpen ? (
+          <div
+            className="shell-drawer-scrim"
+            aria-hidden="true"
+            onClick={() => {
+              if (ws.logOpen) ws.closeLog();
+              if (ws.noteDay) ws.setNoteDay(null);
+            }}
+          />
+        ) : null}
         {ws.noteDay ? (
           <NoteDrawer
             key={ws.noteDay}

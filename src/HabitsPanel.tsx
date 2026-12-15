@@ -77,6 +77,16 @@ export function closeRetireDetails(details: HTMLElement | null): void {
   details.querySelector<HTMLElement>('summary')?.focus();
 }
 
+function formatCalStartDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return day;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date(y, m - 1, d));
+}
+
 export interface HabitsPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   payload: HabitsPayload | null;
@@ -96,6 +106,8 @@ export interface HabitsPanelProps {
   compact?: boolean;
   /** Hide the internal heading when an outer DisclosurePanel already provides it. */
   hideHeading?: boolean;
+  /** Suppress per-panel offline/bad-answer marks when unified in the shell header. */
+  hideOfflineMark?: boolean;
 }
 
 export function HabitsPanel({
@@ -109,6 +121,7 @@ export function HabitsPanel({
   onRetry,
   compact = false,
   hideHeading = false,
+  hideOfflineMark = false,
 }: HabitsPanelProps) {
   const [newTitle, setNewTitle] = useState('');
   const [newError, setNewError] = useState<string | null>(null);
@@ -116,6 +129,7 @@ export function HabitsPanel({
   const [modalOpen, setModalOpen] = useState(false);
   const [focusAddOnOpen, setFocusAddOnOpen] = useState(false);
   const [calendarHabitId, setCalendarHabitId] = useState<string | null>(null);
+  const [calMonthOffset, setCalMonthOffset] = useState(0);
   const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [retiringId, setRetiringId] = useState<string | null>(null);
   const [justTicked, setJustTicked] = useState<string | null>(null);
@@ -142,8 +156,12 @@ export function HabitsPanel({
       : habits.filter((habit) => todayEntry?.ticks[habit.id] === true).length;
   const todayRatio = habits.length > 0 ? doneToday / habits.length : 0;
 
+  const suppressOffline =
+    hideOfflineMark &&
+    (status === 'offline' || status === 'bad-answer' || status === 'not-cached');
+
   const mark =
-    status === 'ok' || (status === 'loading' && payload === null)
+    suppressOffline || status === 'ok' || (status === 'loading' && payload === null)
       ? null
       : payload === null && (status === 'offline' || status === 'bad-answer')
         ? status === 'offline'
@@ -301,6 +319,7 @@ export function HabitsPanel({
           title="View streak calendar"
           onClick={() => {
             setConfirmRetireId(null);
+            setCalMonthOffset(0);
             setCalendarHabitId(habit.id);
           }}
         >
@@ -346,7 +365,19 @@ export function HabitsPanel({
                     onTick(habit.id, entry.day, !ticked);
                   }}
                 >
-                  <span aria-hidden="true" className="habits-tick-mark" />
+                  <span aria-hidden="true" className="habits-tick-mark">
+                    {ticked ? (
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path
+                          d="M2.5 6.2L5 8.7L9.5 3.5"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : null}
+                  </span>
                 </button>
               );
             })}
@@ -379,6 +410,7 @@ export function HabitsPanel({
         setModalOpen(next);
         if (!next) {
           setCalendarHabitId(null);
+          setCalMonthOffset(0);
           setConfirmRetireId(null);
           setFocusAddOnOpen(false);
           setNewError(null);
@@ -396,18 +428,21 @@ export function HabitsPanel({
             const [yearStr, monthStr] = anchorDay.split('-');
             const year = Number(yearStr) || 2026;
             const monthIdx = (Number(monthStr) || 12) - 1;
-            const firstOfMonth = new Date(year, monthIdx, 1);
+            const firstOfMonth = new Date(year, monthIdx + calMonthOffset, 1);
+            const viewYear = firstOfMonth.getFullYear();
+            const viewMonthIdx = firstOfMonth.getMonth();
+            const viewMonthKey = `${viewYear}-${String(viewMonthIdx + 1).padStart(2, '0')}`;
             const monthTitle = new Intl.DateTimeFormat('en-GB', {
               month: 'long',
               year: 'numeric',
             }).format(firstOfMonth);
             const startOffset = (firstOfMonth.getDay() + 6) % 7;
-            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+            const daysInMonth = new Date(viewYear, viewMonthIdx + 1, 0).getDate();
             const calCells: Array<string | null> = [
               ...Array.from({ length: startOffset }, () => null),
               ...Array.from(
                 { length: daysInMonth },
-                (_, idx) => `${yearStr}-${monthStr}-${String(idx + 1).padStart(2, '0')}`,
+                (_, idx) => `${viewMonthKey}-${String(idx + 1).padStart(2, '0')}`,
               ),
             ];
             const dayByKey = new Map(days.map((entry) => [entry.day, entry]));
@@ -417,7 +452,10 @@ export function HabitsPanel({
                   <button
                     type="button"
                     className="habits-dialog-back motion-press"
-                    onClick={() => setCalendarHabitId(null)}
+                    onClick={() => {
+                      setCalendarHabitId(null);
+                      setCalMonthOffset(0);
+                    }}
                   >
                     ← Habits
                   </button>
@@ -426,11 +464,31 @@ export function HabitsPanel({
                     ×
                   </DialogClose>
                 </div>
-                <DialogDescription className="habits-dialog-desc">
-                  {monthTitle} · {calHabit.ticks.length}{' '}
-                  {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · started{' '}
-                  {startDay || anchorDay}
-                </DialogDescription>
+                <div className="habits-cal-nav-row">
+                  <DialogDescription className="habits-dialog-desc">
+                    {monthTitle} · {calHabit.ticks.length}{' '}
+                    {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · Started{' '}
+                    {formatCalStartDay(startDay || anchorDay)}
+                  </DialogDescription>
+                  <div className="habits-cal-nav" role="group" aria-label="Change month">
+                    <button
+                      type="button"
+                      className="habits-cal-nav-btn"
+                      aria-label="Previous month"
+                      onClick={() => setCalMonthOffset((prev) => prev - 1)}
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      className="habits-cal-nav-btn"
+                      aria-label="Next month"
+                      onClick={() => setCalMonthOffset((prev) => prev + 1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
                 <div className="habits-cal-weekdays mono" aria-hidden="true">
                   <span>M</span>
                   <span>T</span>
@@ -477,6 +535,16 @@ export function HabitsPanel({
                     );
                   })}
                 </div>
+                <div className="habits-cal-legend" aria-hidden="true">
+                  <span className="habits-cal-legend-item">
+                    <span className="habits-cal-legend-swatch" data-kind="done" />
+                    Done
+                  </span>
+                  <span className="habits-cal-legend-item">
+                    <span className="habits-cal-legend-swatch" data-kind="today" />
+                    Today
+                  </span>
+                </div>
               </>
             );
           })()
@@ -499,7 +567,7 @@ export function HabitsPanel({
                 {mark}
               </p>
             ) : null}
-            {status === 'offline' || status === 'bad-answer' ? (
+            {!suppressOffline && (status === 'offline' || status === 'bad-answer') ? (
               <button type="button" className="panel-button panel-retry" onClick={onRetry}>
                 Try again
               </button>
@@ -616,7 +684,7 @@ export function HabitsPanel({
         </p>
       ) : null}
 
-      {status === 'offline' || status === 'bad-answer' ? (
+      {!suppressOffline && (status === 'offline' || status === 'bad-answer') ? (
         <button type="button" className="panel-button panel-retry" onClick={onRetry}>
           Try again
         </button>
@@ -630,11 +698,13 @@ export function HabitsPanel({
 
       {payload === null ? (
         <p className="habits-empty">
-          {status === 'offline'
-            ? 'The service is not answering. Habits will appear here when it does.'
-            : status === 'bad-answer'
-              ? 'The service answered with something unreadable. Habits will appear after a good read.'
-              : 'Reading habits…'}
+          {suppressOffline
+            ? 'Unavailable while offline.'
+            : status === 'offline'
+              ? 'The service is not answering. Habits will appear here when it does.'
+              : status === 'bad-answer'
+                ? 'The service answered with something unreadable. Habits will appear after a good read.'
+                : 'Reading habits…'}
         </p>
       ) : compact ? (
         <div className="habits-card">
@@ -815,7 +885,19 @@ export function HabitsPanel({
                           onTick(habit.id, entry.day, !ticked);
                         }}
                       >
-                        <span aria-hidden="true" className="habits-tick-mark" />
+                        <span aria-hidden="true" className="habits-tick-mark">
+                    {ticked ? (
+                      <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                        <path
+                          d="M2.5 6.2L5 8.7L9.5 3.5"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    ) : null}
+                  </span>
                       </button>
                     </td>
                   );

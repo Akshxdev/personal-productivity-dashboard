@@ -1006,6 +1006,8 @@ export function Cadence({
   sectionRef,
 }: CadenceProps) {
   const [notes, setNotes] = useState<CadenceEntry[] | null>(null);
+  const notesRef = useRef(notes);
+  notesRef.current = notes;
   const [notesStatus, setNotesStatus] = useState<NotesStatus>('loading');
   const [notesReload, setNotesReload] = useState(0);
   const readSeq = useRef(0);
@@ -1016,7 +1018,9 @@ export function Cadence({
     if (!active) return;
     const seq = readSeq.current + 1;
     readSeq.current = seq;
-    setNotesStatus('loading');
+    if (notesRef.current === null) {
+      setNotesStatus('loading');
+    }
 
     fetchNotes()
       .then((listed) => {

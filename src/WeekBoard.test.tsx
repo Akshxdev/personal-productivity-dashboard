@@ -148,7 +148,8 @@ describe('the week board, with a read', () => {
     const html = render({ week: emptyWeek, hasRead: true, status: 'ok' });
     expect(html).toContain('Nothing planned this week yet');
     // An empty week draws two empty bars and a zero figure, never "not read".
-    expect(html).toContain('0m planned · 0m worked');
+    expect(html).toContain('0m planned');
+    expect(html).toContain('0m worked');
     expect(html).not.toContain('not read');
   });
 
@@ -164,7 +165,8 @@ describe('the week board, with a read', () => {
 
     expect(html).toContain('week-bar-planned');
     expect(html).toContain('week-bar-worked');
-    expect(html).toContain('1h planned · 30m worked');
+    expect(html).toContain('1h planned');
+    expect(html).toContain('30m worked');
     expect(html).toContain('Deep work');
     // A week with something in it and nothing to report holds no sentence
     // line at all: the empty live region used to reserve its height.

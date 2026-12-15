@@ -51,11 +51,15 @@
   animation: motion-block-create var(--ui-motion-slow) var(--ui-ease-out) both;
 }
 
-/* drag lift: a block being dragged lifts; the running/selected state stays
-   readable. This is a pointer action, not a keyboard action. */
+/* drag lift: the stationary origin footprint recedes quietly while the lifted
+   `.block-ghost` preview carries the solid elevated card and time pill. */
 .block[data-dragging='true'] {
-  transform: translateY(-2px) scale(1.01);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 0.28);
+  transform: none;
+  box-shadow: none;
+}
+
+.block-ghost {
+  box-shadow: var(--ui-shadow-popover);
 }
 
 /* panel slide: the named motion for surfaces that arrive from an edge. The

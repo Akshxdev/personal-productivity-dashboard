@@ -182,15 +182,16 @@ function detailDialog(page: Page) {
 }
 
 async function openItemDetail(page: Page, title: string) {
-  const allDialog = page.locator('.backlog-all-dialog');
-  if (!(await allDialog.isVisible())) {
-    const openBtn = page.locator('.backlog-open-trigger');
-    await expect(openBtn).toBeVisible();
-    await expect(openBtn).toBeEnabled();
-    await openBtn.click();
-    await expect(allDialog).toBeVisible();
+  const trigger = row(page, title).locator('.backlog-row-trigger').first();
+  if (!(await trigger.isVisible())) {
+    const allDialog = page.locator('.backlog-all-dialog');
+    if (!(await allDialog.isVisible())) {
+      const allBtn = page.locator('.backlog-all-toggle');
+      await expect(allBtn).toBeVisible();
+      await allBtn.click();
+      await expect(allDialog).toBeVisible();
+    }
   }
-  const trigger = row(page, title).locator('.backlog-row-trigger');
   await expect(trigger).toBeVisible();
   await trigger.click();
   const dialog = detailDialog(page);
@@ -223,15 +224,14 @@ test('the keyboard path: click opens detail modal, Enter/Cancel handle note and 
 
   await page.reload();
   await waitReady(page);
-  // Right rail stays a compact fixed-height summary card without inline rows.
+  // Right rail keeps up to 5 compact draggable rows without inline note inputs.
   await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
-  await expect(page.locator('.backlog-card')).toBeVisible();
   await expect(page.locator('.backlog-count')).toContainText('1');
   await expect(page.locator('.backlog-panel')).toBeVisible();
-  await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(0);
+  await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(1);
   await expect(page.locator('#right-rail .backlog-note-input')).toHaveCount(0);
 
-  await expect(page.locator('.backlog-card-preview')).toContainText('Keyboard work');
+  await expect(row(page, 'Keyboard work')).toContainText('Keyboard work');
 
   const dialog = await openItemDetail(page, 'Keyboard work');
   const noteField = dialog.locator('.backlog-note-input');
@@ -442,7 +442,7 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   // the draft first rather than returning silently and dropping the edit.
   await deferDialog.locator('.backlog-note-input').fill('Waiting on the review.');
   const beforeDefer = await events(page);
-  await deferDialog.getByRole('button', { name: 'Defer', exact: true }).click();
+  await deferDialog.getByRole('button', { name: 'Auto-slot tomorrow', exact: true }).click();
   await expect(deferDialog).toHaveCount(0);
   await expect(row(page, 'Defer me')).toHaveCount(0);
 

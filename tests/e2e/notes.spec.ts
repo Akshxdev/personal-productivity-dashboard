@@ -60,7 +60,8 @@ test.describe('the day note drawer', () => {
     await prepare(context);
     await openApp(page);
 
-    await page.getByRole('button', { name: /Notes · Open the note for/ }).click();
+    await page.locator('.day-grid').focus();
+    await page.keyboard.press('/');
     const drawer = page.locator('#note-drawer');
     await expect(drawer).toBeVisible();
 
@@ -89,7 +90,6 @@ test.describe('the day note drawer', () => {
     await expect(drawer).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Notes · Open the note for/ })).toBeVisible();
 
     // Reload and confirm the committed note comes back from IndexedDB -> sql.js.
     await page.reload();
@@ -99,7 +99,8 @@ test.describe('the day note drawer', () => {
     });
     await expect(page.locator('.day-grid')).toBeVisible();
 
-    await page.getByRole('button', { name: /Notes · Open the note for/ }).click();
+    await page.locator('.day-grid').focus();
+    await page.keyboard.press('/');
     await expect(drawer).toBeVisible();
     await expect(drawer).toHaveAttribute('data-load', 'ready');
     await expect(drawer.getByLabel('Note text, in markdown')).toHaveValue(

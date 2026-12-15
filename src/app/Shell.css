@@ -61,8 +61,9 @@
   gap: var(--ui-space-2) var(--ui-gap-panel);
   min-inline-size: 0;
   padding: var(--ui-space-2) var(--ui-edge-page);
-  border-block-end: 1px solid var(--ui-hairline);
-  background: var(--ui-panel);
+  border-block-end: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-header);
+  backdrop-filter: blur(12px);
 }
 
 .shell[data-viewport='wide'] .shell-head {
@@ -855,12 +856,13 @@
   .alerts-control-field [data-slot='switch'],
   .alerts-control-field [data-slot='switch-thumb'],
   .shell-rail-resizer,
-  .rail-card-all,
-  .rail-note-preview,
-  .rail-idea-row,
-  .shell-log-link,
-  .backlog-card-preview,
-  .backlog-open-trigger {
+  .shell-day-nav-btn,
+  .shell-day-nav-today,
+  .shell-mark-retry,
+  .backlog-preset-btn,
+  .backlog-time-chip,
+  .backlog-defer-btn,
+  .shell-log-link {
     transition: none;
   }
 }
@@ -933,12 +935,81 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-2) var(--ui-space-4);
+  gap: var(--ui-space-2) var(--ui-space-3);
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 0;
-  border-block-end: 1px solid var(--ui-hairline);
+  border-block-end: 1px solid var(--ui-border-subtle);
   border-radius: 0;
   background: transparent;
+}
+
+.shell-timeline-bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.shell-day-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+}
+
+.shell-day-nav-btn,
+.shell-day-nav-today {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: calc(var(--ui-radius-sm) - 2px);
+  background: transparent;
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-day-nav-btn {
+  min-inline-size: 24px;
+  padding: 0;
+  font-size: 15px;
+}
+
+.shell-day-nav-today {
+  min-block-size: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-accent);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-day-nav-btn:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+
+  .shell-day-nav-today:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
 }
 
 .shell-timeline-bar .current-strip {
@@ -1027,17 +1098,31 @@
   font-weight: 600;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .shell-timeline-bar .strip-button:hover:not(:disabled) {
+    border-color: var(--ui-action);
+    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
+    color: var(--ui-on-action);
+  }
+}
+
 .shell-timeline-bar .quick-start {
   display: flex;
-  flex: 0 1 320px;
+  flex: 0 1 300px;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-1);
-  min-inline-size: 210px;
+  gap: 4px;
+  min-inline-size: 200px;
   margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  padding: 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.shell-timeline-bar .quick-start:focus-within {
+  border-color: var(--ui-action);
 }
 
 .shell-timeline-bar .quick-start-label {
@@ -1053,20 +1138,38 @@
 .shell-timeline-bar .quick-start-input {
   flex: 1 1 var(--ui-quick-start-input-basis);
   min-inline-size: 0;
-  min-block-size: 28px;
-  padding: 3px var(--ui-space-2);
-  border-color: var(--ui-hairline);
-  background: var(--ui-panel);
+  min-block-size: 26px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: calc(var(--ui-radius-sm) - 2px);
+  background: transparent;
+  color: var(--ui-ink);
   font-size: var(--ui-type-meta);
+}
+
+.shell-present .quick-start-input:focus-visible,
+.shell-timeline-bar .quick-start-input:focus-visible {
+  outline: none;
 }
 
 .shell-timeline-bar .quick-start-go {
   flex: none;
-  min-block-size: 28px;
-  padding-inline: var(--ui-space-2);
-  border-color: var(--ui-hairline);
+  min-block-size: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: calc(var(--ui-radius-sm) - 2px);
   background: var(--ui-raised);
+  color: var(--ui-ink);
   font-size: var(--ui-type-meta);
+  font-weight: 500;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-timeline-bar .quick-start-go:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
+    background: var(--ui-action-soft);
+    color: var(--ui-action);
+  }
 }
 
 .shell-timeline-bar .quick-start-notice {
@@ -1310,16 +1413,19 @@
 }
 
 .alerts-control {
+  position: relative;
+  z-index: 50;
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
-  min-inline-size: 15rem;
-  padding: var(--ui-space-3);
-  border: 1px solid var(--ui-hairline);
+  inline-size: 280px;
+  max-inline-size: calc(100vw - 32px);
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border-hover);
   border-radius: var(--ui-radius-md);
   background: var(--ui-panel);
   color: var(--ui-ink);
-  box-shadow: var(--ui-shadow);
+  box-shadow: var(--ui-shadow-popover);
   transform-origin: var(--transform-origin);
   transition:
     opacity var(--ui-motion-slow) var(--ui-ease-drawer),
@@ -1366,11 +1472,11 @@
 .alerts-control-field [data-slot='switch'] {
   position: relative;
   flex: none;
-  inline-size: var(--ui-space-6);
-  block-size: var(--ui-space-5);
+  inline-size: 36px;
+  block-size: 20px;
   padding: 0;
   border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-space-4);
+  border-radius: 999px;
   background: var(--ui-raised);
   cursor: pointer;
   transition:
@@ -1391,17 +1497,18 @@
 
 .alerts-control-field [data-slot='switch-thumb'] {
   position: absolute;
-  inset-block-start: calc(50% - (var(--ui-space-3) / 2));
-  inset-inline-start: 1px;
-  inline-size: var(--ui-space-3);
-  block-size: var(--ui-space-3);
+  inset-block-start: calc(50% - 7px);
+  inset-inline-start: 2px;
+  inline-size: 14px;
+  block-size: 14px;
   border-radius: 50%;
   background: var(--ui-ink);
   transition: translate var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .alerts-control-field [data-checked] [data-slot='switch-thumb'] {
-  translate: var(--ui-space-4) 0;
+  translate: 16px 0;
+  background: var(--ui-on-action);
 }
 
 .alerts-control-permission {
@@ -1448,19 +1555,47 @@
 .shell-mark {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-space-1);
+  gap: 6px;
   margin: 0;
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--ui-warn) 38%, var(--ui-border-subtle));
+  border-radius: 999px;
+  background: var(--ui-warn-soft);
   color: var(--ui-warn);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-type-meta);
+  font-family: var(--ui-sans);
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .shell-mark-dot {
-  inline-size: var(--ui-space-1);
-  block-size: var(--ui-space-1);
+  inline-size: 5px;
+  block-size: 5px;
   border-radius: 50%;
   background: currentcolor;
+}
+
+.shell-mark-retry {
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ui-warn) 45%, var(--ui-border-subtle));
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-mark-retry:hover {
+    border-color: var(--ui-warn);
+    background: var(--ui-raised);
+  }
 }
 
 /* Single-line Storage trigger so every header control shares one baseline. */
@@ -1568,9 +1703,13 @@
 }
 
 .shell-progress-date {
-  color: var(--ui-ink-2);
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-mono);
   font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
   line-height: var(--ui-leading-body);
+  text-transform: uppercase;
   overflow-wrap: anywhere;
 }
 
@@ -1631,171 +1770,7 @@
   transition: transform var(--ui-motion-slow) var(--ui-ease-out);
 }
 
-/* ---------- the right-rail Notes & Ideas preview cards + bottom dock ---------- */
-
-.rail-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-space-2);
-  min-inline-size: 0;
-}
-
-.rail-card-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ui-space-2);
-  min-inline-size: 0;
-}
-
-.rail-card-kicker {
-  margin: 0;
-  color: var(--ui-ink-muted);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-type-meta);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.rail-card-count {
-  color: var(--ui-ink-muted);
-  font-size: var(--ui-type-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-.rail-card-all {
-  margin-inline-start: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ui-ink-muted);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  transition: color var(--ui-motion-fast) var(--ui-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .rail-card-all:hover {
-    color: var(--ui-accent);
-  }
-}
-
-.rail-note-preview {
-  display: block;
-  inline-size: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-panel);
-  color: var(--ui-ink);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition:
-    border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .rail-note-preview:hover {
-    border-color: var(--ui-line-strong);
-    background: var(--ui-raised);
-  }
-}
-
-.rail-note-excerpt {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  font-size: var(--ui-type-meta);
-  line-height: 1.45;
-  color: var(--ui-ink-2);
-  overflow-wrap: anywhere;
-}
-
-.rail-note-empty {
-  color: var(--ui-ink-muted);
-}
-
-.rail-card-muted {
-  margin: 0;
-  color: var(--ui-ink-muted);
-  font-size: var(--ui-type-meta);
-}
-
-.rail-idea-empty {
-  padding: 7px 10px;
-  border: 1px dashed var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-ink-muted);
-  font: inherit;
-  font-size: var(--ui-type-meta);
-  text-align: start;
-  cursor: pointer;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .rail-idea-empty:hover {
-    border-color: var(--ui-line-strong);
-    color: var(--ui-ink);
-  }
-}
-
-.rail-ideas-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-inline-size: 0;
-}
-
-.rail-idea-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-space-2);
-  inline-size: 100%;
-  min-inline-size: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-panel);
-  color: var(--ui-ink);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition:
-    border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .rail-idea-row:hover {
-    border-color: var(--ui-line-strong);
-    background: var(--ui-raised);
-  }
-}
-
-.rail-idea-q {
-  flex: none;
-  color: var(--ui-accent);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.rail-idea-title {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  font-size: var(--ui-type-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* ---------- right-rail bottom dock & activity log trigger ---------- */
 
 .shell-right-bottom {
   display: flex;
@@ -1809,14 +1784,15 @@
   align-items: center;
   gap: var(--ui-space-2);
   inline-size: 100%;
-  min-block-size: 28px;
-  padding: 3px var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
+  min-block-size: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-ink-2);
   font: inherit;
   font-size: var(--ui-type-meta);
+  font-weight: 500;
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -1826,7 +1802,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .shell-log-link:hover {
-    border-color: var(--ui-line-strong);
+    border-color: var(--ui-border-subtle);
     background: var(--ui-raised);
     color: var(--ui-ink);
   }
@@ -1834,8 +1810,13 @@
 
 .shell-log-shortcut {
   margin-inline-start: auto;
+  padding: 1px 5px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 4px;
+  background: var(--ui-panel);
   color: var(--ui-ink-muted);
   font-size: 10px;
+  line-height: 1.3;
 }
 
 /* ---------- the streak ---------- */
@@ -2275,101 +2256,28 @@
   outline: none;
 }
 
-.backlog-card {
+.backlog-empty-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
-  min-inline-size: 0;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
 }
 
-.backlog-card-empty {
+.backlog-empty-title {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+}
+
+.backlog-empty-sub {
   margin: 0;
   color: var(--ui-ink-muted);
-  font-size: var(--ui-type-meta);
-  line-height: 1.4;
-}
-
-.backlog-card-preview {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-space-2);
-  inline-size: 100%;
-  min-inline-size: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-panel);
-  color: var(--ui-ink);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-  transition:
-    border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .backlog-card-preview:hover {
-    border-color: var(--ui-line-strong);
-    background: var(--ui-raised);
-  }
-}
-
-.backlog-card-title {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  overflow: hidden;
-  font-size: var(--ui-type-meta);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.backlog-card-meta {
-  flex: none;
-  color: var(--ui-ink-muted);
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.backlog-card-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-space-2);
-}
-
-.backlog-open-trigger {
-  flex: 1 1 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-block-size: 28px;
-  padding: 2px var(--ui-space-3);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
-  color: var(--ui-ink);
-  font: inherit;
-  font-size: var(--ui-type-meta);
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out),
-    transform var(--ui-motion-press) var(--ui-ease-out);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .backlog-open-trigger:hover:not(:disabled) {
-    border-color: var(--ui-line-strong);
-    background: var(--ui-panel);
-  }
-}
-
-.backlog-open-trigger:disabled {
-  color: var(--ui-ink-muted);
-  cursor: default;
-  opacity: 0.65;
+  line-height: 1.4;
 }
 
 /* Stitch compact progressive-disclosure Backlog cards */
@@ -2543,20 +2451,27 @@
 
 .backlog-all-dialog {
   inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
+  border-color: var(--ui-border-hover);
+  box-shadow: var(--ui-shadow-popover);
 }
 
 .backlog-detail-dialog {
-  inline-size: min(28rem, calc(100vw - var(--ui-space-6)));
+  inline-size: min(29rem, calc(100vw - var(--ui-space-6)));
+  padding: var(--ui-space-5);
+  gap: var(--ui-space-3);
+  border-color: var(--ui-border-hover);
+  box-shadow: var(--ui-shadow-popover);
 }
 
 .backlog-detail-cause {
   flex: none;
-  padding: 2px 7px;
-  border: 1px solid var(--ui-hairline);
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: 999px;
   background: var(--ui-raised);
   color: var(--ui-warn);
   font-size: 11px;
+  font-weight: 500;
   line-height: 1.4;
 }
 
@@ -2581,62 +2496,277 @@
 .backlog-detail-body {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: var(--ui-space-3);
 }
 
 .backlog-detail-body .backlog-note {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1);
+  gap: 6px;
+  inline-size: 100%;
+}
+
+.backlog-detail-body .backlog-note-label,
+.backlog-detail-body .backlog-verb-label {
+  color: var(--ui-ink-2);
+  font-family: var(--ui-sans);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .backlog-detail-body .backlog-note-input,
 .backlog-detail-body .backlog-reason-input {
+  box-sizing: border-box;
   inline-size: 100%;
-  min-block-size: 32px;
-  padding: 6px 10px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
+  min-block-size: 38px;
+  block-size: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
   color: var(--ui-ink);
-  font: inherit;
+  font-family: var(--ui-sans);
   font-size: var(--ui-type-body);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .backlog-detail-body .backlog-day-input,
 .backlog-detail-body .backlog-start-input {
-  min-block-size: 32px;
-  padding: 5px 8px;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 38px;
+  block-size: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
   color: var(--ui-ink);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-body);
+  font-variant-numeric: tabular-nums;
+  color-scheme: dark;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-detail-body .backlog-note-input:hover,
+  .backlog-detail-body .backlog-reason-input:hover,
+  .backlog-detail-body .backlog-day-input:hover,
+  .backlog-detail-body .backlog-start-input:hover {
+    border-color: var(--ui-border-hover);
+  }
+}
+
+.backlog-detail-body .backlog-note-input:focus-visible,
+.backlog-detail-body .backlog-reason-input:focus-visible,
+.backlog-detail-body .backlog-day-input:focus-visible,
+.backlog-detail-body .backlog-start-input:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+
+.backlog-detail-body .backlog-verbs {
+  display: block;
+  inline-size: 100%;
 }
 
 .backlog-detail-body .backlog-reschedule {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: var(--ui-space-3);
   inline-size: 100%;
+}
+
+.backlog-presets-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.backlog-day-presets {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+}
+
+.backlog-preset-btn {
+  min-block-size: 26px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--ui-radius-sm) - 2px);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.backlog-preset-btn[data-active='true'] {
+  border-color: var(--ui-border-hover);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-preset-btn:hover {
+    color: var(--ui-ink);
+  }
+}
+
+.backlog-detail-body .backlog-defer-btn {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-detail-body .backlog-defer-btn:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
+    background: var(--ui-panel);
+    color: var(--ui-ink);
+  }
+}
+
+.backlog-detail-body .backlog-reschedule-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  inline-size: 100%;
+}
+
+.backlog-detail-body .backlog-field-pair {
+  gap: 6px;
+}
+
+.backlog-time-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.backlog-time-chip {
+  min-block-size: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-sans);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.backlog-time-chip[data-active='true'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-time-chip:hover {
+    border-color: var(--ui-border-hover);
+    color: var(--ui-ink);
+  }
 }
 
 .backlog-detail-body .backlog-reschedule-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--ui-space-2);
-  padding-block-start: var(--ui-space-1);
+  inline-size: 100%;
+  padding-block-start: var(--ui-space-3);
+  border-block-start: 1px solid var(--ui-border-subtle);
 }
 
-.backlog-schedule-primary {
-  border-color: var(--ui-action);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
-  font-weight: 600;
+.backlog-detail-body .backlog-drop-open {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .backlog-schedule-primary:hover:not(:disabled) {
-    filter: brightness(1.05);
+  .backlog-detail-body .backlog-drop-open:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--ui-warn) 35%, transparent);
+    background: var(--ui-warn-soft);
+    color: var(--ui-warn);
+  }
+}
+
+.backlog-reschedule-primary-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin-inline-start: auto;
+}
+
+.backlog-detail-body .panel-button.backlog-schedule-primary {
+  min-block-size: 36px;
+  padding: 0 18px;
+  border-color: var(--ui-action);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-detail-body .panel-button.backlog-schedule-primary:hover:not(:disabled) {
+    border-color: var(--ui-action);
+    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
+    color: var(--ui-on-action);
   }
 }
 
@@ -2646,9 +2776,43 @@
   align-items: stretch;
   gap: var(--ui-space-2);
   padding: var(--ui-space-3);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
   background: var(--ui-raised);
+}
+
+.backlog-drop-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.backlog-detail-body .panel-button.backlog-dismiss-danger {
+  min-block-size: 32px;
+  padding: 0 14px;
+  border-color: color-mix(in srgb, var(--ui-warn) 45%, var(--ui-hairline));
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-warn-soft);
+  color: var(--ui-warn);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-detail-body .panel-button.backlog-dismiss-danger:hover:not(:disabled) {
+    border-color: var(--ui-warn);
+    background: color-mix(in srgb, var(--ui-warn) 22%, transparent);
+    color: var(--ui-warn);
+  }
+}
+
+.backlog-drop-cancel {
+  min-block-size: 32px;
+  padding: 0 10px;
+  color: var(--ui-ink-muted);
+  text-decoration: none;
 }
 
 .shell-rail .radio,
@@ -2784,6 +2948,13 @@
  * only themselves. Opening one therefore moves neither the page nor the day
  * scroll port behind it, at any width.
  */
+.shell-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: var(--ui-scrim);
+}
+
 .shell .note-drawer {
   position: fixed;
   inset-block: 0;
@@ -2815,7 +2986,14 @@
 }
 
 @media (max-width: 767px) {
-  .shell .note-drawer {
+  .shell-drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  background: var(--ui-scrim);
+}
+
+.shell .note-drawer {
     inset-inline: 0;
     inline-size: 100%;
   }

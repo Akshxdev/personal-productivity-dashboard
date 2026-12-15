@@ -180,6 +180,8 @@ export interface MonthBoardProps {
   onRetry: () => void;
   /** Compact Stitch rail mode: single-row header, borderless cells, active week band. */
   compact?: boolean;
+  /** Suppress per-panel offline/bad-answer marks when unified in the shell header. */
+  hideOfflineMark?: boolean;
   /** A cell was chosen: that day on the schedule. */
   onOpenDay: (day: string) => void;
 }
@@ -197,6 +199,7 @@ export function MonthBoard({
   onBackToDay,
   onRetry,
   compact = false,
+  hideOfflineMark = false,
   onOpenDay,
 }: MonthBoardProps) {
   const gridRef = useRef<HTMLTableElement | null>(null);
@@ -258,8 +261,12 @@ export function MonthBoard({
     [interactiveDays, month.month],
   );
 
+  const suppressOffline =
+    hideOfflineMark &&
+    (status === 'offline' || status === 'bad-answer' || status === 'not-cached');
+
   const mark =
-    status === 'ok' || (status === 'loading' && hasRead)
+    suppressOffline || status === 'ok' || (status === 'loading' && hasRead)
       ? null
       : !hasRead && (status === 'offline' || status === 'bad-answer')
         ? status === 'offline'
@@ -375,7 +382,7 @@ export function MonthBoard({
         </p>
       ) : null}
 
-      {status === 'offline' || status === 'bad-answer' ? (
+      {!suppressOffline && (status === 'offline' || status === 'bad-answer') ? (
         <button type="button" className="panel-button month-retry" onClick={onRetry}>
           Try again
         </button>

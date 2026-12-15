@@ -281,13 +281,13 @@ test.describe('ticket #53 alignment and overflow proof', () => {
 
     // Panels bottom sheet: zero horizontal overflow.
     await page.locator('button.shell-sheet-trigger', { hasText: 'Panels' }).click();
-    await expect(page.getByRole('dialog', { name: 'Backlog, notes, ideas, log and radio' })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Backlog, activity log and radio' })).toBeVisible();
     const panelsOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(panelsOverflow).toBe(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Backlog, notes, ideas, log and radio' })).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Backlog, activity log and radio' })).toBeHidden();
 
     // Week and Cadence at 375x812: zero horizontal overflow.
     for (const tabName of ['Week', 'Cadence']) {

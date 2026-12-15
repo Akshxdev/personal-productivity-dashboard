@@ -560,8 +560,34 @@
 }
 
 .habits-modal-add-row .habits-input {
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-inline-size: 0;
+  min-block-size: 34px;
+  block-size: 34px;
+  padding: 0 10px;
+}
+
+.habits-modal-add-row .panel-button {
+  box-sizing: border-box;
+  min-block-size: 34px;
+  block-size: 34px;
+  padding: 0 14px;
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-modal-add-row .panel-button:hover:not(:disabled) {
+    border-color: var(--ui-action);
+    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
+    color: var(--ui-on-action);
+  }
 }
 
 .habits-dialog-back {
@@ -709,7 +735,12 @@
 
 .habits-rail-compact .habits-tick-mark,
 .habits-compact-modal .habits-tick-mark {
-  display: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--ui-on-action);
 }
 
 .habits-rail-compact .habits-tick[data-unsaved='true'],
@@ -732,8 +763,10 @@
   font: inherit;
   font-size: var(--ui-type-body);
   line-height: 1;
+  opacity: 0.72;
   cursor: pointer;
   transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
     color var(--ui-motion-fast) var(--ui-ease-out),
     background-color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out);
@@ -741,8 +774,9 @@
 
 @media (hover: hover) and (pointer: fine) {
   .habits-retire-btn:hover {
-    border-color: var(--ui-hairline);
-    background: var(--ui-raised);
+    opacity: 1;
+    border-color: color-mix(in srgb, var(--ui-warn) 40%, var(--ui-hairline));
+    background: var(--ui-warn-soft);
     color: var(--ui-warn);
   }
 }
@@ -832,11 +866,11 @@
   flex-direction: column;
   gap: var(--ui-space-3);
   padding: var(--ui-space-4);
-  border: 1px solid var(--ui-hairline);
+  border: 1px solid var(--ui-border-hover);
   border-radius: var(--ui-radius-lg);
   background: var(--ui-panel);
   color: var(--ui-ink);
-  box-shadow: var(--ui-shadow);
+  box-shadow: var(--ui-shadow-popover);
   transform: translate(-50%, -50%) scale(1);
   transform-origin: center;
   transition:
@@ -926,6 +960,14 @@
   font-weight: 600;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .habits-dialog-submit:hover:not(:disabled) {
+    border-color: var(--ui-action);
+    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
+    color: var(--ui-on-action);
+  }
+}
+
 .habits-cal-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -983,6 +1025,81 @@
 
 .habits-cal-cell:disabled {
   cursor: default;
+}
+
+.habits-cal-nav-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.habits-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.habits-cal-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-cal-nav-btn:hover {
+    border-color: var(--ui-border-hover);
+    color: var(--ui-ink);
+  }
+}
+
+.habits-cal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-3);
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+}
+
+.habits-cal-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.habits-cal-legend-swatch {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-raised);
+}
+
+.habits-cal-legend-swatch[data-kind='done'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+}
+
+.habits-cal-legend-swatch[data-kind='today'] {
+  border-color: var(--ui-accent);
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

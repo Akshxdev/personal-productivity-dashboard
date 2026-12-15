@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  CSSProperties,
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -255,6 +256,18 @@ export function WeekBoard({
       dragCleanup.current?.();
     };
   }, []);
+
+  const [span, setSpan] = useState<3 | 5 | 7>(7);
+  const visibleDays = (() => {
+    if (span === 7 || week.days.length <= span) return week.days;
+    const todayIdx = week.days.findIndex((day) => day.day === today);
+    const center = todayIdx >= 0 ? todayIdx : 0;
+    const start = Math.max(
+      0,
+      Math.min(week.days.length - span, center - Math.floor(span / 2)),
+    );
+    return week.days.slice(start, start + span);
+  })();
 
   const scale = weekBarScale(week.days);
   const emptyWeek = hasRead && status !== 'unconfirmed' && isWeekEmpty(week);
@@ -540,6 +553,19 @@ export function WeekBoard({
           >
             Back to the day
           </button>
+          <div className="week-span-group" role="group" aria-label="Visible days">
+            {([3, 5, 7] as const).map((daysCount) => (
+              <button
+                key={daysCount}
+                type="button"
+                className="week-span-btn"
+                aria-pressed={span === daysCount}
+                onClick={() => setSpan(daysCount)}
+              >
+                {daysCount}D
+              </button>
+            ))}
+          </div>
         </div>
 
         <p className="week-total mono" data-known={hasRead ? 'true' : 'false'}>
@@ -720,8 +746,11 @@ export function WeekBoard({
       ) : null}
 
       <div className="week-main">
-        <ol className="week-columns">
-          {week.days.map((day) => (
+        <ol
+          className="week-columns"
+          style={{ '--week-span': String(visibleDays.length) } as CSSProperties}
+        >
+          {visibleDays.map((day) => (
             <WeekColumn
               key={day.day}
               day={day}
@@ -982,9 +1011,18 @@ function WeekColumn({
           />
         </span>
         <p className="week-bar-figures mono">
-          {hasRead
-            ? `${formatDuration(day.stats.plannedMinutes)} planned · ${formatDuration(day.stats.workedMinutes)} worked`
-            : 'not read'}
+          {hasRead ? (
+            <>
+              <span>{formatDuration(day.stats.plannedMinutes)} planned</span>
+              <span className="week-bar-figures-sep" aria-hidden="true">
+                {' '}
+                ·{' '}
+              </span>
+              <span>{formatDuration(day.stats.workedMinutes)} worked</span>
+            </>
+          ) : (
+            'not read'
+          )}
         </p>
       </div>
 

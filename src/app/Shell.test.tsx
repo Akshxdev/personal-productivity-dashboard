@@ -123,12 +123,10 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
-    // The right rail is the standalone backlog card, bounded notes & ideas previews,
-    // and the pinned bottom dock (Event log + FluxFM radio).
+    // The right rail holds the draggable backlog list and pinned bottom dock
+    // (Activity log + FluxFM radio), keeping Notes and Ideas in Cadence.
     for (const surface of [
       'class="backlog backlog-compact"',
-      'rail-notes-card',
-      'rail-ideas-card',
       'shell-right-bottom',
       'shell-log-link',
       'class="radio"',
@@ -137,17 +135,13 @@ describe('Shell at the three widths', () => {
     }
     expect(rightRail).not.toContain('data-slot="focus-timer"');
     expect(rightRail).not.toContain('ideas-rail');
+    expect(rightRail).not.toContain('rail-notes-card');
+    expect(rightRail).not.toContain('rail-ideas-card');
     expect(rightRail).not.toContain('rail-log');
     expect(rightRail).not.toContain('shell-rail-preview');
     expect(rightRail).not.toContain('month-board');
-    // Order: backlog card first, then notes & ideas previews, then the pinned bottom dock.
+    // Order: backlog panel first, then pinned bottom dock (Activity log above radio).
     expect(rightRail.indexOf('class="backlog backlog-compact"')).toBeLessThan(
-      rightRail.indexOf('rail-notes-card'),
-    );
-    expect(rightRail.indexOf('rail-notes-card')).toBeLessThan(
-      rightRail.indexOf('rail-ideas-card'),
-    );
-    expect(rightRail.indexOf('rail-ideas-card')).toBeLessThan(
       rightRail.indexOf('shell-right-bottom'),
     );
     expect(rightRail.indexOf('shell-log-link')).toBeLessThan(
@@ -216,7 +210,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('shell-rail shell-rail-left');
     expect(html).not.toContain('shell-rail shell-rail-right');
     expect(html).toContain('shell-handle');
-    expect(html).toContain('aria-label="Open backlog, notes, ideas, log and radio"');
+    expect(html).toContain('aria-label="Open backlog, activity log and radio"');
     expect(html).not.toContain('shell-sheets');
 
     expect(html).toContain('class="day-grid"');
@@ -252,7 +246,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('reading the month…');
     expect(html).toContain('shell-progress-card');
     expect(html).toContain('worked / planned');
-    expect(html).toContain('aria-label="Notes · Open the note for');
+    expect(html).toContain('shell-day-nav');
     expect(html).toContain('aria-label="Open the log"');
   });
 
@@ -371,17 +365,21 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
   });
 
-  it('keeps Notes preview, Ideas preview, and Log one click away in the right rail', () => {
+  it('keeps Activity log one click away in the right rail and keeps day-nav controls in the timeline bar', () => {
     const html = renderShell(1280, SEEN);
     expect(html).not.toContain('shell-rail-preview');
     expect(html).not.toContain('Reading the note…');
-    expect(html).toContain('rail-notes-card');
-    expect(html).toContain('rail-ideas-card');
+    expect(html).not.toContain('rail-notes-card');
+    expect(html).not.toContain('rail-ideas-card');
+    expect(html).toContain('shell-day-nav');
     expect(html).toContain('shell-right-bottom');
     expect(html).toContain('class="shell-log-link motion-press"');
-    expect(html).toMatch(/aria-label="Notes · Open the note for \d{4}-\d{2}-\d{2} \(\/\)"/);
+    expect(html).toContain('Activity log');
+    const shell = Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1];
+    expect(shell).toContain('Export calendar (.ics)');
     expect(html).toContain('aria-label="Open the log"');
-    expect(html).toContain('aria-keyshortcuts="/"');
     expect(html).toContain('aria-keyshortcuts="l"');
   });
 
@@ -848,8 +846,8 @@ describe('the rails read the workspace for what they draw', () => {
     expect(shell).not.toContain('NoteRailPreview');
     expect(shell).not.toContain('LogRailPreview');
     expect(shell).not.toContain('<IdeasPanel');
-    expect(shell).toContain('RailNotesCard');
-    expect(shell).toContain('RailIdeasCard');
+    expect(shell).not.toContain('RailNotesCard');
+    expect(shell).not.toContain('RailIdeasCard');
     expect(shell).not.toContain('rail-log');
   });
 });
@@ -915,7 +913,7 @@ describe('ticket 52: the header names the day being viewed', () => {
     expect(viewedOtherDay).not.toContain('2026-12-11');
     // The one marker: a native button that goes back to today.
     expect(viewedOtherDay).toContain('class="shell-today"');
-    expect(viewedOtherDay).toContain('>Today<');
+    expect(viewedOtherDay).toContain('>Back to today<');
     expect(viewedOtherDay).toContain('aria-label="Back to today"');
     expect(viewedOtherDay).toMatch(/<button[^>]*type="button"[^>]*class="shell-today"/);
   });
