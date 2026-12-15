@@ -406,7 +406,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The right rail: focus timer, backlog, radio, and the minimal Notes/Log bar. */
+/** The right rail: focus timer, clean backlog, and bottom-right utilities + FluxFM radio. */
 function RightRail({ ws }: { ws: Workspace }) {
   return (
     <>
@@ -416,7 +416,8 @@ function RightRail({ ws }: { ws: Workspace }) {
         status={ws.backlogStatus}
         now={ws.now}
         today={ws.displayedDay}
-        open={ws.backlogOpen}
+        open={true}
+        compact
         dropActive={ws.backlogDropActive}
         onToggle={() => ws.setBacklogOpen((open) => !open)}
         onNote={ws.handleBacklogNote}
@@ -426,39 +427,35 @@ function RightRail({ ws }: { ws: Workspace }) {
         focusNoteId={ws.backlogFocusId}
         onNoteFocused={ws.clearBacklogFocus}
       />
-      <RadioPlayer />
-      <div className="shell-utility-bar" role="group" aria-label="Notes and log">
-        <button
-          type="button"
-          className="shell-utility-button motion-press"
-          aria-keyshortcuts="/"
-          aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
-          title="Notes (/)"
-          onClick={() => ws.openNote(ws.displayedDay)}
-        >
-          <Icon name="notes" size={16} />
-          <span>Notes</span>
-          <kbd className="shell-utility-key" aria-hidden="true">
-            /
-          </kbd>
-        </button>
-        <button
-          type="button"
-          ref={ws.logToggleRef}
-          className="shell-utility-button motion-press"
-          aria-keyshortcuts="l"
-          aria-expanded={ws.logOpen}
-          aria-controls={ws.logOpen ? 'log-drawer' : undefined}
-          aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
-          title="Log (L)"
-          onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
-        >
-          <Icon name="log" size={16} />
-          <span>Log</span>
-          <kbd className="shell-utility-key" aria-hidden="true">
-            L
-          </kbd>
-        </button>
+      <div className="shell-right-bottom">
+        <div className="shell-utility-bar" role="group" aria-label="Notes and log">
+          <button
+            type="button"
+            className="shell-utility-button motion-press"
+            aria-keyshortcuts="/"
+            aria-label={`Notes · Open the note for ${ws.displayedDay} (/)`}
+            title="Notes (/)"
+            onClick={() => ws.openNote(ws.displayedDay)}
+          >
+            <Icon name="notes" size={16} />
+            <span>Notes</span>
+          </button>
+          <button
+            type="button"
+            ref={ws.logToggleRef}
+            className="shell-utility-button motion-press"
+            aria-keyshortcuts="l"
+            aria-expanded={ws.logOpen}
+            aria-controls={ws.logOpen ? 'log-drawer' : undefined}
+            aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
+            title="Log (L)"
+            onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
+          >
+            <Icon name="log" size={16} />
+            <span>Log</span>
+          </button>
+        </div>
+        <RadioPlayer />
       </div>
     </>
   );

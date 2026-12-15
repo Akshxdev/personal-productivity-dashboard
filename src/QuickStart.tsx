@@ -118,7 +118,7 @@ export function QuickStart({
         data-escape-handles="true"
         type="text"
         value={title}
-        placeholder="Urgent? Type it and press Enter"
+        placeholder="Start something now…"
         aria-label="Quick start: task to start now"
         autoComplete="off"
         spellCheck={false}

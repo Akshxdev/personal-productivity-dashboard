@@ -103,10 +103,18 @@ export function RadioView({
         <span className="radio-name">
           <Icon name="radio" size={16} />
           <span className="radio-name-text">Radio</span>
+          <span className="radio-bars" aria-hidden="true">
+            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
+            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
+            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
+          </span>
         </span>
         <span className="radio-status mono" role="status" aria-live="polite">
           {status}
         </span>
+        <a className="radio-credit" href={SITE_URL} target="_blank" rel="noopener noreferrer">
+          fluxfm.de<span className="visually-hidden"> (opens in a new tab)</span>
+        </a>
       </span>
 
       <span className="radio-controls">
@@ -164,16 +172,13 @@ export function RadioView({
         </span>
       </span>
 
-      <span className="radio-foot">
-        {failed ? (
+      {failed ? (
+        <span className="radio-foot">
           <button type="button" className="radio-retry" onClick={onRetry} disabled={offline}>
             Retry
           </button>
-        ) : null}
-        <a className="radio-credit" href={SITE_URL} target="_blank" rel="noopener noreferrer">
-          fluxfm.de<span className="visually-hidden"> (opens in a new tab)</span>
-        </a>
-      </span>
+        </span>
+      ) : null}
     </section>
   );
 }

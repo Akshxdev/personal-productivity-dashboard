@@ -1129,6 +1129,7 @@ export function DayGrid({
   }, []);
 
   const startDraft = useCallback((minute: number) => {
+    setHoverMin(null);
     // An unsaved draft stays until the person deliberately starts another.
     // That keeps a failed write from deadlocking creation for the session.
     const range = createRange(minute);
@@ -1395,10 +1396,14 @@ export function DayGrid({
     setHoverMin(null);
   }, []);
 
-  const hoverRange =
-    hoverMin !== null && !sealed && draft === null && drag === null
-      ? createRange(hoverMin)
-      : null;
+  const hoverRange = useMemo(() => {
+    if (hoverMin === null || sealed || draft !== null || drag !== null) return null;
+    const candidate = createRange(hoverMin);
+    const overlapsExisting = displayedBlocks.some(
+      (b) => candidate.startMin < b.endMin && candidate.endMin > b.startMin,
+    );
+    return overlapsExisting ? null : candidate;
+  }, [displayedBlocks, drag, draft, hoverMin, sealed]);
 
   return (
     <div

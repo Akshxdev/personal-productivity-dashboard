@@ -10,6 +10,15 @@ import type {
 import { createPortal } from 'react-dom';
 import { bindDrag, dragThreshold } from '@ui-sdk/core';
 import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from '@ui-sdk/react/dialog';
+import {
   MAX_BACKLOG_NOTE_LENGTH,
   MAX_DROP_REASON_LENGTH,
   ageDays,
@@ -136,6 +145,8 @@ export async function flushNoteOnPageHide(args: {
   }
 }
 
+const MAX_RAIL_BACKLOG = 4;
+
 export interface BacklogPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
   items: readonly BacklogItem[] | null;
@@ -168,6 +179,8 @@ export interface BacklogPanelProps {
   focusNoteId?: string | null;
   /** Called once the note has taken focus, so the request is not replayed. */
   onNoteFocused?: () => void;
+  /** Compact Stitch rail mode: 1-line scannable rows that expand inline controls on click. */
+  compact?: boolean;
 }
 
 export function BacklogPanel({
@@ -184,12 +197,19 @@ export function BacklogPanel({
   onRetry,
   focusNoteId = null,
   onNoteFocused,
+  compact = false,
 }: BacklogPanelProps) {
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const hideRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const wasOpen = useRef(open);
+  const [expandedId, setExpandedId] = useState<string | null>(focusNoteId);
+  const [allOpen, setAllOpen] = useState(false);
+
+  useEffect(() => {
+    if (focusNoteId) setExpandedId(focusNoteId);
+  }, [focusNoteId]);
 
   // Opening and closing are keyboard actions too: the focus follows the
   // disclosure instead of being lost when the collapsed button unmounts. An
@@ -269,6 +289,16 @@ export function BacklogPanel({
     // a narrow screen the key belongs to the drawer that holds the panel.
     if (!open) return;
     if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // In compact mode, Escape collapses any expanded row first and keeps the
+    // right-rail Backlog open.
+    if (compact) {
+      if (expandedId !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        setExpandedId(null);
+      }
+      return;
+    }
     // The note and the reason call preventDefault while they are being
     // edited, so Escape there cancels the edit; everywhere else it closes.
     event.preventDefault();
@@ -278,7 +308,7 @@ export function BacklogPanel({
 
   return (
     <section
-      className="backlog"
+      className={compact ? 'backlog backlog-compact' : 'backlog'}
       ref={panelRef}
       tabIndex={-1}
       aria-label={open ? undefined : 'Backlog'}
@@ -296,23 +326,27 @@ export function BacklogPanel({
       {open ? (
         <div className="backlog-panel" id="backlog-panel">
           <header className="backlog-head">
-            <h2 id="backlog-heading" className="backlog-heading">
-              <Icon name="backlog" size={16} />
+            <h2 id="backlog-heading" className={compact ? 'backlog-heading backlog-kicker' : 'backlog-heading'}>
+              {!compact ? <Icon name="backlog" size={16} /> : null}
               <span>Backlog</span>
             </h2>
-            <span className="backlog-count mono">{figure}</span>
-            <button
-              type="button"
-              ref={hideRef}
-              className="backlog-hide"
-              aria-expanded="true"
-              aria-controls="backlog-panel"
-              aria-keyshortcuts="b"
-              title="Hide backlog (b)"
-              onClick={onToggle}
-            >
-              Hide
-            </button>
+            <span className="backlog-count mono">
+              {compact && openItems ? String(openItems.length) : figure}
+            </span>
+            {!compact ? (
+              <button
+                type="button"
+                ref={hideRef}
+                className="backlog-hide"
+                aria-expanded="true"
+                aria-controls="backlog-panel"
+                aria-keyshortcuts="b"
+                title="Hide backlog (b)"
+                onClick={onToggle}
+              >
+                Hide
+              </button>
+            ) : null}
           </header>
 
           {mark ? (
@@ -338,28 +372,95 @@ export function BacklogPanel({
             </p>
           ) : openItems && openItems.length === 0 ? (
             <p className="backlog-empty backlog-empty-clear" role="status">
-              <span className="backlog-empty-title">Queue clear.</span>{' '}
-              Nothing is waiting — everything that slipped has been scheduled,
-              deferred or dismissed.
+              {compact ? (
+                'All clear.'
+              ) : (
+                <>
+                  <span className="backlog-empty-title">Queue clear.</span>{' '}
+                  Nothing is waiting — everything that slipped has been scheduled,
+                  deferred or dismissed.
+                </>
+              )}
             </p>
           ) : (
-            <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
-              {(openItems ?? []).map((item) => (
-                <li key={item.id}>
-                  <BacklogRow
-                    item={item}
-                    now={now}
-                    today={today}
-                    onNote={onNote}
-                    onReschedule={onReschedule}
-                    onDrop={onDrop}
-                    onSettled={settled}
-                    focusNote={focusNoteId === item.id}
-                    onNoteFocused={onNoteFocused}
-                  />
-                </li>
-              ))}
-            </ul>
+            (() => {
+              const allItems = openItems ?? [];
+              const visibleItems = compact ? allItems.slice(0, MAX_RAIL_BACKLOG) : allItems;
+              const hasOverflow = compact && allItems.length > MAX_RAIL_BACKLOG;
+              return (
+                <>
+                  <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
+                    {visibleItems.map((item) => (
+                      <li key={item.id}>
+                        <BacklogRow
+                          item={item}
+                          now={now}
+                          today={today}
+                          onNote={onNote}
+                          onReschedule={onReschedule}
+                          onDrop={onDrop}
+                          onSettled={settled}
+                          focusNote={focusNoteId === item.id}
+                          onNoteFocused={onNoteFocused}
+                          compact={compact}
+                          expanded={!compact || expandedId === item.id}
+                          onToggleExpand={() =>
+                            setExpandedId((current) => (current === item.id ? null : item.id))
+                          }
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                  {hasOverflow ? (
+                    <div className="backlog-compact-foot">
+                      <Dialog open={allOpen} onOpenChange={setAllOpen}>
+                        <DialogTrigger className="backlog-all-toggle motion-press">
+                          Open all ({allItems.length})
+                        </DialogTrigger>
+                        <DialogBackdrop className="habits-dialog-backdrop" />
+                        <DialogContent className="habits-dialog backlog-all-dialog">
+                          <div className="habits-dialog-head">
+                            <DialogTitle className="habits-dialog-title">
+                              Backlog ({allItems.length})
+                            </DialogTitle>
+                            <DialogClose className="habits-dialog-close" aria-label="Close">
+                              ×
+                            </DialogClose>
+                          </div>
+                          <DialogDescription className="habits-dialog-desc">
+                            Click any item to schedule, annotate, defer, or dismiss it.
+                          </DialogDescription>
+                          <ul className="backlog-list" onKeyDown={onListKeyDown}>
+                            {allItems.map((item) => (
+                              <li key={item.id}>
+                                <BacklogRow
+                                  item={item}
+                                  now={now}
+                                  today={today}
+                                  onNote={onNote}
+                                  onReschedule={onReschedule}
+                                  onDrop={onDrop}
+                                  onSettled={settled}
+                                  focusNote={focusNoteId === item.id}
+                                  onNoteFocused={onNoteFocused}
+                                  compact
+                                  expanded={expandedId === item.id}
+                                  onToggleExpand={() =>
+                                    setExpandedId((current) =>
+                                      current === item.id ? null : item.id,
+                                    )
+                                  }
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        </DialogContent>
+                      </Dialog>
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()
           )}
         </div>
       ) : (
@@ -487,6 +588,9 @@ function BacklogRow({
   onSettled,
   focusNote,
   onNoteFocused,
+  compact,
+  expanded,
+  onToggleExpand,
 }: {
   item: BacklogItem;
   now: Date;
@@ -505,6 +609,9 @@ function BacklogRow({
   onSettled: () => void;
   focusNote: boolean;
   onNoteFocused: (() => void) | undefined;
+  compact: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
 }) {
   const [noteDraft, setNoteDraft] = useState(item.note);
   const [noteError, setNoteError] = useState<string | null>(null);
@@ -864,14 +971,17 @@ function BacklogRow({
   };
 
   const headingId = `backlog-title-${item.id}`;
+  const durationMinutes = Math.max(0, item.endMin - item.startMin);
+  const ageText = formatAge(ageDays(item.enteredAt, now));
 
   return (
     <article
-      className="backlog-item"
+      className={compact ? 'backlog-item backlog-item-compact' : 'backlog-item'}
       role="group"
       aria-labelledby={headingId}
       data-cause={item.cause}
       data-backlog-row={item.id}
+      data-expanded={expanded ? 'true' : 'false'}
     >
       <div className="backlog-item-head">
         {/* Pointer-only affordance: the Schedule form beside it is the
@@ -884,167 +994,199 @@ function BacklogRow({
         >
           ⠿
         </span>
-        <h3 className="backlog-title" id={headingId}>
-          {item.title}
-        </h3>
-        <span className="backlog-cause mono">{item.cause}</span>
-      </div>
-
-      <p className="backlog-when mono">
-        <span className="backlog-when-label">planned</span>{' '}
-        {item.day === today ? 'today' : item.day}{' '}
-        {formatDayMinutes(item.startMin)}–{formatDayMinutes(item.endMin)}
-        {' · '}
-        waiting {formatAge(ageDays(item.enteredAt, now))}
-      </p>
-
-      <BacklogNoteField
-        id={noteId}
-        draft={noteDraft}
-        saved={noteSaved}
-        busy={noteBusy}
-        error={noteError}
-        conflict={noteConflict}
-        maxLength={MAX_BACKLOG_NOTE_LENGTH}
-        inputRef={noteRef}
-        onChange={(value) => {
-          setNoteDraft(value);
-          if (noteError) setNoteError(null);
-        }}
-        onBlur={onNoteBlur}
-        onKeyDown={onNoteKeyDown}
-        onUseSaved={useSavedNote}
-      />
-
-      <div className="backlog-verbs">
-        <form className="backlog-reschedule" noValidate onSubmit={schedule}>
-          <label className="backlog-verb-label" htmlFor={`backlog-day-${item.id}`}>
-            Day
-          </label>
-          <input
-            id={`backlog-day-${item.id}`}
-            className="backlog-day-input mono"
-            type="date"
-            value={day}
-            required
-            aria-describedby={`backlog-day-${item.id}-keys`}
-            onChange={(event) => {
-              setDay(event.target.value);
-              if (error) setError(null);
-            }}
-          />
-          <label
-            className="backlog-verb-label"
-            htmlFor={`backlog-start-${item.id}`}
-          >
-            Start
-          </label>
-          <input
-            id={`backlog-start-${item.id}`}
-            className="backlog-start-input mono"
-            type="time"
-            step={GRID_MINUTES * 60}
-            value={start}
-            required
-            aria-invalid={error?.field === 'start' ? true : undefined}
-            aria-describedby={
-              error?.field === 'start'
-                ? `backlog-day-${item.id}-keys ${errorId}`
-                : `backlog-day-${item.id}-keys`
-            }
-            onChange={(event) => {
-              setStart(event.target.value);
-              if (error) setError(null);
-            }}
-          />
+        {compact ? (
           <button
-            type="submit"
-            className="panel-button"
-            disabled={verb !== null}
-            title="Create a block on that day at that start."
+            type="button"
+            className="backlog-row-trigger"
+            aria-expanded={expanded}
+            onClick={onToggleExpand}
           >
-            {verb === 'schedule' ? 'Scheduling…' : 'Schedule'}
+            <h3 className="backlog-title" id={headingId}>
+              {item.title}
+            </h3>
+            <span className="backlog-row-meta mono">
+              {durationMinutes}m · {ageText}
+            </span>
+            <span
+              className="backlog-cause-dot"
+              data-cause={item.cause}
+              title={item.cause}
+              aria-hidden="true"
+            />
           </button>
-          <FieldHint id={`backlog-day-${item.id}-keys`}>
-            Enter schedules it. Esc leaves the date and time.
-          </FieldHint>
-        </form>
-
-        <button
-          type="button"
-          className="panel-button"
-          disabled={verb !== null}
-          title="Move it to tomorrow's first free slot. The note stays with the item."
-          onClick={() => void defer()}
-        >
-          {verb === 'defer' ? 'Deferring…' : 'Defer'}
-        </button>
-
-        <button
-          type="button"
-          ref={dropTriggerRef}
-          className="panel-link backlog-drop-open"
-          aria-expanded={dropOpen}
-          // Only a mounted form has an id; a reference to nothing is worse
-          // than no reference.
-          aria-controls={dropOpen ? dropId : undefined}
-          disabled={verb !== null}
-          onClick={() => {
-            setDropOpen((value) => !value);
-            setError(null);
-          }}
-        >
-          Dismiss
-        </button>
+        ) : (
+          <>
+            <h3 className="backlog-title" id={headingId}>
+              {item.title}
+            </h3>
+            <span className="backlog-cause mono">{item.cause}</span>
+          </>
+        )}
       </div>
 
-      {dropOpen ? (
-        <form className="backlog-drop" id={dropId} noValidate onSubmit={dismiss}>
-          <label className="backlog-verb-label" htmlFor={reasonId}>
-            Reason
-          </label>
-          <input
-            id={reasonId}
-            className="idea-input backlog-reason-input"
-            data-escape-handles="true"
-            value={reason}
-            maxLength={MAX_DROP_REASON_LENGTH}
-            placeholder="Why is it being dismissed?"
-            autoComplete="off"
-            required
-            autoFocus
-            aria-invalid={error?.field === 'reason' ? true : undefined}
-            aria-describedby={
-              error?.field === 'reason' ? `${reasonId}-keys ${errorId}` : `${reasonId}-keys`
-            }
-            onChange={(event) => {
-              setReason(event.target.value);
-              if (error) setError(null);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                closeDrop();
-              }
-            }}
-          />
-          <button type="submit" className="panel-button" disabled={verb !== null}>
-            {verb === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
-          </button>
-          <button type="button" className="panel-link" onClick={closeDrop}>
-            Cancel
-          </button>
-          <FieldHint id={`${reasonId}-keys`}>
-            Enter dismisses it with this reason. Esc cancels and leaves it kept.
-          </FieldHint>
-        </form>
-      ) : null}
+      {expanded ? (
+        <div className={compact ? 'backlog-item-body motion-slot-enter' : 'backlog-item-body'}>
+          <p className="backlog-when mono">
+            <span className="backlog-when-label">planned</span>{' '}
+            {item.day === today ? 'today' : item.day}{' '}
+            {formatDayMinutes(item.startMin)}–{formatDayMinutes(item.endMin)}
+            {' · '}
+            waiting {ageText}
+          </p>
 
-      {error ? (
-        <p className="idea-error" id={errorId} role="alert">
-          {error.detail}
-        </p>
+          <BacklogNoteField
+            id={noteId}
+            draft={noteDraft}
+            saved={noteSaved}
+            busy={noteBusy}
+            error={noteError}
+            conflict={noteConflict}
+            maxLength={MAX_BACKLOG_NOTE_LENGTH}
+            inputRef={noteRef}
+            onChange={(value) => {
+              setNoteDraft(value);
+              if (noteError) setNoteError(null);
+            }}
+            onBlur={onNoteBlur}
+            onKeyDown={onNoteKeyDown}
+            onUseSaved={useSavedNote}
+          />
+
+          <div className="backlog-verbs">
+            <form className="backlog-reschedule" noValidate onSubmit={schedule}>
+              <div className="backlog-reschedule-fields">
+                <div className="backlog-field-pair">
+                  <label className="backlog-verb-label" htmlFor={`backlog-day-${item.id}`}>
+                    Day
+                  </label>
+                  <input
+                    id={`backlog-day-${item.id}`}
+                    className="backlog-day-input mono"
+                    type="date"
+                    value={day}
+                    required
+                    aria-describedby={`backlog-day-${item.id}-keys`}
+                    onChange={(event) => {
+                      setDay(event.target.value);
+                      if (error) setError(null);
+                    }}
+                  />
+                </div>
+                <div className="backlog-field-pair">
+                  <label
+                    className="backlog-verb-label"
+                    htmlFor={`backlog-start-${item.id}`}
+                  >
+                    Start
+                  </label>
+                  <input
+                    id={`backlog-start-${item.id}`}
+                    className="backlog-start-input mono"
+                    type="time"
+                    step={GRID_MINUTES * 60}
+                    value={start}
+                    required
+                    aria-invalid={error?.field === 'start' ? true : undefined}
+                    aria-describedby={
+                      error?.field === 'start'
+                        ? `backlog-day-${item.id}-keys ${errorId}`
+                        : `backlog-day-${item.id}-keys`
+                    }
+                    onChange={(event) => {
+                      setStart(event.target.value);
+                      if (error) setError(null);
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="backlog-reschedule-actions">
+                <button
+                  type="submit"
+                  className="panel-button"
+                  disabled={verb !== null}
+                  title="Create a block on that day at that start."
+                >
+                  {verb === 'schedule' ? 'Scheduling…' : 'Schedule'}
+                </button>
+                <button
+                  type="button"
+                  className="panel-button"
+                  disabled={verb !== null}
+                  title="Move it to tomorrow's first free slot. The note stays with the item."
+                  onClick={() => void defer()}
+                >
+                  {verb === 'defer' ? 'Deferring…' : 'Defer'}
+                </button>
+                <button
+                  type="button"
+                  ref={dropTriggerRef}
+                  className="panel-link backlog-drop-open"
+                  aria-expanded={dropOpen}
+                  aria-controls={dropOpen ? dropId : undefined}
+                  disabled={verb !== null}
+                  onClick={() => {
+                    setDropOpen((value) => !value);
+                    setError(null);
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+              <FieldHint id={`backlog-day-${item.id}-keys`}>
+                Enter schedules it. Esc leaves the date and time.
+              </FieldHint>
+            </form>
+          </div>
+
+          {dropOpen ? (
+            <form className="backlog-drop" id={dropId} noValidate onSubmit={dismiss}>
+              <label className="backlog-verb-label" htmlFor={reasonId}>
+                Reason
+              </label>
+              <input
+                id={reasonId}
+                className="idea-input backlog-reason-input"
+                data-escape-handles="true"
+                value={reason}
+                maxLength={MAX_DROP_REASON_LENGTH}
+                placeholder="Why is it being dismissed?"
+                autoComplete="off"
+                required
+                autoFocus
+                aria-invalid={error?.field === 'reason' ? true : undefined}
+                aria-describedby={
+                  error?.field === 'reason' ? `${reasonId}-keys ${errorId}` : `${reasonId}-keys`
+                }
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  if (error) setError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeDrop();
+                  }
+                }}
+              />
+              <button type="submit" className="panel-button" disabled={verb !== null}>
+                {verb === 'dismiss' ? 'Dismissing…' : 'Dismiss'}
+              </button>
+              <button type="button" className="panel-link" onClick={closeDrop}>
+                Cancel
+              </button>
+              <FieldHint id={`${reasonId}-keys`}>
+                Enter dismisses it with this reason. Esc cancels and leaves it kept.
+              </FieldHint>
+            </form>
+          ) : null}
+
+          {error ? (
+            <p className="idea-error" id={errorId} role="alert">
+              {error.detail}
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       {rowDrag

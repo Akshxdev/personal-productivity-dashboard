@@ -123,12 +123,13 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
-    // The right rail is focus timer, backlog, radio and the minimal utilities.
+    // The right rail is focus timer, backlog, and the pinned bottom dock (utility bar + radio).
     for (const surface of [
       'data-slot="focus-timer"',
-      'class="backlog"',
-      'class="radio"',
+      'class="backlog backlog-compact"',
+      'shell-right-bottom',
       'shell-utility-bar',
+      'class="radio"',
     ]) {
       expect(rightRail).toContain(surface);
     }
@@ -137,15 +138,15 @@ describe('Shell at the three widths', () => {
     expect(rightRail).not.toContain('rail-log');
     expect(rightRail).not.toContain('shell-rail-preview');
     expect(rightRail).not.toContain('month-board');
-    // Order: focus timer first, backlog, radio, then the pinned utility bar.
+    // Order: focus timer first, backlog, then the pinned bottom dock (utility bar + radio).
     expect(rightRail.indexOf('data-slot="focus-timer"')).toBeLessThan(
-      rightRail.indexOf('class="backlog"'),
+      rightRail.indexOf('class="backlog backlog-compact"'),
     );
-    expect(rightRail.indexOf('class="backlog"')).toBeLessThan(
+    expect(rightRail.indexOf('class="backlog backlog-compact"')).toBeLessThan(
+      rightRail.indexOf('shell-right-bottom'),
+    );
+    expect(rightRail.indexOf('shell-utility-bar')).toBeLessThan(
       rightRail.indexOf('class="radio"'),
-    );
-    expect(rightRail.indexOf('class="radio"')).toBeLessThan(
-      rightRail.indexOf('shell-utility-bar'),
     );
 
     // The centre is the real day: strip, quick start, grid and now line.
@@ -373,13 +374,13 @@ describe("the day view's present panel, rail and drawers", () => {
     const html = renderShell(1280, SEEN);
     expect(html).not.toContain('shell-rail-preview');
     expect(html).not.toContain('Reading the note…');
+    expect(html).toContain('shell-right-bottom');
     expect(html).toContain('shell-utility-bar');
     expect(html).toContain('class="shell-utility-button motion-press"');
     expect(html).toMatch(/aria-label="Notes · Open the note for \d{4}-\d{2}-\d{2} \(\/\)"/);
     expect(html).toContain('aria-label="Open the log"');
     expect(html).toContain('aria-keyshortcuts="/"');
     expect(html).toContain('aria-keyshortcuts="l"');
-    expect(html).toContain('shell-utility-key');
   });
 
   it('provides accessible h1 and h2 headings inside main on Day view', () => {
@@ -418,7 +419,7 @@ describe("the day view's present panel, rail and drawers", () => {
       'border-inline-start: 1px solid var(--ui-hairline)',
     );
     expect(ownRule('.shell-rail .shell-streak')).toContain('margin-block-start: auto');
-    expect(ownRule('.shell-utility-bar')).toContain('margin-block-start: auto');
+    expect(ownRule('.shell-right-bottom')).toContain('margin-block-start: auto');
     const tokens = uiSources['../ui/tokens.css'] ?? '';
     expect(tokens).toContain('--ui-rail-left: 268px');
     expect(tokens).toContain('--ui-rail-right: 308px');

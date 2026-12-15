@@ -11,7 +11,7 @@
 
 .radio {
   display: grid;
-  gap: var(--ui-gap-inner);
+  gap: 6px;
   inline-size: 100%;
   min-width: 0;
   padding: var(--ui-edge-panel);
@@ -46,9 +46,32 @@
 }
 
 .radio-name-text {
-  font-size: var(--ui-type-section);
+  font-size: var(--ui-type-meta);
   font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ui-ink-muted, var(--muted));
   line-height: 1.2;
+}
+
+.radio-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.radio-bar {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--ui-line-strong, var(--muted));
+  transform: scaleY(0.35);
+}
+
+.radio[data-state='playing'] .radio-bar {
+  background: var(--ui-action, var(--sage));
 }
 
 /* The station's own name sits beside it, so the picker is never a bare
@@ -65,22 +88,27 @@
 }
 
 .radio-line {
-  min-height: 26px;
+  min-height: 20px;
 }
 
 /* ---------- play / pause ---------- */
 
 .radio-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   flex: 0 0 auto;
   min-width: 62px;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--ui-action-strong, var(--sage));
   border-radius: 6px;
-  background: var(--ground);
-  color: var(--ink);
+  background: var(--ui-action, var(--sage));
+  color: var(--ui-on-action, var(--ground));
   font: inherit;
   font-size: var(--ui-type-meta);
+  font-weight: 600;
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -91,16 +119,19 @@
 
 @media (hover: hover) and (pointer: fine) {
   .radio-play:hover:not(:disabled) {
-    border-color: var(--muted);
+    filter: brightness(1.06);
   }
 }
 
 .radio-play[aria-pressed='true'] {
   border-color: var(--accent);
+  background: var(--ui-accent-soft, var(--ground));
   color: var(--accent);
 }
 
 .radio-play:disabled {
+  border-color: var(--hairline);
+  background: var(--ground);
   color: var(--muted);
   cursor: not-allowed;
 }

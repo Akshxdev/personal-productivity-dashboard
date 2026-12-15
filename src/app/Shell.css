@@ -908,19 +908,97 @@
   background: var(--ui-raised);
 }
 
+.shell-focus-card {
+  border-color: var(--ui-hairline);
+  background: var(--ui-panel);
+}
+
 .shell-present .current-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   margin: 0;
-  padding: var(--ui-edge-panel);
+  padding: var(--ui-space-3);
   border: 0;
   border-block-end: 1px solid var(--ui-hairline);
   background: transparent;
 }
 
+.shell-focus-card .strip-state {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.shell-focus-card .current-strip[data-state='current'] .strip-state {
+  background: color-mix(in srgb, var(--ui-live) 18%, transparent);
+  color: var(--ui-live);
+}
+
+.shell-focus-card .current-strip[data-state='scheduled'] .strip-state {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.shell-focus-card .strip-title {
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+
+.shell-focus-card .strip-window {
+  font-size: var(--ui-type-meta);
+  color: var(--ui-ink-muted);
+}
+
+.shell-focus-card .strip-elapsed {
+  font-size: var(--ui-text-lg);
+  font-weight: 600;
+  color: var(--ui-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-focus-card .strip-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-inline-start: 0;
+}
+
+.shell-focus-card .strip-button {
+  min-block-size: 28px;
+  padding: 2px var(--ui-space-3);
+  border-color: var(--ui-action-strong);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 600;
+}
+
 .shell-present .quick-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
   margin: 0;
-  padding: var(--ui-edge-panel);
+  padding: var(--ui-space-2) var(--ui-space-3);
   border: 0;
   background: transparent;
+}
+
+.shell-focus-card .quick-start-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .shell-present .quick-start-label {
@@ -933,19 +1011,19 @@
 }
 
 .shell-present .quick-start-input {
-  flex-basis: var(--ui-quick-start-input-basis);
-  min-block-size: var(--ui-space-6);
-  border-color: var(--ui-line-strong);
+  flex: 1 1 var(--ui-quick-start-input-basis);
+  min-block-size: 30px;
+  border-color: var(--ui-hairline);
   background: var(--ui-ground);
-  font-size: var(--ui-type-label);
+  font-size: var(--ui-type-meta);
 }
 
 .shell-present .quick-start-go {
-  min-block-size: var(--ui-space-6);
-  padding-inline: var(--ui-space-3);
-  border-color: var(--ui-line-strong);
-  background: var(--ui-panel);
-  font-size: var(--ui-type-label);
+  min-block-size: 30px;
+  padding-inline: var(--ui-space-2);
+  border-color: var(--ui-hairline);
+  background: var(--ui-raised);
+  font-size: var(--ui-type-meta);
 }
 
 /* ---------- alerts and the snapshot ---------- */
@@ -1445,13 +1523,19 @@
   transition: transform var(--ui-motion-slow) var(--ui-ease-out);
 }
 
-/* ---------- the right-rail utility bar ---------- */
+/* ---------- the right-rail bottom dock (utilities + radio opposite Streak) ---------- */
+
+.shell-right-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin-block-start: auto;
+}
 
 .shell-utility-bar {
   display: flex;
   align-items: center;
   gap: var(--ui-space-2);
-  margin-block-start: auto;
 }
 
 .shell-utility-button {
@@ -1461,31 +1545,17 @@
   justify-content: center;
   gap: var(--ui-space-1);
   min-inline-size: 0;
-  min-block-size: calc(var(--ui-space-6) + var(--ui-space-1));
-  padding: var(--ui-space-1) var(--ui-space-2);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-radius-lg);
+  min-block-size: 28px;
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
   background: transparent;
-  color: var(--ui-ink);
+  color: var(--ui-ink-2);
   font: inherit;
-  font-size: var(--ui-type-label);
+  font-size: var(--ui-type-meta);
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.shell-utility-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: var(--ui-space-4);
-  padding: 0 var(--ui-space-1);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  color: var(--ui-ink-2);
-  font-family: var(--ui-mono);
-  font-size: var(--ui-type-meta);
-  line-height: var(--ui-leading-tight);
 }
 
 /* ---------- the streak ---------- */
@@ -1904,6 +1974,170 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* Stitch compact progressive-disclosure Backlog cards */
+.backlog-compact .backlog-head {
+  align-items: center;
+  margin-block-end: var(--ui-space-2);
+}
+
+.backlog-compact .backlog-kicker {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.backlog-compact .backlog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.backlog-compact .backlog-list > li {
+  border-top: 0;
+  padding: 0;
+}
+
+.backlog-item-compact {
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.backlog-item-compact[data-expanded='true'] {
+  border-color: var(--ui-line-strong);
+  background: var(--ui-raised);
+}
+
+.backlog-item-compact .backlog-item-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.backlog-row-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.backlog-row-trigger .backlog-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backlog-row-meta {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.backlog-cause-dot {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--ui-warn);
+}
+
+.backlog-cause-dot[data-cause='interrupted'] {
+  background: var(--ui-live);
+}
+
+.backlog-cause-dot[data-cause='deferred'] {
+  background: var(--ui-muted);
+}
+
+.backlog-item-compact .backlog-item-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: 0 8px 8px;
+  border-block-start: 1px solid var(--ui-hairline);
+}
+
+.backlog-item-compact .backlog-when {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
+.backlog-item-compact .backlog-reschedule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  inline-size: 100%;
+}
+
+.backlog-reschedule-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ui-space-2);
+}
+
+.backlog-field-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.backlog-field-pair input {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.backlog-reschedule-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.backlog-compact-foot {
+  display: flex;
+  justify-content: flex-start;
+  padding-block-start: var(--ui-space-2);
+}
+
+.backlog-all-toggle {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 26px;
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.backlog-all-dialog {
+  inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
 }
 
 .shell-rail .radio,
