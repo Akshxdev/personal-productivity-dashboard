@@ -465,7 +465,127 @@
 }
 
 .habits-all-dialog {
-  inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
+  inline-size: min(28rem, calc(100vw - var(--ui-space-6)));
+}
+
+/* Standalone left-rail Habits summary card (fixed height at any habit count) */
+.habits-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.habits-card-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.habits-card-count {
+  color: var(--ui-ink);
+  font-size: var(--ui-type-body);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.habits-card-today {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.habits-card-bar {
+  position: relative;
+  block-size: 4px;
+  border-radius: 999px;
+  background: var(--ui-hairline);
+  overflow: hidden;
+}
+
+.habits-card-fill {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  background: var(--ui-action);
+  transform-origin: left center;
+  transition: transform var(--ui-motion-base) var(--ui-ease-out);
+}
+
+.habits-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.habits-open-trigger {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 28px;
+  padding: 2px var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-open-trigger:hover {
+    border-color: var(--ui-action);
+    background: color-mix(in srgb, var(--ui-action) 10%, var(--ui-raised));
+  }
+}
+
+.habits-modal-list {
+  max-block-size: min(44dvh, 320px);
+  overflow-y: auto;
+  padding-inline-end: 2px;
+}
+
+.habits-modal-add-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.habits-modal-add-row .habits-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.habits-dialog-back {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 28px;
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-dialog-back:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
 }
 
 .habits-add-toggle {
@@ -568,8 +688,9 @@
   gap: 4px;
 }
 
-/* Stitch 14x14 rounded square habit ticks in rail mode */
-.habits-rail-compact .habits-tick {
+/* Stitch 14x14 rounded square habit ticks in rail & modal mode */
+.habits-rail-compact .habits-tick,
+.habits-compact-modal .habits-tick {
   flex: 0 0 14px;
   inline-size: 14px;
   block-size: 14px;
@@ -580,45 +701,103 @@
   background: transparent;
 }
 
-.habits-rail-compact .habits-tick[data-ticked='true'] {
+.habits-rail-compact .habits-tick[data-ticked='true'],
+.habits-compact-modal .habits-tick[data-ticked='true'] {
   border-color: var(--ui-action);
   background: var(--ui-action);
 }
 
-.habits-rail-compact .habits-tick-mark {
+.habits-rail-compact .habits-tick-mark,
+.habits-compact-modal .habits-tick-mark {
   display: none;
 }
 
-.habits-rail-compact .habits-tick[data-unsaved='true'] {
+.habits-rail-compact .habits-tick[data-unsaved='true'],
+.habits-compact-modal .habits-tick[data-unsaved='true'] {
   border-color: var(--ui-warn);
   background: var(--ui-warn);
 }
 
-.habits-rail-compact .habits-retire-details {
-  position: relative;
-  margin-block-start: 0;
-}
-
-.habits-rail-compact .habits-retire {
-  min-block-size: 18px;
-  padding-inline: 4px;
+.habits-retire-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
   color: var(--ui-ink-muted);
-  opacity: 0.7;
+  font: inherit;
+  font-size: var(--ui-type-body);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .habits-compact-row:hover .habits-retire {
-    opacity: 1;
+  .habits-retire-btn:hover {
+    border-color: var(--ui-hairline);
+    background: var(--ui-raised);
+    color: var(--ui-warn);
   }
 }
 
-.habits-rail-compact .habits-retire-confirm {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-start: 100%;
-  z-index: 20;
-  inline-size: 196px;
-  box-shadow: var(--ui-shadow);
+.habits-compact-row-retire {
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-warn) 40%, var(--ui-hairline));
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--ui-warn) 8%, var(--ui-raised));
+}
+
+.habits-retire-prompt {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--ui-ink);
+  font-size: var(--ui-type-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.habits-retire-hint {
+  color: var(--ui-ink-muted);
+}
+
+.habits-compact-retire-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.habits-retire-confirm-btn {
+  min-block-size: 24px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-warn) 55%, var(--ui-hairline));
+  border-radius: var(--ui-radius-sm);
+  background: color-mix(in srgb, var(--ui-warn) 16%, var(--ui-panel));
+  color: var(--ui-warn);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.habits-compact-row-retire .habits-retire-cancel {
+  min-block-size: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
 }
 
 /* ---------- @ui-sdk/react/dialog modals ---------- */
@@ -807,7 +986,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .habits-card-fill,
+  .habits-open-trigger,
   .habits-add-toggle,
+  .habits-dialog-back,
+  .habits-retire-btn,
   .habits-compact-name-btn,
   .habits-dialog-backdrop,
   .habits-dialog {

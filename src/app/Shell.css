@@ -683,6 +683,13 @@
   font-size: var(--ui-text-xl);
 }
 
+/* On wide desktop, Day tab and Right Rail Backlog are already visible, so
+   Week's redundant Back link and bottom Backlog strip stay hidden. */
+.shell[data-viewport='wide'] .week-back,
+.shell[data-viewport='wide'] .week-backlog {
+  display: none;
+}
+
 .shell[data-viewport='narrow'] .shell-head {
   flex-direction: row;
   flex-wrap: wrap;
@@ -2006,7 +2013,16 @@
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
-  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-item-compact:hover {
+    border-color: var(--ui-line-strong);
+    background: var(--ui-raised);
+  }
 }
 
 .backlog-item-compact[data-expanded='true'] {
@@ -2138,6 +2154,112 @@
 
 .backlog-all-dialog {
   inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
+}
+
+.backlog-detail-dialog {
+  inline-size: min(28rem, calc(100vw - var(--ui-space-6)));
+}
+
+.backlog-detail-cause {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: 999px;
+  background: var(--ui-raised);
+  color: var(--ui-warn);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.backlog-detail-cause[data-cause='interrupted'] {
+  color: var(--ui-live);
+}
+
+.backlog-detail-cause[data-cause='deferred'] {
+  color: var(--ui-muted);
+}
+
+.backlog-detail-when {
+  font-variant-numeric: tabular-nums;
+}
+
+.backlog-detail-item {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.backlog-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.backlog-detail-body .backlog-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.backlog-detail-body .backlog-note-input,
+.backlog-detail-body .backlog-reason-input {
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-type-body);
+}
+
+.backlog-detail-body .backlog-day-input,
+.backlog-detail-body .backlog-start-input {
+  min-block-size: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+.backlog-detail-body .backlog-reschedule {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  inline-size: 100%;
+}
+
+.backlog-detail-body .backlog-reschedule-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-1);
+}
+
+.backlog-schedule-primary {
+  border-color: var(--ui-action);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .backlog-schedule-primary:hover:not(:disabled) {
+    filter: brightness(1.05);
+  }
+}
+
+.backlog-detail-body .backlog-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
 }
 
 .shell-rail .radio,

@@ -16,7 +16,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  DialogTrigger,
 } from '@ui-sdk/react/dialog';
 import {
   MAX_BACKLOG_NOTE_LENGTH,
@@ -145,7 +144,7 @@ export async function flushNoteOnPageHide(args: {
   }
 }
 
-const MAX_RAIL_BACKLOG = 4;
+const MAX_RAIL_BACKLOG = 3;
 
 export interface BacklogPanelProps {
   /** `null` means nothing has been read and nothing was cached. */
@@ -204,11 +203,18 @@ export function BacklogPanel({
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const wasOpen = useRef(open);
-  const [expandedId, setExpandedId] = useState<string | null>(focusNoteId);
-  const [allOpen, setAllOpen] = useState(false);
+  const [modalMode, setModalMode] = useState<'closed' | 'list' | 'detail'>(
+    focusNoteId ? 'detail' : 'closed',
+  );
+  const [detailId, setDetailId] = useState<string | null>(focusNoteId);
+  const [cameFromList, setCameFromList] = useState(false);
 
   useEffect(() => {
-    if (focusNoteId) setExpandedId(focusNoteId);
+    if (focusNoteId) {
+      setDetailId(focusNoteId);
+      setCameFromList(false);
+      setModalMode('detail');
+    }
   }, [focusNoteId]);
 
   // Opening and closing are keyboard actions too: the focus follows the
@@ -289,13 +295,13 @@ export function BacklogPanel({
     // a narrow screen the key belongs to the drawer that holds the panel.
     if (!open) return;
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    // In compact mode, Escape collapses any expanded row first and keeps the
-    // right-rail Backlog open.
     if (compact) {
-      if (expandedId !== null) {
+      if (modalMode !== 'closed') {
         event.preventDefault();
         event.stopPropagation();
-        setExpandedId(null);
+        setModalMode('closed');
+        setDetailId(null);
+        setCameFromList(false);
       }
       return;
     }
@@ -387,6 +393,10 @@ export function BacklogPanel({
               const allItems = openItems ?? [];
               const visibleItems = compact ? allItems.slice(0, MAX_RAIL_BACKLOG) : allItems;
               const hasOverflow = compact && allItems.length > MAX_RAIL_BACKLOG;
+              const activeItem =
+                compact && modalMode === 'detail' && detailId
+                  ? allItems.find((candidate) => candidate.id === detailId) ?? null
+                  : null;
               return (
                 <>
                   <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
@@ -403,21 +413,99 @@ export function BacklogPanel({
                           focusNote={focusNoteId === item.id}
                           onNoteFocused={onNoteFocused}
                           compact={compact}
-                          expanded={!compact || expandedId === item.id}
-                          onToggleExpand={() =>
-                            setExpandedId((current) => (current === item.id ? null : item.id))
-                          }
+                          expanded={!compact}
+                          onToggleExpand={() => {
+                            setCameFromList(false);
+                            setDetailId(item.id);
+                            setModalMode('detail');
+                          }}
                         />
                       </li>
                     ))}
                   </ul>
                   {hasOverflow ? (
                     <div className="backlog-compact-foot">
-                      <Dialog open={allOpen} onOpenChange={setAllOpen}>
-                        <DialogTrigger className="backlog-all-toggle motion-press">
-                          Open all ({allItems.length})
-                        </DialogTrigger>
-                        <DialogBackdrop className="habits-dialog-backdrop" />
+                      <button
+                        type="button"
+                        className="backlog-all-toggle motion-press"
+                        onClick={() => {
+                          setCameFromList(false);
+                          setDetailId(null);
+                          setModalMode('list');
+                        }}
+                      >
+                        Open all ({allItems.length})
+                      </button>
+                    </div>
+                  ) : null}
+                  {compact ? (
+                    <Dialog
+                      open={modalMode === 'list' || activeItem !== null}
+                      onOpenChange={(next) => {
+                        if (!next) {
+                          setModalMode('closed');
+                          setDetailId(null);
+                          setCameFromList(false);
+                        }
+                      }}
+                    >
+                      <DialogBackdrop className="habits-dialog-backdrop" />
+                      {modalMode === 'detail' && activeItem ? (
+                        <DialogContent className="habits-dialog backlog-detail-dialog">
+                          <div className="habits-dialog-head">
+                            {cameFromList ? (
+                              <button
+                                type="button"
+                                className="habits-dialog-back motion-press"
+                                onClick={() => {
+                                  setDetailId(null);
+                                  setModalMode('list');
+                                }}
+                              >
+                                ← All ({allItems.length})
+                              </button>
+                            ) : null}
+                            <DialogTitle className="habits-dialog-title">
+                              {activeItem.title}
+                            </DialogTitle>
+                            <span
+                              className="backlog-detail-cause mono"
+                              data-cause={activeItem.cause}
+                            >
+                              {activeItem.cause}
+                            </span>
+                            <DialogClose className="habits-dialog-close" aria-label="Close">
+                              ×
+                            </DialogClose>
+                          </div>
+                          <DialogDescription className="habits-dialog-desc backlog-detail-when mono">
+                            Planned {activeItem.day === today ? 'today' : activeItem.day}{' '}
+                            {formatDayMinutes(activeItem.startMin)}–
+                            {formatDayMinutes(activeItem.endMin)} · waiting{' '}
+                            {formatAge(ageDays(activeItem.enteredAt, now))}
+                          </DialogDescription>
+                          <BacklogRow
+                            item={activeItem}
+                            now={now}
+                            today={today}
+                            onNote={onNote}
+                            onReschedule={onReschedule}
+                            onDrop={onDrop}
+                            onSettled={() => {
+                              settled();
+                              setModalMode('closed');
+                              setDetailId(null);
+                              setCameFromList(false);
+                            }}
+                            focusNote={focusNoteId === activeItem.id}
+                            onNoteFocused={onNoteFocused}
+                            compact={false}
+                            detailModal
+                            expanded
+                            onToggleExpand={() => undefined}
+                          />
+                        </DialogContent>
+                      ) : modalMode === 'list' ? (
                         <DialogContent className="habits-dialog backlog-all-dialog">
                           <div className="habits-dialog-head">
                             <DialogTitle className="habits-dialog-title">
@@ -430,33 +518,35 @@ export function BacklogPanel({
                           <DialogDescription className="habits-dialog-desc">
                             Click any item to schedule, annotate, defer, or dismiss it.
                           </DialogDescription>
-                          <ul className="backlog-list" onKeyDown={onListKeyDown}>
-                            {allItems.map((item) => (
-                              <li key={item.id}>
-                                <BacklogRow
-                                  item={item}
-                                  now={now}
-                                  today={today}
-                                  onNote={onNote}
-                                  onReschedule={onReschedule}
-                                  onDrop={onDrop}
-                                  onSettled={settled}
-                                  focusNote={focusNoteId === item.id}
-                                  onNoteFocused={onNoteFocused}
-                                  compact
-                                  expanded={expandedId === item.id}
-                                  onToggleExpand={() =>
-                                    setExpandedId((current) =>
-                                      current === item.id ? null : item.id,
-                                    )
-                                  }
-                                />
-                              </li>
-                            ))}
-                          </ul>
+                          <div className="habits-modal-list">
+                            <ul className="backlog-list" onKeyDown={onListKeyDown}>
+                              {allItems.map((item) => (
+                                <li key={item.id}>
+                                  <BacklogRow
+                                    item={item}
+                                    now={now}
+                                    today={today}
+                                    onNote={onNote}
+                                    onReschedule={onReschedule}
+                                    onDrop={onDrop}
+                                    onSettled={settled}
+                                    focusNote={focusNoteId === item.id}
+                                    onNoteFocused={onNoteFocused}
+                                    compact
+                                    expanded={false}
+                                    onToggleExpand={() => {
+                                      setCameFromList(true);
+                                      setDetailId(item.id);
+                                      setModalMode('detail');
+                                    }}
+                                  />
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
                         </DialogContent>
-                      </Dialog>
-                    </div>
+                      ) : null}
+                    </Dialog>
                   ) : null}
                 </>
               );
@@ -591,6 +681,7 @@ function BacklogRow({
   compact,
   expanded,
   onToggleExpand,
+  detailModal = false,
 }: {
   item: BacklogItem;
   now: Date;
@@ -612,6 +703,7 @@ function BacklogRow({
   compact: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
+  detailModal?: boolean;
 }) {
   const [noteDraft, setNoteDraft] = useState(item.note);
   const [noteError, setNoteError] = useState<string | null>(null);
@@ -976,63 +1068,74 @@ function BacklogRow({
 
   return (
     <article
-      className={compact ? 'backlog-item backlog-item-compact' : 'backlog-item'}
+      className={
+        detailModal
+          ? 'backlog-item backlog-detail-item'
+          : compact
+            ? 'backlog-item backlog-item-compact'
+            : 'backlog-item'
+      }
       role="group"
-      aria-labelledby={headingId}
+      aria-labelledby={detailModal ? undefined : headingId}
+      aria-label={detailModal ? item.title : undefined}
       data-cause={item.cause}
       data-backlog-row={item.id}
       data-expanded={expanded ? 'true' : 'false'}
     >
-      <div className="backlog-item-head">
-        {/* Pointer-only affordance: the Schedule form beside it is the
-            keyboard path, so this adds no tab stop and no role. */}
-        <span
-          className="backlog-drag"
-          aria-hidden="true"
-          title="Drag to the timeline"
-          onPointerDown={beginRowDrag}
-        >
-          ⠿
-        </span>
-        {compact ? (
-          <button
-            type="button"
-            className="backlog-row-trigger"
-            aria-expanded={expanded}
-            onClick={onToggleExpand}
+      {!detailModal ? (
+        <div className="backlog-item-head">
+          {/* Pointer-only affordance: the Schedule form beside it is the
+              keyboard path, so this adds no tab stop and no role. */}
+          <span
+            className="backlog-drag"
+            aria-hidden="true"
+            title="Drag to the timeline"
+            onPointerDown={beginRowDrag}
           >
-            <h3 className="backlog-title" id={headingId}>
-              {item.title}
-            </h3>
-            <span className="backlog-row-meta mono">
-              {durationMinutes}m · {ageText}
-            </span>
-            <span
-              className="backlog-cause-dot"
-              data-cause={item.cause}
-              title={item.cause}
-              aria-hidden="true"
-            />
-          </button>
-        ) : (
-          <>
-            <h3 className="backlog-title" id={headingId}>
-              {item.title}
-            </h3>
-            <span className="backlog-cause mono">{item.cause}</span>
-          </>
-        )}
-      </div>
+            ⠿
+          </span>
+          {compact ? (
+            <button
+              type="button"
+              className="backlog-row-trigger"
+              aria-haspopup="dialog"
+              onClick={onToggleExpand}
+            >
+              <h3 className="backlog-title" id={headingId}>
+                {item.title}
+              </h3>
+              <span className="backlog-row-meta mono">
+                {durationMinutes}m · {ageText}
+              </span>
+              <span
+                className="backlog-cause-dot"
+                data-cause={item.cause}
+                title={item.cause}
+                aria-hidden="true"
+              />
+            </button>
+          ) : (
+            <>
+              <h3 className="backlog-title" id={headingId}>
+                {item.title}
+              </h3>
+              <span className="backlog-cause mono">{item.cause}</span>
+            </>
+          )}
+        </div>
+      ) : null}
 
       {expanded ? (
-        <div className={compact ? 'backlog-item-body motion-slot-enter' : 'backlog-item-body'}>
-          <p className="backlog-when mono">
-            <span className="backlog-when-label">planned</span>{' '}
-            {item.day === today ? 'today' : item.day}{' '}
-            {formatDayMinutes(item.startMin)}–{formatDayMinutes(item.endMin)}
-            {' · '}
-            waiting {ageText}
-          </p>
+        <div className={detailModal ? 'backlog-detail-body' : 'backlog-item-body'}>
+          {!detailModal ? (
+            <p className="backlog-when mono">
+              <span className="backlog-when-label">planned</span>{' '}
+              {item.day === today ? 'today' : item.day}{' '}
+              {formatDayMinutes(item.startMin)}–{formatDayMinutes(item.endMin)}
+              {' · '}
+              waiting {ageText}
+            </p>
+          ) : null}
 
           <BacklogNoteField
             id={noteId}
@@ -1102,7 +1205,11 @@ function BacklogRow({
               <div className="backlog-reschedule-actions">
                 <button
                   type="submit"
-                  className="panel-button"
+                  className={
+                    detailModal
+                      ? 'panel-button backlog-schedule-primary motion-press'
+                      : 'panel-button'
+                  }
                   disabled={verb !== null}
                   title="Create a block on that day at that start."
                 >

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Dialog,
@@ -7,7 +7,6 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  DialogTrigger,
 } from '@ui-sdk/react/dialog';
 import type { HabitsPayload } from './api';
 import { FieldHint } from './app/FieldHint';
@@ -53,8 +52,6 @@ const STATUS_MARK: Record<Exclude<HabitsStatus, 'ok'>, string> = {
   rejected: 'change refused',
   'not-cached': 'not cached · storage full',
 };
-
-const MAX_RAIL_HABITS = 4;
 
 const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'narrow' });
 
@@ -116,17 +113,34 @@ export function HabitsPanel({
   const [newTitle, setNewTitle] = useState('');
   const [newError, setNewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [allOpen, setAllOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [focusAddOnOpen, setFocusAddOnOpen] = useState(false);
   const [calendarHabitId, setCalendarHabitId] = useState<string | null>(null);
+  const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [retiringId, setRetiringId] = useState<string | null>(null);
   const [justTicked, setJustTicked] = useState<string | null>(null);
   const gridRef = useRef<HTMLTableElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
+  const retireBtnRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  useEffect(() => {
+    if (!modalOpen || !focusAddOnOpen || calendarHabitId !== null) return;
+    const frame = window.requestAnimationFrame(() => {
+      addInputRef.current?.focus();
+      setFocusAddOnOpen(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [modalOpen, focusAddOnOpen, calendarHabitId]);
 
   const habits = payload ? activeHabits(payload.habits) : [];
   const days = payload?.days ?? [];
   const today = payload?.today ?? days[days.length - 1]?.day ?? null;
+  const todayEntry = today ? days.find((entry) => entry.day === today) : days[days.length - 1];
+  const doneToday =
+    habits.length === 0
+      ? 0
+      : habits.filter((habit) => todayEntry?.ticks[habit.id] === true).length;
+  const todayRatio = habits.length > 0 ? doneToday / habits.length : 0;
 
   const mark =
     status === 'ok' || (status === 'loading' && payload === null)
@@ -159,7 +173,6 @@ export function HabitsPanel({
     setSaving(false);
     if (result.ok) {
       setNewTitle('');
-      if (compact) setAdding(false);
       return;
     }
     setNewError(result.detail);
@@ -169,7 +182,12 @@ export function HabitsPanel({
     setRetiringId(habitId);
     const result = await onRetire(habitId);
     setRetiringId(null);
-    if (!result.ok) setNewError(result.detail);
+    if (result.ok) {
+      setConfirmRetireId(null);
+      if (calendarHabitId === habitId) setCalendarHabitId(null);
+      return;
+    }
+    setNewError(result.detail);
   };
 
   /**
@@ -208,72 +226,350 @@ export function HabitsPanel({
     [days.length, habits.length],
   );
 
-  const addHabitDialog = compact ? (
+  const renderCompactHabitRow = (habit: (typeof habits)[number], habitIndex: number) => {
+    const sortedTicks = [...habit.ticks].sort();
+    const startDay = sortedTicks[0] ?? today ?? '';
+    const visibleDays = days.filter((entry) => !startDay || entry.day >= startDay);
+    const activeDays = visibleDays.length > 0 ? visibleDays : days.slice(-1);
+
+    let habitStreak = 0;
+    for (let i = days.length - 1; i >= 0; i--) {
+      const d = days[i];
+      if (!d) break;
+      if (d.ticks[habit.id] === true) {
+        habitStreak += 1;
+      } else if (i === days.length - 1) {
+        continue;
+      } else {
+        break;
+      }
+    }
+
+    const cancelRetire = () => {
+      setConfirmRetireId(null);
+      window.requestAnimationFrame(() => retireBtnRefs.current.get(habit.id)?.focus());
+    };
+
+    if (confirmRetireId === habit.id) {
+      return (
+        <div
+          key={habit.id}
+          className="habits-compact-row habits-compact-row-retire"
+          role="listitem"
+          data-habit={habit.id}
+          data-retiring="true"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              cancelRetire();
+            }
+          }}
+        >
+          <span className="habits-retire-prompt">
+            Retire “{habit.title}”? <span className="habits-retire-hint">Ticks kept</span>
+          </span>
+          <div className="habits-compact-retire-actions">
+            <button
+              type="button"
+              className="habits-retire-cancel"
+              aria-label={`Keep ${habit.title}`}
+              autoFocus
+              onClick={cancelRetire}
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              className="habits-retire-confirm-btn"
+              aria-label={`Retire ${habit.title}`}
+              onClick={() => retire(habit.id)}
+              disabled={retiringId === habit.id || busy}
+            >
+              {retiringId === habit.id ? 'Retiring…' : 'Retire'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={habit.id} className="habits-compact-row" role="listitem" data-habit={habit.id}>
+        <button
+          type="button"
+          className="habits-compact-name-btn"
+          title="View streak calendar"
+          onClick={() => {
+            setConfirmRetireId(null);
+            setCalendarHabitId(habit.id);
+          }}
+        >
+          <span className="habits-compact-title">{habit.title}</span>
+          {habitStreak > 0 ? (
+            <span className="habits-compact-streak mono">{habitStreak}d</span>
+          ) : null}
+        </button>
+
+        <div className="habits-compact-right">
+          <div className="habits-compact-dots" aria-label={`${habit.title} recent days`}>
+            {activeDays.map((entry, dayIndex) => {
+              const ticked = entry.ticks[habit.id] === true;
+              const locked = entry.sealed;
+              const unsaved = unsavedDays.has(entry.day);
+              const verdict = verdictOf(entry);
+              const label = `${habit.title} on ${entry.day}: ${
+                ticked ? 'ticked' : 'not ticked'
+              }${locked ? ', sealed day' : ''}`;
+              return (
+                <button
+                  key={entry.day}
+                  type="button"
+                  className="habits-tick"
+                  data-habit-index={habitIndex}
+                  data-day-index={dayIndex}
+                  data-ticked={ticked}
+                  data-just-ticked={justTicked === `${habit.id}:${entry.day}` ? 'true' : undefined}
+                  data-unsaved={unsaved}
+                  data-today={entry.day === today}
+                  data-verdict={verdict}
+                  aria-pressed={ticked}
+                  aria-label={label}
+                  title={`${entry.day} (${weekdayLetter(entry.day)})`}
+                  aria-disabled={locked || busy ? true : undefined}
+                  onClick={() => {
+                    if (locked || busy) return;
+                    const key = `${habit.id}:${entry.day}`;
+                    setJustTicked(key);
+                    window.setTimeout(() => {
+                      setJustTicked((current) => (current === key ? null : current));
+                    }, 180);
+                    onTick(habit.id, entry.day, !ticked);
+                  }}
+                >
+                  <span aria-hidden="true" className="habits-tick-mark" />
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            ref={(el) => {
+              if (el) retireBtnRefs.current.set(habit.id, el);
+              else retireBtnRefs.current.delete(habit.id);
+            }}
+            type="button"
+            className="habits-retire-btn"
+            aria-label={`Open retire confirmation for ${habit.title}`}
+            title="Retire this habit. Its ticks are kept."
+            onClick={() => setConfirmRetireId(habit.id)}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const calHabit = calendarHabitId ? habits.find((h) => h.id === calendarHabitId) ?? null : null;
+
+  const compactHabitsDialog = compact ? (
     <Dialog
-      open={adding}
+      open={modalOpen}
       onOpenChange={(next) => {
-        setAdding(next);
-        if (next) {
-          window.requestAnimationFrame(() => addInputRef.current?.focus());
-        } else {
+        setModalOpen(next);
+        if (!next) {
+          setCalendarHabitId(null);
+          setConfirmRetireId(null);
+          setFocusAddOnOpen(false);
           setNewError(null);
           setNewTitle('');
         }
       }}
     >
-      <DialogTrigger className="habits-add-toggle motion-press">
-        <span aria-hidden="true">+</span>
-        <span>Add habit</span>
-      </DialogTrigger>
       <DialogBackdrop className="habits-dialog-backdrop" />
-      <DialogContent className="habits-dialog">
-        <div className="habits-dialog-head">
-          <DialogTitle className="habits-dialog-title">New habit</DialogTitle>
-          <DialogClose className="habits-dialog-close" aria-label="Close">
-            ×
-          </DialogClose>
-        </div>
-        <DialogDescription className="habits-dialog-desc">
-          A daily commitment you tick once per day. Off days stay neutral.
-        </DialogDescription>
-        <form className="habits-dialog-form" onSubmit={submitNew}>
-          <label className="habits-dialog-label" htmlFor="habit-new-title">
-            New habit
-          </label>
-          <input
-            ref={addInputRef}
-            id="habit-new-title"
-            className="habits-input"
-            data-escape-handles="true"
-            value={newTitle}
-            placeholder="e.g. Read 20 pages, Walk before nine"
-            autoComplete="off"
-            maxLength={80}
-            aria-describedby="habit-new-keys"
-            onChange={(event) => {
-              setNewTitle(event.target.value);
-              if (newError) setNewError(null);
-            }}
-          />
-          {newError ? (
-            <p className="habits-error" role="alert">
-              {newError}
-            </p>
-          ) : null}
-          <FieldHint id="habit-new-keys">
-            Enter adds the habit. Esc closes this dialog.
-          </FieldHint>
-          <div className="habits-dialog-actions">
-            <DialogClose className="panel-button">Cancel</DialogClose>
-            <button
-              type="submit"
-              className="panel-button habits-dialog-submit motion-press"
-              disabled={saving || busy}
-            >
-              {saving ? 'Saving…' : 'Add habit'}
-            </button>
-          </div>
-        </form>
+      <DialogContent className="habits-dialog habits-all-dialog habits-compact-modal">
+        {calHabit ? (
+          (() => {
+            const tickSet = new Set(calHabit.ticks);
+            const startDay = [...calHabit.ticks].sort()[0] ?? today ?? '';
+            const anchorDay = today ?? days[days.length - 1]?.day ?? '2026-12-15';
+            const [yearStr, monthStr] = anchorDay.split('-');
+            const year = Number(yearStr) || 2026;
+            const monthIdx = (Number(monthStr) || 12) - 1;
+            const firstOfMonth = new Date(year, monthIdx, 1);
+            const monthTitle = new Intl.DateTimeFormat('en-GB', {
+              month: 'long',
+              year: 'numeric',
+            }).format(firstOfMonth);
+            const startOffset = (firstOfMonth.getDay() + 6) % 7;
+            const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+            const calCells: Array<string | null> = [
+              ...Array.from({ length: startOffset }, () => null),
+              ...Array.from(
+                { length: daysInMonth },
+                (_, idx) => `${yearStr}-${monthStr}-${String(idx + 1).padStart(2, '0')}`,
+              ),
+            ];
+            const dayByKey = new Map(days.map((entry) => [entry.day, entry]));
+            return (
+              <>
+                <div className="habits-dialog-head">
+                  <button
+                    type="button"
+                    className="habits-dialog-back motion-press"
+                    onClick={() => setCalendarHabitId(null)}
+                  >
+                    ← Habits
+                  </button>
+                  <DialogTitle className="habits-dialog-title">{calHabit.title}</DialogTitle>
+                  <DialogClose className="habits-dialog-close" aria-label="Close">
+                    ×
+                  </DialogClose>
+                </div>
+                <DialogDescription className="habits-dialog-desc">
+                  {monthTitle} · {calHabit.ticks.length}{' '}
+                  {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · started{' '}
+                  {startDay || anchorDay}
+                </DialogDescription>
+                <div className="habits-cal-weekdays mono" aria-hidden="true">
+                  <span>M</span>
+                  <span>T</span>
+                  <span>W</span>
+                  <span>T</span>
+                  <span>F</span>
+                  <span>S</span>
+                  <span>S</span>
+                </div>
+                <div className="habits-cal-grid">
+                  {calCells.map((dayKey, idx) => {
+                    if (!dayKey) {
+                      return (
+                        <span key={`empty-${idx}`} className="habits-cal-empty" aria-hidden="true" />
+                      );
+                    }
+                    const liveEntry = dayByKey.get(dayKey);
+                    const isTicked = liveEntry
+                      ? liveEntry.ticks[calHabit.id] === true
+                      : tickSet.has(dayKey);
+                    const isTodayCell = dayKey === anchorDay;
+                    const beforeStart = Boolean(startDay && dayKey < startDay);
+                    const isFuture = dayKey > anchorDay;
+                    const canToggle = Boolean(liveEntry && !liveEntry.sealed && !busy && !beforeStart);
+                    return (
+                      <button
+                        key={dayKey}
+                        type="button"
+                        className="habits-cal-cell mono"
+                        data-ticked={isTicked ? 'true' : undefined}
+                        data-today={isTodayCell ? 'true' : undefined}
+                        data-before={beforeStart ? 'true' : undefined}
+                        data-future={isFuture ? 'true' : undefined}
+                        disabled={!canToggle}
+                        aria-label={`${calHabit.title} on ${dayKey}: ${
+                          isTicked ? 'completed' : 'not completed'
+                        }`}
+                        onClick={() => {
+                          if (canToggle) onTick(calHabit.id, dayKey, !isTicked);
+                        }}
+                      >
+                        {Number(dayKey.slice(8, 10))}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()
+        ) : (
+          <>
+            <div className="habits-dialog-head">
+              <DialogTitle className="habits-dialog-title">
+                Habits{habits.length > 0 ? ` (${habits.length})` : ''}
+              </DialogTitle>
+              <DialogClose className="habits-dialog-close" aria-label="Close">
+                ×
+              </DialogClose>
+            </div>
+            <DialogDescription className="habits-dialog-desc">
+              Click any habit to inspect its streak calendar, or tick recent days.
+            </DialogDescription>
+            {mark ? (
+              <p className="panel-mark" role="status">
+                <span className="status-dot" aria-hidden="true" />
+                {mark}
+              </p>
+            ) : null}
+            {status === 'offline' || status === 'bad-answer' ? (
+              <button type="button" className="panel-button panel-retry" onClick={onRetry}>
+                Try again
+              </button>
+            ) : null}
+            <div className="habits-modal-list">
+              {habits.length === 0 ? (
+                <p className="habits-empty">
+                  No habits yet. Add one below; a habit is a standing commitment, ticked by the day.
+                </p>
+              ) : (
+                <div className="habits-compact-list" role="list" aria-label="All daily habits">
+                  {habits.map(renderCompactHabitRow)}
+                </div>
+              )}
+            </div>
+            {habits.length > 0 ? (
+              <p className="habits-legend mono">
+                <span className="habits-key" data-verdict="clean" aria-hidden="true" />
+                clean
+                <span className="habits-key" data-verdict="failed" aria-hidden="true" />
+                failed
+                <span className="habits-key" data-verdict="off" aria-hidden="true" />
+                off · no Blocks
+              </p>
+            ) : null}
+            {hasUnsavedTicks ? (
+              <p className="habits-save mono" data-saved="false" role="status">
+                <span className="status-dot" aria-hidden="true" />
+                Not saved · waiting for the service
+              </p>
+            ) : null}
+            <form className="habits-new" onSubmit={submitNew}>
+              <label className="habits-dialog-label" htmlFor="habit-new-title">
+                New habit
+              </label>
+              <div className="habits-modal-add-row">
+                <input
+                  ref={addInputRef}
+                  id="habit-new-title"
+                  className="habits-input"
+                  data-escape-handles="true"
+                  value={newTitle}
+                  placeholder="e.g. Read 20 pages"
+                  autoComplete="off"
+                  maxLength={80}
+                  aria-describedby="habit-new-keys"
+                  onChange={(event) => {
+                    setNewTitle(event.target.value);
+                    if (newError) setNewError(null);
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="panel-button habits-dialog-submit motion-press"
+                  disabled={saving || busy}
+                >
+                  {saving ? 'Saving…' : 'Add habit'}
+                </button>
+              </div>
+              {newError ? (
+                <p className="habits-error" role="alert">
+                  {newError}
+                </p>
+              ) : null}
+              <FieldHint id="habit-new-keys">
+                Enter adds the habit. Esc closes this dialog.
+              </FieldHint>
+            </form>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   ) : null;
@@ -295,7 +591,6 @@ export function HabitsPanel({
             <h2 id="habits-heading" className="habits-compact-kicker">
               Habits
             </h2>
-            {addHabitDialog}
           </div>
         )
       ) : (
@@ -337,7 +632,7 @@ export function HabitsPanel({
         </button>
       ) : null}
 
-      {newError && !(compact && adding) ? (
+      {newError && !compact ? (
         <p className="habits-error" role="alert">
           {newError}
         </p>
@@ -351,279 +646,67 @@ export function HabitsPanel({
               ? 'The service answered with something unreadable. Habits will appear after a good read.'
               : 'Reading habits…'}
         </p>
-      ) : habits.length === 0 ? (
-        compact ? (
-          <div className="habits-compact-empty-row">
-            <p className="habits-empty">
-              {status === 'offline'
-                ? 'Offline · no cached habits.'
-                : status === 'bad-answer'
-                  ? 'Unreadable answer · no cached habits.'
-                  : 'No habits yet.'}
-            </p>
-            {hideHeading ? addHabitDialog : null}
-          </div>
-        ) : (
-          <p className="habits-empty">
-            {status === 'offline'
-              ? 'The last read had no habits, and the service is not answering.'
-              : status === 'bad-answer'
-                ? 'The last read had no habits, and the newest answer was unreadable.'
-                : 'No habits yet. Add one below; a habit is a standing commitment, ticked by the day.'}
-          </p>
-        )
       ) : compact ? (
-        (() => {
-          const visibleHabits = habits.slice(0, MAX_RAIL_HABITS);
-          const hasOverflow = habits.length > MAX_RAIL_HABITS;
-          const renderCompactHabitRow = (
-            habit: (typeof habits)[number],
-            habitIndex: number,
-          ) => {
-            const sortedTicks = [...habit.ticks].sort();
-            const startDay = sortedTicks[0] ?? today ?? '';
-            const visibleDays = days.filter((entry) => !startDay || entry.day >= startDay);
-            const activeDays = visibleDays.length > 0 ? visibleDays : days.slice(-1);
-
-            let habitStreak = 0;
-            for (let i = days.length - 1; i >= 0; i--) {
-              const d = days[i];
-              if (!d) break;
-              if (d.ticks[habit.id] === true) {
-                habitStreak += 1;
-              } else if (i === days.length - 1) {
-                continue;
-              } else {
-                break;
-              }
-            }
-
-            return (
-              <div key={habit.id} className="habits-compact-row" role="listitem" data-habit={habit.id}>
-                <button
-                  type="button"
-                  className="habits-compact-name-btn"
-                  title="View streak calendar"
-                  onClick={() => {
-                    setAllOpen(false);
-                    setCalendarHabitId(habit.id);
-                  }}
-                >
-                  <span className="habits-compact-title">{habit.title}</span>
-                  {habitStreak > 0 ? (
-                    <span className="habits-compact-streak mono">{habitStreak}d</span>
-                  ) : null}
-                </button>
-
-                <div className="habits-compact-right">
-                  <div className="habits-compact-dots" aria-label={`${habit.title} recent days`}>
-                    {activeDays.map((entry, dayIndex) => {
-                      const ticked = entry.ticks[habit.id] === true;
-                      const locked = entry.sealed;
-                      const unsaved = unsavedDays.has(entry.day);
-                      const verdict = verdictOf(entry);
-                      const label = `${habit.title} on ${entry.day}: ${
-                        ticked ? 'ticked' : 'not ticked'
-                      }${locked ? ', sealed day' : ''}`;
-                      return (
-                        <button
-                          key={entry.day}
-                          type="button"
-                          className="habits-tick"
-                          data-habit-index={habitIndex}
-                          data-day-index={dayIndex}
-                          data-ticked={ticked}
-                          data-just-ticked={justTicked === `${habit.id}:${entry.day}` ? 'true' : undefined}
-                          data-unsaved={unsaved}
-                          data-today={entry.day === today}
-                          data-verdict={verdict}
-                          aria-pressed={ticked}
-                          aria-label={label}
-                          title={`${entry.day} (${weekdayLetter(entry.day)})`}
-                          aria-disabled={locked || busy ? true : undefined}
-                          onClick={() => {
-                            if (locked || busy) return;
-                            const key = `${habit.id}:${entry.day}`;
-                            setJustTicked(key);
-                            window.setTimeout(() => {
-                              setJustTicked((current) => (current === key ? null : current));
-                            }, 180);
-                            onTick(habit.id, entry.day, !ticked);
-                          }}
-                        >
-                          <span aria-hidden="true" className="habits-tick-mark" />
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <details className="habits-retire-details">
-                    <summary
-                      className="habits-retire"
-                      aria-label={`Open retire confirmation for ${habit.title}`}
-                      title="Retire this habit. Its ticks are kept."
-                    >
-                      ×
-                    </summary>
-                    <div className="habits-retire-confirm">
-                      <p>Retire “{habit.title}”? Its past ticks are kept.</p>
-                      <div className="habits-retire-actions">
-                        <button
-                          type="button"
-                          className="panel-button"
-                          aria-label={`Retire ${habit.title}`}
-                          onClick={() => retire(habit.id)}
-                          disabled={retiringId === habit.id || busy}
-                        >
-                          {retiringId === habit.id ? 'Retiring…' : 'Retire'}
-                        </button>
-                        <button
-                          type="button"
-                          className="habits-retire-cancel"
-                          aria-label={`Keep ${habit.title}`}
-                          onClick={(event) => {
-                            closeRetireDetails(event.currentTarget.closest('details'));
-                          }}
-                        >
-                          Keep
-                        </button>
-                      </div>
-                    </div>
-                  </details>
-                </div>
-              </div>
-            );
-          };
-
-          return (
-            <div className="habits-compact-list" role="list" aria-label="Daily habits">
-              {visibleHabits.map(renderCompactHabitRow)}
-              {hideHeading || hasOverflow ? (
-                <div className="habits-compact-foot">
-                  {hideHeading ? addHabitDialog : null}
-                  {hasOverflow ? (
-                    <Dialog open={allOpen} onOpenChange={setAllOpen}>
-                      <DialogTrigger className="habits-add-toggle habits-all-toggle motion-press">
-                        <span>Open all ({habits.length})</span>
-                      </DialogTrigger>
-                      <DialogBackdrop className="habits-dialog-backdrop" />
-                      <DialogContent className="habits-dialog habits-all-dialog">
-                        <div className="habits-dialog-head">
-                          <DialogTitle className="habits-dialog-title">
-                            All habits ({habits.length})
-                          </DialogTitle>
-                          <DialogClose className="habits-dialog-close" aria-label="Close">
-                            ×
-                          </DialogClose>
-                        </div>
-                        <DialogDescription className="habits-dialog-desc">
-                          Click any habit to inspect its streak calendar, or tick recent days.
-                        </DialogDescription>
-                        <div className="habits-compact-list" role="list" aria-label="All daily habits">
-                          {habits.map(renderCompactHabitRow)}
-                        </div>
-                      </DialogContent>
-                    </Dialog>
-                  ) : null}
-                </div>
-              ) : null}
-              {(() => {
-                const calHabit = habits.find((h) => h.id === calendarHabitId) ?? null;
-                if (!calHabit) return null;
-                const tickSet = new Set(calHabit.ticks);
-                const startDay = [...calHabit.ticks].sort()[0] ?? today ?? '';
-                const anchorDay = today ?? days[days.length - 1]?.day ?? '2026-12-15';
-                const [yearStr, monthStr] = anchorDay.split('-');
-                const year = Number(yearStr) || 2026;
-                const monthIdx = (Number(monthStr) || 12) - 1;
-                const firstOfMonth = new Date(year, monthIdx, 1);
-                const monthTitle = new Intl.DateTimeFormat('en-GB', {
-                  month: 'long',
-                  year: 'numeric',
-                }).format(firstOfMonth);
-                const startOffset = (firstOfMonth.getDay() + 6) % 7;
-                const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-                const calCells: Array<string | null> = [
-                  ...Array.from({ length: startOffset }, () => null),
-                  ...Array.from(
-                    { length: daysInMonth },
-                    (_, idx) => `${yearStr}-${monthStr}-${String(idx + 1).padStart(2, '0')}`,
-                  ),
-                ];
-                const dayByKey = new Map(days.map((entry) => [entry.day, entry]));
-                return (
-                  <Dialog
-                    open
-                    onOpenChange={(next) => {
-                      if (!next) setCalendarHabitId(null);
-                    }}
-                  >
-                    <DialogBackdrop className="habits-dialog-backdrop" />
-                    <DialogContent className="habits-dialog habits-cal-dialog">
-                      <div className="habits-dialog-head">
-                        <DialogTitle className="habits-dialog-title">{calHabit.title}</DialogTitle>
-                        <DialogClose className="habits-dialog-close" aria-label="Close">
-                          ×
-                        </DialogClose>
-                      </div>
-                      <DialogDescription className="habits-dialog-desc">
-                        {monthTitle} · {calHabit.ticks.length}{' '}
-                        {calHabit.ticks.length === 1 ? 'day' : 'days'} completed · started{' '}
-                        {startDay || anchorDay}
-                      </DialogDescription>
-                      <div className="habits-cal-weekdays mono" aria-hidden="true">
-                        <span>M</span>
-                        <span>T</span>
-                        <span>W</span>
-                        <span>T</span>
-                        <span>F</span>
-                        <span>S</span>
-                        <span>S</span>
-                      </div>
-                      <div className="habits-cal-grid">
-                        {calCells.map((dayKey, idx) => {
-                          if (!dayKey) {
-                            return (
-                              <span key={`empty-${idx}`} className="habits-cal-empty" aria-hidden="true" />
-                            );
-                          }
-                          const liveEntry = dayByKey.get(dayKey);
-                          const isTicked = liveEntry
-                            ? liveEntry.ticks[calHabit.id] === true
-                            : tickSet.has(dayKey);
-                          const isTodayCell = dayKey === anchorDay;
-                          const beforeStart = Boolean(startDay && dayKey < startDay);
-                          const isFuture = dayKey > anchorDay;
-                          const canToggle = Boolean(liveEntry && !liveEntry.sealed && !busy && !beforeStart);
-                          return (
-                            <button
-                              key={dayKey}
-                              type="button"
-                              className="habits-cal-cell mono"
-                              data-ticked={isTicked ? 'true' : undefined}
-                              data-today={isTodayCell ? 'true' : undefined}
-                              data-before={beforeStart ? 'true' : undefined}
-                              data-future={isFuture ? 'true' : undefined}
-                              disabled={!canToggle}
-                              aria-label={`${calHabit.title} on ${dayKey}: ${
-                                isTicked ? 'completed' : 'not completed'
-                              }`}
-                              onClick={() => {
-                                if (canToggle) onTick(calHabit.id, dayKey, !isTicked);
-                              }}
-                            >
-                              {Number(dayKey.slice(8, 10))}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </DialogContent>
-                  </Dialog>
-                );
-              })()}
+        <div className="habits-card">
+          <div className="habits-card-summary">
+            <span className="habits-card-count mono">
+              {habits.length === 0
+                ? '0 habits'
+                : `${habits.length} ${habits.length === 1 ? 'habit' : 'habits'}`}
+            </span>
+            <span className="habits-card-today mono">
+              {habits.length === 0 ? 'none active' : `${doneToday}/${habits.length} today`}
+            </span>
+          </div>
+          {habits.length > 0 ? (
+            <div className="habits-card-bar" aria-hidden="true">
+              <span
+                className="habits-card-fill"
+                style={{ transform: `scaleX(${todayRatio})` }}
+              />
             </div>
-          );
-        })()
+          ) : null}
+          {hasUnsavedTicks ? (
+            <p className="habits-save mono" data-saved="false" role="status">
+              <span className="status-dot" aria-hidden="true" />
+              Not saved · waiting for the service
+            </p>
+          ) : null}
+          <div className="habits-card-actions">
+            <button
+              type="button"
+              className="habits-open-trigger motion-press"
+              onClick={() => {
+                setCalendarHabitId(null);
+                setFocusAddOnOpen(false);
+                setModalOpen(true);
+              }}
+            >
+              <span>{habits.length === 0 ? 'Manage habits' : 'Open habits'}</span>
+            </button>
+            <button
+              type="button"
+              className="habits-add-toggle motion-press"
+              onClick={() => {
+                setCalendarHabitId(null);
+                setFocusAddOnOpen(true);
+                setModalOpen(true);
+              }}
+            >
+              <span aria-hidden="true">+</span>
+              <span>Add</span>
+            </button>
+          </div>
+          {compactHabitsDialog}
+        </div>
+      ) : habits.length === 0 ? (
+        <p className="habits-empty">
+          {status === 'offline'
+            ? 'The last read had no habits, and the service is not answering.'
+            : status === 'bad-answer'
+              ? 'The last read had no habits, and the newest answer was unreadable.'
+              : 'No habits yet. Add one below; a habit is a standing commitment, ticked by the day.'}
+        </p>
       ) : (
         <table className="habits-grid" ref={gridRef} onKeyDown={onGridKeyDown}>
           <caption className="visually-hidden">

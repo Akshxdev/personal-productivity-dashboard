@@ -347,3 +347,76 @@ describe('the new-habit field', () => {
     expect(html).toMatch(/<aside[^>]*id="habits-panel"[^>]*tabindex="-1"/);
   });
 });
+
+describe('the compact standalone habits card in the left rail', () => {
+  function renderCompact(
+    data: HabitsPayload | null,
+    status: HabitsStatus = 'ok',
+    unsavedDays: ReadonlySet<string> = new Set(),
+  ): string {
+    return renderToStaticMarkup(
+      <HabitsPanel
+        payload={data}
+        status={status}
+        unsavedDays={unsavedDays}
+        busy={false}
+        onTick={() => undefined}
+        onCreate={noop}
+        onRetire={noop}
+        onRetry={() => undefined}
+        compact
+        hideHeading
+      />,
+    );
+  }
+
+  it('renders a bounded standalone summary card with zero inline habit rows regardless of habit count', () => {
+    const fifteen = Array.from({ length: 15 }, (_, index) => ({
+      id: `h${index}`,
+      title: `Habit ${index + 1}`,
+      order: index,
+      retiredAt: null,
+      ticks: index < 5 ? ['2026-12-10'] : [],
+    }));
+    const html = renderCompact(
+      payload({
+        habits: fifteen,
+        days: [
+          {
+            day: '2026-12-10',
+            scheduled: true,
+            sealed: false,
+            clean: false,
+            judged: false,
+            misses: 0,
+            ticks: Object.fromEntries(
+              fifteen.slice(0, 5).map((h) => [h.id, true] as const),
+            ),
+          },
+        ],
+      }),
+    );
+
+    expect(html).toContain('habits-card');
+    expect(html).not.toContain('habits-compact-row');
+    expect(strip(html)).toContain('15 habits');
+    expect(strip(html)).toContain('5/15 today');
+    expect(strip(html)).toContain('Open habits');
+    expect(strip(html)).toContain('Add');
+  });
+
+  it('handles zero habits, offline without cache, and unsaved ticks cleanly', () => {
+    const empty = renderCompact(payload({ habits: [] }));
+    expect(empty).toContain('habits-card');
+    expect(strip(empty)).toContain('0 habits');
+    expect(strip(empty)).toContain('Manage habits');
+    expect(empty).not.toContain('habits-card-bar');
+
+    const offline = renderCompact(null, 'offline');
+    expect(strip(offline)).toContain('offline · no cached habits');
+    expect(strip(offline)).toContain('Try again');
+
+    const unsaved = renderCompact(payload(), 'ok', new Set(['2026-12-10']));
+    expect(strip(unsaved)).toContain('Not saved');
+  });
+});

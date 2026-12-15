@@ -431,3 +431,51 @@ describe('the block drop target and the row drag', () => {
     expect(html).not.toContain('backlog-drag-ghost');
   });
 });
+
+describe('the compact right-rail backlog and modal overflow', () => {
+  function renderCompact(
+    items: readonly BacklogItem[] | null,
+    status: 'ok' | 'loading' | 'offline' = 'ok',
+  ): string {
+    return renderToStaticMarkup(
+      <BacklogPanel
+        items={items}
+        status={status}
+        now={NOW}
+        today="2026-12-10"
+        open
+        compact
+        onToggle={() => undefined}
+        onNote={noop}
+        onReschedule={noop}
+        onDrop={noop}
+        onRetry={() => undefined}
+      />,
+    );
+  }
+
+  it('caps inline right-rail rows at 3 with zero inline expansion card and exposes Open all (N)', () => {
+    const six = Array.from({ length: 6 }, (_, index) =>
+      item({
+        id: `b-${index}`,
+        blockId: `blk-${index}`,
+        title: `Task ${index + 1}`,
+      }),
+    );
+    const html = renderCompact(six);
+
+    expect(html.match(/data-backlog-row="/g)).toHaveLength(3);
+    expect(html).not.toContain('backlog-item-body');
+    expect(html).not.toContain('backlog-note-input');
+    expect(text(html)).toContain('Open all (6)');
+  });
+
+  it('shows All clear when empty and handles offline without cache cleanly', () => {
+    const empty = renderCompact([]);
+    expect(text(empty)).toContain('All clear.');
+
+    const offline = renderCompact(null, 'offline');
+    expect(text(offline)).toContain('offline · nothing cached');
+    expect(text(offline)).toContain('Try again');
+  });
+});
