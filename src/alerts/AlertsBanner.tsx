@@ -113,13 +113,13 @@ export function AlertsControl({
   return (
     <Popover>
       <PopoverTrigger
-        className="shell-tool shell-icon-btn alerts-control-trigger"
+        className="shell-tool alerts-control-trigger"
         aria-label="Alert settings"
         title="Alert settings"
         data-alerts-on={enabled ? 'true' : 'false'}
       >
         <Icon name="alerts" size={16} />
-        <span className="visually-hidden">Alerts</span>
+        <span className="shell-tool-label">Alerts</span>
         {enabled ? <span className="alerts-trigger-dot" aria-hidden="true" /> : null}
       </PopoverTrigger>
       <PopoverContent

@@ -54,6 +54,10 @@ export interface QuickStartProps {
   onTitleChange: (title: string) => void;
   onStart: () => void;
   inputId?: string | undefined;
+  autoFocus?: boolean | undefined;
+  placeholder?: string | undefined;
+  submitLabel?: string | undefined;
+  onCancel?: (() => void) | undefined;
 }
 
 export function QuickStart({
@@ -65,6 +69,10 @@ export function QuickStart({
   onTitleChange,
   onStart,
   inputId = 'quick-start-input',
+  autoFocus = false,
+  placeholder = 'Start something now…',
+  submitLabel = 'Start',
+  onCancel,
 }: QuickStartProps) {
   const errorId = inputId === 'quick-start-input' ? 'quick-start-error' : inputId + '-error';
   const keysId = inputId === 'quick-start-input' ? 'quick-start-keys' : inputId + '-keys';
@@ -118,7 +126,8 @@ export function QuickStart({
         data-escape-handles="true"
         type="text"
         value={title}
-        placeholder="Start something now…"
+        autoFocus={autoFocus}
+        placeholder={placeholder}
         aria-label="Quick start: task to start now"
         autoComplete="off"
         spellCheck={false}
@@ -130,15 +139,22 @@ export function QuickStart({
         }}
         onKeyDown={onKeyDown}
       />
-      <button
-        type="submit"
-        className="quick-start-go"
-        aria-disabled={busy || title.trim().length === 0 ? true : undefined}
-        aria-busy={busy ? true : undefined}
-        title="Start this now (Enter)"
-      >
-        {busy ? 'Starting…' : 'Start'}
-      </button>
+      <div className="quick-start-actions">
+        {onCancel ? (
+          <button type="button" className="quick-start-cancel" onClick={onCancel}>
+            Cancel
+          </button>
+        ) : null}
+        <button
+          type="submit"
+          className="quick-start-go"
+          aria-disabled={busy || title.trim().length === 0 ? true : undefined}
+          aria-busy={busy ? true : undefined}
+          title="Start this now (Enter)"
+        >
+          {busy ? 'Starting…' : submitLabel}
+        </button>
+      </div>
       <FieldHint id={keysId}>
         Enter starts it. Letters type here; Esc clears the line and leaves it.
       </FieldHint>

@@ -102,10 +102,10 @@
   min-width: 62px;
   height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--ui-action-strong, var(--sage));
+  border: 1px solid var(--ui-accent, var(--accent));
   border-radius: 6px;
-  background: var(--ui-action, var(--sage));
-  color: var(--ui-on-action, var(--ground));
+  background: var(--ui-accent, var(--accent));
+  color: var(--ui-on-accent, var(--ground));
   font: inherit;
   font-size: var(--ui-type-meta);
   font-weight: 600;

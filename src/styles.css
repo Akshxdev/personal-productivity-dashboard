@@ -826,10 +826,10 @@ body {
 
 .block-draft {
   z-index: 20;
-  border: 1.5px solid var(--ui-action);
+  border: 1.5px solid var(--ui-accent);
   border-left-width: 3px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--ui-action) 12%, var(--ui-panel));
+  background: color-mix(in srgb, var(--ui-accent) 12%, var(--ui-panel));
   box-shadow: var(--ui-shadow-sm);
   cursor: grab;
   /* A floating composer sits under/inside the draft; clipping it would hide
@@ -883,9 +883,9 @@ body {
 }
 
 .block-draft-dur-btn[data-active='true'] {
-  border-color: var(--ui-action);
-  background: var(--ui-action-soft);
-  color: var(--ui-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent);
   font-weight: 600;
 }
 
@@ -905,14 +905,20 @@ body {
 .block-draft-save {
   min-block-size: 28px;
   padding: 3px 12px;
-  border: 1px solid var(--ui-action);
+  border: 1px solid var(--ui-accent);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font: inherit;
   font-size: var(--ui-type-meta);
   font-weight: 600;
   cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block-draft-save:hover {
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+  }
 }
 
 .block-draft-cancel {
@@ -5068,10 +5074,10 @@ body {
 .cadence-capture-go {
   flex: 0 0 auto;
   padding: 6px 12px;
-  border: 1px solid var(--ui-action);
+  border: 1px solid var(--ui-accent);
   border-radius: 4px;
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font: inherit;
   font-size: var(--ui-type-meta);
   font-weight: 600;
@@ -5898,16 +5904,17 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
 }
 
 .block-action-primary {
-  border-color: var(--ui-action);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .block-action-primary:hover:not(:disabled) {
-    background: var(--ui-action);
-    filter: brightness(1.06);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 

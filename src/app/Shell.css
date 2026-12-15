@@ -733,7 +733,8 @@
   flex: 1 1 100%;
 }
 
-.shell[data-viewport='narrow'] .shell-storage-label {
+.shell[data-viewport='narrow'] .shell-tool-label,
+.shell[data-viewport='narrow'] .shell-add-block-word {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -742,20 +743,17 @@
   white-space: nowrap;
 }
 
-.shell[data-viewport='narrow'] .shell-storage-trigger {
-  padding-inline: var(--ui-space-2);
-}
-
-/* The primary action stays a 32px icon button in the compact top bar so the
-   date keeps its room and the header stays two rows tall. Its accessible name
-   is still "Add block". */
-.shell[data-viewport='narrow'] .shell-add-block {
-  inline-size: calc(var(--ui-space-6) + var(--ui-space-1));
+.shell[data-viewport='narrow'] .shell-tool,
+.shell[data-viewport='narrow'] .shell-head .manual-open {
+  min-inline-size: 30px;
+  inline-size: 30px;
   padding: 0;
 }
 
-.shell[data-viewport='narrow'] .shell-add-block-word {
-  display: none;
+.shell[data-viewport='narrow'] .shell-add-block {
+  min-inline-size: 30px;
+  inline-size: 30px;
+  padding: 0;
 }
 
 /* Three views at 375 px: a 3-column equal row below the compact top bar,
@@ -859,6 +857,9 @@
   .shell-day-nav-btn,
   .shell-day-nav-today,
   .shell-mark-retry,
+  .shell-urgent-btn,
+  .urgent-dialog .quick-start-cancel,
+  .urgent-dialog .quick-start-go,
   .backlog-preset-btn,
   .backlog-time-chip,
   .backlog-defer-btn,
@@ -1092,40 +1093,101 @@
 .shell-timeline-bar .strip-button {
   min-block-size: 26px;
   padding: 2px var(--ui-space-3);
-  border-color: var(--ui-action-strong);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .shell-timeline-bar .strip-button:hover:not(:disabled) {
-    border-color: var(--ui-action);
-    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
-    color: var(--ui-on-action);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 
-.shell-timeline-bar .quick-start {
-  display: flex;
-  flex: 0 1 300px;
-  flex-wrap: wrap;
+.shell-timeline-actions {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-inline-size: 200px;
-  margin: 0;
-  padding: 2px;
-  border: 1px solid var(--ui-border-subtle);
+  gap: 8px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.shell-urgent-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 30px;
+  block-size: 30px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--ui-live) 52%, var(--ui-border-subtle));
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
-  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+  color: var(--ui-live);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.shell-timeline-bar .quick-start:focus-within {
-  border-color: var(--ui-action);
+@media (hover: hover) and (pointer: fine) {
+  .shell-urgent-btn:hover:not(:disabled) {
+    border-color: var(--ui-live);
+    background: var(--ui-live-soft);
+  }
 }
 
-.shell-timeline-bar .quick-start-label {
+.shell-urgent-btn:disabled {
+  border-color: var(--ui-hairline);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  cursor: not-allowed;
+}
+
+/* Urgent start dialog */
+.urgent-dialog {
+  inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
+  padding: var(--ui-space-5);
+  gap: var(--ui-space-3);
+  border-color: color-mix(in srgb, var(--ui-live) 38%, var(--ui-border-hover));
+  box-shadow: var(--ui-shadow-popover);
+}
+
+.urgent-dialog-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.urgent-dialog-icon {
+  flex: none;
+  color: var(--ui-live);
+}
+
+.habits-dialog.urgent-dialog .quick-start {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--ui-space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.habits-dialog.urgent-dialog .quick-start-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1134,60 +1196,103 @@
   white-space: nowrap;
 }
 
-.shell-present .quick-start-input,
-.shell-timeline-bar .quick-start-input {
-  flex: 1 1 var(--ui-quick-start-input-basis);
-  min-inline-size: 0;
-  min-block-size: 26px;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: calc(var(--ui-radius-sm) - 2px);
-  background: transparent;
-  color: var(--ui-ink);
-  font-size: var(--ui-type-meta);
-}
-
-.shell-present .quick-start-input:focus-visible,
-.shell-timeline-bar .quick-start-input:focus-visible {
-  outline: none;
-}
-
-.shell-timeline-bar .quick-start-go {
-  flex: none;
-  min-block-size: 24px;
-  padding: 0 10px;
+.habits-dialog.urgent-dialog .quick-start-input {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  inline-size: 100%;
+  min-block-size: 38px;
+  block-size: 38px;
+  padding: 0 12px;
   border: 1px solid var(--ui-border-subtle);
-  border-radius: calc(var(--ui-radius-sm) - 2px);
-  background: var(--ui-raised);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
   color: var(--ui-ink);
-  font-size: var(--ui-type-meta);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-body);
+}
+
+.habits-dialog.urgent-dialog .quick-start-input:focus-visible {
+  outline: none;
+  border-color: var(--ui-live);
+}
+
+.habits-dialog.urgent-dialog .quick-start-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
+  inline-size: 100%;
+}
+
+.habits-dialog.urgent-dialog .quick-start-cancel {
+  min-block-size: 34px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-label);
   font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .shell-timeline-bar .quick-start-go:hover:not(:disabled) {
-    border-color: var(--ui-border-hover);
-    background: var(--ui-action-soft);
-    color: var(--ui-action);
+  .habits-dialog.urgent-dialog .quick-start-cancel:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
   }
 }
 
-.shell-timeline-bar .quick-start-notice {
-  flex: 1 0 100%;
-  margin: 2px 0 0;
-  font-size: 11px;
-  color: var(--ui-ink-muted);
+.habits-dialog.urgent-dialog .quick-start-go {
+  min-block-size: 34px;
+  padding: 0 16px;
+  border: 1px solid var(--ui-live);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-live);
+  color: var(--ui-rail);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-label);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    filter var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.habits-dialog.urgent-dialog .quick-start-go[aria-disabled='true'] {
+  opacity: 0.55;
+  color: var(--ui-rail);
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .habits-dialog.urgent-dialog .quick-start-go:hover:not([aria-disabled='true']) {
+    border-color: var(--ui-live);
+    background: var(--ui-live);
+    color: var(--ui-rail);
+    filter: brightness(1.1);
+  }
+}
+
+.habits-dialog.urgent-dialog .quick-start-notice {
+  margin: 0;
+  font-size: var(--ui-type-meta);
+  color: var(--ui-ink-2);
+}
+
+.shell-present .quick-start-input,
+.shell-timeline-bar .quick-start-input {
+  flex: 1 1 var(--ui-quick-start-input-basis);
 }
 
 @media (max-width: 720px) {
   .shell-timeline-bar {
     gap: var(--ui-space-2);
     padding: var(--ui-space-2);
-  }
-
-  .shell-timeline-bar .quick-start {
-    flex: 1 1 100%;
-    min-inline-size: 0;
   }
 }
 
@@ -1202,19 +1307,21 @@
 }
 
 .shell-tool {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--ui-space-2);
+  gap: 6px;
   min-block-size: 30px;
   block-size: 30px;
-  padding: 0 var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
-  color: var(--ui-ink);
-  font: inherit;
+  background: var(--ui-panel);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-sans);
   font-size: var(--ui-type-meta);
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
@@ -1225,26 +1332,9 @@
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-/* Decluttered borderless ghost icon buttons in the header bar */
-.shell-head .shell-icon-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-inline-size: 30px;
-  inline-size: 30px;
-  min-block-size: 30px;
-  block-size: 30px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-ink-2);
-}
-
 @media (hover: hover) and (pointer: fine) {
-  .shell-head .shell-icon-btn:hover {
-    border-color: var(--ui-hairline);
+  .shell-tool:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
     background: var(--ui-raised);
     color: var(--ui-ink);
   }
@@ -1252,35 +1342,62 @@
 
 .alerts-trigger-dot {
   position: absolute;
-  inset-block-start: 6px;
-  inset-inline-end: 6px;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
   inline-size: 5px;
   block-size: 5px;
   border-radius: 50%;
-  background: var(--ui-action);
+  background: var(--ui-accent);
 }
 
 .shell-head .manual-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-inline-size: 30px;
-  inline-size: 30px;
   min-block-size: 30px;
   block-size: 30px;
-  border: 1px solid transparent;
-  background: transparent;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
   color: var(--ui-ink-2);
-  font-size: var(--ui-type-label);
+  font-family: var(--ui-sans);
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.manual-open-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 15px;
+  block-size: 15px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .shell-head .manual-open:hover {
-    border-color: var(--ui-hairline);
+    border-color: var(--ui-border-hover);
     background: var(--ui-raised);
     color: var(--ui-ink);
   }
 }
 
-/* The one commit action in the header: botanical sage fill with dark ink.
-   The .motion-press hover tint is overridden so the fill stays sage. */
+/* Primary schedule action in the timeline bar: warm Stitch amber fill with dark ink. */
 .shell-add-block {
   display: inline-flex;
   align-items: center;
@@ -1289,10 +1406,10 @@
   min-block-size: 30px;
   block-size: 30px;
   padding: 0 var(--ui-space-3);
-  border: 1px solid var(--ui-action);
+  border: 1px solid var(--ui-accent);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font: inherit;
   font-size: var(--ui-type-label);
   font-weight: 600;
@@ -1310,18 +1427,9 @@
 
 @media (hover: hover) and (pointer: fine) {
   .shell-add-block.motion-press:not(:disabled):hover {
-    background-color: var(--ui-action);
-    color: var(--ui-on-action);
-  }
-}
-
-.shell-more-trigger {
-  padding-inline: 0;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .shell-tool:hover {
-    background: var(--ui-panel);
+    border-color: var(--ui-accent);
+    background-color: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 
@@ -2691,9 +2799,9 @@
 }
 
 .backlog-time-chip[data-active='true'] {
-  border-color: var(--ui-action);
-  background: var(--ui-action-soft);
-  color: var(--ui-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent);
   font-weight: 600;
 }
 
@@ -2752,10 +2860,10 @@
 .backlog-detail-body .panel-button.backlog-schedule-primary {
   min-block-size: 36px;
   padding: 0 18px;
-  border-color: var(--ui-action);
+  border-color: var(--ui-accent);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font-family: var(--ui-sans);
   font-size: var(--ui-type-label);
   font-weight: 600;
@@ -2764,9 +2872,9 @@
 
 @media (hover: hover) and (pointer: fine) {
   .backlog-detail-body .panel-button.backlog-schedule-primary:hover:not(:disabled) {
-    border-color: var(--ui-action);
-    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
-    color: var(--ui-on-action);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 

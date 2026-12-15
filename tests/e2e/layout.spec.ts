@@ -96,9 +96,11 @@ test.describe('the frame at 923x836', () => {
     await prepare(context);
     await page.goto('/');
 
-    const quick = page.locator('.quick-start-input');
-    const error = page.locator('.quick-start-error');
+    await page.locator('.shell-urgent-btn').click();
+    const quick = page.locator('.urgent-dialog .quick-start-input');
+    const error = page.locator('.urgent-dialog .quick-start-error');
     const hint = page.locator('#quick-start-keys');
+    await expect(quick).toBeVisible();
 
     // Focusing QuickStart exposes its accessible sr-only keyboard hint cleanly
     // without popping up overflow layout boxes or clipping the right rail.
@@ -134,17 +136,20 @@ test.describe('the frame at 923x836', () => {
     await prepare(context);
     await page.goto('/');
 
-    const quick = page.locator('.quick-start-input');
+    await page.locator('.shell-urgent-btn').click();
+    const quick = page.locator('.urgent-dialog .quick-start-input');
+    await expect(quick).toBeVisible();
+    await quick.evaluate((element) => element.removeAttribute('placeholder'));
+    await expect(quick).toHaveAccessibleName('Quick start: task to start now');
+    await page.keyboard.press('Escape');
+
     await page.locator('.habits-add-toggle').click();
     const habit = page.locator('.habits-input');
     await expect(habit).toBeVisible();
 
     // Take the hints away. The real label (or explicit name) still names the
     // field; the placeholder was never the only accessible name.
-    await quick.evaluate((element) => element.removeAttribute('placeholder'));
     await habit.evaluate((element) => element.removeAttribute('placeholder'));
-
-    await expect(quick).toHaveAccessibleName('Quick start: task to start now');
     await expect(habit).toHaveAccessibleName('New habit');
   });
 
@@ -155,20 +160,23 @@ test.describe('the frame at 923x836', () => {
     await prepare(context);
     await page.goto('/');
 
-    const quick = page.locator('.quick-start-input');
+    await page.locator('.shell-urgent-btn').click();
+    const quick = page.locator('.urgent-dialog .quick-start-input');
+    await expect(quick).toBeVisible();
     // "Read the book" has no duration and needs none; the block is created at
     // the present quarter hour and its session is opened on creation.
     await quick.fill('Read the book');
     await quick.press('Enter');
 
-    const notice = page.locator('.quick-start-notice');
-    await expect(notice).toBeVisible();
-    await expect(notice).toContainText('Running now: Read the book');
-    await expect(notice).toHaveAttribute('role', 'status');
-
     await expect(page.locator('.day-grid')).toContainText('Read the book');
     await expect(page.locator('.current-strip')).toContainText('Read the book');
     await expect(page.locator('.current-strip')).toContainText('Stop');
     await expect(page.locator('.current-strip')).toContainText('CURRENT', { ignoreCase: true });
+
+    await page.locator('.shell-urgent-btn').click();
+    const notice = page.locator('.urgent-dialog .quick-start-notice');
+    await expect(notice).toBeVisible();
+    await expect(notice).toContainText('Running now: Read the book');
+    await expect(notice).toHaveAttribute('role', 'status');
   });
 });

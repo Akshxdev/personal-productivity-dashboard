@@ -33,7 +33,9 @@ export type IconName =
   | 'undo'
   | 'chevron'
   | 'alerts'
-  | 'more';
+  | 'more'
+  | 'urgent'
+  | 'download';
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
   name: IconName;
@@ -186,6 +188,15 @@ function paths(name: IconName) {
           <circle cx="4" cy="8" r="1.15" fill="currentColor" stroke="none" />
           <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
           <circle cx="12" cy="8" r="1.15" fill="currentColor" stroke="none" />
+        </>
+      );
+    case 'urgent':
+      return <path d="M9 2.25 4.25 9h3.75L7 13.75 11.75 7H8l1-4.75Z" />;
+    case 'download':
+      return (
+        <>
+          <path d="M8 2.75v7.25m0 0-2.75-2.75M8 10l2.75-2.75" />
+          <path d="M3.25 12.75h9.5" />
         </>
       );
   }

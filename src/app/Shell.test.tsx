@@ -148,15 +148,15 @@ describe('Shell at the three widths', () => {
       rightRail.indexOf('class="radio"'),
     );
 
-    // The centre is the real day: strip, quick start, grid and now line.
+    // The centre is the real day: strip, Urgent & Schedule task actions, grid and now line.
     expect(html).toContain('current-strip');
-    expect(html).toContain('quick-start');
+    expect(html).toContain('shell-urgent-btn');
     expect(html).toContain('class="day-grid"');
     expect(html).toContain('now-line');
     expect(html).toContain('00:00');
 
     // The header's three tabs — Day, Week and Cadence — with no visual keycap
-    // glyphs, plus the sage primary action and the manual button.
+    // glyphs, plus the timeline amber primary action, Urgent, and expanded header tools.
     expect(html).toContain('role="tablist"');
     expect(html).toContain('aria-label="View"');
     expect(occurrences(html, 'data-slot="tabs-tab"')).toBe(3);
@@ -166,15 +166,19 @@ describe('Shell at the three widths', () => {
     expect(html).not.toContain('>Month<');
     expect(html).not.toContain('shell-tab-key');
     expect(html).toContain('class="shell-add-block motion-press"');
-    expect(html).toContain('aria-label="Add block"');
+    expect(html).toContain('aria-label="Schedule task"');
     expect(html).toContain('aria-label="Open the manual"');
   });
 
-  it('carries the alerts control and more-actions export menu in the header', () => {
+  it('carries the expanded Alerts, Guide, Storage and Export .ics controls in the header', () => {
     const html = renderShell(1280, SEEN);
 
     expect(html).toContain('aria-label="Alert settings"');
-    expect(html).toContain('aria-label="More actions"');
+    expect(html).toContain('aria-label="Export calendar (.ics)"');
+    expect(html).toContain('>Alerts<');
+    expect(html).toContain('>Guide<');
+    expect(html).toContain('>Storage<');
+    expect(html).toContain('>Export .ics<');
     expect(html).not.toContain('shell-export-note');
 
     // With no plan read there is nothing to say, so the banner draws nothing.
@@ -343,7 +347,7 @@ describe("the day view's present panel, rail and drawers", () => {
     return css.slice(start, end + 1);
   }
 
-  it('groups the strip and the quick-start in the top-of-timeline bar above the grid', () => {
+  it('groups the strip, Urgent trigger, and Schedule task in the top-of-timeline bar above the grid', () => {
     const html = renderShell(1280, SEEN);
     expect(occurrences(html, 'data-slot="focus-timer"')).toBe(1);
     const presentStart = html.indexOf('class="shell-present shell-timeline-bar"');
@@ -353,16 +357,16 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(presentStart).toBeLessThan(scrollStart);
     const present = html.slice(presentStart, scrollStart);
     const stripAt = present.indexOf('current-strip');
-    const quickAt = present.indexOf('quick-start');
+    const actionsAt = present.indexOf('shell-timeline-actions');
     expect(stripAt).toBeGreaterThan(-1);
-    expect(quickAt).toBeGreaterThan(stripAt);
+    expect(actionsAt).toBeGreaterThan(stripAt);
+    expect(present).toContain('shell-urgent-btn');
+    expect(present).toContain('shell-add-block');
     expect(present).not.toContain('now-line');
     expect(present).not.toContain('day-grid');
     // The timeline keeps the only mark of the present minute inside the day scroll.
     expect(occurrences(html, 'class="now-line"')).toBe(1);
     expect(html.indexOf('class="now-line"')).toBeGreaterThan(scrollStart);
-    expect(html).toMatch(/<label[^>]*for="quick-start-input"[^>]*>Quick start<\/label>/);
-    expect(html).not.toMatch(/<label[^>]*for="quick-start-input"[^>]*>now<\/label>/);
   });
 
   it('keeps Activity log one click away in the right rail and keeps day-nav controls in the timeline bar', () => {
@@ -440,9 +444,9 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(ownRule('.shell-progress-pct')).toContain('color: var(--ui-accent)');
   });
 
-  it('styles the Add block primary action with botanical sage and press motion', () => {
-    expect(css).toMatch(/\.shell-add-block \{[^}]*background: var\(--ui-action\)/);
-    expect(css).toMatch(/\.shell-add-block \{[^}]*color: var\(--ui-on-action\)/);
+  it('styles the Schedule task primary action with warm Stitch amber and press motion', () => {
+    expect(css).toMatch(/\.shell-add-block \{[^}]*background: var\(--ui-accent\)/);
+    expect(css).toMatch(/\.shell-add-block \{[^}]*color: var\(--ui-on-accent\)/);
     const html = renderShell(1280, SEEN);
     expect(html).toContain('class="shell-add-block motion-press"');
   });

@@ -56,6 +56,7 @@
      wash for the current-week band and active tints. */
   --ui-accent: #e09f3e;
   --ui-accent-soft: #2b2212;
+  --ui-accent-tint: rgb(224 159 62 / 14%);
   --ui-on-accent: #1a1405;
 
   /* Lively Stitch botanical sage for primary CTA fills, completed habits and

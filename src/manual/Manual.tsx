@@ -754,9 +754,11 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
 export interface ManualButtonProps {
   onOpen: () => void;
   buttonRef?: Ref<HTMLButtonElement> | undefined;
+  /** Visible compact label shown beside the `?` mark in expanded toolbars. */
+  label?: string;
 }
 
-export function ManualButton({ onOpen, buttonRef }: ManualButtonProps) {
+export function ManualButton({ onOpen, buttonRef, label }: ManualButtonProps) {
   return (
     <button
       type="button"
@@ -766,7 +768,16 @@ export function ManualButton({ onOpen, buttonRef }: ManualButtonProps) {
       aria-label="Open the manual"
       title="Open the manual"
     >
-      ?
+      {label ? (
+        <>
+          <span className="manual-open-mark" aria-hidden="true">
+            ?
+          </span>
+          <span className="shell-tool-label">{label}</span>
+        </>
+      ) : (
+        '?'
+      )}
     </button>
   );
 }

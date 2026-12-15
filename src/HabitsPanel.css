@@ -573,9 +573,9 @@
   min-block-size: 34px;
   block-size: 34px;
   padding: 0 14px;
-  border-color: var(--ui-action);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font-family: var(--ui-sans);
   font-size: var(--ui-type-meta);
   font-weight: 600;
@@ -584,9 +584,9 @@
 
 @media (hover: hover) and (pointer: fine) {
   .habits-modal-add-row .panel-button:hover:not(:disabled) {
-    border-color: var(--ui-action);
-    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
-    color: var(--ui-on-action);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 
@@ -954,17 +954,17 @@
 }
 
 .habits-dialog-submit {
-  border-color: var(--ui-action);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .habits-dialog-submit:hover:not(:disabled) {
-    border-color: var(--ui-action);
-    background: color-mix(in srgb, var(--ui-action) 86%, var(--ui-ink));
-    color: var(--ui-on-action);
+    border-color: var(--ui-accent);
+    background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+    color: var(--ui-on-accent);
   }
 }
 

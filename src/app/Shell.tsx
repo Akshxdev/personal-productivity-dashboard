@@ -1,6 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@ui-sdk/react/dialog';
+import {
   Drawer,
   DrawerBackdrop,
   DrawerClose,
@@ -8,7 +16,6 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from '@ui-sdk/react/drawer';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@ui-sdk/react/menu';
 import { Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable';
 import { useShortcut, useShortcutHint } from '@ui-sdk/react/shortcuts';
 import {
@@ -187,8 +194,16 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   );
 }
 
-/** Top-of-timeline status strip, day switcher, and inline quick-start bar. */
-function FocusTimerCard({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
+/** Top-of-timeline status strip, day switcher, and Urgent / Schedule task actions. */
+function FocusTimerCard({
+  ws,
+  onToday,
+  onOpenUrgent,
+}: {
+  ws: Workspace;
+  onToday: () => void;
+  onOpenUrgent: () => void;
+}) {
   return (
     <div
       className="shell-present shell-timeline-bar"
@@ -248,37 +263,112 @@ function FocusTimerCard({ ws, onToday }: { ws: Workspace; onToday: () => void })
         />
       </div>
 
-      <QuickStart
-        title={ws.quickTitle}
-        busy={ws.quickBusy || ws.interrupt !== null}
-        error={ws.quickError}
-        running={
-          ws.present.state === 'current'
-            ? {
-                title:
-                  ws.present.named?.title ??
-                  ws.present.openSession?.title ??
-                  'This block',
-              }
-            : null
-        }
-        inputRef={ws.quickInputRef}
-        onTitleChange={(value) => {
-          ws.setQuickTitle(value);
-          if (ws.quickError) ws.setQuickError(null);
-        }}
-        onStart={ws.handleQuickStart}
-      />
+      <div className="shell-timeline-actions">
+        <button
+          type="button"
+          className="shell-urgent-btn motion-press"
+          onClick={onOpenUrgent}
+          disabled={ws.sealed || ws.quickBusy || ws.interrupt !== null}
+          aria-label="Urgent"
+          title={ws.sealed ? 'This day is sealed' : 'Start an urgent task right now'}
+        >
+          <Icon name="urgent" size={16} />
+          <span>Urgent</span>
+        </button>
+        <button
+          type="button"
+          className="shell-add-block motion-press"
+          onClick={ws.requestAddBlock}
+          disabled={ws.sealed}
+          aria-label="Schedule task"
+          title={ws.sealed ? 'This day is sealed' : 'Schedule a task on the timeline'}
+        >
+          <span className="shell-add-block-plus" aria-hidden="true">
+            +
+          </span>
+          <span className="shell-add-block-word">Schedule task</span>
+        </button>
+      </div>
     </div>
   );
 }
 
 /** The centre's Day view: sleek top bar above the scrollable 24-hour timeline. */
 function DaySurface({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
+  const [urgentOpen, setUrgentOpen] = useState(false);
+  const wasUrgentBusy = useRef(false);
+
+  useEffect(() => {
+    if (ws.interrupt !== null) {
+      setUrgentOpen(false);
+      wasUrgentBusy.current = false;
+      return;
+    }
+    const prevBusy = wasUrgentBusy.current;
+    wasUrgentBusy.current = ws.quickBusy;
+    if (prevBusy && !ws.quickBusy && !ws.quickError && ws.quickTitle === '') {
+      setUrgentOpen(false);
+    }
+  }, [ws.interrupt, ws.quickBusy, ws.quickError, ws.quickTitle]);
+
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
-      <FocusTimerCard ws={ws} onToday={onToday} />
+      <FocusTimerCard
+        ws={ws}
+        onToday={onToday}
+        onOpenUrgent={() => setUrgentOpen(true)}
+      />
+
+      <Dialog
+        open={urgentOpen}
+        onOpenChange={(next) => {
+          setUrgentOpen(next);
+          if (!next && ws.quickError) ws.setQuickError(null);
+        }}
+      >
+        <DialogBackdrop className="habits-dialog-backdrop" />
+        <DialogContent className="habits-dialog urgent-dialog">
+          <div className="habits-dialog-head">
+            <div className="urgent-dialog-title-row">
+              <Icon name="urgent" size={16} className="urgent-dialog-icon" />
+              <DialogTitle className="habits-dialog-title">Start urgent task</DialogTitle>
+            </div>
+            <DialogClose className="habits-dialog-close" aria-label="Close">
+              ×
+            </DialogClose>
+          </div>
+          <DialogDescription className="habits-dialog-desc">
+            Starts right now at the current quarter hour. If a session is running, you can park or
+            reschedule it next.
+          </DialogDescription>
+          <QuickStart
+            title={ws.quickTitle}
+            busy={ws.quickBusy || ws.interrupt !== null}
+            error={ws.quickError}
+            running={
+              ws.present.state === 'current'
+                ? {
+                    title:
+                      ws.present.named?.title ??
+                      ws.present.openSession?.title ??
+                      'This block',
+                  }
+                : null
+            }
+            inputRef={ws.quickInputRef}
+            autoFocus
+            placeholder="What needs attention right now?"
+            submitLabel="Start now"
+            onCancel={() => setUrgentOpen(false)}
+            onTitleChange={(value) => {
+              ws.setQuickTitle(value);
+              if (ws.quickError) ws.setQuickError(null);
+            }}
+            onStart={ws.handleQuickStart}
+          />
+        </DialogContent>
+      </Dialog>
 
       <div className="shell-day-scroll" ref={ws.scrollRef}>
         <DayGrid
@@ -878,20 +968,6 @@ export function Shell() {
                 );
               })()}
               <div className="shell-head-controls">
-                <button
-                  type="button"
-                  className="shell-add-block motion-press"
-                  onClick={ws.requestAddBlock}
-                  disabled={ws.sealed}
-                  aria-label="Add block"
-                  title={ws.sealed ? 'This day is sealed' : 'Add a block to the day on screen'}
-                >
-                  <span className="shell-add-block-plus" aria-hidden="true">
-                    +
-                  </span>
-                  <span className="shell-add-block-word">Add block</span>
-                </button>
-                <span className="shell-head-divider" aria-hidden="true" />
                 <AlertsControl
                   enabled={pageAlerts.enabled}
                   sound={pageAlerts.sound}
@@ -902,6 +978,7 @@ export function Shell() {
                 />
                 <ManualButton
                   buttonRef={manualButtonRef}
+                  label="Guide"
                   onOpen={() => {
                     setManualReopened(true);
                     setManualOpen(true);
@@ -915,39 +992,27 @@ export function Shell() {
                   triggerText={
                     <>
                       <Icon name="storage" size={16} />
-                      <span className="visually-hidden">Storage</span>
+                      <span className="shell-tool-label">Storage</span>
                     </>
                   }
-                  triggerClassName="shell-tool shell-icon-btn shell-storage-trigger"
+                  triggerClassName="shell-tool shell-storage-trigger"
                   open={storageOpen}
                   onOpenChange={setStorageOpen}
                 >
                   <StoragePanel storage={storage} />
                 </RailDrawer>
                 {snapshotScope !== null ? (
-                  <Menu
-                    onAction={(value) => {
-                      if (value === 'export') exportSnapshot();
-                    }}
+                  <button
+                    type="button"
+                    className="shell-tool shell-more-trigger motion-press"
+                    onClick={exportSnapshot}
+                    disabled={!canExport}
+                    aria-label="Export calendar (.ics)"
+                    title="One-way calendar snapshot (.ics) for Google, Apple, or Outlook Calendar"
                   >
-                    <MenuTrigger
-                      className="shell-tool shell-icon-btn shell-more-trigger"
-                      aria-label="More actions"
-                      title="More actions"
-                    >
-                      <Icon name="more" size={16} />
-                      <span className="visually-hidden">More actions</span>
-                    </MenuTrigger>
-                    <MenuContent className="shell-menu" align="end" aria-label="More actions">
-                      <MenuItem
-                        value="export"
-                        disabled={!canExport}
-                        title="One-way calendar snapshot for Google, Apple, or Outlook Calendar"
-                      >
-                        Export calendar (.ics)
-                      </MenuItem>
-                    </MenuContent>
-                  </Menu>
+                    <Icon name="download" size={16} />
+                    <span className="shell-tool-label">Export .ics</span>
+                  </button>
                 ) : null}
               </div>
             </div>
