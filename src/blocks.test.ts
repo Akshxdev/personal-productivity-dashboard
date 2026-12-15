@@ -19,6 +19,7 @@ import {
   resizeRangeTop,
   roundRangeToGrid,
   snapMinutes,
+  snappedDeltaMinutes,
   snappedMinutesAtOffset,
 } from './blocks';
 
@@ -294,6 +295,16 @@ describe('snapping, exact and back', () => {
   it('clamps an offset outside the day', () => {
     expect(minutesAtOffset(-100, 54)).toBe(0);
     expect(minutesAtOffset(10_000, 54)).toBe(DAY_MINUTES);
+  });
+
+  it('preserves signed deltas (both upward negative and downward positive) in snappedDeltaMinutes', () => {
+    expect(snappedDeltaMinutes(-54, 54)).toBe(-60);
+    expect(snappedDeltaMinutes(-13.5, 54)).toBe(-15);
+    expect(snappedDeltaMinutes(0, 54)).toBe(0);
+    expect(snappedDeltaMinutes(54, 54)).toBe(60);
+    expect(snappedDeltaMinutes(-13, 54, 1)).toBe(-14);
+    expect(snappedDeltaMinutes(-20, 0)).toBe(0);
+    expect(snappedDeltaMinutes(Number.NaN, 54)).toBe(0);
   });
 
   it('rounds a preview back to the quarter-hour record', () => {

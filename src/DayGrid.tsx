@@ -36,6 +36,7 @@ import {
   resizeRange,
   resizeRangeTop,
   roundRangeToGrid,
+  snappedDeltaMinutes,
   snappedMinutesAtOffset,
   type MinuteRange,
   type PushPlan,
@@ -925,6 +926,8 @@ export function DayGrid({
 
       dragCleanup.current?.();
       const element = event.currentTarget;
+      const scrollContainer = element.closest('.shell-day-scroll');
+      const downScrollTop = scrollContainer?.scrollTop ?? 0;
       const downY = event.clientY;
       const origin: MinuteRange = { startMin: block.startMin, endMin: block.endMin };
       let started = false;
@@ -948,7 +951,8 @@ export function DayGrid({
         },
         onMove: (sample) => {
           const step = sample.event.shiftKey ? 1 : SNAP_MINUTES;
-          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT, step);
+          const scrollDelta = (scrollContainer?.scrollTop ?? 0) - downScrollTop;
+          const delta = snappedDeltaMinutes(sample.y - downY + scrollDelta, HOUR_HEIGHT, step);
           const range =
             mode === 'move'
               ? moveRange(origin, delta, step)
@@ -1191,6 +1195,8 @@ export function DayGrid({
 
       dragCleanup.current?.();
       const element = event.currentTarget;
+      const scrollContainer = element.closest('.shell-day-scroll');
+      const downScrollTop = scrollContainer?.scrollTop ?? 0;
       const downY = event.clientY;
       const origin: MinuteRange = { startMin: current.startMin, endMin: current.endMin };
 
@@ -1199,7 +1205,8 @@ export function DayGrid({
         cancelOnEscape: true,
         onMove: (sample) => {
           const step = sample.event.shiftKey ? 1 : SNAP_MINUTES;
-          const delta = snappedMinutesAtOffset(sample.y - downY, HOUR_HEIGHT, step);
+          const scrollDelta = (scrollContainer?.scrollTop ?? 0) - downScrollTop;
+          const delta = snappedDeltaMinutes(sample.y - downY + scrollDelta, HOUR_HEIGHT, step);
           updateDraftRange(
             edge === 'end' ? resizeRange(origin, delta, step) : resizeRangeTop(origin, delta, step),
           );

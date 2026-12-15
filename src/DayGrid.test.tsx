@@ -273,6 +273,19 @@ describe('the timeline editor', () => {
     expect(body).toContain('event.altKey');
   });
 
+  it('computes signed drag deltas and scroll compensation in beginDrag and beginDraftResize', () => {
+    const moveBody = handlerBody(gridSource, 'beginDrag');
+    const draftResizeBody = handlerBody(gridSource, 'beginDraftResize');
+
+    expect(moveBody).toContain('snappedDeltaMinutes(');
+    expect(moveBody).not.toContain('snappedMinutesAtOffset(sample.y - downY');
+    expect(moveBody).toContain('scrollDelta');
+
+    expect(draftResizeBody).toContain('snappedDeltaMinutes(');
+    expect(draftResizeBody).not.toContain('snappedMinutesAtOffset(sample.y - downY');
+    expect(draftResizeBody).toContain('scrollDelta');
+  });
+
   it('lets the newest edit own Ctrl+Z: a removal drops the older move offer', () => {
     const body = handlerBody(gridSource, 'runRemove');
 

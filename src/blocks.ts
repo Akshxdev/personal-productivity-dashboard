@@ -155,6 +155,18 @@ export function snappedMinutesAtOffset(
   return snapMinutes(minutesAtOffset(offsetPx, hourHeight), step);
 }
 
+/** Signed delta in minutes for a vertical drag distance, preserving negative (upward) drags. */
+export function snappedDeltaMinutes(
+  deltaPx: number,
+  hourHeight: number,
+  step: number = SNAP_MINUTES,
+): number {
+  if (!Number.isFinite(deltaPx) || !Number.isFinite(hourHeight) || hourHeight <= 0) {
+    return 0;
+  }
+  return snapMinutes((deltaPx / hourHeight) * 60, step);
+}
+
 /** The top edge of a block, in pixels from the top of the grid. */
 export function blockTop(startMin: number, hourHeight: number): number {
   return (startMin / 60) * hourHeight;
