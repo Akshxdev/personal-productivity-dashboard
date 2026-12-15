@@ -383,7 +383,7 @@ body {
 .block {
   position: absolute;
   left: 0;
-  padding: 5px 10px 8px;
+  padding: 4px 10px 8px;
   overflow: hidden;
   background: color-mix(in srgb, var(--ui-action) 4%, var(--panel));
   border: 1px solid var(--ui-border-subtle);
@@ -401,6 +401,10 @@ body {
     border-color var(--ui-motion-fast) var(--ui-ease-out),
     box-shadow var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.block:not(.block-draft):not([data-editing='true']) {
+  container-type: inline-size;
 }
 
 .block-head {
@@ -559,7 +563,6 @@ body {
    so a short block drops the size of its type and hides the caption. The dashed
    edge and the aria-label still carry the overlap. */
 .block[data-compact='true'] {
-  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -607,7 +610,15 @@ body {
 }
 
 .block[data-compact='true'] .block-overlap {
-  display: none;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+}
+
+@container (max-width: 170px) {
+  .block[data-compact='true'] .block-overlap,
+  .block-overlap {
+    display: none;
+  }
 }
 
 /* A block whose time has not come carries its state in the compact caption. */
@@ -753,11 +764,11 @@ body {
 }
 
 .block-handle-start::after {
-  top: 2px;
+  top: 1px;
 }
 
 .block-handle-end::after {
-  bottom: 2px;
+  bottom: 1px;
 }
 
 .block:focus-visible .block-handle::after,
@@ -775,9 +786,10 @@ body {
 }
 
 .block-time {
-  margin: 2px 0 0;
+  margin: 1px 0 0;
   font-family: var(--mono);
   font-size: var(--ui-type-data);
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
@@ -5844,6 +5856,55 @@ html[data-input-modality='pointer'] .block-action-btn:active {
 
 html[data-input-modality='pointer'] .block-actions-trigger:active {
   transform: scale(0.97);
+}
+
+@container (max-width: 280px) {
+  .block-quick-toggle-label {
+    display: none;
+  }
+
+  .block-quick-toggle {
+    inline-size: 22px;
+    padding: 0;
+  }
+
+  .block-head-right {
+    gap: 4px;
+  }
+
+  .block-overlap {
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .block-actions-trigger {
+    inline-size: 22px;
+  }
+}
+
+@container (max-width: 170px) {
+  .block[data-compact='true'] .block-overlap,
+  .block-overlap {
+    display: none;
+  }
+}
+
+@container (max-width: 120px) {
+  .block .block-head,
+  .block[data-compact='true'] .block-head {
+    gap: 3px;
+    margin-inline: -5px;
+  }
+
+  .block .block-quick-toggle,
+  .block[data-compact='true'] .block-quick-toggle {
+    display: none;
+  }
+
+  .block .block-actions-trigger,
+  .block[data-compact='true'] .block-actions-trigger {
+    inline-size: 18px;
+  }
 }
 
 /* The menu is the SDK's behaviour with our look: raised surface, ink text,

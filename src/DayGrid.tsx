@@ -29,8 +29,9 @@ import {
   blockTop,
   clampRange,
   conflictIds,
-  createRange,
+  fitCreateRange,
   layoutDay,
+  minVisualSpanMinutes,
   moveRange,
   nextFreeRange,
   overlapsOf,
@@ -1164,7 +1165,7 @@ export function DayGrid({
     setHoverMin(null);
     // An unsaved draft stays until the person deliberately starts another.
     // That keeps a failed write from deadlocking creation for the session.
-    const range = createRange(minute);
+    const range = fitCreateRange(minute, blocks);
     const next: DraftBlock = {
       id: `draft-${crypto.randomUUID()}`,
       startMin: range.startMin,
@@ -1175,7 +1176,7 @@ export function DayGrid({
     };
     draftRef.current = next;
     setDraft(next);
-  }, []);
+  }, [blocks]);
 
   /**
    * The title field is a field, not a keyboard trap: typing keys stay typing,
@@ -1420,7 +1421,7 @@ export function DayGrid({
     if (draft) {
       ranges.push({ id: draft.id, startMin: draft.startMin, endMin: draft.endMin });
     }
-    return layoutDay(ranges);
+    return layoutDay(ranges, minVisualSpanMinutes(HOUR_HEIGHT));
   }, [displayedBlocks, draft]);
 
   const columnStyle = useCallback(
@@ -1483,9 +1484,9 @@ export function DayGrid({
       const startMin = Math.max(0, Math.min(DAY_MINUTES - duration, hoverMin));
       return { startMin, endMin: startMin + duration };
     }
-    const candidate = createRange(hoverMin);
+    const candidate = fitCreateRange(hoverMin, displayedBlocks);
     const overlapsExisting = displayedBlocks.some(
-      (b) => candidate.startMin < b.endMin && candidate.endMin > b.startMin,
+      (b) => !b.interrupted && candidate.startMin < b.endMin && candidate.endMin > b.startMin,
     );
     return overlapsExisting ? null : candidate;
   }, [displayedBlocks, drag, draft, hoverMin, placingItem, sealed]);

@@ -8,7 +8,9 @@ import {
   clampRange,
   conflictIds,
   createRange,
+  fitCreateRange,
   layoutDay,
+  minVisualSpanMinutes,
   minutesAtOffset,
   moveRange,
   nextFreeRange,
@@ -87,6 +89,44 @@ describe('createRange', () => {
   it('does not start a block so late that it leaves the day', () => {
     expect(createRange(DAY_MINUTES)).toEqual({ startMin: 1425, endMin: 1440 });
     expect(createRange(1430)).toEqual({ startMin: 1425, endMin: 1440 });
+  });
+});
+
+describe('fitCreateRange', () => {
+  it('uses the default 30m duration in open space', () => {
+    expect(fitCreateRange(14 * 60 + 45, [])).toEqual({
+      startMin: 14 * 60 + 45,
+      endMin: 15 * 60 + 15,
+    });
+  });
+
+  it('clamps to 15m inside a 15m gap right before another block', () => {
+    expect(
+      fitCreateRange(14 * 60 + 45, [{ id: 'next', startMin: 15 * 60, endMin: 16 * 60 }]),
+    ).toEqual({
+      startMin: 14 * 60 + 45,
+      endMin: 15 * 60,
+    });
+  });
+
+  it('keeps 30m when a 30m gap exists before another block', () => {
+    expect(
+      fitCreateRange(14 * 60 + 30, [{ id: 'next', startMin: 15 * 60, endMin: 16 * 60 }]),
+    ).toEqual({
+      startMin: 14 * 60 + 30,
+      endMin: 15 * 60,
+    });
+  });
+
+  it('ignores interrupted blocks when fitting a gap', () => {
+    expect(
+      fitCreateRange(14 * 60 + 45, [
+        { id: 'parked', startMin: 15 * 60, endMin: 16 * 60, interrupted: true },
+      ]),
+    ).toEqual({
+      startMin: 14 * 60 + 45,
+      endMin: 15 * 60 + 15,
+    });
   });
 });
 
@@ -227,6 +267,13 @@ describe('blockHeight', () => {
   });
 });
 
+describe('minVisualSpanMinutes', () => {
+  it('derives the visual minimum span for 54px/hr and guards invalid heights', () => {
+    expect(minVisualSpanMinutes(54)).toBe(29);
+    expect(minVisualSpanMinutes(0)).toBe(MIN_DURATION_MINUTES);
+  });
+});
+
 describe('layoutDay', () => {
   it('gives two overlapping blocks two columns of half width each', () => {
     const layout = layoutDay([
@@ -275,6 +322,33 @@ describe('layoutDay', () => {
 
   it('leaves an empty day empty', () => {
     expect(layoutDay([]).size).toBe(0);
+  });
+
+  it('splits adjacent 15m blocks into columns without marking conflicts when given minVisualSpanMinutes(54)', () => {
+    const blocks = [
+      { id: 'a', startMin: 600, endMin: 615 },
+      { id: 'b', startMin: 615, endMin: 630 },
+      { id: 'c', startMin: 630, endMin: 645 },
+    ];
+    const layout = layoutDay(blocks, minVisualSpanMinutes(54));
+
+    expect(conflictIds(blocks).size).toBe(0);
+    expect(layout.get('a')).toMatchObject({ column: 0, columns: 2, left: 0, width: 50 });
+    expect(layout.get('b')).toMatchObject({ column: 1, columns: 2, left: 50, width: 50 });
+    expect(layout.get('c')).toMatchObject({ column: 0, columns: 2, left: 0, width: 50 });
+  });
+
+  it('keeps adjacent 30m blocks full width under minVisualSpanMinutes(54)', () => {
+    const layout = layoutDay(
+      [
+        { id: 'a', startMin: 660, endMin: 690 },
+        { id: 'b', startMin: 690, endMin: 720 },
+      ],
+      minVisualSpanMinutes(54),
+    );
+
+    expect(layout.get('a')).toMatchObject({ column: 0, columns: 1, left: 0, width: 100 });
+    expect(layout.get('b')).toMatchObject({ column: 0, columns: 1, left: 0, width: 100 });
   });
 });
 

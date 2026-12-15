@@ -72,6 +72,33 @@ export function createRange(
 }
 
 /**
+ * Clamp a newly clicked draft or hover slot to the free gap before the next
+ * scheduled block, keeping at least MIN_DURATION_MINUTES.
+ */
+export function fitCreateRange(
+  clickedMinute: number,
+  blocks: readonly RangeLike[],
+  durationMinutes: number = DEFAULT_DURATION_MINUTES,
+): MinuteRange {
+  const startMin = clamp(
+    snapMinutes(clickedMinute),
+    0,
+    DAY_MINUTES - MIN_DURATION_MINUTES,
+  );
+  let maxEnd = Math.min(DAY_MINUTES, startMin + durationMinutes);
+  for (const block of blocks) {
+    if (block.interrupted) continue;
+    if (block.startMin > startMin && block.startMin < maxEnd) {
+      maxEnd = block.startMin;
+    }
+  }
+  return clampRange({
+    startMin,
+    endMin: Math.max(startMin + MIN_DURATION_MINUTES, maxEnd),
+  });
+}
+
+/**
  * Move a block by a minute offset, keeping its duration. Used by pointer drag
  * and by ArrowUp/ArrowDown.
  */
@@ -178,6 +205,17 @@ export function blockHeight(range: MinuteRange, hourHeight: number): number {
   return Math.max(MIN_BLOCK_HEIGHT_PX, ((span.endMin - span.startMin) / 60) * hourHeight - 4);
 }
 
+/**
+ * Minimum time span in minutes needed so consecutive minimum-height blocks
+ * stay visually clear of each other at a given hourHeight.
+ */
+export function minVisualSpanMinutes(hourHeight: number): number {
+  if (!Number.isFinite(hourHeight) || hourHeight <= 0) {
+    return MIN_DURATION_MINUTES;
+  }
+  return Math.max(MIN_DURATION_MINUTES, Math.ceil(((MIN_BLOCK_HEIGHT_PX + 2) / hourHeight) * 60));
+}
+
 /** Half-open overlap: a block ending at 10:00 and one starting at 10:00 are adjacent, not conflicting. */
 export function rangesOverlap(
   aStart: number,
@@ -237,13 +275,21 @@ export interface BlockColumn {
  * Percentages, not pixels: the grid width is not known here and the same
  * layout must hold when the window is resized.
  */
-export function layoutDay(blocks: readonly RangeLike[]): Map<string, BlockColumn> {
+export function layoutDay(
+  blocks: readonly RangeLike[],
+  minSpanMinutes: number = 0,
+): Map<string, BlockColumn> {
   const ordered = [...blocks].sort(
     (a, b) =>
       a.startMin - b.startMin ||
       a.endMin - b.endMin ||
       a.id.localeCompare(b.id),
   );
+
+  const effectiveMinSpan =
+    Number.isFinite(minSpanMinutes) && minSpanMinutes > 0 ? minSpanMinutes : 0;
+  const visualEnd = (block: RangeLike) =>
+    Math.max(block.endMin, block.startMin + effectiveMinSpan);
 
   const layout = new Map<string, BlockColumn>();
   let cluster: RangeLike[] = [];
@@ -255,12 +301,13 @@ export function layoutDay(blocks: readonly RangeLike[]): Map<string, BlockColumn
     const columnEnds: number[] = [];
     const assigned = new Map<string, number>();
     for (const block of cluster) {
-      let column = columnEnds.findIndex((end) => end <= block.startMin);
+      const end = visualEnd(block);
+      let column = columnEnds.findIndex((colEnd) => colEnd <= block.startMin);
       if (column === -1) {
         column = columnEnds.length;
-        columnEnds.push(block.endMin);
+        columnEnds.push(end);
       } else {
-        columnEnds[column] = block.endMin;
+        columnEnds[column] = end;
       }
       assigned.set(block.id, column);
     }
@@ -284,7 +331,7 @@ export function layoutDay(blocks: readonly RangeLike[]): Map<string, BlockColumn
   for (const block of ordered) {
     if (cluster.length > 0 && block.startMin >= clusterEnd) flush();
     cluster.push(block);
-    clusterEnd = Math.max(clusterEnd, block.endMin);
+    clusterEnd = Math.max(clusterEnd, visualEnd(block));
   }
   flush();
 
