@@ -41,6 +41,12 @@ const END_RECORD_BYTES = 22;
 const MAX_COMMENT_BYTES = 0xffff;
 /** ZIP stores sizes as 32-bit fields. One archive, one memory budget. */
 export const MAX_ARCHIVE_BYTES = 0xffffffff;
+/**
+ * A backup holds three files. Reading far more entries than that only gives a
+ * malformed archive more headers to point at the same bytes, so keep a small
+ * ceiling that still leaves room for archive tools that add metadata.
+ */
+export const MAX_ZIP_ENTRIES = 64;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -228,6 +234,11 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
   const centralOffset = view.getUint32(end + 16, true);
   const commentLength = view.getUint16(end + 20, true);
 
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new ZipError(
+      `The archive holds ${entryCount} files, more than the ${MAX_ZIP_ENTRIES} this build reads.`,
+    );
+  }
   if (end + END_RECORD_BYTES + commentLength !== bytes.length) {
     throw new ZipError(
       'The archive is truncated: bytes are missing after its end record.',
@@ -240,6 +251,9 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
   }
 
   const entries: ZipEntry[] = [];
+  const seenNames = new Set<string>();
+  /** Byte spans already claimed by an entry's local header and data. */
+  const seenRanges: Array<{ start: number; end: number }> = [];
   let cursor = centralOffset;
   for (let index = 0; index < entryCount; index += 1) {
     if (cursor + CENTRAL_HEADER_BYTES > end) {
@@ -265,6 +279,11 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     const name = readName(bytes, nameStart, nameLength);
     cursor = nameStart + nameLength + extraLength + entryCommentLength;
 
+    if (seenNames.has(name)) {
+      throw new ZipError(`The archive lists "${name}" more than once.`);
+    }
+    seenNames.add(name);
+
     if (method !== 0) {
       throw new ZipError(
         `"${name}" is compressed with method ${method}. This build only reads stored files.`,
@@ -284,6 +303,14 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     if (dataEnd > bytes.length) {
       throw new ZipError(`The archive is truncated: "${name}" is cut short.`);
     }
+    for (const range of seenRanges) {
+      if (localOffset < range.end && range.start < dataEnd) {
+        throw new ZipError(
+          `The archive is malformed: "${name}" overlaps the bytes of another entry.`,
+        );
+      }
+    }
+    seenRanges.push({ start: localOffset, end: dataEnd });
     if (
       readName(bytes, localOffset + LOCAL_HEADER_BYTES, localNameLength) !== name
     ) {

@@ -103,6 +103,68 @@ function isAllowedOrigin(origin) {
   return origin === DEV_ORIGIN;
 }
 
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const ALLOWED_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/**
+ * The hostname inside a Host header, with the port removed. A bracketed IPv6
+ * literal keeps its brackets so `[::1]:4317` is one named case.
+ *
+ * @param {string | undefined} host
+ * @returns {string | null}
+ */
+function hostnameOf(host) {
+  if (typeof host !== 'string') return null;
+  const value = host.trim().toLowerCase();
+  if (value.length === 0) return null;
+  if (value.startsWith('[')) {
+    const end = value.indexOf(']');
+    if (end < 0) return null;
+    return value.slice(0, end + 1);
+  }
+  const firstColon = value.indexOf(':');
+  if (firstColon < 0) return value;
+  // A bare IPv6 literal has more colons; a host:port has exactly one.
+  if (value.indexOf(':', firstColon + 1) !== -1) return value;
+  return value.slice(0, firstColon);
+}
+
+/**
+ * A Host header that names anything but loopback is a DNS rebinding attempt,
+ * or a traffic proxy that has no business reaching this service. An absent
+ * Host is HTTP/1.0 and carries no rebinding risk by name.
+ *
+ * @param {string | undefined} host
+ * @returns {boolean}
+ */
+function isAllowedHost(host) {
+  if (host === undefined) return true;
+  const hostname = hostnameOf(host);
+  return hostname !== null && ALLOWED_HOSTNAMES.has(hostname);
+}
+
+/**
+ * @param {string | string[] | undefined} value
+ * @returns {boolean}
+ */
+function isJsonMediaType(value) {
+  if (typeof value !== 'string') return false;
+  return value.split(';', 1)[0].trim().toLowerCase() === 'application/json';
+}
+
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {boolean}
+ */
+function hasRequestBody(req) {
+  const lengthHeader = req.headers['content-length'];
+  const length = typeof lengthHeader === 'string' ? Number(lengthHeader) : NaN;
+  return (
+    (Number.isFinite(length) && length > 0) ||
+    req.headers['transfer-encoding'] !== undefined
+  );
+}
+
 /**
  * @param {import('node:http').ServerResponse} res
  * @param {string | undefined} origin
@@ -1326,6 +1388,29 @@ function handleBlockInterrupt(req, res, db, id, now = new Date()) {
 async function handleRequest(req, res, db, context) {
   const origin = req.headers.origin;
   corsHeaders(res, origin);
+
+  if (!isAllowedHost(req.headers.host)) {
+    sendJson(res, 403, { error: 'forbidden_host' });
+    return;
+  }
+
+  if (origin !== undefined && !isAllowedOrigin(origin)) {
+    sendJson(res, 403, { error: 'forbidden_origin' });
+    return;
+  }
+
+  const method = typeof req.method === 'string' ? req.method.toUpperCase() : '';
+  if (
+    MUTATING_METHODS.has(method) &&
+    (origin !== undefined || hasRequestBody(req)) &&
+    !isJsonMediaType(req.headers['content-type'])
+  ) {
+    sendJson(res, 415, {
+      error: 'unsupported_media_type',
+      detail: 'State-changing requests must use Content-Type: application/json.',
+    });
+    return;
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);

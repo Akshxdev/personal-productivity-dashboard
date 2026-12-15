@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -109,5 +110,132 @@ describe('CORS', () => {
     });
 
     expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  });
+});
+
+/**
+ * @param {Awaited<ReturnType<typeof startServer>>} server
+ * @param {{ method?: string, path?: string, headers?: Record<string, string> }} [options]
+ */
+function rawRequest(server, { method = 'GET', path = '/api/health', headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(`${server.url}${path}`, { method, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          text: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('request hardening', () => {
+  it('rejects a non-loopback Host header (DNS rebinding) with 403', async () => {
+    const server = await boot();
+    const response = await rawRequest(server, {
+      path: '/api/health',
+      headers: { Host: 'evil.example' },
+    });
+
+    expect(response.status).toBe(403);
+    expect(JSON.parse(response.text)).toEqual({ error: 'forbidden_host' });
+  });
+
+  it('accepts localhost and bracketed IPv6 loopback Host headers', async () => {
+    const server = await boot();
+    const local = await rawRequest(server, {
+      path: '/api/health',
+      headers: { Host: `localhost:${server.port}` },
+    });
+    expect(local.status).toBe(200);
+
+    const ipv6 = await rawRequest(server, {
+      path: '/api/health',
+      headers: { Host: `[::1]:${server.port}` },
+    });
+    expect(ipv6.status).toBe(200);
+  });
+
+  it('rejects an untrusted Origin with 403 and no CORS grant', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        day: '2026-12-04',
+        startMin: 540,
+        endMin: 570,
+        title: 'Cross-site write',
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: 'forbidden_origin' });
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
+    expect(response.headers.get('vary')).toBe('Origin');
+  });
+
+  it('rejects a cross-site text/plain POST as 415', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Content-Type': 'text/plain',
+      },
+      body: JSON.stringify({
+        day: '2026-12-04',
+        startMin: 540,
+        endMin: 570,
+        title: 'Plain-text write',
+      }),
+    });
+
+    expect(response.status).toBe(415);
+    await expect(response.json()).resolves.toMatchObject({
+      error: 'unsupported_media_type',
+    });
+  });
+
+  it('rejects a form-encoded POST body as 415', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'title=form-write',
+    });
+
+    expect(response.status).toBe(415);
+    await expect(response.json()).resolves.toMatchObject({
+      error: 'unsupported_media_type',
+    });
+  });
+
+  it('accepts application/json with a charset parameter on a mutation', async () => {
+    const server = await boot();
+    const response = await fetch(`${server.url}/api/blocks`, {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+      body: JSON.stringify({
+        day: '2026-12-04',
+        startMin: 540,
+        endMin: 570,
+        title: 'JSON write',
+      }),
+    });
+
+    expect(response.status).toBe(201);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createZip, crc32, findEntry, readZip, ZipError } from './zip';
+import { createZip, crc32, findEntry, MAX_ZIP_ENTRIES, readZip, ZipError } from './zip';
 
 /**
  * The container is written by hand, so its tests are about the bytes: a file
@@ -131,5 +131,34 @@ describe('the zip writer and reader', () => {
 
   it('refuses a nameless entry at write time', () => {
     expect(() => createZip([{ name: '', bytes: new Uint8Array() }])).toThrow(ZipError);
+  });
+
+  it('refuses an archive that lists one name twice', () => {
+    const zip = createZip([entry('a.txt', 'one'), entry('a.txt', 'two')]);
+    expect(() => readZip(zip)).toThrow(ZipError);
+    expect(() => readZip(zip)).toThrow(/more than once/i);
+  });
+
+  it('refuses overlapping entry byte ranges', () => {
+    const zip = createZip([entry('a.txt', 'one'), entry('b.txt', 'two')]);
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const centrals: number[] = [];
+    for (let at = 0; at <= zip.length - 4; at += 1) {
+      if (view.getUint32(at, true) === 0x02014b50) centrals.push(at);
+    }
+    expect(centrals).toHaveLength(2);
+    // Point the second entry's local header at the first entry's bytes.
+    view.setUint32(centrals[1]! + 42, view.getUint32(centrals[0]! + 42, true), true);
+    expect(() => readZip(zip)).toThrow(ZipError);
+    expect(() => readZip(zip)).toThrow(/overlap/i);
+  });
+
+  it('caps the number of entries an archive may hold', () => {
+    const files = Array.from({ length: MAX_ZIP_ENTRIES + 1 }, (_, index) =>
+      entry(`f${index}.txt`, 'x'),
+    );
+    expect(readZip(createZip(files.slice(0, MAX_ZIP_ENTRIES)))).toHaveLength(MAX_ZIP_ENTRIES);
+    expect(() => readZip(createZip(files))).toThrow(ZipError);
+    expect(() => readZip(createZip(files))).toThrow(/more than/i);
   });
 });

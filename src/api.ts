@@ -241,13 +241,57 @@ function askWorker(
   });
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const value = hostname.toLowerCase();
+  return (
+    value === 'localhost' ||
+    value === '127.0.0.1' ||
+    value === '[::1]' ||
+    value === '::1'
+  );
+}
+
+/**
+ * A page served from a public HTTPS origin must not probe the local service:
+ * the browser blocks it as mixed content or a local-network request, and the
+ * service is not reachable from that origin anyway. Loopback, `file:` and
+ * non-browser (test/Node) environments keep the HTTP fallback.
+ */
+function canUseHttpFallback(): boolean {
+  if (typeof window === 'undefined') return true;
+  const location = (
+    window as {
+      location?: { protocol?: string; hostname?: string };
+    }
+  ).location;
+  if (!location) return true;
+  if (location.protocol !== 'https:') return true;
+  return isLoopbackHostname(location.hostname ?? '');
+}
+
+function httpsFallbackUnavailable(): DayRequestError {
+  return new DayRequestError(
+    'Offline: local data worker is unavailable on this HTTPS origin.',
+    null,
+    'Local data worker unavailable',
+  );
+}
+
+function httpFallback(url: string, init: RequestInit): Promise<Response> {
+  if (!canUseHttpFallback()) return Promise.reject(httpsFallbackUnavailable());
+  return fetch(url, init);
+}
+
 /**
  * One call, whichever transport is wired. A page with a data worker never
  * touches the network for its own data.
  */
 function call(url: string, init: RequestInit): Promise<ServiceAnswer> {
   const port = workerPort();
-  if (!port) return fetch(url, init);
+  if (!port) {
+    if (!canUseHttpFallback()) return Promise.reject(httpsFallbackUnavailable());
+    return fetch(url, init);
+  }
   const path = url.startsWith(SERVICE_BASE) ? url.slice(SERVICE_BASE.length) : url;
   return askWorker(port, path, init);
 }
@@ -1280,7 +1324,7 @@ export async function removeBlock(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}`,
     {
       method: 'DELETE',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -1314,7 +1358,7 @@ export async function restoreBlock(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/restore`,
     {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -1347,7 +1391,7 @@ export async function duplicateBlock(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/duplicate`,
     {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -1591,7 +1635,7 @@ async function requestSession(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/${action}`,
     {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -2230,7 +2274,7 @@ export async function sweepBacklog(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/backlog`,
     {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -2255,10 +2299,7 @@ async function requestBacklogItem(
 ): Promise<BacklogItem> {
   const response = await call(url, {
     method,
-    headers:
-      body === undefined
-        ? { Accept: 'application/json' }
-        : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: 'no-store',
     ...(options.keepalive ? { keepalive: true } : {}),
@@ -2359,7 +2400,7 @@ export async function interruptBlock(
     `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/interrupt`,
     {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       cache: 'no-store',
       signal: signalFor(options, 'write'),
     },
@@ -2866,7 +2907,7 @@ export async function exportState(options: FetchDayOptions = {}): Promise<Uint8A
     throw new DayRequestError('The data worker answered with a malformed export');
   }
 
-  const response = await fetch(`${SERVICE_BASE}/api/export`, {
+  const response = await httpFallback(`${SERVICE_BASE}/api/export`, {
     method: 'GET',
     cache: 'no-store',
     signal: signalFor(options),
@@ -2947,7 +2988,7 @@ export async function fetchNotes(options: FetchDayOptions = {}): Promise<ListedN
   const port = workerPort();
   const response = port
     ? await askWorker(port, '/api/notes', { method: 'GET', signal: signalFor(options) })
-    : await fetch(`${SERVICE_BASE}/api/notes`, {
+    : await httpFallback(`${SERVICE_BASE}/api/notes`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store',
@@ -3028,7 +3069,7 @@ export async function exportEvents(options: FetchDayOptions = {}): Promise<Event
   const port = workerPort();
   const response = port
     ? await askWorker(port, '/api/events', { method: 'GET', signal: signalFor(options) })
-    : await fetch(`${SERVICE_BASE}/api/events`, {
+    : await httpFallback(`${SERVICE_BASE}/api/events`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store',
@@ -3153,8 +3194,9 @@ export async function wipeAll(options: FetchDayOptions = {}): Promise<{ lastSeq:
   const port = workerPort();
   const response = port
     ? await askWorker(port, '/api/wipe', { method: 'POST', signal: signalFor(options, 'write') })
-    : await fetch(`${SERVICE_BASE}/api/wipe`, {
+    : await httpFallback(`${SERVICE_BASE}/api/wipe`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         cache: 'no-store',
         signal: signalFor(options, 'write'),
       });

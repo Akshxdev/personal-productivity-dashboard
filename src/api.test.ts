@@ -208,6 +208,72 @@ describe('fetchDay', () => {
   });
 });
 
+describe('the HTTP fallback on a public HTTPS origin', () => {
+  it('fails closed without calling the local service when no worker is available', async () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: 'example.pages.dev' },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDay('2026-12-04')).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: null,
+      detail: 'Local data worker unavailable',
+      message: 'Offline: local data worker is unavailable on this HTTPS origin.',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('blocks the direct export fallback on a public HTTPS origin too', async () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: 'example.pages.dev' },
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(exportState()).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: null,
+      detail: 'Local data worker unavailable',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still allows the local service from http://localhost:5173', async () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', hostname: 'localhost' },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(response(payload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDay('2026-12-04')).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('still allows the local service from file://', async () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'file:', hostname: '' },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(response(payload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDay('2026-12-04')).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps HTTPS loopback hostnames on the HTTP fallback', async () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', hostname: 'localhost' },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(response(payload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchDay('2026-12-04')).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('createBlock', () => {
   const created = {
     id: 'block-2',
