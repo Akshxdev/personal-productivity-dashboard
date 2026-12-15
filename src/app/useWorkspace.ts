@@ -2028,6 +2028,7 @@ export function useWorkspace() {
     present.state === 'current' && present.openSession && present.openSession.day !== displayedDay
       ? `on ${present.openSession.day}`
       : null;
+  const stripUrgent = Boolean(present.named?.urgent);
   const canStart = present.state !== 'current' && present.named !== null && !sealed;
 
   // Planned against worked, from the same plan the grid draws. Before the first
@@ -2249,6 +2250,7 @@ export function useWorkspace() {
     stripTitle,
     stripWindow,
     stripNote,
+    stripUrgent,
     canStart,
     dayStats,
     plannedLabel,

@@ -725,11 +725,18 @@ describe('the day boundary', () => {
       workedMinutes: 20,
     });
     expect(urgent).toMatchObject({
+      urgent: true,
       conflict: false,
       plannedMinutes: 60,
     });
     expect(urgent?.interrupted).toBeUndefined();
+    expect(displaced?.urgent).toBeUndefined();
     // Only the active urgent block's 60 planned minutes count toward the day total.
     expect(projection.plannedMinutes).toBe(60);
+
+    rebuildDay(db);
+    const rebuilt = readDayProjection(db, DAY, new Date(2026, 11, 4, 7, 10, 0));
+    expect(rebuilt.blocks.find((block) => block.id === result.block.id)?.urgent).toBe(true);
+    expect(rebuilt.blocks.find((block) => block.id === running.id)?.urgent).toBeUndefined();
   });
 });

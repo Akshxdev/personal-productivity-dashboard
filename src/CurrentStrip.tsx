@@ -1,4 +1,5 @@
 import type { CurrentState } from './sessions';
+import { Icon } from './ui/Icon';
 
 /**
  * The pinned strip: one sentence about the present, always the same sentence
@@ -27,6 +28,8 @@ export interface CurrentStripProps {
   windowLabel: string | null;
   /** "on 2026-12-05" when the running block belongs to another day. */
   note: string | null;
+  /** True when the current or scheduled block came from the Urgent flow. */
+  urgent?: boolean;
   /** Urgent work waiting behind the running session, if any. */
   queued: { title: string } | null;
   /** hh:mm:ss while running, null otherwise. */
@@ -46,6 +49,7 @@ export function CurrentStrip({
   title,
   windowLabel,
   note,
+  urgent,
   queued,
   elapsed,
   busy,
@@ -86,10 +90,22 @@ export function CurrentStrip({
   };
 
   return (
-    <section className="current-strip" data-state={state} aria-label="Current block">
+    <section
+      className="current-strip"
+      data-state={state}
+      data-urgent={urgent ? 'true' : undefined}
+      aria-label="Current block"
+    >
       <span className="strip-state" role="status">
         {STATE_LABEL[state]}
       </span>
+
+      {urgent ? (
+        <span className="strip-urgent-badge">
+          <Icon name="flame" size={16} />
+          <span>Urgent</span>
+        </span>
+      ) : null}
 
       {title ? (
         <span className="strip-title" title={title}>

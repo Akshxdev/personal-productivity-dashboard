@@ -673,6 +673,93 @@ body {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-accent) 28%, transparent);
 }
 
+/* Blocks started from the Urgent flow carry a crimson rim, ambient glow,
+   a glowing inline flame icon, and a compact Urgent pill. */
+.block[data-urgent='true'] {
+  border-color: color-mix(in srgb, var(--ui-live) 54%, var(--ui-border-subtle));
+  border-left-color: var(--ui-live);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ui-live) 12%, var(--panel)) 0%,
+    color-mix(in srgb, var(--ui-live) 5%, var(--panel)) 100%
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ui-live) 24%, transparent),
+    0 0 14px -3px color-mix(in srgb, var(--ui-live) 40%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--ui-live) 16%, transparent);
+}
+
+.block[data-urgent='true'][data-running='true'] {
+  border-color: var(--ui-live);
+  border-left-color: var(--ui-live);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ui-live) 18%, var(--panel)) 0%,
+    color-mix(in srgb, var(--ui-live) 9%, var(--panel)) 100%
+  );
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ui-live) 42%, transparent),
+    0 0 20px -2px color-mix(in srgb, var(--ui-live) 52%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--ui-live) 24%, transparent);
+}
+
+.block.block-conflict[data-urgent='true'] {
+  border-style: dashed;
+  border-width: 2px;
+  border-color: color-mix(in srgb, var(--ui-live) 68%, var(--warning));
+  border-left-width: 3px;
+  border-left-color: var(--ui-live);
+}
+
+.block-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.block-urgent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--ui-live);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--ui-live) 65%, transparent));
+}
+
+.block-urgent-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.block[data-compact='true'] .block-urgent-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.block-urgent-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ui-live) 36%, transparent);
+  border-radius: 999px;
+  background: var(--ui-live-soft);
+  color: var(--ui-live);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.block[data-compact='true'] .block-urgent-badge {
+  display: none;
+}
+
 .block-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -3936,6 +4023,38 @@ body {
   padding-left: 5px;
 }
 
+.week-block[data-urgent='true'] {
+  border-color: color-mix(in srgb, var(--ui-live) 52%, var(--hairline));
+  border-left: 3px solid var(--ui-live);
+  background: color-mix(in srgb, var(--ui-live) 8%, var(--panel));
+  box-shadow: 0 0 10px -4px color-mix(in srgb, var(--ui-live) 42%, transparent);
+}
+
+.week-block-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.week-block-urgent-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ui-live);
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--ui-live) 60%, transparent));
+}
+
+.week-block-urgent-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.week-block-flag[data-urgent='true'] {
+  color: var(--ui-live);
+  font-weight: 600;
+}
+
 .week-block-title {
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -5877,6 +5996,10 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
     letter-spacing: 0.03em;
   }
 
+  .block-urgent-badge {
+    display: none;
+  }
+
   .block-actions-trigger {
     inline-size: 22px;
   }
@@ -5894,6 +6017,11 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   .block[data-compact='true'] .block-head {
     gap: 3px;
     margin-inline: -5px;
+  }
+
+  .block .block-urgent-icon,
+  .block[data-compact='true'] .block-urgent-icon {
+    display: none;
   }
 
   .block .block-quick-toggle,

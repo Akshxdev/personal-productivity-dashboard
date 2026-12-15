@@ -1882,9 +1882,13 @@ describe('parseDayPayload interrupted block flag (#56)', () => {
       blocks: [
         payload.blocks[0],
         { ...payload.blocks[0], id: 'block-2', interrupted: true },
+        { ...payload.blocks[0], id: 'block-3', urgent: true },
       ],
     });
     expect(parsed?.blocks[0]?.interrupted).toBeUndefined();
+    expect(parsed?.blocks[0]?.urgent).toBeUndefined();
     expect(parsed?.blocks[1]?.interrupted).toBe(true);
+    expect(parsed?.blocks[1]?.urgent).toBeUndefined();
+    expect(parsed?.blocks[2]?.urgent).toBe(true);
   });
 });

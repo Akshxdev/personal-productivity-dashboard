@@ -300,13 +300,18 @@ function RightRailFocusTimer({ ws }: { ws: Workspace }) {
       <div className="shell-panel-head">
         <h2 className="shell-panel-title shell-kicker">Focus timer</h2>
       </div>
-      <div className="focus-timer-card" data-state={timerState}>
+      <div
+        className="focus-timer-card"
+        data-state={timerState}
+        data-urgent={ws.stripUrgent ? 'true' : undefined}
+      >
         <CurrentStrip
           state={ws.present.state}
           loading={ws.visiblePlan === null && ws.status === 'ok'}
           title={ws.stripTitle}
           windowLabel={ws.stripWindow}
           note={ws.stripNote}
+          urgent={ws.stripUrgent}
           queued={ws.present.state === 'current' ? ws.present.queued : null}
           elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
           busy={ws.sessionBusy}

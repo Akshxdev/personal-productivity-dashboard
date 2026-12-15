@@ -1684,6 +1684,7 @@ export function DayGrid({
           const unsaved = unsavedIds.has(block.id);
           const saving = !unsaved && pending.has(block.id);
           const running = runningId === block.id;
+          const urgent = block.urgent === true;
           // A block picked from an idea carries that idea's id, not a task id.
           const fromIdea = block.ideaId !== null;
           // One pair of values drives both the spoken label and the drawn
@@ -1724,6 +1725,7 @@ export function DayGrid({
               data-unsaved={unsaved ? 'true' : undefined}
               data-saving={saving ? 'true' : undefined}
               data-running={running ? 'true' : undefined}
+              data-urgent={urgent ? 'true' : undefined}
               data-session-start={sessionStartId === block.id ? 'true' : undefined}
               data-just-created={justCreatedId === block.id ? 'true' : undefined}
               data-candidate={fromIdea ? 'true' : undefined}
@@ -1740,7 +1742,7 @@ export function DayGrid({
               // outline the page draws.
               aria-current={selected ? 'true' : undefined}
               aria-keyshortcuts={sealed ? undefined : 'S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown'}
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${sending ? ', sending to the backlog' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize'}`}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${urgent ? ', urgent' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${sending ? ', sending to the backlog' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize'}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -1847,8 +1849,16 @@ export function DayGrid({
               ) : (
                 <>
                   <div className="block-head">
-                    <h2 className="block-title">{block.title}</h2>
+                    <div className="block-title-group">
+                      {urgent ? (
+                        <span className="block-urgent-icon" aria-hidden="true">
+                          <Icon name="flame" size={16} />
+                        </span>
+                      ) : null}
+                      <h2 className="block-title">{block.title}</h2>
+                    </div>
                     <div className="block-head-right">
+                      {urgent ? <span className="block-urgent-badge">Urgent</span> : null}
                       {conflict ? <span className="block-overlap">overlap</span> : null}
                       {running && elapsed ? (
                         <span className="block-timer mono" aria-hidden="true">

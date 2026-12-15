@@ -24,7 +24,7 @@ export const MAX_TITLE_LENGTH = 200;
 
 /** @typedef {{ id: string, taskId: string | null, ideaId: string | null, day: string, startMin: number, endMin: number, title: string }} ProjectedBlock */
 
-/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome | null, interrupted?: boolean }} DayBlock */
+/** @typedef {ProjectedBlock & { conflict: boolean, plannedMinutes: number, workedMinutes: number, coverage: number, outcome: import('./coverage.mjs').Outcome | null, interrupted?: boolean, urgent?: boolean }} DayBlock */
 
 /** @typedef {{ ok: true, value: T } | { ok: false, error: string, detail: string }} Result<T> */
 
@@ -266,6 +266,39 @@ export function readDayProjection(db, dayKey, now = new Date()) {
   /** @type {Set<string>} */
   const interruptedIds = new Set(interruptedRows.map((row) => String(row.block_id)));
 
+  // Blocks created through the Urgent / interruption flow carry `interruptId`
+  // in their `block_created` payload. Derived here from the immutable log with
+  // no schema change so moved urgent blocks keep their identity across days.
+  /** @type {Set<string>} */
+  const urgentIds = new Set();
+  if (projected.length > 0) {
+    const urgentRows = db
+      .prepare(
+        `SELECT payload
+           FROM events
+          WHERE type = 'block_created'
+            AND payload LIKE '%"interruptId"%'`,
+      )
+      .all();
+    for (const row of urgentRows) {
+      /** @type {unknown} */
+      let payload;
+      try {
+        payload = JSON.parse(String(row.payload));
+      } catch {
+        continue;
+      }
+      if (
+        isRecord(payload) &&
+        typeof payload.interruptId === 'string' &&
+        payload.interruptId.length > 0 &&
+        typeof payload.blockId === 'string'
+      ) {
+        urgentIds.add(payload.blockId);
+      }
+    }
+  }
+
   const todayKey = dayOf(now);
   const isToday = dayKey === todayKey;
   const isFuture = dayKey > todayKey;
@@ -304,6 +337,7 @@ export function readDayProjection(db, dayKey, now = new Date()) {
         sealed,
       }),
       ...(interrupted ? { interrupted: true } : {}),
+      ...(urgentIds.has(block.id) ? { urgent: true } : {}),
     };
   });
 

@@ -277,6 +277,8 @@ export interface DayBlock {
   outcome: Outcome | null;
   /** True when displaced via interruption and sent to the backlog. */
   interrupted?: boolean;
+  /** True when created via the Urgent / interruption flow. */
+  urgent?: boolean;
 }
 
 export interface NewBlockInput {
@@ -863,6 +865,7 @@ function parseBlock(value: unknown): DayBlock | null {
     coverage,
     outcome,
     ...(value.interrupted === true ? { interrupted: true } : {}),
+    ...(value.urgent === true ? { urgent: true } : {}),
   };
 }
 

@@ -16,6 +16,7 @@ import {
 } from '@ui-sdk/react/alert-dialog';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
 import { FieldHint } from './app/FieldHint';
+import { Icon } from './ui/Icon';
 import type { BacklogWriteResult } from './backlog';
 import type { BacklogFeedStatus } from './BacklogPanel';
 import { ageDays, formatAge } from './backlog';
@@ -1041,10 +1042,11 @@ function WeekColumn({
               <article
                 className="week-block"
                 tabIndex={0}
-                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${day.sealed ? ', sealed. A sealed day cannot be changed' : '. Alt left or right moves it to another day'}.`}
+                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${block.urgent ? ', urgent' : ''}${day.sealed ? ', sealed. A sealed day cannot be changed' : '. Alt left or right moves it to another day'}.`}
                 aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 data-dragging={drag?.kind === 'block' && drag.id === block.id ? 'true' : undefined}
                 data-unsaved={block.conflict ? 'true' : undefined}
+                data-urgent={block.urgent ? 'true' : undefined}
                 onPointerDown={(event) =>
                   onBlockPointerDown(event, {
                     kind: 'block',
@@ -1054,10 +1056,22 @@ function WeekColumn({
                 }
                 onKeyDown={(event) => onBlockKeyDown(event, block, day.day)}
               >
-                <span className="week-block-title">{block.title}</span>
+                <span className="week-block-title-row">
+                  {block.urgent ? (
+                    <span className="week-block-urgent-icon" aria-hidden="true">
+                      <Icon name="flame" size={16} />
+                    </span>
+                  ) : null}
+                  <span className="week-block-title">{block.title}</span>
+                </span>
                 <span className="week-block-time mono">
                   {formatDayMinutes(block.startMin)}–{formatDayMinutes(block.endMin)}
                 </span>
+                {block.urgent ? (
+                  <span className="week-block-flag" data-urgent="true">
+                    urgent
+                  </span>
+                ) : null}
                 {block.conflict ? (
                   <span className="week-block-flag">overlap</span>
                 ) : null}

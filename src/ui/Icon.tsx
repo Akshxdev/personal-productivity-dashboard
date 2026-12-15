@@ -35,6 +35,7 @@ export type IconName =
   | 'alerts'
   | 'more'
   | 'urgent'
+  | 'flame'
   | 'download';
 
 export interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {
@@ -192,6 +193,10 @@ function paths(name: IconName) {
       );
     case 'urgent':
       return <path d="M9 2.25 4.25 9h3.75L7 13.75 11.75 7H8l1-4.75Z" />;
+    case 'flame':
+      return (
+        <path d="M8.5 2.25c.2 2.05-1.45 3.05-1.45 4.85 0 .92.68 1.55 1.45 1.55.88 0 1.45-.68 1.6-1.6 1.32 1.12 2.05 2.48 2.05 4.05a4.15 4.15 0 1 1-8.3 0c0-2.48 1.7-4.2 3.15-6 .58-.73 1.12-1.56 1.5-2.85Z" />
+      );
     case 'download':
       return (
         <>
