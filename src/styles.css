@@ -4661,8 +4661,9 @@ body {
 }
 
 .cadence-filter[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--ground);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: 600;
 }
 
 .cadence-filter-count {
@@ -4853,12 +4854,13 @@ body {
 .cadence-capture-go {
   flex: 0 0 auto;
   padding: 6px 12px;
-  border: 1px solid var(--sage);
+  border: 1px solid var(--ui-action);
   border-radius: 4px;
-  background: var(--sage);
-  color: var(--ground);
+  background: var(--ui-action);
+  color: var(--ui-on-action);
   font: inherit;
   font-size: var(--ui-type-meta);
+  font-weight: 600;
   cursor: pointer;
   transition:
     opacity var(--ui-motion-fast) var(--ui-ease-out),
@@ -5114,8 +5116,10 @@ body {
 }
 
 .cadence-tag[aria-pressed='true'] {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: 600;
 }
 
 .cadence-idea-list {

@@ -505,6 +505,8 @@ export function WeekBoard({
       ? 'Nothing planned this week yet. Drag a block from another day, copy a plan, or pull an idea.'
       : '');
 
+  const isCurrentWeek = week.days.some((day) => day.day === today);
+
   return (
     <section
       className="week-board"
@@ -521,9 +523,11 @@ export function WeekBoard({
           <button type="button" className="panel-button" onClick={onNextWeek}>
             Next ›
           </button>
-          <button type="button" className="panel-link" onClick={onThisWeek}>
-            This week
-          </button>
+          {!isCurrentWeek ? (
+            <button type="button" className="panel-link" onClick={onThisWeek}>
+              This week
+            </button>
+          ) : null}
           {/* The day is the work surface; the week is a second view of it. The
               header tabs and `w` do the same thing, and this is the one control
               beside the columns, so the way back is never off screen. */}
