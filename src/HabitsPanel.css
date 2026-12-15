@@ -510,7 +510,7 @@
   block-size: 100%;
   background: var(--ui-action);
   transform-origin: left center;
-  transition: transform var(--ui-motion-base) var(--ui-ease-out);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .habits-card-actions {

@@ -311,6 +311,20 @@ describe('the manual is a dialog', () => {
     expect(html).toMatch(/<section class="manual"[^>]*tabindex="-1"/);
   });
 
+  it('makes the scroll region keyboard focusable and labeled, and focuses it first', () => {
+    const { store } = memoryStore();
+    const html = render(store);
+    const scrollTag = /<div[^>]*class="manual-scroll"[^>]*>/.exec(html)?.[0] ?? '';
+
+    expect(scrollTag).toContain('role="region"');
+    expect(scrollTag).toContain('aria-label="Manual"');
+    expect(scrollTag).toContain('tabindex="0"');
+
+    const source = rawSources['./Manual.tsx'] ?? '';
+    expect(source).toContain('scrollRef.current ?? dialogRef.current');
+    expect(source).toContain('ref={scrollRef}');
+  });
+
   it('is the same dialog when reopened from the ? button', () => {
     const { store } = memoryStore();
     const html = renderToStaticMarkup(
@@ -436,5 +450,11 @@ describe('the stylesheet keeps to the locked system', () => {
     expect(css).toContain('.manual-go:focus-visible');
     expect(css).toContain('.manual-open:focus-visible');
     expect(css).toContain('prefers-reduced-motion: reduce');
+  });
+
+  it('gives the keyboard-scrollable region and the dialog a visible focus ring', () => {
+    expect(css).toContain('.manual-scroll:focus-visible');
+    expect(css).toContain('.manual:focus-visible');
+    expect(css).not.toMatch(/\.manual:focus\s*\{[^}]*outline:\s*none/);
   });
 });

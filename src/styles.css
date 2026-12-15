@@ -395,7 +395,6 @@ body {
   box-shadow: var(--ui-shadow-sm);
   cursor: grab;
   touch-action: none;
-  user-select: none;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -786,6 +785,11 @@ body {
   user-select: text;
 }
 
+.block-title-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .block-title-input::placeholder {
   color: var(--muted);
   opacity: 1;
@@ -802,6 +806,7 @@ body {
   margin-left: -22px;
   cursor: ns-resize;
   touch-action: none;
+  user-select: none;
 }
 
 .block-handle-start {
@@ -1231,7 +1236,8 @@ body {
 }
 
 .quick-start-input:focus-visible {
-  outline: none;
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
   border-color: var(--accent);
   background: var(--ground);
 }
@@ -1325,7 +1331,7 @@ body {
   left: 50%;
   z-index: 41;
   width: min(460px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   padding: var(--ui-edge-panel);
   border: 1px solid var(--hairline);
@@ -5880,12 +5886,17 @@ html[data-input-modality='pointer'] a:active {
   transform: scale(0.97);
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  /* The motion tokens already zero every token-driven duration and easing,
+     and the named motion primitives turn their keyframes off in motion.css.
+     Disable the remaining script/attribute-driven animations here rather than
+     flattening every element's colour and opacity state with a global `*`. */
+  .block[data-just-created='true'],
+  .habits-tick[data-just-ticked='true'] .habits-tick-mark,
+  .block[data-session-start='true'],
+  .motion-live-pulse,
+  .motion-radio-bar,
+  .log-drawer[data-first-arrival] .log-row {
+    animation: none;
   }
 
   /* The same gated selectors as the press rule above, at equal specificity
@@ -6264,6 +6275,11 @@ html[data-input-modality='pointer'] .block-actions-trigger:active {
   text-align: left;
   cursor: pointer;
   outline: none;
+}
+
+.block-menu [data-slot='menu-item']:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .block-menu [data-slot='menu-shortcut'] {

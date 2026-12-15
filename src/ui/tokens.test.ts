@@ -103,6 +103,28 @@ describe('the palette lives only in tokens.css', () => {
       expect(tokens, `--ui-${name}`).toContain(`--ui-${name}:`);
     }
   });
+
+  it('defines the body type token between label and meta sizes', () => {
+    expect(tokens).toContain('--ui-type-body: 0.875rem;');
+  });
+
+  it('defines every --ui-* custom property that a stylesheet references', () => {
+    const defined = new Set<string>();
+    for (const css of Object.values(allCss)) {
+      for (const match of stripComments(css).matchAll(/(--ui-[a-z0-9-]+)\s*:/g)) {
+        defined.add(match[1]!);
+      }
+    }
+
+    const missing = new Set<string>();
+    for (const [file, css] of Object.entries(allCss)) {
+      for (const match of stripComments(css).matchAll(/var\(\s*(--ui-[a-z0-9-]+)/g)) {
+        if (!defined.has(match[1]!)) missing.add(`${file}: ${match[1]}`);
+      }
+    }
+
+    expect([...missing].sort()).toEqual([]);
+  });
 });
 
 describe('measured WCAG contrast of the palette', () => {

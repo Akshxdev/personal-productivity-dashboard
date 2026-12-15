@@ -1014,6 +1014,7 @@ export function Shell() {
       >
         <Tabs
           className="shell-frame"
+          inert={ws.noteDay || ws.logOpen ? true : undefined}
           value={ws.view}
           onValueChange={(next) => {
             if (next !== null) ws.setView(next as ShellView);
