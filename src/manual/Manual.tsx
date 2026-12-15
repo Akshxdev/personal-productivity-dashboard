@@ -307,13 +307,17 @@ export interface ManualProps {
 export function Manual({ onDone, reopened = false, store }: ManualProps) {
   const resolvedStore = store === undefined ? defaultStore() : store;
   const dialogRef = useRef<HTMLElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [leaving, setLeaving] = useState(false);
   const leaveTimer = useRef<number | null>(null);
   const today = useMemo(() => dayKeyOf(new Date()), []);
   const walkOffsetTop = Math.round(120 - PREVIEW_START_MINUTES * 0.9);
 
   useEffect(() => {
-    dialogRef.current?.focus();
+    // Focus lands on the scroll region so PageDown, ArrowDown and Space
+    // scroll the manual immediately on first run; the dialog itself is the
+    // fallback if the region is absent.
+    (scrollRef.current ?? dialogRef.current)?.focus();
   }, []);
 
   // Escape closes the manual through the shell's ladder (stage two);
@@ -363,7 +367,13 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
         </div>
       </div>
 
-      <div className="manual-scroll">
+      <div
+        className="manual-scroll"
+        ref={scrollRef}
+        tabIndex={0}
+        role="region"
+        aria-label="Manual"
+      >
         <div className="manual-page">
           <header className="manual-hero">
             <div className="manual-hero-copy">

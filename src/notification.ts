@@ -51,9 +51,16 @@ export function askPermission(): Promise<PermissionState> {
  * off; the tagged, silent notification replaces its predecessor rather than
  * stacking a queue of banners. A throw is swallowed: the inline alert stands.
  */
-export function showNotification(title: string, body: string): void {
-  if (!hasWindow() || typeof Notification === 'undefined') return;
-  const notification = new Notification(title, { body, tag: 'ppd-alert', silent: true });
+export function showNotification(title: string, body: string): Notification | null {
+  if (!hasWindow() || typeof Notification === 'undefined') return null;
+  let notification: Notification;
+  try {
+    notification = new Notification(title, { body, tag: 'ppd-alert', silent: true });
+  } catch {
+    // Some browsers refuse construction (for example in a restricted frame);
+    // the inline alert still stands.
+    return null;
+  }
   window.setTimeout(() => {
     try {
       notification.close();
@@ -61,6 +68,7 @@ export function showNotification(title: string, body: string): void {
       // Already closed or never shown; nothing to do.
     }
   }, 10_000);
+  return notification;
 }
 
 interface AudioWindow extends Window {

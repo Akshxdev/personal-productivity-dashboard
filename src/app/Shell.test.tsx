@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { Tabs } from '@ui-sdk/react/tabs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HeaderDate, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
@@ -803,6 +804,45 @@ describe('the manual puts the shell out of reach', () => {
     expect(html).not.toContain('inert');
     expect(html).not.toContain('class="manual"');
     expect(html).toContain('aria-label="Open the manual"');
+  });
+});
+
+/**
+ * The Note and Log drawers sit after the frame so the frame itself can go
+ * inert while either is open: keyboard and assistive technology stay inside
+ * the open drawer without the drawers being swallowed by their own frame's
+ * `inert`. The workspace opens them on demand, so the wiring is asserted from
+ * the shell source and the SDK's forwarding of `inert` from a render.
+ */
+describe('the note and log drawers put the shell frame out of reach', () => {
+  it('marks the frame inert while the note or log drawer is open', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    expect(shell).toContain('inert={ws.noteDay || ws.logOpen ? true : undefined}');
+  });
+
+  it('renders both drawers outside the inert frame', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    const frameStart = shell.indexOf('<Tabs');
+    const frameEnd = shell.indexOf('</Tabs>');
+    expect(frameStart).toBeGreaterThanOrEqual(0);
+    expect(frameEnd, 'the frame closes').toBeGreaterThan(frameStart);
+    expect(shell.indexOf('<NoteDrawer')).toBeGreaterThan(frameEnd);
+    expect(shell.indexOf('<LogDrawer')).toBeGreaterThan(frameEnd);
+  });
+
+  it('forwards inert through the Tabs root that carries the frame class', () => {
+    const html = renderToStaticMarkup(
+      <Tabs className="shell-frame" inert={true}>
+        <div>frame</div>
+      </Tabs>,
+    );
+    expect(html).toMatch(/<div[^>]*class="shell-frame"[^>]*\binert=""/);
   });
 });
 

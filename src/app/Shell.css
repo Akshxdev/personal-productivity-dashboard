@@ -282,7 +282,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   background: var(--ui-rail);
-  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-rail > *,
@@ -327,7 +326,6 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-view {
@@ -931,7 +929,6 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1222,7 +1219,7 @@
 .shell-focus-timer .strip-elapsed {
   order: 5;
   flex: 1 1 auto;
-  font-size: var(--ui-type-lg);
+  font-size: var(--ui-text-lg);
   font-weight: 600;
   line-height: 1.1;
   color: var(--ui-accent);
@@ -1365,7 +1362,8 @@
 }
 
 .habits-dialog.urgent-dialog .quick-start-input:focus-visible {
-  outline: none;
+  outline: 1px solid var(--ui-live);
+  outline-offset: 1px;
   border-color: var(--ui-live);
 }
 
@@ -2634,7 +2632,6 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-rail-right > .backlog[data-drop-active='true'] {
@@ -2702,7 +2699,6 @@
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
-  user-select: none;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
     background-color var(--ui-motion-fast) var(--ui-ease-out);
@@ -2964,7 +2960,8 @@
 .backlog-detail-body .backlog-reason-input:focus-visible,
 .backlog-detail-body .backlog-day-input:focus-visible,
 .backlog-detail-body .backlog-start-input:focus-visible {
-  outline: none;
+  outline: 1px solid var(--ui-accent);
+  outline-offset: 1px;
   border-color: var(--ui-accent);
 }
 

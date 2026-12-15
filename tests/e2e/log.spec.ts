@@ -169,8 +169,17 @@ test.describe('the log drawer', () => {
     await expect(drawer.locator('.log-subject-name').first()).toHaveText('Deep work');
 
     // The drawer follows the record while it is open: the block written a
-    // moment ago is on screen without closing and reopening it.
-    await createBlock(page, 'Review');
+    // moment ago is on screen without closing and reopening it. The shell
+    // frame behind the drawer is inert, so the write comes through the data
+    // worker (the same commit path another surface or tab uses), not by
+    // reaching behind the dialog.
+    const reviewed = await engineAsk<{ id?: string }>(page, {
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: dayKey(new Date()), startMin: 840, endMin: 900, title: 'Review' },
+    });
+    expect(reviewed.id).toBeTruthy();
     await expect(drawer.locator('.log-row')).toHaveCount(2);
     await expect(drawer.locator('.log-sentence', { hasText: 'Review' })).toHaveCount(1);
 

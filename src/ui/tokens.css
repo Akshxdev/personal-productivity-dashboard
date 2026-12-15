@@ -130,6 +130,7 @@
      visible in any one panel. */
   --ui-type-section: var(--ui-text-base);
   --ui-type-label: var(--ui-text-sm);
+  --ui-type-body: 0.875rem;
   --ui-type-meta: var(--ui-text-xs);
   --ui-type-data: 10px;
 
