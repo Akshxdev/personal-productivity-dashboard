@@ -326,20 +326,50 @@ test.describe('Stitch UI + logic edge cases', () => {
     expect(railScrollCheck.railOverflow).toBeLessThanOrEqual(2);
     expect(railScrollCheck.listScrollHeight).toBeGreaterThanOrEqual(railScrollCheck.listClientHeight);
 
-    // Whole-row drag from a backlog item's title directly onto the Day timeline without opening modal
+    // Whole-row drag from a backlog item's title directly onto the Day timeline without opening modal.
+    // Drop onto a future slot on today so the background missed-work sweep cannot
+    // re-enter the newly scheduled block (which would put the row back in the queue).
+    const nowMin = await page.evaluate(() => {
+      const now = new Date();
+      return now.getHours() * 60 + now.getMinutes();
+    });
+    test.skip(
+      nowMin >= 23 * 60 + 15,
+      'No future 15-minute slot remains on today near midnight',
+    );
+    const targetMin = Math.min(
+      Math.max(Math.ceil((nowMin + 90) / 15) * 15, 12 * 60),
+      23 * 60 + 30,
+    );
+    const dropPoint = await page.evaluate((startMin) => {
+      const scroll = document.querySelector<HTMLElement>('.shell-day-scroll');
+      const grid = document.querySelector<HTMLElement>('.day-grid');
+      if (!scroll || !grid) throw new Error('missing day timeline');
+      const hourHeight = Number(grid.dataset.hourHeight) || 54;
+      const pxPerMinute = hourHeight / 60;
+      const targetTop = startMin * pxPerMinute;
+      const scrollRect = scroll.getBoundingClientRect();
+      const gridOffsetTop =
+        grid.getBoundingClientRect().top - scrollRect.top + scroll.scrollTop;
+      scroll.scrollTop = Math.max(
+        0,
+        gridOffsetTop + targetTop - scrollRect.height / 2 + pxPerMinute * 3,
+      );
+      const gridRect = grid.getBoundingClientRect();
+      const nextScrollRect = scroll.getBoundingClientRect();
+      return {
+        x: nextScrollRect.x + nextScrollRect.width / 2,
+        y: gridRect.top + targetTop + pxPerMinute * 3,
+      };
+    }, targetMin);
+
     const firstTrigger = page.locator('#right-rail [data-backlog-row] .backlog-row-trigger').first();
     const rowBox = await firstTrigger.boundingBox();
-    const scrollBox = await page.locator('.shell-day-scroll').boundingBox();
     expect(rowBox).not.toBeNull();
-    expect(scrollBox).not.toBeNull();
 
     await page.mouse.move(rowBox!.x + rowBox!.width / 2, rowBox!.y + rowBox!.height / 2);
     await page.mouse.down();
-    await page.mouse.move(
-      scrollBox!.x + scrollBox!.width / 2,
-      scrollBox!.y + scrollBox!.height * 0.55,
-      { steps: 10 },
-    );
+    await page.mouse.move(dropPoint.x, dropPoint.y, { steps: 10 });
     await expect(page.locator('.block-external-drop')).toBeVisible();
     await page.mouse.up();
 

@@ -390,7 +390,11 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   );
 
   // ---- Schedule: one commit, two facts --------------------------------------
-  await scheduleDialog.locator('.backlog-day-input').fill(today);
+  // Schedule onto tomorrow at 10:00 so the new block's window cannot have
+  // already ended regardless of the wall-clock hour the gate runs at; an
+  // evening run on today would let the background missed-work sweep re-enter
+  // the block while this assertion is still settling.
+  await scheduleDialog.locator('.backlog-day-input').fill(tomorrow);
   await expect(scheduleDialog.getByRole('alert')).toHaveCount(0);
   await scheduleDialog.locator('.backlog-start-input').fill('10:00');
   const eventsBeforeSchedule = await events(page);
@@ -400,13 +404,10 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
 
   const afterSchedule = await events(page);
   const written = afterSchedule.slice(eventsBeforeSchedule.length);
-  // Judge the verb, not the missed-work sweep. When the picked start has
-  // already ended today, the next backlog read sweeps the new block into
-  // the queue as `block.missed` — a second fact about the same block, but not
-  // part of this commit. The resolution names this item by its old block id
-  // (`scheduleId`) and the block it created, so keep only the create of that
-  // new block and the resolution of that item; the sweep's `block.missed` is
-  // neither, and drops out by kind.
+  // Judge the verb's own two writes. The resolution names this item by its old
+  // block id (`scheduleId`) and the block it created, so keep only the create
+  // of that new block and the resolution of that item; any unrelated
+  // background fact drops out by kind.
   const resolutions = written.filter(
     (eventRow) =>
       eventRow.kind === 'block.rescheduled' &&
@@ -428,13 +429,14 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
     'block.rescheduled',
   ]);
   expect(verbWrites[1]!.seq, 'one commit, consecutive seqs').toBe(verbWrites[0]!.seq + 1);
-  const scheduled = await call(page, 'GET', `/api/day/${today}`);
+  const scheduled = await call(page, 'GET', `/api/day/${tomorrow}`);
   const scheduledBlock = (scheduled.body.blocks as Array<Record<string, unknown>>).find(
     (block) => block.id === newBlockId,
   );
   expect(scheduledBlock).toMatchObject({ startMin: 600, endMin: 660, title: 'Schedule me' });
-  // The grid drew the new block; the item's own block is still there as history.
-  await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(2);
+  // The item's own block is still there on today's grid as history; the new
+  // block lives on tomorrow, as the day read above states.
+  await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(1);
 
   // ---- Defer: tomorrow's first free slot, not the item's old start ----------
   const deferDialog = await openItemDetail(page, 'Defer me');

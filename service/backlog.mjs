@@ -289,6 +289,42 @@ function findItemByRescheduledBlock(db, blockId) {
 }
 
 /**
+ * True when the log already records a backlog entry or a reschedule for this
+ * block. An item originally entered for a missed block may later be rescheduled
+ * and reopened against a newer block, which moves its `block_id` away from the
+ * original one; the original block is still claimed by the same history and
+ * must not produce a second item on a later sweep.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} blockId
+ * @returns {boolean}
+ */
+function hasTrackedOrSupersededBlockEvent(db, blockId) {
+  const rows = db
+    .prepare(
+      `SELECT type, payload
+         FROM events
+        WHERE type IN ('block_missed', 'block_interrupted', 'block_rescheduled')`,
+    )
+    .all();
+
+  for (const row of rows) {
+    const type = String(row.type);
+    if (!ENTRY_EVENTS.has(type) && type !== 'block_rescheduled') continue;
+    let payload;
+    try {
+      payload = JSON.parse(String(row.payload));
+    } catch {
+      // A malformed event cannot claim a block; the rest of the log still can.
+      continue;
+    }
+    if (!isRecord(payload)) continue;
+    if (payload.blockId === blockId) return true;
+  }
+  return false;
+}
+
+/**
  * What the panel reads: the items, the open count and the age of the oldest
  * open item. `null` age means the queue is empty, which is not zero days.
  *
@@ -490,6 +526,14 @@ export function enterBacklogInTransaction(db, entry) {
       throw new Error('The backlog item was written but cannot be read.');
     }
     return { ok: /** @type {true} */ (true), item, reopened: true };
+  }
+
+  if (hasTrackedOrSupersededBlockEvent(db, blockId)) {
+    return invalid(
+      'already_in_backlog',
+      'That block is already tracked by a backlog item.',
+      409,
+    );
   }
 
   const id = randomUUID();
@@ -1156,6 +1200,7 @@ export function rebuildBacklog(db) {
     );
 
     let replayed = 0;
+    const claimedBlocks = new Set();
 
     for (const event of events) {
       const at = String(event.at);
@@ -1263,13 +1308,16 @@ export function rebuildBacklog(db) {
             at,
             backlogId,
           );
+          claimedBlocks.add(blockId);
           replayed += 1;
           continue;
         }
 
         // Two items claiming one block would break the one-row rule; the later
-        // event is skipped rather than overwriting the first.
-        if (findByBlock.get(blockId)) continue;
+        // event is skipped rather than overwriting the first. A block whose
+        // item was rescheduled away and re-opened elsewhere is still claimed by
+        // its earlier entry history.
+        if (findByBlock.get(blockId) || claimedBlocks.has(blockId)) continue;
 
         insert.run(
           backlogId,
@@ -1282,6 +1330,7 @@ export function rebuildBacklog(db) {
           at,
           at,
         );
+        claimedBlocks.add(blockId);
         replayed += 1;
         continue;
       }
@@ -1300,6 +1349,7 @@ export function rebuildBacklog(db) {
         if (!isDayKey(payload.day)) continue;
         const range = validateRange(payload.startMin, payload.endMin);
         if (!range.ok) continue;
+        if (typeof payload.blockId === 'string') claimedBlocks.add(payload.blockId);
 
         const claim = findByRescheduledBlock.get(newBlockId);
         if (claim && String(claim.id) !== backlogId) continue;

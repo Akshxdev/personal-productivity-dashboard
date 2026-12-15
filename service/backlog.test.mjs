@@ -508,6 +508,54 @@ describe('reschedule', () => {
     expect(countEvents(db, 'block_missed')).toBe(2);
   });
 
+  it('does not duplicate an item when a rescheduled block is missed and the old block is swept again', () => {
+    const b1 = seedBlock(db);
+    const seeded = sweepMissedBacklog(db, PAST_DAY, NOON);
+    expect(seeded).toEqual({ ok: true, entered: 1, existing: 0 });
+    const [item1] = readBacklog(db);
+    expect(item1).toBeDefined();
+
+    const rescheduled = rescheduleBacklogItem(
+      db,
+      item1.id,
+      { day: PAST_DAY, startMin: 360 },
+      NOON,
+    );
+    expect(rescheduled.ok).toBe(true);
+    const b2 = rescheduled.block;
+
+    expect(sweepMissedBacklog(db, PAST_DAY, NOON)).toMatchObject({ entered: 1 });
+    expect(readBacklog(db)).toHaveLength(1);
+    expect(readBacklog(db)[0]).toMatchObject({
+      id: item1.id,
+      blockId: b2.id,
+      status: 'open',
+    });
+
+    // The original block is still missed in the projection; a second sweep
+    // must recognise it as already tracked by the same item's history.
+    expect(sweepMissedBacklog(db, PAST_DAY, NOON)).toMatchObject({
+      entered: 0,
+      existing: 2,
+    });
+    const items = readBacklog(db);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ id: item1.id, blockId: b2.id });
+    expect(countEvents(db, 'block_missed')).toBe(2);
+
+    expect(rebuildBacklog(db).ok).toBe(true);
+    expect(readBacklog(db)).toHaveLength(1);
+    expect(readBacklog(db)[0]).toMatchObject({ id: item1.id, blockId: b2.id });
+
+    expect(sweepMissedBacklog(db, PAST_DAY, NOON)).toMatchObject({
+      entered: 0,
+      existing: 2,
+    });
+    expect(readBacklog(db)).toHaveLength(1);
+    expect(readBacklog(db)[0]).toMatchObject({ id: item1.id, blockId: b2.id });
+    expect(b1.id).not.toBe(b2.id);
+  });
+
   it('answers null for an unknown item', () => {
     expect(rescheduleBacklogItem(db, 'nope', { day: TODAY }, NOON)).toBeNull();
   });
