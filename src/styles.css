@@ -3627,7 +3627,7 @@ body {
 
 .week-toolbar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-gap-inner) var(--ui-gap-panel);
@@ -3638,7 +3638,7 @@ body {
 
 .week-nav {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-gap-inner);
   min-inline-size: 0;
