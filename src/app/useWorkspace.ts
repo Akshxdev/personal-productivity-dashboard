@@ -1819,12 +1819,15 @@ export function useWorkspace() {
       mutated.current = true;
       writeSeq.current += 1;
       backlogSeq.current += 1;
+      const existing =
+        backlog?.find(
+          (candidate) => candidate.blockId === block.id && candidate.status === 'open',
+        ) ?? null;
       try {
-        const item = await interruptBlock(block.id);
-        applyBacklogItem(item);
+        const item = existing ?? (await interruptBlock(block.id));
+        if (!existing) applyBacklogItem(item);
         setBacklogStatus('ok');
         setBacklogOpen(true);
-        setBacklogFocusId(item.id);
         try {
           await removeBlockRequest(block.id);
           updateBlocks((blocks) => blocks.filter((candidate) => candidate.id !== block.id));
@@ -1853,7 +1856,7 @@ export function useWorkspace() {
         };
       }
     },
-    [applyBacklogItem, present.openSession, updateBlocks],
+    [applyBacklogItem, backlog, present.openSession, updateBlocks],
   );
 
   /**

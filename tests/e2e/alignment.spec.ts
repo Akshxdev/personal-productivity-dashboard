@@ -147,8 +147,8 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       expect(Math.abs(panel.left - desktop.rightExpected.left)).toBeLessThanOrEqual(1);
       expect(Math.abs(panel.right - desktop.rightExpected.right)).toBeLessThanOrEqual(1);
     }
-    expect(Math.abs(desktop.presentRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
-    expect(Math.abs(desktop.presentRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.presentRect.left - desktop.rightExpected.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(desktop.presentRect.right - desktop.rightExpected.right)).toBeLessThanOrEqual(1);
     expect(Math.abs(desktop.dayScrollRect.left - desktop.mainExpected.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(desktop.dayScrollRect.right - desktop.mainExpected.right)).toBeLessThanOrEqual(1);
     expect(desktop.dayGridRect.left).toBeGreaterThanOrEqual(desktop.mainExpected.left - 1);

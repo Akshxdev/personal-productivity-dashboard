@@ -177,6 +177,19 @@ function row(page: Page, title: string) {
   return page.locator('[data-backlog-row]').filter({ hasText: title });
 }
 
+function detailDialog(page: Page) {
+  return page.locator('.backlog-detail-dialog');
+}
+
+async function openItemDetail(page: Page, title: string) {
+  const trigger = row(page, title).locator('.backlog-row-trigger');
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  const dialog = detailDialog(page);
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 async function openPanel(page: Page): Promise<void> {
   const backlog = page.locator('.backlog');
   if ((await backlog.getAttribute('data-open')) !== 'true') {
@@ -187,7 +200,7 @@ async function openPanel(page: Page): Promise<void> {
   await expect(page.locator('.backlog[data-open="true"]')).toBeVisible();
 }
 
-test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss gives focus back', async ({
+test('the keyboard path: click opens detail modal, Enter/Cancel handle note and Dismiss cleanly', async ({
   page,
   context,
   browserName,
@@ -202,34 +215,17 @@ test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss g
 
   await page.reload();
   await waitReady(page);
-  // The right rail opens flat and immediately scannable; `Hide` collapses it.
+  // Right rail stays compact and shows the 1-line row without inline expansion.
   await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
   await expect(page.locator('.backlog-count')).toContainText('1');
   await expect(page.locator('.backlog-panel')).toBeVisible();
-
-  await page.locator('.backlog-hide').click();
-  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
-  const toggle = page.locator('.backlog-toggle');
-  // The collapsed disclosure controls nothing that is mounted, so it must not
-  // claim a relationship with a panel that does not exist.
-  expect(await toggle.getAttribute('aria-controls')).toBeNull();
-  await expect(page.locator('.backlog-panel')).toHaveCount(0);
-
-  await toggle.focus();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'false');
-  await expect(page.locator('.backlog-panel')).toHaveCount(0);
-
-  await toggle.click();
-  await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
+  await expect(page.locator('#right-rail .backlog-note-input')).toHaveCount(0);
 
   const item = row(page, 'Keyboard work');
   await expect(item).toBeVisible();
-  // The row is a group of real controls, not a focusable widget claiming an
-  // Enter shortcut: focus goes to the note, the fields and the buttons.
-  expect(await item.getAttribute('tabindex')).toBeNull();
-  expect(await item.getAttribute('aria-keyshortcuts')).toBeNull();
-  const noteField = item.locator('.backlog-note-input');
+
+  const dialog = await openItemDetail(page, 'Keyboard work');
+  const noteField = dialog.locator('.backlog-note-input');
   await noteField.focus();
   await page.keyboard.press('ArrowDown');
   const stayed = await activeElement(page);
@@ -237,28 +233,18 @@ test('the keyboard path: Escape never opens, Enter reaches the fields, Dismiss g
     'backlog-note-input',
   );
 
-  // Dismiss: cancel with Escape, and the trigger takes the focus back.
-  const dismissTrigger = item.locator('.backlog-drop-open');
+  // Dismiss: cancel with Cancel button returns focus to the Dismiss trigger inside the modal.
+  const dismissTrigger = dialog.locator('.backlog-drop-open');
   expect(await dismissTrigger.getAttribute('aria-controls')).toBeNull();
   await dismissTrigger.click();
-  await expect(item.locator('.backlog-reason-input')).toBeFocused();
+  await expect(dialog.locator('.backlog-reason-input')).toBeFocused();
   await expect(dismissTrigger).toHaveAttribute(
     'aria-controls',
     /^backlog-drop-/,
   );
 
-  await page.keyboard.press('Escape');
-  await expect(item.locator('.backlog-drop')).toHaveCount(0);
-  const returned = await activeElement(page);
-  expect(returned.className, 'focus is back on the Dismiss trigger').toContain(
-    'backlog-drop-open',
-  );
-
-  // Cancel does the same through the button.
-  await dismissTrigger.click();
-  await expect(item.locator('.backlog-reason-input')).toBeFocused();
-  await item.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(item.locator('.backlog-drop')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(dialog.locator('.backlog-drop')).toHaveCount(0);
   expect((await activeElement(page)).className).toContain('backlog-drop-open');
 
   // A typed note is not thrown away when the tab goes, and the closing flush
@@ -338,22 +324,22 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   await page.reload();
   await waitReady(page);
   await expect(page.locator('.backlog')).toHaveAttribute('data-open', 'true');
-  await expect(page.locator('.backlog-count')).toContainText('3 ·');
+  await expect(page.locator('.backlog-count')).toContainText('3');
   await openPanel(page);
 
   // ---- Dismiss: a blank reason writes nothing --------------------------------
-  const dismissItem = row(page, 'Dismiss me');
-  await dismissItem.locator('.backlog-drop-open').click();
-  const blankDismiss = dismissItem.locator('.backlog-drop').getByRole('button', {
+  const dismissDialog = await openItemDetail(page, 'Dismiss me');
+  await dismissDialog.locator('.backlog-drop-open').click();
+  const blankDismiss = dismissDialog.locator('.backlog-drop').getByRole('button', {
     name: 'Dismiss',
     exact: true,
   });
   const eventsBeforeRefusal = await events(page);
   await blankDismiss.click();
 
-  const alert = dismissItem.getByRole('alert');
+  const alert = dismissDialog.getByRole('alert');
   await expect(alert).toContainText('Dropping an item needs a reason.');
-  const reason = dismissItem.locator('.backlog-reason-input');
+  const reason = dismissDialog.locator('.backlog-reason-input');
   await expect(reason).toHaveAttribute('aria-invalid', 'true');
   const describedBy = await reason.getAttribute('aria-describedby');
   expect(describedBy).toBeTruthy();
@@ -366,6 +352,8 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   expect((await events(page)).length, 'a refused dismiss writes nothing').toBe(
     eventsBeforeRefusal.length,
   );
+  await page.keyboard.press('Escape');
+  await expect(dismissDialog).toHaveCount(0);
 
   // ---- Schedule: a refused write leaves the item where it was --------------
   // A day that has ended can be sealed; a schedule onto it is then refused by
@@ -375,29 +363,30 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   expect(sealed.status).toBe(200);
   expect(sealed.body.alreadySealed).toBe(false);
 
-  const scheduleItem = row(page, 'Schedule me');
-  await scheduleItem.locator('.backlog-day-input').fill(yesterday);
+  const scheduleDialog = await openItemDetail(page, 'Schedule me');
+  await scheduleDialog.locator('.backlog-day-input').fill(yesterday);
   const beforeRefusal = await events(page);
-  await scheduleItem.getByRole('button', { name: 'Schedule', exact: true }).click();
-  await expect(scheduleItem.getByRole('alert')).toContainText(/sealed/i);
-  await expect(scheduleItem.locator('.backlog-start-input')).toHaveAttribute(
+  await scheduleDialog.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(scheduleDialog.getByRole('alert')).toContainText(/sealed/i);
+  await expect(scheduleDialog.locator('.backlog-start-input')).toHaveAttribute(
     'aria-invalid',
     'true',
   );
   // The row is usable again: the pending verb was cleared, not left stuck.
   await expect(
-    scheduleItem.getByRole('button', { name: 'Schedule', exact: true }),
+    scheduleDialog.getByRole('button', { name: 'Schedule', exact: true }),
   ).toBeEnabled();
   expect((await events(page)).length, 'a refused schedule writes nothing').toBe(
     beforeRefusal.length,
   );
 
   // ---- Schedule: one commit, two facts --------------------------------------
-  await scheduleItem.locator('.backlog-day-input').fill(today);
-  await expect(scheduleItem.getByRole('alert')).toHaveCount(0);
-  await scheduleItem.locator('.backlog-start-input').fill('10:00');
+  await scheduleDialog.locator('.backlog-day-input').fill(today);
+  await expect(scheduleDialog.getByRole('alert')).toHaveCount(0);
+  await scheduleDialog.locator('.backlog-start-input').fill('10:00');
   const eventsBeforeSchedule = await events(page);
-  await scheduleItem.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await scheduleDialog.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(scheduleDialog).toHaveCount(0);
   await expect(row(page, 'Schedule me')).toHaveCount(0);
 
   const afterSchedule = await events(page);
@@ -439,12 +428,13 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(2);
 
   // ---- Defer: tomorrow's first free slot, not the item's old start ----------
-  const deferItem = row(page, 'Defer me');
+  const deferDialog = await openItemDetail(page, 'Defer me');
   // Type into the note and click the verb straight away: the verb must flush
   // the draft first rather than returning silently and dropping the edit.
-  await deferItem.locator('.backlog-note-input').fill('Waiting on the review.');
+  await deferDialog.locator('.backlog-note-input').fill('Waiting on the review.');
   const beforeDefer = await events(page);
-  await deferItem.getByRole('button', { name: 'Defer', exact: true }).click();
+  await deferDialog.getByRole('button', { name: 'Defer', exact: true }).click();
+  await expect(deferDialog).toHaveCount(0);
   await expect(row(page, 'Defer me')).toHaveCount(0);
 
   const afterDefer = await events(page);
@@ -470,8 +460,14 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   expect(tomorrowBlocks.some((block) => block.startMin === 900)).toBe(true);
 
   // ---- Dismiss: a real reason resolves the item -----------------------------
-  await reason.fill('Not worth another hour.');
-  await blankDismiss.click();
+  const dismissFinal = await openItemDetail(page, 'Dismiss me');
+  await dismissFinal.locator('.backlog-drop-open').click();
+  await dismissFinal.locator('.backlog-reason-input').fill('Not worth another hour.');
+  await dismissFinal
+    .locator('.backlog-drop')
+    .getByRole('button', { name: 'Dismiss', exact: true })
+    .click();
+  await expect(dismissFinal).toHaveCount(0);
   await expect(row(page, 'Dismiss me')).toHaveCount(0);
   const queue = await call(page, 'GET', '/api/backlog');
   const dismissed = (queue.body.items as Array<Record<string, unknown>>).find(

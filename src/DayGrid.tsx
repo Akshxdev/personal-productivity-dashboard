@@ -5,6 +5,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { bindDrag, dragThreshold } from '@ui-sdk/core';
 import { Button } from '@ui-sdk/react/button';
 import {
@@ -134,6 +135,9 @@ interface DragPreview {
   refusal: string | null;
   /** The pointer is over the backlog row. */
   dropTarget: 'backlog' | null;
+  /** Viewport pointer coordinates used for floating drop-target portal ghost. */
+  pointerX?: number;
+  pointerY?: number;
 }
 
 /** One block's before and after, kept so the last move can be undone. */
@@ -470,11 +474,6 @@ export function DayGrid({
       setNotice({ kind: 'status', text: 'The move was undone.' });
     }
   }, [lastMove, moveBusy, onPatch]);
-
-  const dismissMove = useCallback(() => {
-    setLastMove(null);
-    setMoveError(null);
-  }, []);
 
   // ---------------- inline editing (title and time) ----------------
 
@@ -973,6 +972,8 @@ export function DayGrid({
               push,
               refusal: push.kind === 'refused' ? push.reason : null,
               dropTarget,
+              pointerX: sample.x,
+              pointerY: sample.y,
             });
             return;
           }
@@ -986,6 +987,8 @@ export function DayGrid({
             push: null,
             refusal: resizeRefusal(block, range),
             dropTarget,
+            pointerX: sample.x,
+            pointerY: sample.y,
           });
         },
         onEnd: (_up, canceled) => {
@@ -1463,27 +1466,19 @@ export function DayGrid({
             ) : null}
           </div>
         ) : null}
-        {lastMove ? (
-          <div className="block-notice" data-kind="moved" role="status">
-            <span>{lastMove.label}.</span>
+        <span className="visually-hidden" role="status">
+          {notice?.kind === 'status' ? notice.text : lastMove ? lastMove.label : ''}
+        </span>
+        {moveError && notice?.kind !== 'error' ? (
+          <div className="block-notice" data-kind="error" role="alert">
+            <span>{moveError}</span>
             <Button
               type="button"
               className="block-action-btn"
-              disabled={moveBusy}
-              aria-busy={moveBusy || undefined}
-              aria-keyshortcuts="Control+Z"
-              onClick={() => void runUndoMove()}
+              onClick={() => setMoveError(null)}
             >
-              {moveBusy ? 'Putting back…' : 'Undo move'}
+              Dismiss
             </Button>
-            <Button type="button" className="block-action-btn" disabled={moveBusy} onClick={dismissMove}>
-              Keep
-            </Button>
-            {moveError ? (
-              <span className="block-notice-error" role="alert">
-                {moveError}
-              </span>
-            ) : null}
           </div>
         ) : null}
         {notice?.kind === 'running' ? (
@@ -1516,14 +1511,6 @@ export function DayGrid({
         ) : null}
         {notice?.kind === 'error' ? (
           <div className="block-notice" data-kind="error" role="alert">
-            <span>{notice.text}</span>
-            <Button type="button" className="block-action-btn" onClick={() => setNotice(null)}>
-              Dismiss
-            </Button>
-          </div>
-        ) : null}
-        {notice?.kind === 'status' ? (
-          <div className="block-notice" data-kind="status" role="status">
             <span>{notice.text}</span>
             <Button type="button" className="block-action-btn" onClick={() => setNotice(null)}>
               Dismiss
@@ -1857,7 +1844,7 @@ export function DayGrid({
             </article>
           );
         })}
-        {drag ? (
+        {drag && drag.dropTarget !== 'backlog' ? (
           <div
             className="block-ghost"
             style={{
@@ -1879,9 +1866,7 @@ export function DayGrid({
                 {rangeLabel(drag.range)} · {rangeDuration(drag.range)}
                 {drag.exact ? ' · exact' : ''}
               </span>
-              {drag.dropTarget === 'backlog' ? (
-                <span className="block-ghost-line">Release to send to the backlog</span>
-              ) : drag.refusal ? (
+              {drag.refusal ? (
                 <span className="block-ghost-line block-ghost-refusal">{drag.refusal}</span>
               ) : drag.push?.kind === 'push' ? (
                 <span className="block-ghost-line">
@@ -1899,6 +1884,23 @@ export function DayGrid({
             </span>
           </div>
         ) : null}
+        {drag?.dropTarget === 'backlog' &&
+        drag.pointerX !== undefined &&
+        drag.pointerY !== undefined &&
+        typeof document !== 'undefined'
+          ? createPortal(
+              <div
+                className="backlog-drag-ghost"
+                style={{ left: drag.pointerX + 14, top: drag.pointerY + 14 }}
+                data-over="true"
+                aria-hidden="true"
+              >
+                <span className="backlog-drag-ghost-title">{ghostTitle}</span>
+                <span className="backlog-drag-ghost-time mono">Drop to send to backlog</span>
+              </div>,
+              document.body,
+            )
+          : null}
 
         {draft && draftRange ? (
           <article

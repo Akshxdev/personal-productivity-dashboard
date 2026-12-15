@@ -515,16 +515,6 @@ export function HabitsPanel({
                 </div>
               )}
             </div>
-            {habits.length > 0 ? (
-              <p className="habits-legend mono">
-                <span className="habits-key" data-verdict="clean" aria-hidden="true" />
-                clean
-                <span className="habits-key" data-verdict="failed" aria-hidden="true" />
-                failed
-                <span className="habits-key" data-verdict="off" aria-hidden="true" />
-                off · no Blocks
-              </p>
-            ) : null}
             {hasUnsavedTicks ? (
               <p className="habits-save mono" data-saved="false" role="status">
                 <span className="status-dot" aria-hidden="true" />

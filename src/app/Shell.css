@@ -265,7 +265,7 @@
   gap: var(--ui-space-3);
   min-block-size: 0;
   min-inline-size: 0;
-  padding: var(--ui-space-4);
+  padding: var(--ui-space-4) var(--ui-edge-page);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -1700,6 +1700,7 @@
   font: inherit;
   font-size: var(--ui-text-md);
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -1981,6 +1982,22 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+
+.shell-rail-right > .backlog {
+  flex: 1 1 auto;
+  min-block-size: 96px;
+}
+
+.shell-rail-right > .backlog[data-drop-active='true'] {
+  padding: var(--ui-space-2);
+  border: 1px dashed var(--ui-action);
+  border-radius: var(--ui-radius-md);
+  background: color-mix(in srgb, var(--ui-action) 8%, transparent);
+}
+
+.shell-rail-right > .backlog[data-drop-active='true'] .backlog-panel {
+  outline: none;
 }
 
 /* Stitch compact progressive-disclosure Backlog cards */

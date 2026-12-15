@@ -100,28 +100,11 @@ test.describe('the frame at 923x836', () => {
     const error = page.locator('.quick-start-error');
     const hint = page.locator('#quick-start-keys');
 
-    // Focusing QuickStart reveals its field hint unclipped below .shell-present.
+    // Focusing QuickStart exposes its accessible sr-only keyboard hint cleanly
+    // without popping up overflow layout boxes or clipping the right rail.
     await quick.focus();
-    await expect(hint).toBeVisible();
-    const hintGeometry = await page.evaluate(() => {
-      const present = document.querySelector('.shell-present');
-      const hintEl = document.getElementById('quick-start-keys');
-      if (!present || !hintEl) return null;
-      const rect = hintEl.getBoundingClientRect();
-      return {
-        overflow: getComputedStyle(present).overflowY,
-        width: rect.width,
-        height: rect.height,
-        top: rect.top,
-        bottom: rect.bottom,
-        viewportHeight: window.innerHeight,
-      };
-    });
-    expect(hintGeometry).not.toBeNull();
-    expect(hintGeometry!.overflow).toBe('visible');
-    expect(hintGeometry!.width).toBeGreaterThan(40);
-    expect(hintGeometry!.height).toBeGreaterThan(10);
-    expect(hintGeometry!.bottom).toBeLessThanOrEqual(hintGeometry!.viewportHeight);
+    await expect(hint).toHaveCount(1);
+    await expect(quick).toHaveAttribute('aria-describedby', /\bquick-start-keys\b/);
 
     // Whitespace cannot start anything, and says so before any request.
     await quick.fill('   ');
@@ -152,7 +135,9 @@ test.describe('the frame at 923x836', () => {
     await page.goto('/');
 
     const quick = page.locator('.quick-start-input');
+    await page.locator('.habits-add-toggle').click();
     const habit = page.locator('.habits-input');
+    await expect(habit).toBeVisible();
 
     // Take the hints away. The real label (or explicit name) still names the
     // field; the placeholder was never the only accessible name.

@@ -47,24 +47,9 @@ async function headerBoxes(page: Page): Promise<Box[]> {
     if (!month) return [];
     const wanted: Array<[string, Element | null]> = [
       ['title', month.querySelector('.month-range')],
-      [
-        'previous',
-        [...month.querySelectorAll('.month-nav-main .panel-button')].find((el) =>
-          (el.textContent ?? '').includes('Previous'),
-        ) ?? null,
-      ],
-      [
-        'next',
-        [...month.querySelectorAll('.month-nav-main .panel-button')].find((el) =>
-          (el.textContent ?? '').includes('Next'),
-        ) ?? null,
-      ],
-      [
-        'thisMonth',
-        [...month.querySelectorAll('.month-nav-actions .panel-link')].find(
-          (el) => (el.textContent ?? '').trim() === 'This month',
-        ) ?? null,
-      ],
+      ['previous', month.querySelector('button[aria-label="Previous month"]')],
+      ['next', month.querySelector('button[aria-label="Next month"]')],
+      ['today', month.querySelector('.month-today-pill')],
     ];
     const boxes: Box[] = [];
     for (const [name, element] of wanted) {
@@ -89,9 +74,10 @@ async function headerBoxes(page: Page): Promise<Box[]> {
   }) as Promise<Box[]>;
 }
 
-function expectHeaderDisjoint(boxes: Box[]): void {
+function expectHeaderDisjoint(boxes: Box[], requireToday = false): void {
+  const required = requireToday ? ['title', 'previous', 'next', 'today'] : ['title', 'previous', 'next'];
   expect(boxes.map((box) => box.name)).toEqual(
-    expect.arrayContaining(['title', 'previous', 'next', 'thisMonth']),
+    expect.arrayContaining(required),
   );
   for (const box of boxes) {
     expect(box.width, box.name + ' has width').toBeGreaterThan(0);
@@ -110,13 +96,7 @@ function expectHeaderDisjoint(boxes: Box[]): void {
       ).toBe(false);
     }
   }
-  // The title is on its own line, above every control.
-  const title = boxes.find((box) => box.name === 'title')!;
-  for (const control of boxes.filter((box) => box.name !== 'title')) {
-    expect(title.bottom, 'title above ' + control.name).toBeLessThanOrEqual(control.y + 1);
-  }
-  // Controls keep their words on one line, unclipped: the failure this
-  // guards against read "his" for "This" and wrapped "month" away.
+  // Single compact header row: nav controls never clip.
   for (const control of boxes.filter((box) => box.name !== 'title')) {
     expect(control.whiteSpace, control.name + ' is single-line').toBe('nowrap');
     expect(control.scrollWidth, control.name + ' is not clipped').toBeLessThanOrEqual(
@@ -173,6 +153,9 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
     await page.goto('/');
     await expect(page.locator('.shell-panel-month .month-range')).toBeVisible();
     expectHeaderDisjoint(await headerBoxes(page));
+    await page.locator('.shell-panel-month button[aria-label="Previous month"]').click();
+    expectHeaderDisjoint(await headerBoxes(page), true);
+    await page.locator('.shell-panel-month .month-today-pill').click();
     await page.screenshot({ path: 'test-results/day-ui-1440.png' });
   });
 
@@ -189,6 +172,8 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
       .click();
     await expect(page.locator('.shell-panel-month .month-range')).toBeVisible();
     expectHeaderDisjoint(await headerBoxes(page));
+    await page.locator('.shell-panel-month button[aria-label="Previous month"]').click();
+    expectHeaderDisjoint(await headerBoxes(page), true);
     await page.screenshot({ path: 'test-results/day-ui-375.png' });
   });
 
@@ -200,36 +185,33 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
     await prepare(context);
     await page.goto('/');
 
-    // A fresh profile has no habit standing: one empty line and the add
-    // form, with no legend, no off-day note and no streak prose.
+    // Standalone card starts empty; opening the modal has no verdict legend noise.
+    await expect(page.locator('.habits-card-count')).toContainText('0 habits');
+    await expect(page.locator('.habits-legend')).toHaveCount(0);
+
+    await page.locator('.habits-open-trigger').click();
     await expect(page.locator('.habits-empty')).toContainText('No habits yet');
     await expect(page.locator('.habits-legend')).toHaveCount(0);
-    await expect(page.locator('.habits-off-note')).toHaveCount(0);
-    await expect(page.locator('.habits-best')).toHaveCount(0);
 
-    await page.locator('.habits-input').fill('Read 20 pages');
+    await page.locator('#habit-new-title').fill('Read 20 pages');
     await page.locator('.habits-new button[type="submit"]').click();
-    await expect(page.locator('.habits-row').filter({ hasText: 'Read 20 pages' })).toBeVisible();
-
-    const legend = page.locator('.habits-legend');
-    await expect(legend).toBeVisible();
-    await expect(legend).toContainText('clean');
-    await expect(legend).toContainText('failed');
-    await expect(legend).toContainText('off');
+    await expect(page.locator('.habits-compact-row').filter({ hasText: 'Read 20 pages' })).toBeVisible();
+    await expect(page.locator('.habits-legend')).toHaveCount(0);
 
     // The named microtext, measured from computed styles on its real
     // background in the page just seeded.
     for (const selector of [
       '.month-weekday-head',
       '.hour-label',
-      '.habits-legend',
-      '.habits-save',
-      '.habits-best',
-      '.habits-streak-unit',
+      '.habits-dialog-desc',
+      '.habits-compact-title',
     ]) {
       const ratio = await measuredContrast(page, selector);
       expect(ratio, selector + ' contrast').toBeGreaterThanOrEqual(4.5);
     }
+    await page.keyboard.press('Escape');
+    const cardRatio = await measuredContrast(page, '.habits-card-today');
+    expect(cardRatio, '.habits-card-today contrast').toBeGreaterThanOrEqual(4.5);
   });
 
   test('the streak row is never clipped at the rail bottom edge (1440x900)', async ({
@@ -242,6 +224,10 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
 
     const rail = page.locator('.shell-rail-left');
     await expect(rail).toBeVisible();
+    await expect(page.locator('.habits-card')).toBeVisible();
+    await page.waitForFunction(
+      () => document.querySelector('.current-strip')?.getAttribute('data-state') !== 'loading',
+    );
 
     // Push the streak below the fold, the way a full backlog does.
     await rail.locator('.shell-streak').evaluate((streak) => {

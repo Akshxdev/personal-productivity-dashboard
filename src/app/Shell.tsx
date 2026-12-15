@@ -407,10 +407,10 @@ function LeftRail({ ws }: { ws: Workspace }) {
 }
 
 /** The right rail: focus timer, clean backlog, and bottom-right utilities + FluxFM radio. */
-function RightRail({ ws }: { ws: Workspace }) {
+function RightRail({ ws, includeFocus = true }: { ws: Workspace; includeFocus?: boolean }) {
   return (
     <>
-      <FocusTimerCard ws={ws} />
+      {includeFocus ? <FocusTimerCard ws={ws} /> : null}
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -715,7 +715,7 @@ export function Shell() {
         onDismiss={pageAlerts.dismiss}
       />
       <TabsPanel className="shell-view" value="day">
-        <DaySurface ws={ws} showFocus={narrow} />
+        <DaySurface ws={ws} showFocus={!wide} />
       </TabsPanel>
       <TabsPanel className="shell-view" value="week">
         <WeekBoard
@@ -952,7 +952,7 @@ export function Shell() {
                   onOpenChange={setRightRailOpen}
                   keepMounted
                 >
-                  <RightRail ws={ws} />
+                  <RightRail ws={ws} includeFocus={false} />
                 </RailDrawer>
               ) : null}
             </div>
@@ -981,7 +981,7 @@ export function Shell() {
                 onOpenChange={setRightRailOpen}
                 keepMounted
               >
-                <RightRail ws={ws} />
+                <RightRail ws={ws} includeFocus={false} />
               </RailDrawer>
             </div>
           ) : null}

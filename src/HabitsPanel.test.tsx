@@ -399,6 +399,7 @@ describe('the compact standalone habits card in the left rail', () => {
 
     expect(html).toContain('habits-card');
     expect(html).not.toContain('habits-compact-row');
+    expect(html).not.toContain('habits-legend');
     expect(strip(html)).toContain('15 habits');
     expect(strip(html)).toContain('5/15 today');
     expect(strip(html)).toContain('Open habits');

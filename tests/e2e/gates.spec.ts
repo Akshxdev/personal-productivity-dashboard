@@ -224,9 +224,15 @@ async function createBlock(page: Page, title: string): Promise<void> {
 }
 
 async function createHabit(page: Page, title: string): Promise<void> {
-  await page.locator('#habit-new-title').fill(title);
+  const input = page.locator('#habit-new-title');
+  if (!(await input.isVisible())) {
+    await page.locator('.habits-open-trigger').click();
+    await input.waitFor({ state: 'visible' });
+  }
+  await input.fill(title);
   await page.locator('.habits-new button[type="submit"]').click();
-  await page.locator('.habits-row').filter({ hasText: title }).first().waitFor({ state: 'visible' });
+  await page.locator('.habits-compact-row').filter({ hasText: title }).first().waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
 }
 
 async function openStorage(page: Page): Promise<void> {
@@ -567,7 +573,9 @@ test.describe('browser gates', () => {
     );
 
     await expect(page.locator('.block-title', { hasText: /^archive block$/ })).toBeVisible();
-    await expect(page.locator('.habits-row').filter({ hasText: 'archive habit' })).toBeVisible();
+    await page.locator('.habits-open-trigger').click();
+    await expect(page.locator('.habits-compact-row').filter({ hasText: 'archive habit' })).toBeVisible();
+    await page.keyboard.press('Escape');
     expect(after.count, 'the import restored the whole log').toBe(before.count);
     expect(after.lastSeq).toBe(before.lastSeq);
     expect(after.blockCreated).toBe(1);
