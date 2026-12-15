@@ -259,10 +259,17 @@ describe('the week board, with a read', () => {
 });
 
 describe('the copy form refuses before the round trip', () => {
-  it('disables the copy and explains a same-day copy', () => {
+  it('keeps the copy form collapsed behind a Copy day popover trigger', () => {
     const html = render({ week: emptyWeek, hasRead: true, status: 'ok' });
     // Both selects start on Monday and Tuesday, so the default is a valid copy.
-    expect(html).toContain('Copy plan');
+    // The form is on demand now: the trigger is collapsed on first paint.
+    expect(html).toContain('Copy day');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('Pull idea');
+    expect(html).not.toContain('Copy plan');
+    expect(html).not.toContain('id="week-copy-from"');
+    expect(html).not.toContain('id="week-copy-to"');
     expect(html).not.toContain('The plan is already on');
   });
 
@@ -270,6 +277,40 @@ describe('the copy form refuses before the round trip', () => {
     const html = render();
     expect(html).toContain('Back to the day');
     expect(html).toContain('aria-keyshortcuts="w"');
+  });
+
+  it('labels the compact week navigation controls', () => {
+    const html = render();
+    expect(html).toContain('aria-label="Previous week"');
+    expect(html).toContain('title="Previous week"');
+    expect(html).toContain('aria-label="Next week"');
+    expect(html).toContain('title="Next week"');
+    expect(html).toContain('week-actions');
+    expect(html).toContain('week-range');
+    expect(html).toContain('week-span-group');
+    expect(html).toContain('week-total');
+  });
+
+  it('wires Copy day as a controlled popover with a confirmed submit path', () => {
+    expect(weekBoardSource).toContain('open={copyOpen}');
+    expect(weekBoardSource).toContain('onOpenChange={setCopyOpen}');
+    expect(weekBoardSource).toContain('className="week-copy-popover"');
+    expect(weekBoardSource).toContain('id="week-copy-from"');
+    expect(weekBoardSource).toContain('id="week-copy-to"');
+    expect(weekBoardSource).toContain('id="week-copy-keys"');
+    expect(weekBoardSource).toContain('{copyRefusal ?');
+    expect(weekBoardSource).toContain('<PopoverClose');
+    expect(weekBoardSource).toContain('Cancel');
+    // Opening the confirm closes the popover so the two popups never overlap.
+    const submit = weekBoardSource.slice(
+      weekBoardSource.indexOf('const submitCopy'),
+      weekBoardSource.indexOf('const runCopy'),
+    );
+    expect(submit).toContain('setConfirmCopy(preview);');
+    expect(submit).toContain('setCopyOpen(false);');
+    expect(submit.indexOf('setConfirmCopy(preview);')).toBeLessThan(
+      submit.indexOf('setCopyOpen(false);'),
+    );
   });
 
   it('advertises the keyboard path for moving a block between days', () => {

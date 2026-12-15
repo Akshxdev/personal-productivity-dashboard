@@ -14,6 +14,14 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from '@ui-sdk/react/alert-dialog';
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@ui-sdk/react/popover';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
 import { FieldHint } from './app/FieldHint';
 import { Icon } from './ui/Icon';
@@ -183,6 +191,7 @@ export function WeekBoard({
     busyRef.current = next;
     setBusy(next);
   }, []);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [copyFrom, setCopyFrom] = useState(week.start);
   const [copyTo, setCopyTo] = useState(week.days[1]?.day ?? week.start);
   // A copy is a bulk write of one event per block, so it is confirmed before it
@@ -245,6 +254,7 @@ export function WeekBoard({
   // This watches the range, not `week.days`: the read after a write replaces the
   // days, and a copy's own sentence has to survive its answer.
   useEffect(() => {
+    setCopyOpen(false);
     setCopyFrom(week.start);
     setCopyTo(week.days[1]?.day ?? week.start);
     setPickDay(week.days.some((day) => day.day === today) ? today : week.start);
@@ -428,6 +438,9 @@ export function WeekBoard({
     }
     setSentence(null);
     setConfirmCopy(preview);
+    // The confirm dialog takes over; leaving the popover open would put two
+    // popups on screen and fight over focus and dismissal.
+    setCopyOpen(false);
   };
 
   const runCopy = async (preview: CopyPlanPreview) => {
@@ -530,15 +543,31 @@ export function WeekBoard({
     >
       <div className="week-toolbar">
         <div className="week-nav" role="group" aria-label="Choose the week">
-          <button type="button" className="panel-button" onClick={onPrevWeek}>
-            ‹ Previous
+          <button
+            type="button"
+            className="panel-button week-nav-btn week-nav-prev"
+            onClick={onPrevWeek}
+            aria-label="Previous week"
+            title="Previous week"
+          >
+            <Icon name="chevron" size={16} />
           </button>
           <h2 className="week-range">{weekRangeLabel(week.start, week.end)}</h2>
-          <button type="button" className="panel-button" onClick={onNextWeek}>
-            Next ›
+          <button
+            type="button"
+            className="panel-button week-nav-btn"
+            onClick={onNextWeek}
+            aria-label="Next week"
+            title="Next week"
+          >
+            <Icon name="chevron" size={16} />
           </button>
           {!isCurrentWeek ? (
-            <button type="button" className="panel-link" onClick={onThisWeek}>
+            <button
+              type="button"
+              className="panel-link week-this-week"
+              onClick={onThisWeek}
+            >
               This week
             </button>
           ) : null}
@@ -567,88 +596,126 @@ export function WeekBoard({
               </button>
             ))}
           </div>
+          <p className="week-total mono" data-known={hasRead ? 'true' : 'false'}>
+            <span>
+              planned{' '}
+              <span className="week-total-value">
+                {hasRead ? formatDuration(week.stats.plannedMinutes) : '—'}
+              </span>
+            </span>
+            <span>
+              worked{' '}
+              <span className="week-total-value">
+                {hasRead ? formatDuration(week.stats.workedMinutes) : '—'}
+              </span>
+            </span>
+          </p>
         </div>
 
-        <p className="week-total mono" data-known={hasRead ? 'true' : 'false'}>
-          <span>
-            planned{' '}
-            <span className="week-total-value">
-              {hasRead ? formatDuration(week.stats.plannedMinutes) : '—'}
-            </span>
-          </span>
-          <span>
-            worked{' '}
-            <span className="week-total-value">
-              {hasRead ? formatDuration(week.stats.workedMinutes) : '—'}
-            </span>
-          </span>
-        </p>
+        <div className="week-actions">
+          <Popover open={copyOpen} onOpenChange={setCopyOpen}>
+            <PopoverTrigger
+              className="panel-button week-action-btn week-copy-trigger"
+              title="Copy a day's plan to another day"
+            >
+              Copy day
+            </PopoverTrigger>
+            <PopoverContent
+              className="week-copy-popover"
+              side="bottom"
+              align="end"
+            >
+              <PopoverTitle className="week-copy-title">Copy a day</PopoverTitle>
+              <PopoverDescription className="week-copy-desc">
+                Copy every block from one day onto another. You confirm before
+                anything is written.
+              </PopoverDescription>
+              <form className="week-copy" onSubmit={submitCopy}>
+                <div className="week-copy-row">
+                  <label className="week-field">
+                    <span>From</span>
+                    <select
+                      id="week-copy-from"
+                      className="week-select"
+                      value={copyFrom}
+                      aria-describedby="week-copy-keys"
+                      onChange={(event) => setCopyFrom(event.target.value)}
+                    >
+                      {week.days.map((day) => (
+                        <option key={day.day} value={day.day}>
+                          {columnLabel(day.day)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="week-copy-arrow" aria-hidden="true">
+                    →
+                  </span>
+                  <label className="week-field">
+                    <span>To</span>
+                    <select
+                      id="week-copy-to"
+                      className="week-select"
+                      value={copyTo}
+                      aria-describedby="week-copy-keys"
+                      onChange={(event) => setCopyTo(event.target.value)}
+                    >
+                      {week.days.map((day) => (
+                        <option key={day.day} value={day.day}>
+                          {columnLabel(day.day)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {copyRefusal ? (
+                  <p className="week-copy-refusal" role="alert">
+                    {copyRefusal}
+                  </p>
+                ) : null}
+                <FieldHint id="week-copy-keys">
+                  Esc leaves the pickers; the copy is confirmed before anything is written.
+                </FieldHint>
+                <div className="week-copy-actions">
+                  <button
+                    type="submit"
+                    className="panel-button week-copy-submit"
+                    disabled={busy || !hasRead || status === 'unconfirmed' || copyRefusal !== null}
+                    title={
+                      copyRefusal ??
+                      (!hasRead
+                        ? 'The week has not been read yet.'
+                        : status === 'unconfirmed'
+                          ? 'The week is being read again.'
+                          : undefined)
+                    }
+                  >
+                    Copy plan
+                  </button>
+                  <PopoverClose
+                    type="button"
+                    className="panel-button week-copy-cancel"
+                  >
+                    Cancel
+                  </PopoverClose>
+                </div>
+              </form>
+            </PopoverContent>
+          </Popover>
 
-        <form className="week-copy" onSubmit={submitCopy}>
-          <label className="week-field">
-            <span>Copy</span>
-            <select
-              id="week-copy-from"
-              className="week-select"
-              value={copyFrom}
-              aria-describedby="week-copy-keys"
-              onChange={(event) => setCopyFrom(event.target.value)}
-            >
-              {week.days.map((day) => (
-                <option key={day.day} value={day.day}>
-                  {columnLabel(day.day)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="week-field">
-            <span>to</span>
-            <select
-              id="week-copy-to"
-              className="week-select"
-              value={copyTo}
-              aria-describedby="week-copy-keys"
-              onChange={(event) => setCopyTo(event.target.value)}
-            >
-              {week.days.map((day) => (
-                <option key={day.day} value={day.day}>
-                  {columnLabel(day.day)}
-                </option>
-              ))}
-            </select>
-          </label>
           <button
-            type="submit"
-            className="panel-button"
-            disabled={busy || !hasRead || status === 'unconfirmed' || copyRefusal !== null}
-            title={
-              copyRefusal ??
-              (!hasRead
-                ? 'The week has not been read yet.'
-                : status === 'unconfirmed'
-                  ? 'The week is being read again.'
-                  : undefined)
-            }
+            type="button"
+            className="panel-button week-action-btn week-pull"
+            aria-expanded={pickerOpen}
+            aria-controls={pickerOpen ? 'week-idea-picker' : undefined}
+            onClick={() => {
+              setPickerOpen((open) => !open);
+              setSentence(null);
+            }}
           >
-            Copy plan
+            Pull idea
           </button>
-          <FieldHint id="week-copy-keys">
-            Esc leaves the pickers; the copy is confirmed before anything is written.
-          </FieldHint>
-        </form>
-
-        <button
-          type="button"
-          className="panel-button"
-          aria-expanded={pickerOpen}
-          aria-controls={pickerOpen ? 'week-idea-picker' : undefined}
-          onClick={() => {
-            setPickerOpen((open) => !open);
-            setSentence(null);
-          }}
-        >
-          Pull from ideas
-        </button>
+        </div>
       </div>
 
       {mark ? (

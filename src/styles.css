@@ -3627,24 +3627,64 @@ body {
 
 .week-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  justify-content: space-between;
   gap: var(--ui-gap-inner) var(--ui-gap-panel);
+  min-inline-size: 0;
   padding-block-end: var(--ui-gap-inner);
   border-bottom: 1px solid var(--hairline);
 }
 
 .week-nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--ui-gap-inner);
+  min-inline-size: 0;
 }
 
 .week-nav .panel-button,
 .week-nav .panel-link {
   flex: none;
   white-space: nowrap;
+}
+
+.week-nav .panel-button {
+  align-self: center;
+}
+
+.week-nav-btn {
+  inline-size: 26px;
+  padding: 0;
+}
+
+.week-nav-prev .ui-icon {
+  transform: rotate(180deg);
+}
+
+.week-this-week {
+  min-block-size: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--sans);
+  font-size: var(--ui-type-meta);
+  text-decoration: none;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .week-this-week:hover {
+    border-color: var(--ui-border-hover);
+    background: var(--raised);
+    color: var(--ink);
+  }
 }
 
 .week-range {
@@ -3672,12 +3712,149 @@ body {
   color: var(--muted);
 }
 
-.week-copy {
+.week-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
   gap: var(--ui-gap-inner);
-  margin-left: auto;
+  margin-inline-start: auto;
+}
+
+.week-action-btn {
+  min-block-size: 28px;
+  align-self: center;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--panel);
+  color: var(--ui-ink-2);
+  font-family: var(--sans);
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  letter-spacing: normal;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .week-action-btn:hover:not(:disabled) {
+    border-color: var(--ui-border-hover);
+    background: var(--raised);
+    color: var(--ink);
+  }
+}
+
+/* The Copy day popover: same surface, edge, shadow and short token motion as
+   the alerts control, sized for the two-day form it holds. */
+.week-copy-popover {
+  position: relative;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  inline-size: 340px;
+  max-inline-size: calc(100vw - 32px);
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-popover);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-drawer),
+    transform var(--ui-motion-slow) var(--ui-ease-drawer);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.97, 0.97);
+  }
+}
+
+.week-copy-popover[data-starting-style] {
+  opacity: 0;
+  transform: scale(0.97, 0.97);
+}
+
+.week-copy-popover[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.97, 0.97);
+  transition-duration: var(--ui-motion-fast);
+}
+
+.week-copy-title {
+  margin: 0;
+  font-size: var(--ui-type-section);
+  line-height: var(--ui-leading-tight);
+}
+
+.week-copy-desc {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.week-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  margin: 0;
+}
+
+.week-copy-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-space-2);
+}
+
+.week-copy .week-field {
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.week-copy .week-select {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.week-copy-arrow {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 30px;
+  color: var(--muted);
+  font-size: var(--ui-type-meta);
+}
+
+.week-copy-refusal {
+  margin: 0;
+  color: var(--ui-warn);
+  font-size: var(--ui-type-meta);
+  line-height: 1.4;
+}
+
+.week-copy-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ui-gap-inner);
+}
+
+.week-copy-actions .panel-button {
+  min-block-size: 28px;
+  align-self: center;
+  padding: 0 10px;
+  font-family: var(--sans);
+  font-size: var(--ui-type-meta);
+  letter-spacing: normal;
+}
+
+.week-copy-submit {
+  border-color: var(--ui-border-hover);
+  background: var(--raised);
 }
 
 .week-field {
@@ -4341,7 +4518,13 @@ body {
   /* No board padding of its own: the shell's narrow page edge (12px) is
      already the inset, as on the Day view. */
   .week-toolbar {
+    flex-wrap: wrap;
     gap: var(--ui-gap-inner);
+  }
+
+  .week-nav {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
   }
 
   .week-range {
@@ -4349,8 +4532,9 @@ body {
     order: -1;
   }
 
-  .week-copy {
-    margin-left: 0;
+  .week-actions {
+    flex-wrap: wrap;
+    margin-inline-start: 0;
   }
 
   .week-columns {
@@ -5755,6 +5939,17 @@ html[data-input-modality='pointer'] a:active {
     @starting-style {
       transform: none;
     }
+  }
+
+  .week-copy-popover {
+    @starting-style {
+      transform: none;
+    }
+  }
+
+  .week-copy-popover[data-starting-style],
+  .week-copy-popover[data-ending-style] {
+    transform: none;
   }
 
   .log-drawer[data-first-arrival] .log-row {
