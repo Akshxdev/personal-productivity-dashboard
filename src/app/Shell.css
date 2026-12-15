@@ -269,6 +269,8 @@
 }
 
 .shell-rail {
+  --scrollbar-thumb: var(--ui-line-strong);
+  --scrollbar-track: transparent;
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
@@ -278,8 +280,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: var(--ui-line-strong) transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
   background: var(--ui-rail);
+  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-rail > *,
@@ -301,6 +304,10 @@
   border-inline-start: 1px solid var(--ui-hairline);
 }
 
+.shell[data-viewport='wide'] .shell-rail-right {
+  overflow: hidden;
+}
+
 .shell-body-resizable > .shell-rail-left,
 .shell-body-resizable > .shell-rail-right {
   border-inline-start: 0;
@@ -308,6 +315,8 @@
 }
 
 .shell-main {
+  --scrollbar-thumb: var(--ui-line-strong);
+  --scrollbar-track: transparent;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-panel);
@@ -316,6 +325,9 @@
   padding: var(--ui-edge-page);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-view {
@@ -907,13 +919,60 @@
 }
 
 .shell-day-scroll {
+  --scrollbar-thumb: var(--ui-line-strong);
+  --scrollbar-track: transparent;
   flex: 1 1 auto;
   min-block-size: 0;
   min-inline-size: 0;
   padding-block: var(--ui-space-2);
+  padding-inline-end: 6px;
   scroll-padding-top: var(--ui-space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-rail:hover,
+  .shell-main:hover,
+  .shell-day-scroll:hover,
+  .backlog-compact .backlog-list:hover {
+    --scrollbar-thumb: var(--ui-ink-muted);
+  }
+}
+
+@supports not (scrollbar-color: auto) {
+  .shell-rail,
+  .shell-main,
+  .shell-day-scroll,
+  .backlog-compact .backlog-list {
+    scrollbar-width: auto;
+  }
+
+  .shell-rail::-webkit-scrollbar,
+  .shell-main::-webkit-scrollbar,
+  .shell-day-scroll::-webkit-scrollbar,
+  .backlog-compact .backlog-list::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .shell-rail::-webkit-scrollbar-track,
+  .shell-main::-webkit-scrollbar-track,
+  .shell-day-scroll::-webkit-scrollbar-track,
+  .backlog-compact .backlog-list::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  .shell-rail::-webkit-scrollbar-thumb,
+  .shell-main::-webkit-scrollbar-thumb,
+  .shell-day-scroll::-webkit-scrollbar-thumb,
+  .backlog-compact .backlog-list::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
 }
 
 /* Sleek top-of-timeline bar: quiet present status on the left, compact inline
@@ -1013,13 +1072,45 @@
   }
 }
 
-.shell-timeline-bar .current-strip {
+.shell-timeline-day-meta {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Right-rail Focus Timer card (Stitch-inspired boundary above Backlog) */
+.shell-focus-timer {
+  gap: var(--ui-space-2);
+}
+
+.shell-rail-right > .shell-focus-timer {
+  flex: 0 0 auto;
+}
+
+.focus-timer-card {
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow-sm);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.focus-timer-card[data-state='current'] {
+  border-color: color-mix(in srgb, var(--ui-live) 42%, var(--ui-border-subtle));
+}
+
+.focus-timer-card[data-state='scheduled'] {
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border-subtle));
+}
+
+.shell-focus-timer .current-strip {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: 8px 10px;
   min-inline-size: 0;
   margin: 0;
   padding: 0;
@@ -1027,10 +1118,13 @@
   background: transparent;
 }
 
-.shell-timeline-bar .strip-state {
+.shell-focus-timer .strip-state {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  order: 1;
+  flex: 1 1 auto;
+  min-inline-size: 0;
   padding: 0;
   border-radius: 0;
   background: transparent;
@@ -1042,7 +1136,7 @@
   text-transform: uppercase;
 }
 
-.shell-timeline-bar .strip-state::before {
+.shell-focus-timer .strip-state::before {
   content: '';
   inline-size: 6px;
   block-size: 6px;
@@ -1050,57 +1144,85 @@
   background: var(--ui-line-strong);
 }
 
-.shell-timeline-bar .current-strip[data-state='current'] .strip-state {
+.shell-focus-timer .current-strip[data-state='current'] .strip-state {
   color: var(--ui-live);
 }
 
-.shell-timeline-bar .current-strip[data-state='current'] .strip-state::before {
+.shell-focus-timer .current-strip[data-state='current'] .strip-state::before {
   background: var(--ui-live);
 }
 
-.shell-timeline-bar .current-strip[data-state='scheduled'] .strip-state {
+.shell-focus-timer .current-strip[data-state='scheduled'] .strip-state {
   color: var(--ui-accent);
 }
 
-.shell-timeline-bar .current-strip[data-state='scheduled'] .strip-state::before {
+.shell-focus-timer .current-strip[data-state='scheduled'] .strip-state::before {
   background: var(--ui-accent);
 }
 
-.shell-timeline-bar .strip-title {
-  font-size: var(--ui-type-label);
-  font-weight: 500;
-  color: var(--ui-ink);
-}
-
-.shell-timeline-bar .strip-window {
-  font-size: var(--ui-type-meta);
+.shell-focus-timer .strip-window {
+  order: 2;
+  flex: none;
+  font-size: 11px;
   color: var(--ui-ink-muted);
-}
-
-.shell-timeline-bar .strip-elapsed {
-  font-size: var(--ui-type-label);
-  font-weight: 600;
-  color: var(--ui-ink);
   font-variant-numeric: tabular-nums;
 }
 
-.shell-timeline-bar .strip-actions {
+.shell-focus-timer .strip-title {
+  order: 3;
+  flex: 1 0 100%;
+  min-inline-size: 0;
+  overflow: hidden;
+  font-size: var(--ui-type-body);
+  font-weight: 500;
+  color: var(--ui-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-focus-timer .strip-note,
+.shell-focus-timer .strip-queued,
+.shell-focus-timer .strip-error {
+  order: 4;
+  flex: 1 0 100%;
+  font-size: 11px;
+}
+
+.shell-focus-timer .strip-elapsed {
+  order: 5;
+  flex: 1 1 auto;
+  font-size: var(--ui-type-lg);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-focus-timer .strip-actions {
+  order: 6;
   display: inline-flex;
   align-items: center;
+  flex: none;
   margin-inline-start: auto;
 }
 
-.shell-timeline-bar .strip-button {
-  min-block-size: 26px;
-  padding: 2px var(--ui-space-3);
+.shell-focus-timer .strip-actions:empty {
+  display: none;
+}
+
+.shell-focus-timer .strip-button {
+  min-block-size: 30px;
+  padding: 0 14px;
   border-color: var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
   background: var(--ui-accent);
   color: var(--ui-on-accent);
+  font-size: var(--ui-type-meta);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .shell-timeline-bar .strip-button:hover:not(:disabled) {
+  .shell-focus-timer .strip-button:hover:not(:disabled) {
     border-color: var(--ui-accent);
     background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
     color: var(--ui-on-accent);
@@ -2347,10 +2469,32 @@
   box-shadow: none;
 }
 
-/* Standalone fixed-height Right-Rail Backlog summary card (matches .habits-card) */
+/* Flex-contained Right-Rail Backlog (scrolls cleanly between Focus Timer and Activity log) */
 .shell-rail-right > .backlog {
-  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
   min-block-size: 0;
+}
+
+.shell-rail-right .backlog-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.shell-rail-right .backlog-compact .backlog-list {
+  --scrollbar-thumb: var(--ui-line-strong);
+  --scrollbar-track: transparent;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  padding-inline-end: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  transition: scrollbar-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .shell-rail-right > .backlog[data-drop-active='true'] {
@@ -2418,6 +2562,7 @@
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
+  user-select: none;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
     background-color var(--ui-motion-fast) var(--ui-ease-out);
@@ -2440,6 +2585,12 @@
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
+  cursor: grab;
+}
+
+.backlog-item-compact .backlog-item-head[data-dragging='true'],
+.backlog-item-compact .backlog-item-head[data-dragging='true'] .backlog-row-trigger {
+  cursor: grabbing;
 }
 
 .backlog-row-trigger {
@@ -2454,7 +2605,8 @@
   color: var(--ui-ink);
   font: inherit;
   text-align: start;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: pan-y;
 }
 
 .backlog-row-trigger .backlog-title {
@@ -2736,9 +2888,18 @@
   }
 }
 
+.backlog-detail-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.backlog-detail-body .backlog-pick-timeline-btn,
 .backlog-detail-body .backlog-defer-btn {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   min-block-size: 28px;
   padding: 0 10px;
   border: 1px solid var(--ui-border-subtle);
@@ -2755,7 +2916,17 @@
     color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
+.backlog-detail-body .backlog-pick-timeline-btn {
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border-subtle));
+  color: var(--ui-accent);
+}
+
 @media (hover: hover) and (pointer: fine) {
+  .backlog-detail-body .backlog-pick-timeline-btn:hover:not(:disabled) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-tint);
+  }
+
   .backlog-detail-body .backlog-defer-btn:hover:not(:disabled) {
     border-color: var(--ui-border-hover);
     background: var(--ui-panel);

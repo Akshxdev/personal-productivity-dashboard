@@ -49,7 +49,7 @@ import {
 import { MonthBoard } from '../MonthBoard';
 import { WeekBoard } from '../WeekBoard';
 import { HabitsPanel } from '../HabitsPanel';
-import { BacklogPanel } from '../BacklogPanel';
+import { BacklogPanel, type BacklogDragPreview } from '../BacklogPanel';
 import { RadioPlayer } from '../radio/RadioPlayer';
 import { useStorage } from '../storage/useStorage';
 import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
@@ -59,6 +59,7 @@ import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
 import { addDays } from '../../service/day.mjs';
 import { shiftWeek } from '../week';
+import type { BacklogItem } from '../api';
 import { Icon, type IconName } from '../ui/Icon';
 import '../ui/tokens.css';
 import '../ui/icon.css';
@@ -194,8 +195,14 @@ function ViewTab({ value, label, keys, icon }: ViewDefinition) {
   );
 }
 
-/** Top-of-timeline status strip, day switcher, and Urgent / Schedule task actions. */
-function FocusTimerCard({
+interface PlacingBacklogItem {
+  id: string;
+  title: string;
+  durationMinutes: number;
+}
+
+/** Top-of-timeline navigation, block count summary, and Urgent / Schedule task actions. */
+function TimelineBar({
   ws,
   onToday,
   onOpenUrgent,
@@ -204,11 +211,16 @@ function FocusTimerCard({
   onToday: () => void;
   onOpenUrgent: () => void;
 }) {
+  const blockCount = ws.visiblePlan?.blocks.length ?? null;
+  const blockCountLabel =
+    blockCount === null
+      ? '—'
+      : blockCount === 0
+        ? 'No blocks'
+        : `${blockCount} ${blockCount === 1 ? 'block' : 'blocks'}`;
+
   return (
-    <div
-      className="shell-present shell-timeline-bar"
-      data-slot="focus-timer"
-    >
+    <div className="shell-present shell-timeline-bar">
       <div className="shell-timeline-bar-left">
         <div className="shell-day-nav" role="group" aria-label="Change day">
           <button
@@ -242,25 +254,7 @@ function FocusTimerCard({
           </button>
         ) : null}
 
-        <CurrentStrip
-          state={ws.present.state}
-          loading={ws.visiblePlan === null && ws.status === 'ok'}
-          title={ws.stripTitle}
-          windowLabel={ws.stripWindow}
-          note={ws.stripNote}
-          queued={ws.present.state === 'current' ? ws.present.queued : null}
-          elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
-          busy={ws.sessionBusy}
-          error={ws.sessionError}
-          canStart={ws.canStart}
-          onStart={() => {
-            if (ws.present.named) ws.toggleSession(ws.present.named);
-          }}
-          onStop={() => {
-            const running = ws.present.openSession?.blockId;
-            if (running) ws.runSessionWrite('stop', running);
-          }}
-        />
+        <span className="shell-timeline-day-meta mono">{blockCountLabel}</span>
       </div>
 
       <div className="shell-timeline-actions">
@@ -293,8 +287,60 @@ function FocusTimerCard({
   );
 }
 
+/** Right-rail Focus Timer card (Start/Stop, status badge, active task and live clock). */
+function RightRailFocusTimer({ ws }: { ws: Workspace }) {
+  const timerState =
+    ws.visiblePlan === null && ws.status === 'ok' ? 'loading' : ws.present.state;
+  return (
+    <section
+      className="shell-panel shell-focus-timer"
+      data-slot="focus-timer"
+      aria-label="Focus timer"
+    >
+      <div className="shell-panel-head">
+        <h2 className="shell-panel-title shell-kicker">Focus timer</h2>
+      </div>
+      <div className="focus-timer-card" data-state={timerState}>
+        <CurrentStrip
+          state={ws.present.state}
+          loading={ws.visiblePlan === null && ws.status === 'ok'}
+          title={ws.stripTitle}
+          windowLabel={ws.stripWindow}
+          note={ws.stripNote}
+          queued={ws.present.state === 'current' ? ws.present.queued : null}
+          elapsed={ws.present.state === 'current' ? ws.present.elapsed : null}
+          busy={ws.sessionBusy}
+          error={ws.sessionError}
+          canStart={ws.canStart}
+          onStart={() => {
+            if (ws.present.named) ws.toggleSession(ws.present.named);
+          }}
+          onStop={() => {
+            const running = ws.present.openSession?.blockId;
+            if (running) ws.runSessionWrite('stop', running);
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
 /** The centre's Day view: sleek top bar above the scrollable 24-hour timeline. */
-function DaySurface({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
+function DaySurface({
+  ws,
+  onToday,
+  externalDropPreview,
+  placingItem,
+  onPlaceItem,
+  onCancelPlace,
+}: {
+  ws: Workspace;
+  onToday: () => void;
+  externalDropPreview: BacklogDragPreview | null;
+  placingItem: PlacingBacklogItem | null;
+  onPlaceItem: (startMin: number) => Promise<boolean | string>;
+  onCancelPlace: () => void;
+}) {
   const [urgentOpen, setUrgentOpen] = useState(false);
   const wasUrgentBusy = useRef(false);
 
@@ -314,7 +360,7 @@ function DaySurface({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
-      <FocusTimerCard
+      <TimelineBar
         ws={ws}
         onToday={onToday}
         onOpenUrgent={() => setUrgentOpen(true)}
@@ -390,6 +436,10 @@ function DaySurface({ ws, onToday }: { ws: Workspace; onToday: () => void }) {
           onDismissRemoved={ws.dismissRemoved}
           onSendToBacklog={ws.handleSendToBacklog}
           onBacklogDropTargetChange={ws.setBacklogDropActive}
+          externalDropPreview={externalDropPreview}
+          placingItem={placingItem}
+          onPlaceItem={onPlaceItem}
+          onCancelPlace={onCancelPlace}
           createSignal={ws.addBlockSignal}
           onConsumeCreateSignal={ws.consumeAddBlockSignal}
         >
@@ -538,10 +588,19 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The right rail: directly draggable Backlog queue, Activity log trigger, and FluxFM radio. */
-function RightRail({ ws }: { ws: Workspace }) {
+/** The right rail: Focus Timer card, scrollable draggable Backlog, Activity log, and FluxFM radio. */
+function RightRail({
+  ws,
+  onDragPreview,
+  onPickOnTimeline,
+}: {
+  ws: Workspace;
+  onDragPreview: (preview: BacklogDragPreview | null) => void;
+  onPickOnTimeline: (item: BacklogItem) => void;
+}) {
   return (
     <>
+      <RightRailFocusTimer ws={ws} />
       <BacklogPanel
         items={ws.backlog}
         status={ws.backlogStatus}
@@ -556,6 +615,8 @@ function RightRail({ ws }: { ws: Workspace }) {
         onReschedule={ws.handleBacklogReschedule}
         onDrop={ws.handleBacklogDrop}
         onRetry={ws.retryBacklog}
+        onDragPreview={onDragPreview}
+        onPickOnTimeline={onPickOnTimeline}
         focusNoteId={ws.backlogFocusId}
         onNoteFocused={ws.clearBacklogFocus}
       />
@@ -718,6 +779,18 @@ export function Shell() {
   });
 
   const blurredPanelRef = useRef<'backlog' | 'habits' | null>(null);
+  const [backlogDragPreview, setBacklogDragPreview] = useState<BacklogDragPreview | null>(null);
+  const [placingBacklog, setPlacingBacklog] = useState<PlacingBacklogItem | null>(null);
+
+  const handlePickOnTimeline = (item: BacklogItem) => {
+    setRightRailOpen(false);
+    ws.setView('day');
+    setPlacingBacklog({
+      id: item.id,
+      title: item.title,
+      durationMinutes: Math.max(15, item.endMin - item.startMin),
+    });
+  };
 
   // Escape, stage one: leave a plain field. Capture phase, so it runs
   // before any sheet, menu or drawer can claim the press; a field whose
@@ -759,6 +832,15 @@ export function Shell() {
   // themselves and pause this page shortcut while open, so they are never
   // double-closed.
   useShortcut('escape', (event) => {
+    if (
+      placingBacklog !== null &&
+      ws.noteDay === null &&
+      !ws.logOpen &&
+      !manualOpen
+    ) {
+      setPlacingBacklog(null);
+      return;
+    }
     const target = event.target instanceof HTMLElement ? event.target : null;
     executeShellEscape({
       target,
@@ -837,7 +919,26 @@ export function Shell() {
         onDismiss={pageAlerts.dismiss}
       />
       <TabsPanel className="shell-view" value="day">
-        <DaySurface ws={ws} onToday={backToToday} />
+        <DaySurface
+          ws={ws}
+          onToday={backToToday}
+          externalDropPreview={backlogDragPreview}
+          placingItem={placingBacklog}
+          onPlaceItem={async (startMin) => {
+            if (!placingBacklog) return false;
+            const result = await ws.handleBacklogReschedule(
+              placingBacklog.id,
+              ws.displayedDay,
+              startMin,
+            );
+            if (result.ok) {
+              setPlacingBacklog(null);
+              return true;
+            }
+            return result.detail;
+          }}
+          onCancelPlace={() => setPlacingBacklog(null)}
+        />
       </TabsPanel>
       <TabsPanel className="shell-view" value="week">
         <WeekBoard
@@ -1051,7 +1152,11 @@ export function Shell() {
                   />
                 }
               >
-                <RightRail ws={ws} />
+                <RightRail
+                  ws={ws}
+                  onDragPreview={setBacklogDragPreview}
+                  onPickOnTimeline={handlePickOnTimeline}
+                />
               </ResizablePanel>
             </Resizable>
           ) : (
@@ -1078,7 +1183,11 @@ export function Shell() {
                   onOpenChange={setRightRailOpen}
                   keepMounted
                 >
-                  <RightRail ws={ws} />
+                  <RightRail
+                    ws={ws}
+                    onDragPreview={setBacklogDragPreview}
+                    onPickOnTimeline={handlePickOnTimeline}
+                  />
                 </RailDrawer>
               ) : null}
             </div>
@@ -1107,7 +1216,11 @@ export function Shell() {
                 onOpenChange={setRightRailOpen}
                 keepMounted
               >
-                <RightRail ws={ws} />
+                <RightRail
+                  ws={ws}
+                  onDragPreview={setBacklogDragPreview}
+                  onPickOnTimeline={handlePickOnTimeline}
+                />
               </RailDrawer>
             </div>
           ) : null}

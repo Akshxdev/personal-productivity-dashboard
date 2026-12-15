@@ -144,12 +144,17 @@ export async function flushNoteOnPageHide(args: {
   }
 }
 
-const MAX_RAIL_BACKLOG = 5;
-
 const SHORT_DAY = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
 });
+
+export interface BacklogDragPreview {
+  title: string;
+  day: string;
+  startMin: number;
+  endMin: number;
+}
 
 function humanDayLabel(dayKey: string, today: string): string {
   if (dayKey === today) return 'Today';
@@ -193,10 +198,14 @@ export interface BacklogPanelProps {
   focusNoteId?: string | null;
   /** Called once the note has taken focus, so the request is not replayed. */
   onNoteFocused?: () => void;
-  /** Compact Stitch rail mode: 1-line scannable rows that expand inline controls on click. */
+  /** Compact Stitch rail mode: 1-line scannable rows that open a clean detail modal on click. */
   compact?: boolean;
   /** Suppress per-panel offline/bad-answer marks when unified in the shell header. */
   hideOfflineMark?: boolean;
+  /** Emits the current drag-over day slot while a backlog card is dragged over DayGrid. */
+  onDragPreview?: (preview: BacklogDragPreview | null) => void;
+  /** Places the user into click-to-schedule mode directly on the Day timeline. */
+  onPickOnTimeline?: (item: BacklogItem) => void;
 }
 
 export function BacklogPanel({
@@ -215,23 +224,19 @@ export function BacklogPanel({
   onNoteFocused,
   compact = false,
   hideOfflineMark = false,
+  onDragPreview,
+  onPickOnTimeline,
 }: BacklogPanelProps) {
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const hideRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
   const wasOpen = useRef(open);
-  const [modalMode, setModalMode] = useState<'closed' | 'list' | 'detail'>(
-    focusNoteId ? 'detail' : 'closed',
-  );
   const [detailId, setDetailId] = useState<string | null>(focusNoteId);
-  const [cameFromList, setCameFromList] = useState(false);
 
   useEffect(() => {
     if (focusNoteId) {
       setDetailId(focusNoteId);
-      setCameFromList(false);
-      setModalMode('detail');
     }
   }, [focusNoteId]);
 
@@ -320,12 +325,10 @@ export function BacklogPanel({
     if (!open) return;
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (compact) {
-      if (modalMode !== 'closed') {
+      if (detailId !== null) {
         event.preventDefault();
         event.stopPropagation();
-        setModalMode('closed');
         setDetailId(null);
-        setCameFromList(false);
       }
       return;
     }
@@ -395,10 +398,8 @@ export function BacklogPanel({
           {compact ? (
             (() => {
               const allItems = openItems ?? [];
-              const visibleItems = allItems.slice(0, MAX_RAIL_BACKLOG);
-              const hasOverflow = allItems.length > MAX_RAIL_BACKLOG;
               const activeItem =
-                modalMode === 'detail' && detailId
+                detailId !== null
                   ? allItems.find((candidate) => candidate.id === detailId) ?? null
                   : null;
               return (
@@ -419,75 +420,43 @@ export function BacklogPanel({
                       <p className="backlog-empty-sub">Drag any timeline block here to park it for later.</p>
                     </div>
                   ) : (
-                    <>
-                      <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
-                        {visibleItems.map((item) => (
-                          <li key={item.id}>
-                            <BacklogRow
-                              item={item}
-                              now={now}
-                              today={today}
-                              onNote={onNote}
-                              onReschedule={onReschedule}
-                              onDrop={onDrop}
-                              onSettled={settled}
-                              focusNote={focusNoteId === item.id}
-                              onNoteFocused={onNoteFocused}
-                              compact
-                              expanded={false}
-                              onToggleExpand={() => {
-                                setCameFromList(false);
-                                setDetailId(item.id);
-                                setModalMode('detail');
-                              }}
-                            />
-                          </li>
-                        ))}
-                      </ul>
-                      {hasOverflow ? (
-                        <div className="backlog-compact-foot">
-                          <button
-                            type="button"
-                            className="backlog-all-toggle motion-press"
-                            onClick={() => {
-                              setCameFromList(false);
-                              setDetailId(null);
-                              setModalMode('list');
+                    <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
+                      {allItems.map((item) => (
+                        <li key={item.id}>
+                          <BacklogRow
+                            item={item}
+                            now={now}
+                            today={today}
+                            onNote={onNote}
+                            onReschedule={onReschedule}
+                            onDrop={onDrop}
+                            onDragPreview={onDragPreview}
+                            onSettled={settled}
+                            focusNote={focusNoteId === item.id}
+                            onNoteFocused={onNoteFocused}
+                            compact
+                            expanded={false}
+                            onToggleExpand={() => {
+                              setDetailId(item.id);
                             }}
-                          >
-                            View all ({allItems.length})
-                          </button>
-                        </div>
-                      ) : null}
-                    </>
+                          />
+                        </li>
+                      ))}
+                    </ul>
                   )}
 
                   <Dialog
-                    open={modalMode === 'list' || activeItem !== null}
+                    open={activeItem !== null}
                     onOpenChange={(next) => {
                       if (!next) {
-                        setModalMode('closed');
                         setDetailId(null);
-                        setCameFromList(false);
                       }
                     }}
                   >
                     <DialogBackdrop className="habits-dialog-backdrop" />
-                    {modalMode === 'detail' && activeItem ? (
+                    {activeItem ? (
                       <DialogContent className="habits-dialog backlog-detail-dialog">
                         <div className="habits-dialog-head">
-                          {cameFromList ? (
-                            <button
-                              type="button"
-                              className="habits-dialog-back motion-press"
-                              onClick={() => {
-                                setDetailId(null);
-                                setModalMode('list');
-                              }}
-                            >
-                              ← All ({allItems.length})
-                            </button>
-                          ) : null}
                           <DialogTitle className="habits-dialog-title">
                             {activeItem.title}
                           </DialogTitle>
@@ -515,11 +484,17 @@ export function BacklogPanel({
                           onNote={onNote}
                           onReschedule={onReschedule}
                           onDrop={onDrop}
+                          onPickOnTimeline={
+                            onPickOnTimeline
+                              ? () => {
+                                  setDetailId(null);
+                                  onPickOnTimeline(activeItem);
+                                }
+                              : undefined
+                          }
                           onSettled={() => {
                             settled();
-                            setModalMode('closed');
                             setDetailId(null);
-                            setCameFromList(false);
                           }}
                           focusNote={focusNoteId === activeItem.id}
                           onNoteFocused={onNoteFocused}
@@ -528,51 +503,6 @@ export function BacklogPanel({
                           expanded
                           onToggleExpand={() => undefined}
                         />
-                      </DialogContent>
-                    ) : modalMode === 'list' ? (
-                      <DialogContent className="habits-dialog backlog-all-dialog">
-                        <div className="habits-dialog-head">
-                          <DialogTitle className="habits-dialog-title">
-                            Backlog ({allItems.length})
-                          </DialogTitle>
-                          <DialogClose className="habits-dialog-close" aria-label="Close">
-                            ×
-                          </DialogClose>
-                        </div>
-                        <DialogDescription className="habits-dialog-desc">
-                          Click an item to schedule, annotate, defer, or dismiss it.
-                        </DialogDescription>
-                        <div className="habits-modal-list">
-                          {allItems.length === 0 ? (
-                            <p className="backlog-empty">Queue clear.</p>
-                          ) : (
-                            <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
-                              {allItems.map((item) => (
-                                <li key={item.id}>
-                                  <BacklogRow
-                                    item={item}
-                                    now={now}
-                                    today={today}
-                                    onNote={onNote}
-                                    onReschedule={onReschedule}
-                                    onDrop={onDrop}
-                                    onSettled={settled}
-                                    focusNote={focusNoteId === item.id}
-                                    onNoteFocused={onNoteFocused}
-                                    compact
-                                    hideDragGrip
-                                    expanded={false}
-                                    onToggleExpand={() => {
-                                      setCameFromList(true);
-                                      setDetailId(item.id);
-                                      setModalMode('detail');
-                                    }}
-                                  />
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                        </div>
                       </DialogContent>
                     ) : null}
                   </Dialog>
@@ -748,6 +678,8 @@ function BacklogRow({
   compact,
   expanded,
   onToggleExpand,
+  onDragPreview,
+  onPickOnTimeline,
   detailModal = false,
   hideDragGrip = false,
 }: {
@@ -771,6 +703,8 @@ function BacklogRow({
   compact: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
+  onDragPreview?: ((preview: BacklogDragPreview | null) => void) | undefined;
+  onPickOnTimeline?: (() => void) | undefined;
   detailModal?: boolean;
   hideDragGrip?: boolean;
 }) {
@@ -797,8 +731,10 @@ function BacklogRow({
     x: number;
     y: number;
     target: { day: string; startMin: number; endMin: number } | null;
+    sealed?: boolean;
   } | null>(null);
   const rowTarget = useRef<{ day: string; startMin: number; endMin: number } | null>(null);
+  const didDragRef = useRef(false);
   const canceledNote = useRef(false);
   /** The record note this draft was last typed against. */
   const noteBase = useRef(item.note);
@@ -1023,14 +959,18 @@ function BacklogRow({
    */
   const beginRowDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || verbBusy.current) return;
-    event.preventDefault();
+    didDragRef.current = false;
+    if (!compact) {
+      event.preventDefault();
+    }
     event.stopPropagation();
 
     bindDrag(event.currentTarget, event.nativeEvent, {
       threshold: dragThreshold,
       cancelOnEscape: true,
       onStart: () => {
-        setRowDrag({ x: event.clientX, y: event.clientY, target: null });
+        didDragRef.current = true;
+        setRowDrag({ x: event.clientX, y: event.clientY, target: null, sealed: false });
         return true;
       },
       onMove: (sample) => {
@@ -1039,22 +979,32 @@ function BacklogRow({
           element instanceof Element ? element.closest<HTMLElement>('.day-grid') : null;
 
         let target: { day: string; startMin: number; endMin: number } | null = null;
+        let sealed = false;
         if (grid) {
-          const rect = grid.getBoundingClientRect();
-          target = backlogDropSlot({
-            day: grid.dataset.day ?? today,
-            offsetPx: sample.y - rect.top,
-            hourHeight: Number(grid.dataset.hourHeight) || 54,
-            durationMinutes: item.endMin - item.startMin,
-          });
+          if (grid.dataset.sealed === 'true') {
+            sealed = true;
+          } else {
+            const rect = grid.getBoundingClientRect();
+            target = backlogDropSlot({
+              day: grid.dataset.day ?? today,
+              offsetPx: sample.y - rect.top,
+              hourHeight: Number(grid.dataset.hourHeight) || 54,
+              durationMinutes: item.endMin - item.startMin,
+            });
+          }
         }
         rowTarget.current = target;
-        setRowDrag({ x: sample.x, y: sample.y, target });
+        onDragPreview?.(target ? { title: item.title, ...target } : null);
+        setRowDrag({ x: sample.x, y: sample.y, target, sealed });
       },
       onEnd: (_up, canceled) => {
         const target = rowTarget.current;
         rowTarget.current = null;
         setRowDrag(null);
+        onDragPreview?.(null);
+        window.setTimeout(() => {
+          didDragRef.current = false;
+        }, 0);
         if (canceled || !target) return;
         void place(target.day, target.startMin);
       },
@@ -1152,7 +1102,11 @@ function BacklogRow({
       data-expanded={expanded ? 'true' : 'false'}
     >
       {!detailModal ? (
-        <div className="backlog-item-head">
+        <div
+          className="backlog-item-head"
+          data-dragging={rowDrag ? 'true' : undefined}
+          onPointerDown={compact && !hideDragGrip ? beginRowDrag : undefined}
+        >
           {/* Pointer-only affordance: the Schedule form beside it is the
               keyboard path, so this adds no tab stop and no role. */}
           {!hideDragGrip ? (
@@ -1160,7 +1114,7 @@ function BacklogRow({
               className="backlog-drag"
               aria-hidden="true"
               title="Drag to the timeline"
-              onPointerDown={beginRowDrag}
+              onPointerDown={!compact ? beginRowDrag : undefined}
             >
               ⠿
             </span>
@@ -1170,7 +1124,13 @@ function BacklogRow({
               type="button"
               className="backlog-row-trigger"
               aria-haspopup="dialog"
-              onClick={onToggleExpand}
+              onClick={() => {
+                if (didDragRef.current) {
+                  didDragRef.current = false;
+                  return;
+                }
+                onToggleExpand();
+              }}
             >
               <h3 className="backlog-title" id={headingId}>
                 {item.title}
@@ -1256,15 +1216,29 @@ function BacklogRow({
                       Tomorrow
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    className="backlog-defer-btn"
-                    disabled={verb !== null}
-                    title="Moves this task into tomorrow's first open slot"
-                    onClick={() => void defer()}
-                  >
-                    {verb === 'defer' ? 'Finding slot…' : 'Auto-slot tomorrow'}
-                  </button>
+                  <div className="backlog-detail-quick-actions">
+                    {onPickOnTimeline ? (
+                      <button
+                        type="button"
+                        className="backlog-pick-timeline-btn"
+                        disabled={verb !== null}
+                        title="Switch to the Day timeline and click any slot to schedule"
+                        onClick={onPickOnTimeline}
+                      >
+                        <Icon name="day" size={16} />
+                        <span>Pick on timeline</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="backlog-defer-btn"
+                      disabled={verb !== null}
+                      title="Moves this task into tomorrow's first open slot"
+                      onClick={() => void defer()}
+                    >
+                      {verb === 'defer' ? 'Finding slot…' : 'Auto-slot tomorrow'}
+                    </button>
+                  </div>
                 </div>
               ) : null}
               <div className="backlog-reschedule-fields">
@@ -1448,9 +1422,11 @@ function BacklogRow({
             >
               <span className="backlog-drag-ghost-title">{item.title}</span>
               <span className="backlog-drag-ghost-time mono">
-                {rowDrag.target
-                  ? `${formatDayMinutes(rowDrag.target.startMin)} – ${formatDayMinutes(rowDrag.target.endMin)} · ${rowDrag.target.day}`
-                  : 'Drop on the timeline to schedule'}
+                {rowDrag.sealed
+                  ? 'This day is sealed'
+                  : rowDrag.target
+                    ? `${formatDayMinutes(rowDrag.target.startMin)} – ${formatDayMinutes(rowDrag.target.endMin)} · ${humanDayLabel(rowDrag.target.day, today)}`
+                    : 'Drop on the timeline to schedule'}
               </span>
             </div>,
             document.body,

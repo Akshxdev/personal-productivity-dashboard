@@ -338,6 +338,48 @@ body {
   font-weight: 500;
 }
 
+.grid-hover-slot[data-placing='true'] {
+  z-index: 6;
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-tint);
+  color: var(--ui-accent);
+}
+
+.block-external-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border: 1.5px dashed var(--ui-accent);
+  border-radius: 8px;
+  background: var(--ui-accent-tint);
+  color: var(--ui-ink);
+  pointer-events: none;
+  box-shadow: var(--ui-shadow-sm);
+}
+
+.block-external-drop-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-external-drop-time {
+  flex: none;
+  font-size: var(--ui-type-data);
+  color: var(--ui-accent);
+  font-variant-numeric: tabular-nums;
+}
+
 .block {
   position: absolute;
   left: 0;
@@ -613,14 +655,6 @@ body {
   color: var(--accent);
 }
 
-.block:not([data-compact='true']).block-conflict .block-timer {
-  /* An overlap mark owns the top-right slot; the timer moves below it. */
-  position: absolute;
-  top: auto;
-  right: 8px;
-  bottom: 13px;
-}
-
 .block[data-running='true'] {
   border-color: var(--ui-accent);
   border-left-color: var(--ui-accent);
@@ -710,8 +744,12 @@ body {
   width: 18px;
   height: 2px;
   margin-left: -9px;
-  background: var(--hairline);
-  border-radius: 1px;
+  background: var(--ui-line-strong);
+  border-radius: 999px;
+  opacity: 0.16;
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .block-handle-start::after {
@@ -722,13 +760,17 @@ body {
   bottom: 2px;
 }
 
-.block:focus-visible .block-handle::after {
-  background: var(--muted);
+.block:focus-visible .block-handle::after,
+.block:focus-within .block-handle::after,
+.block[data-dragging='true'] .block-handle::after {
+  background: var(--accent);
+  opacity: 0.9;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .block:hover .block-handle::after {
-    background: var(--muted);
+    background: var(--accent);
+    opacity: 0.9;
   }
 }
 
@@ -5631,6 +5673,11 @@ html[data-input-modality='pointer'] a:active {
   border-color: var(--warning);
 }
 
+.block-notice[data-kind='placing'] {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 10%, var(--raised));
+}
+
 .block-notice-error {
   flex-basis: 100%;
   color: var(--warning);
@@ -5678,32 +5725,80 @@ html[data-input-modality='pointer'] .block-action-btn:active {
   }
 }
 
-/* The actions cluster rides in the block header's right slot: quiet until the
-   block is the one being worked on, then inline beside any badge so it never
-   covers overlap, timer or compact coverage marks. */
+/* The actions cluster stays clearly visible in the block header's right slot:
+   a direct Start/Stop button beside the menu trigger so actions are always
+   discoverable without hunting. */
 .block-actions {
-  position: absolute;
-  top: 4px;
-  right: 8px;
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
   z-index: 3;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.block[data-selected='true'] .block-actions,
-.block:focus-within .block-actions {
-  position: static;
-  opacity: 1;
-  pointer-events: auto;
+.block-quick-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-block-size: 22px;
+  block-size: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.block-quick-toggle[data-running='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .block:hover .block-actions {
-    position: static;
-    opacity: 1;
-    pointer-events: auto;
+  .block-quick-toggle:hover:not([data-running='true']) {
+    border-color: var(--ui-accent);
+    background: var(--ui-accent-tint);
+    color: var(--ui-accent);
   }
+
+  .block-quick-toggle[data-running='true']:hover {
+    filter: brightness(1.06);
+  }
+}
+
+.block-quick-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.block-quick-toggle svg {
+  inline-size: 12px;
+  block-size: 12px;
+  flex: none;
+}
+
+.block[data-compact='true'] .block-quick-toggle {
+  inline-size: 20px;
+  min-block-size: 20px;
+  block-size: 20px;
+  padding: 0;
+}
+
+.block[data-compact='true'] .block-quick-toggle-label {
+  display: none;
 }
 
 .block-actions-trigger {
@@ -5711,14 +5806,24 @@ html[data-input-modality='pointer'] .block-action-btn:active {
   align-items: center;
   justify-content: center;
   inline-size: 24px;
-  block-size: 24px;
+  block-size: 22px;
   padding: 0;
-  border: 1px solid var(--ui-border-subtle);
+  border: 1px solid var(--ui-border-hover);
   border-radius: 6px;
   background: var(--raised);
-  color: var(--ui-ink-2);
+  color: var(--ui-ink);
   font: inherit;
   cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .block-actions-trigger:hover {
+    border-color: var(--ui-line-strong);
+    background: var(--panel);
+  }
 }
 
 .block[data-compact='true'] .block-actions-trigger {

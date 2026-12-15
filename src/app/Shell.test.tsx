@@ -123,9 +123,12 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('month-board')).toBeLessThan(leftRail.indexOf('habits-rail'));
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
-    // The right rail holds the draggable backlog list and pinned bottom dock
-    // (Activity log + FluxFM radio), keeping Notes and Ideas in Cadence.
+    // The right rail holds the Focus timer card above the scrollable backlog
+    // list and pinned bottom dock (Activity log + FluxFM radio).
     for (const surface of [
+      'data-slot="focus-timer"',
+      'class="focus-timer-card"',
+      'current-strip',
       'class="backlog backlog-compact"',
       'shell-right-bottom',
       'shell-log-link',
@@ -133,14 +136,16 @@ describe('Shell at the three widths', () => {
     ]) {
       expect(rightRail).toContain(surface);
     }
-    expect(rightRail).not.toContain('data-slot="focus-timer"');
     expect(rightRail).not.toContain('ideas-rail');
     expect(rightRail).not.toContain('rail-notes-card');
     expect(rightRail).not.toContain('rail-ideas-card');
     expect(rightRail).not.toContain('rail-log');
     expect(rightRail).not.toContain('shell-rail-preview');
     expect(rightRail).not.toContain('month-board');
-    // Order: backlog panel first, then pinned bottom dock (Activity log above radio).
+    // Order: Focus timer first, then Backlog, then pinned bottom dock (Activity log above radio).
+    expect(rightRail.indexOf('data-slot="focus-timer"')).toBeLessThan(
+      rightRail.indexOf('class="backlog backlog-compact"'),
+    );
     expect(rightRail.indexOf('class="backlog backlog-compact"')).toBeLessThan(
       rightRail.indexOf('shell-right-bottom'),
     );
@@ -148,8 +153,8 @@ describe('Shell at the three widths', () => {
       rightRail.indexOf('class="radio"'),
     );
 
-    // The centre is the real day: strip, Urgent & Schedule task actions, grid and now line.
-    expect(html).toContain('current-strip');
+    // The centre is the real day: timeline bar (day nav, Urgent & Schedule task), grid and now line.
+    expect(html).toContain('shell-present shell-timeline-bar');
     expect(html).toContain('shell-urgent-btn');
     expect(html).toContain('class="day-grid"');
     expect(html).toContain('now-line');
@@ -347,7 +352,7 @@ describe("the day view's present panel, rail and drawers", () => {
     return css.slice(start, end + 1);
   }
 
-  it('groups the strip, Urgent trigger, and Schedule task in the top-of-timeline bar above the grid', () => {
+  it('keeps day nav, Urgent, and Schedule task in the timeline bar and places Focus timer in the right rail', () => {
     const html = renderShell(1280, SEEN);
     expect(occurrences(html, 'data-slot="focus-timer"')).toBe(1);
     const presentStart = html.indexOf('class="shell-present shell-timeline-bar"');
@@ -356,12 +361,13 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(scrollStart).toBeGreaterThan(-1);
     expect(presentStart).toBeLessThan(scrollStart);
     const present = html.slice(presentStart, scrollStart);
-    const stripAt = present.indexOf('current-strip');
+    const navAt = present.indexOf('shell-day-nav');
     const actionsAt = present.indexOf('shell-timeline-actions');
-    expect(stripAt).toBeGreaterThan(-1);
-    expect(actionsAt).toBeGreaterThan(stripAt);
+    expect(navAt).toBeGreaterThan(-1);
+    expect(actionsAt).toBeGreaterThan(navAt);
     expect(present).toContain('shell-urgent-btn');
     expect(present).toContain('shell-add-block');
+    expect(present).not.toContain('current-strip');
     expect(present).not.toContain('now-line');
     expect(present).not.toContain('day-grid');
     // The timeline keeps the only mark of the present minute inside the day scroll.

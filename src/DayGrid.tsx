@@ -204,12 +204,24 @@ export interface DayGridProps {
   children?: ReactNode;
   sealedNoteId?: string | undefined;
   /**
-   * Bumped by the header's `+ Add block` action. Each change opens a fresh
+   * Bumped by the Schedule task action. Each change opens a fresh
    * draft (or focuses the open one), even when the grid was hidden behind
    * another view on the previous paint.
    */
   createSignal?: number | undefined;
   onConsumeCreateSignal?: (() => void) | undefined;
+  /** Preview of a backlog row currently being dragged over this DayGrid. */
+  externalDropPreview?:
+    | { title: string; day: string; startMin: number; endMin: number }
+    | null
+    | undefined;
+  /** Active "Pick on timeline" mode for placing a backlog item with one click. */
+  placingItem?:
+    | { id: string; title: string; durationMinutes: number }
+    | null
+    | undefined;
+  onPlaceItem?: ((startMin: number) => Promise<boolean | string>) | undefined;
+  onCancelPlace?: (() => void) | undefined;
 }
 
 /**
@@ -243,6 +255,10 @@ export function DayGrid({
   sealedNoteId = SEALED_NOTE_ID,
   createSignal = 0,
   onConsumeCreateSignal,
+  externalDropPreview = null,
+  placingItem = null,
+  onPlaceItem,
+  onCancelPlace,
 }: DayGridProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -261,6 +277,8 @@ export function DayGrid({
   const [draft, setDraft] = useState<DraftBlock | null>(null);
   const [drag, setDrag] = useState<DragPreview | null>(null);
   const [hoverMin, setHoverMin] = useState<number | null>(null);
+  const [placeBusy, setPlaceBusy] = useState(false);
+  const [placeError, setPlaceError] = useState<string | null>(null);
   const [justCreatedId, setJustCreatedId] = useState<string | null>(null);
   const [sessionStartId, setSessionStartId] = useState<string | null>(null);
   const prevRunningId = useRef<string | null>(null);
@@ -306,8 +324,14 @@ export function DayGrid({
     setActionBusy(null);
     setJustCreatedId(null);
     setSessionStartId(null);
+    setPlaceError(null);
     backlogTargetChange.current?.(false);
   }, [day]);
+
+  useEffect(() => {
+    setPlaceError(null);
+    setPlaceBusy(false);
+  }, [placingItem?.id]);
 
   // Session start is a state change; mark it so the motion plays once, never on
   // first paint and never on a keyboard-repeat action.
@@ -1268,6 +1292,12 @@ export function DayGrid({
 
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key === 'Escape' && placingItem && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancelPlace?.();
+        return;
+      }
       // A block or a title input owns its own keys; only the grid itself acts.
       if (event.target !== event.currentTarget) return;
 
@@ -1295,7 +1325,19 @@ export function DayGrid({
         if (moveSelection(-1)) event.preventDefault();
       }
     },
-    [defaultCreateMinute, lastMove, lastRemoved, moveSelection, nowMinutes, onUndoRemove, sealed, startDraft, undoLast],
+    [
+      defaultCreateMinute,
+      lastMove,
+      lastRemoved,
+      moveSelection,
+      nowMinutes,
+      onCancelPlace,
+      onUndoRemove,
+      placingItem,
+      sealed,
+      startDraft,
+      undoLast,
+    ],
   );
 
   const onGridClick = useCallback(
@@ -1303,6 +1345,7 @@ export function DayGrid({
       if (sealed) return;
       const target = event.target;
       if (target instanceof Element && target.closest('.block, .block-ghost')) return;
+      if (target instanceof Element && target.closest('.grid-notices')) return;
       // While a title is open, the click only blurs it (which commits or
       // cancels); a failed draft is replaced when the person starts a new one.
       if (draftRef.current && draftRef.current.status !== 'failed') return;
@@ -1312,6 +1355,21 @@ export function DayGrid({
       const rect = grid.getBoundingClientRect();
       const minute = snappedMinutesAtOffset(event.clientY - rect.top, HOUR_HEIGHT);
 
+      if (placingItem && onPlaceItem) {
+        if (placeBusy) return;
+        const duration = Math.max(MIN_DURATION_MINUTES, placingItem.durationMinutes);
+        const startMin = Math.max(0, Math.min(DAY_MINUTES - duration, minute));
+        setPlaceBusy(true);
+        setPlaceError(null);
+        void onPlaceItem(startMin).then((res) => {
+          setPlaceBusy(false);
+          if (res !== true) {
+            setPlaceError(typeof res === 'string' ? res : 'Could not schedule here.');
+          }
+        });
+        return;
+      }
+
       const occupied = blockAtMinute(blocks, minute);
       if (occupied) {
         select(occupied.id);
@@ -1319,7 +1377,7 @@ export function DayGrid({
       }
       startDraft(minute);
     },
-    [blocks, sealed, select, startDraft],
+    [blocks, onPlaceItem, placeBusy, placingItem, sealed, select, startDraft],
   );
 
   // ---------------- render ----------------
@@ -1420,12 +1478,17 @@ export function DayGrid({
 
   const hoverRange = useMemo(() => {
     if (hoverMin === null || sealed || draft !== null || drag !== null) return null;
+    if (placingItem) {
+      const duration = Math.max(MIN_DURATION_MINUTES, placingItem.durationMinutes);
+      const startMin = Math.max(0, Math.min(DAY_MINUTES - duration, hoverMin));
+      return { startMin, endMin: startMin + duration };
+    }
     const candidate = createRange(hoverMin);
     const overlapsExisting = displayedBlocks.some(
       (b) => candidate.startMin < b.endMin && candidate.endMin > b.startMin,
     );
     return overlapsExisting ? null : candidate;
-  }, [displayedBlocks, drag, draft, hoverMin, sealed]);
+  }, [displayedBlocks, drag, draft, hoverMin, placingItem, sealed]);
 
   return (
     <div
@@ -1442,6 +1505,26 @@ export function DayGrid({
       onKeyDown={onGridKeyDown}
     >
       <div className="grid-notices">
+        {placingItem ? (
+          <div className="block-notice block-placing-banner" data-kind="placing" role="status">
+            <span>
+              {sealed
+                ? `“${placingItem.title}” cannot be placed on a sealed day — switch to an open day.`
+                : placeBusy
+                  ? `Scheduling “${placingItem.title}”…`
+                  : `Click a time on the timeline to place “${placingItem.title}” (${formatDuration(placingItem.durationMinutes)}).`}
+              {placeError ? ` ${placeError}` : ''}
+            </span>
+            <Button
+              type="button"
+              className="block-action-btn"
+              disabled={placeBusy}
+              onClick={() => onCancelPlace?.()}
+            >
+              Cancel
+            </Button>
+          </div>
+        ) : null}
         {/* The block keys are advertised on each block's own aria-label and
             aria-keyshortcuts, and listed in the manual; a permanent line in
             the grid restated both on every open day. */}
@@ -1561,6 +1644,7 @@ export function DayGrid({
         {hoverRange ? (
           <div
             className="grid-hover-slot"
+            data-placing={placingItem ? 'true' : undefined}
             style={{
               top: blockTop(hoverRange.startMin, HOUR_HEIGHT),
               height: blockHeight(hoverRange, HOUR_HEIGHT),
@@ -1568,7 +1652,27 @@ export function DayGrid({
             aria-hidden="true"
           >
             <span className="grid-hover-slot-time mono">{rangeLabel(hoverRange)}</span>
-            <span className="grid-hover-slot-cta">+ Schedule</span>
+            <span className="grid-hover-slot-cta">
+              {placingItem ? `Place “${placingItem.title}”` : '+ Schedule'}
+            </span>
+          </div>
+        ) : null}
+        {externalDropPreview && externalDropPreview.day === day ? (
+          <div
+            className="block-external-drop"
+            style={{
+              top: blockTop(externalDropPreview.startMin, HOUR_HEIGHT),
+              height: blockHeight(
+                { startMin: externalDropPreview.startMin, endMin: externalDropPreview.endMin },
+                HOUR_HEIGHT,
+              ),
+            }}
+            aria-hidden="true"
+          >
+            <span className="block-external-drop-title">{externalDropPreview.title}</span>
+            <span className="block-external-drop-time mono">
+              {rangeLabel(externalDropPreview)} · Drop to schedule
+            </span>
           </div>
         ) : null}
         {displayedBlocks.map((block, index) => {
@@ -1772,6 +1876,26 @@ export function DayGrid({
                         className="block-actions"
                         onPointerDown={(event) => event.stopPropagation()}
                       >
+                        {!sealed || running ? (
+                          <button
+                            type="button"
+                            className="block-quick-toggle motion-press"
+                            data-running={running ? 'true' : undefined}
+                            aria-label={
+                              running ? `Stop ${block.title}` : `Start ${block.title}`
+                            }
+                            title={running ? 'Stop session (S)' : 'Start session (S)'}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void onToggleSession(block);
+                            }}
+                          >
+                            <Icon name={running ? 'pause' : 'play'} size={16} />
+                            <span className="block-quick-toggle-label">
+                              {running ? 'Stop' : 'Start'}
+                            </span>
+                          </button>
+                        ) : null}
                         <Menu onAction={(value) => handleMenuAction(block, value)}>
                           <MenuTrigger
                             className="block-actions-trigger"

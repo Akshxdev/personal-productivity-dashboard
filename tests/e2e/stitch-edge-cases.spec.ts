@@ -311,24 +311,52 @@ test.describe('Stitch UI + logic edge cases', () => {
     await page.keyboard.press('Escape');
     await expect(habitsModal).toHaveCount(0);
 
-    // 5. Backlog right rail renders max 5 directly draggable rows and opens all 8 items in modal
-    await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(5);
+    // 5. Backlog right rail renders Focus timer above a self-scrolling Backlog list (all 8 items, zero outer rail overflow)
+    await expect(page.locator('#right-rail [data-slot="focus-timer"]')).toBeVisible();
+    await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(8);
     await expect(page.locator('#right-rail .backlog-detail-body')).toHaveCount(0);
     await expect(page.locator('#right-rail .backlog-note-input')).toHaveCount(0);
-    await expect(page.locator('.backlog-all-toggle')).toContainText('View all (8)');
+    await expect(page.locator('.backlog-all-toggle')).toHaveCount(0);
 
-    await page.locator('.backlog-all-toggle').click();
-    const allDialog = page.locator('.backlog-all-dialog');
-    await expect(allDialog).toBeVisible();
-    await expect(allDialog.locator('[data-backlog-row]')).toHaveCount(8);
+    const railScrollCheck = await page.evaluate(() => {
+      const rightRail = document.getElementById('right-rail');
+      const list = rightRail?.querySelector('.backlog-list');
+      return {
+        railOverflow: rightRail ? rightRail.scrollHeight - rightRail.clientHeight : -1,
+        listScrollHeight: list ? list.scrollHeight : 0,
+        listClientHeight: list ? list.clientHeight : 0,
+      };
+    });
+    expect(railScrollCheck.railOverflow).toBeLessThanOrEqual(2);
+    expect(railScrollCheck.listScrollHeight).toBeGreaterThanOrEqual(railScrollCheck.listClientHeight);
 
-    await allDialog.locator('.backlog-row-trigger').first().click();
+    // Whole-row drag from a backlog item's title directly onto the Day timeline without opening modal
+    const firstTrigger = page.locator('#right-rail [data-backlog-row] .backlog-row-trigger').first();
+    const rowBox = await firstTrigger.boundingBox();
+    const scrollBox = await page.locator('.shell-day-scroll').boundingBox();
+    expect(rowBox).not.toBeNull();
+    expect(scrollBox).not.toBeNull();
+
+    await page.mouse.move(rowBox!.x + rowBox!.width / 2, rowBox!.y + rowBox!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      scrollBox!.x + scrollBox!.width / 2,
+      scrollBox!.y + scrollBox!.height * 0.55,
+      { steps: 10 },
+    );
+    await expect(page.locator('.block-external-drop')).toBeVisible();
+    await page.mouse.up();
+
+    // Dragging must NOT open the detail modal, and must decrement backlog to 7
+    await expect(page.locator('.backlog-detail-dialog')).toHaveCount(0);
+    await expect(page.locator('#right-rail [data-backlog-row]')).toHaveCount(7);
+
+    // Clicking a backlog item opens the detail modal with "Pick on timeline"
+    await page.locator('#right-rail [data-backlog-row] .backlog-row-trigger').first().click();
     const detailDialog = page.locator('.backlog-detail-dialog');
     await expect(detailDialog).toBeVisible();
-    await expect(detailDialog.locator('.habits-dialog-back')).toContainText('← All (8)');
-    await detailDialog.locator('.habits-dialog-back').click();
-    await expect(allDialog).toBeVisible();
+    await expect(detailDialog.locator('.backlog-pick-timeline-btn')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(allDialog).toHaveCount(0);
+    await expect(detailDialog).toHaveCount(0);
   });
 });
