@@ -1,5 +1,9 @@
 import { useEffect, useReducer, useRef } from 'react';
 import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -9,9 +13,11 @@ import {
 } from '@ui-sdk/react/select';
 import { Icon } from '../ui/Icon';
 import { FieldHint } from '../app/FieldHint';
+import { createFocusSynth, type FocusSynth } from './focusSynth';
 import {
   SITE_URL,
   STATIONS,
+  SYNTH_STATIONS,
   browserOnline,
   browserStorage,
   clampVolume,
@@ -22,45 +28,58 @@ import {
   readPrefs,
   streamUrl,
   writePrefs,
+  type RadioSource,
   type RadioState,
 } from './radio';
 import './RadioPlayer.css';
 
 /**
- * The Radio: one stream, off until a person asks for it.
+ * The Radio: two sources, silent until a person asks for sound.
  *
- * The site refuses to be framed and sends no player we could embed, so this is
- * a plain `Audio` element pointed at the station's mp3. Three rules shape the
- * code:
+ * Focus Synth is generated on-device with the Web Audio API, so it needs no
+ * network and makes zero requests. Nightride FM is a plain `Audio` element
+ * pointed at the station's mp3; it is created only after a person chooses
+ * Nightride FM and presses Play. Three rules shape the code:
  *
  * 1. No request before a press. The `Audio` element is created on the press,
  *    it is given a `src` only while a request is wanted, and dropping the
  *    source on pause closes the connection. Loading the page is silent.
- * 2. A failure is a state, not a spin. `play()` rejecting or the element
- *    erroring lands on `unavailable` with a Retry button; nothing retries on a
- *    timer, and coming back online does not resume playback.
- * 3. The station picker is the UI SDK's Select — combobox role, listbox popup,
- *    arrow keys, typeahead and dismissal are its work, not ours.
+ * 2. A failure is a state, not a spin. `play()` rejecting, the element
+ *    erroring or a missing AudioContext lands on `unavailable` with a Retry
+ *    button; nothing retries on a timer, and coming back online does not
+ *    resume playback.
+ * 3. Switching source stops the prior audio cleanly. Nightride FM never loads
+ *    on the source switch alone; the person presses Play.
  *
  * The shell mounts `<RadioPlayer />` in the right rail; it needs no props.
  *
  * DOM contract, for the shell and for tests:
  *
  *   section.radio[data-state="off|tuning|playing|unavailable|offline"]
- *                                               [aria-label="Radio"]
+ *                [data-source="offline|nightride"]
+ *                [aria-label="Radio"]
+ *     span.radio-status[role="status"]            playing | live | tuning |
+ *                                                 offline | stream unavailable
+ *     a.radio-credit[href][rel=noopener noreferrer]   nightride.fm
+ *     span.radio-credit.radio-credit-local        local synth
+ *     div.radio-source-group [role=radiogroup]    Focus synth | Nightride FM
  *     button.radio-play[aria-pressed][disabled]   "Play" | "Pause"
- *     span.radio-status[role="status"]            live | tuning | offline |
- *                                                 stream unavailable
- *     button.radio-station[role="combobox"]       the SDK Select trigger,
- *        > span[data-slot=select-value]            showing the station name
+ *     button.radio-station[role=combobox]         the SDK Select trigger,
+ *        > span[data-slot=select-value]            showing the active label
  *        > span.radio-caret[aria-hidden]
  *     input.radio-slider[type=range][aria-label="Volume"]
  *     span.radio-percent[aria-hidden]             "65%"
  *     button.radio-retry                          only when unavailable
- *     a.radio-credit[href][rel=noopener noreferrer]   nightride.fm
  */
 
-const STATION_ITEMS = STATIONS.map((station) => ({ value: station.id, label: station.label }));
+const NIGHTRIDE_ITEMS = STATIONS.map((station) => ({
+  value: station.id,
+  label: station.label,
+}));
+const SYNTH_ITEMS = SYNTH_STATIONS.map((station) => ({
+  value: station.id,
+  label: station.label,
+}));
 
 export interface RadioViewProps {
   readonly state: RadioState;
@@ -68,6 +87,8 @@ export interface RadioViewProps {
   readonly onPause: () => void;
   readonly onRetry: () => void;
   readonly onStation: (station: string) => void;
+  readonly onSynth?: (synthId: string) => void;
+  readonly onSource?: (source: RadioSource) => void;
   readonly onVolume: (volume: number) => void;
 }
 
@@ -81,41 +102,108 @@ export function RadioView({
   onPause,
   onRetry,
   onStation,
+  onSynth,
+  onSource,
   onVolume,
 }: RadioViewProps) {
   const active = isActive(state);
   const offline = !state.online;
+  const local = state.source === 'offline';
   const failed = state.status === 'unavailable';
-  const dataState = offline ? 'offline' : state.status;
-  const status = offline
-    ? 'offline'
-    : failed
+
+  const dataState = local
+    ? state.status === 'off' && offline
+      ? 'offline'
+      : state.status
+    : offline
+      ? 'offline'
+      : state.status;
+
+  const status = local
+    ? failed
       ? 'stream unavailable'
       : state.status === 'tuning'
         ? 'tuning'
         : state.status === 'playing'
-          ? 'live'
-          : '';
+          ? 'playing'
+          : offline
+            ? 'offline'
+            : ''
+    : offline
+      ? 'offline'
+      : failed
+        ? 'stream unavailable'
+        : state.status === 'tuning'
+          ? 'tuning'
+          : state.status === 'playing'
+            ? 'live'
+            : '';
+
+  const synthItems = SYNTH_ITEMS;
+  const stationItems = NIGHTRIDE_ITEMS;
+  const activeValue = local ? state.synthId : state.station;
 
   return (
-    <section className="radio" data-state={dataState} aria-label="Radio">
+    <section
+      className="radio"
+      data-state={dataState}
+      data-source={state.source}
+      aria-label="Radio"
+    >
       <span className="radio-line">
         <span className="radio-name">
           <Icon name="radio" size={16} />
           <span className="radio-name-text">Radio</span>
           <span className="radio-bars" aria-hidden="true">
-            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
-            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
-            <span className={state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'} />
+            <span
+              className={
+                state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'
+              }
+            />
+            <span
+              className={
+                state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'
+              }
+            />
+            <span
+              className={
+                state.status === 'playing' ? 'radio-bar motion-radio-bar' : 'radio-bar'
+              }
+            />
           </span>
         </span>
         <span className="radio-status mono" role="status" aria-live="polite">
           {status}
         </span>
-        <a className="radio-credit" href={SITE_URL} target="_blank" rel="noopener noreferrer">
-          nightride.fm<span className="visually-hidden"> (opens in a new tab)</span>
-        </a>
+        {local ? (
+          <span className="radio-credit radio-credit-local">local synth</span>
+        ) : (
+          <a
+            className="radio-credit"
+            href={SITE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            nightride.fm<span className="visually-hidden"> (opens in a new tab)</span>
+          </a>
+        )}
       </span>
+
+      <SegmentedControl
+        aria-label="Audio source"
+        className="radio-source-group"
+        value={state.source}
+        onValueChange={(next) => {
+          if (next === 'offline' || next === 'nightride') onSource?.(next);
+        }}
+      >
+        <SegmentedControlItem className="radio-source-item" value="offline">
+          Focus synth
+        </SegmentedControlItem>
+        <SegmentedControlItem className="radio-source-item" value="nightride">
+          Nightride FM
+        </SegmentedControlItem>
+      </SegmentedControl>
 
       <span className="radio-controls">
         <button
@@ -129,13 +217,17 @@ export function RadioView({
           <span>{active ? 'Pause' : 'Play'}</span>
         </button>
         <Select
-          value={state.station}
-          items={STATION_ITEMS}
+          value={activeValue}
+          items={local ? synthItems : stationItems}
           onValueChange={(value) => {
-            if (typeof value === 'string') onStation(value);
+            if (typeof value !== 'string') return;
+            if (local) onSynth?.(value);
+            else onStation(value);
           }}
         >
-          <SelectLabel className="radio-label">Station</SelectLabel>
+          <SelectLabel className="radio-label visually-hidden">
+            {local ? 'Sound' : 'Station'}
+          </SelectLabel>
           <SelectTrigger className="radio-station">
             <SelectValue />
             <span className="radio-caret" aria-hidden="true">
@@ -143,11 +235,17 @@ export function RadioView({
             </span>
           </SelectTrigger>
           <SelectContent className="radio-stations">
-            {STATIONS.map((station) => (
-              <SelectItem key={station.id} value={station.id}>
-                {station.label}
-              </SelectItem>
-            ))}
+            {local
+              ? SYNTH_STATIONS.map((station) => (
+                  <SelectItem key={station.id} value={station.id}>
+                    {station.label}
+                  </SelectItem>
+                ))
+              : STATIONS.map((station) => (
+                  <SelectItem key={station.id} value={station.id}>
+                    {station.label}
+                  </SelectItem>
+                ))}
           </SelectContent>
         </Select>
 
@@ -174,7 +272,12 @@ export function RadioView({
 
       {failed ? (
         <span className="radio-foot">
-          <button type="button" className="radio-retry" onClick={onRetry} disabled={offline}>
+          <button
+            type="button"
+            className="radio-retry"
+            onClick={onRetry}
+            disabled={!local && offline}
+          >
             Retry
           </button>
         </span>
@@ -189,8 +292,7 @@ export function RadioPlayer() {
   );
 
   const audio = useRef<HTMLAudioElement | null>(null);
-  const active = isActive(state);
-  const source = active ? streamUrl(state.station) : null;
+  const synth = useRef<FocusSynth | null>(null);
 
   // The network state is the page's, not the player's: one set of listeners,
   // read once on mount so a page opened offline says so immediately.
@@ -205,16 +307,41 @@ export function RadioPlayer() {
     };
   }, []);
 
-  // Station and volume are a preference; `playing` is written but never read
-  // back (see `parsePrefs`), because the page must not start on its own.
+  // Source, sound, station and volume are a preference; `playing` is written
+  // but never read back (see `parsePrefs`), because the page must not start
+  // on its own.
   useEffect(() => {
     writePrefs(browserStorage(), state);
-  }, [state.station, state.volume, state.status]);
+  }, [state.source, state.synthId, state.station, state.volume, state.status]);
 
-  // The only place a request starts. `source` is null unless a press put the
-  // player in `tuning`/`playing`, so the element never has a `src` on load.
-  // Volume is read here once, when the element is made; its own effect below
-  // keeps a later move of the slider from restarting the stream.
+  // Offline Focus Synth: start on Play or on a soundscape switch (crossfade).
+  // It never checks the network; a missing AudioContext lands on unavailable.
+  useEffect(() => {
+    if (state.source !== 'offline' || !isActive(state)) return;
+    const engine = synth.current ?? (synth.current = createFocusSynth());
+    const ok = engine.start(state.synthId, state.volume);
+    if (!ok) dispatch({ type: 'failed' });
+  }, [state.source, state.synthId, state.status]);
+
+  // Stop the synth on Pause, on switching to Nightride FM, or on failure.
+  useEffect(() => {
+    if (state.source === 'offline' && isActive(state)) return;
+    synth.current?.stop();
+  }, [state.source, state.status]);
+
+  // Volume ramps on both engines without restarting the loop or stream.
+  useEffect(() => {
+    synth.current?.setVolume(state.volume);
+    if (audio.current) audio.current.volume = state.volume;
+  }, [state.volume]);
+
+  // The only place a network audio request starts. `source` is null unless a
+  // press put the Nightride player in `tuning`/`playing`, so the element never
+  // has a `src` on load.
+  const active = isActive(state);
+  const source =
+    state.source === 'nightride' && active ? streamUrl(state.station) : null;
+
   useEffect(() => {
     if (source === null) return;
     const element = audio.current ?? new Audio();
@@ -258,20 +385,18 @@ export function RadioPlayer() {
     element.load();
   }, [source]);
 
-  useEffect(() => {
-    if (!audio.current) return;
-    audio.current.volume = state.volume;
-  }, [state.volume]);
-
-  // Leaving the rail (a view change, a remount) must not leave music playing.
+  // Leaving the rail (a view change, a remount) must not leave audio playing.
   useEffect(() => {
     return () => {
+      const engine = synth.current;
+      synth.current = null;
+      engine?.stop();
       const element = audio.current;
+      audio.current = null;
       if (!element) return;
       element.pause();
       element.removeAttribute('src');
       element.load();
-      audio.current = null;
     };
   }, []);
 
@@ -282,6 +407,8 @@ export function RadioPlayer() {
       onPause={() => dispatch({ type: 'pause' })}
       onRetry={() => dispatch({ type: 'retry' })}
       onStation={(station) => dispatch({ type: 'station', station })}
+      onSynth={(synthId) => dispatch({ type: 'synth', synthId })}
+      onSource={(next) => dispatch({ type: 'source', source: next })}
       onVolume={(volume) => dispatch({ type: 'volume', volume })}
     />
   );

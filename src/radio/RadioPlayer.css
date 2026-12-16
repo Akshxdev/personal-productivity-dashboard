@@ -1,24 +1,26 @@
 /*
  * The Radio in the right rail: one compact block, built from the page's tokens
- * in styles.css. No remote font, no icon file — the caret is a character and
+ * in tokens.css. No remote font, no icon file — the caret is a character and
  * the play button is a word.
  *
- * Layout is a grid of three rows. Every row has a reserved height, so going
- * from off to playing, or to "stream unavailable", never moves the rail. The
- * only thing that changes on a person's action is colour, over the fast
- * token; reduced motion turns the transitions off.
+ * Layout is three tight rows: identity/status/credit, the Focus synth |
+ * Nightride FM source rail, and the play/select/volume controls on one line so
+ * the right rail keeps its height at 1280x800. The only thing that changes on a
+ * person's action is colour, over the fast token; reduced motion turns the
+ * transitions off.
  */
 
 .radio {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   inline-size: 100%;
   min-width: 0;
   padding: var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline, var(--hairline));
+  border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-md);
-  background: var(--ui-raised, var(--panel));
-  color: var(--ui-ink, var(--ink));
+  background: var(--ui-raised);
+  color: var(--ui-ink);
   font-size: var(--ui-type-meta);
 }
 
@@ -33,16 +35,21 @@
 .radio-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+}
+
+.radio-line {
+  min-height: 20px;
 }
 
 .radio-name {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 6px;
   min-width: 0;
-  color: var(--ink);
+  color: var(--ui-ink);
 }
 
 .radio-name-text {
@@ -50,7 +57,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--ui-ink-muted, var(--muted));
+  color: var(--ui-ink-muted);
   line-height: 1.2;
 }
 
@@ -66,32 +73,101 @@
   width: 2px;
   height: 100%;
   border-radius: 1px;
-  background: var(--ui-line-strong, var(--muted));
+  background: var(--ui-line-strong);
   transform: scaleY(0.35);
 }
 
 .radio[data-state='playing'] .radio-bar {
-  background: var(--ui-action, var(--sage));
+  background: var(--ui-action);
 }
 
-/* The station's own name sits beside it, so the picker is never a bare
-   dropdown of unknown purpose. The volume takes its own line: a 72 px slider
-   and the station name cannot share 240 px without one of them clipping. */
+/* The status line keeps its height when it is empty, which is most of the time. */
+.radio-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 1.2em;
+  overflow: hidden;
+  font-size: var(--ui-type-meta);
+  color: var(--ui-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.radio[data-state='playing'] .radio-status {
+  color: var(--ui-action);
+}
+
+.radio[data-state='unavailable'] .radio-status {
+  color: var(--ui-warn);
+}
+
+/* ---------- source: offline Focus synth | Nightride FM ---------- */
+
+.radio-source-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  inline-size: 100%;
+  min-width: 0;
+  padding: 2px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+}
+
+.radio-source-item {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-block-size: var(--ui-space-5);
+  padding: 0 var(--ui-space-2);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .radio-source-item:hover {
+    color: var(--ui-ink);
+  }
+}
+
+.radio-source-item[data-checked] {
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .radio-source-item[data-checked]:hover {
+    color: var(--ui-action);
+  }
+}
+
+/* ---------- play / selector / volume ---------- */
+
 .radio-controls {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  gap: 5px;
 }
 
 .radio-label {
   flex: 0 0 auto;
-  color: var(--muted);
+  color: var(--ui-muted);
   font-size: var(--ui-type-meta);
 }
-
-.radio-line {
-  min-height: 20px;
-}
-
-/* ---------- play / pause ---------- */
 
 .radio-play {
   display: inline-flex;
@@ -99,13 +175,13 @@
   justify-content: center;
   gap: 4px;
   flex: 0 0 auto;
-  min-width: 62px;
+  min-width: 54px;
   height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--ui-accent, var(--accent));
+  padding: 0 7px;
+  border: 1px solid var(--ui-accent);
   border-radius: 6px;
-  background: var(--ui-accent, var(--accent));
-  color: var(--ui-on-accent, var(--ground));
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font: inherit;
   font-size: var(--ui-type-meta);
   font-weight: 600;
@@ -124,53 +200,31 @@
 }
 
 .radio-play[aria-pressed='true'] {
-  border-color: var(--accent);
-  background: var(--ui-accent-soft, var(--ground));
-  color: var(--accent);
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 .radio-play:disabled {
-  border-color: var(--hairline);
-  background: var(--ground);
-  color: var(--muted);
+  border-color: var(--ui-hairline);
+  background: var(--ui-ground);
+  color: var(--ui-muted);
   cursor: not-allowed;
 }
 
-/* The state line keeps its height when it is empty, which is most of the time. */
-.radio-status {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 1.2em;
-  overflow: hidden;
-  font-size: var(--ui-type-meta);
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.radio[data-state='playing'] .radio-status {
-  color: var(--sage);
-}
-
-.radio[data-state='unavailable'] .radio-status {
-  color: var(--warning);
-}
-
-/* ---------- station ---------- */
-
 .radio-station {
   display: inline-flex;
-  flex: 1 1 auto;
+  flex: 1 1 72px;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
+  padding: 0 6px;
+  border: 1px solid var(--ui-line-strong);
   border-radius: 6px;
-  background: var(--ground);
-  color: var(--ink);
+  background: var(--ui-ground);
+  color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-type-meta);
   cursor: pointer;
@@ -181,7 +235,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .radio-station:hover {
-    border-color: var(--muted);
+    border-color: var(--ui-muted);
   }
 }
 
@@ -193,7 +247,7 @@
 
 .radio-caret {
   flex: 0 0 auto;
-  color: var(--muted);
+  color: var(--ui-muted);
   font-size: var(--ui-type-meta);
   transition: transform var(--ui-motion-fast) var(--ui-ease-out);
 }
@@ -208,10 +262,10 @@
   max-height: 240px;
   overflow: auto;
   padding: 4px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--ui-hairline);
   border-radius: 8px;
-  background: var(--panel);
-  color: var(--ink);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-type-meta);
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
@@ -243,11 +297,11 @@
 }
 
 .radio-stations [data-slot='select-item'][data-highlighted] {
-  background: var(--hairline);
+  background: var(--ui-hairline);
 }
 
 .radio-stations [data-slot='select-item'][data-selected] {
-  color: var(--accent);
+  color: var(--ui-accent);
 }
 
 /*
@@ -257,35 +311,40 @@
  * indicator the SDK renders beside the name.
  */
 .radio-stations [data-slot='select-item'][data-selected][data-highlighted] {
-  color: var(--ink);
+  color: var(--ui-ink);
 }
 
 /* ---------- volume ---------- */
 
 .radio-volume {
   display: inline-flex;
-  flex-wrap: wrap;
-  flex: 1 1 100%;
+  flex: 1 1 56px;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .radio-slider {
-  flex: 1 1 auto;
-  width: auto;
+  flex: 1 1 0;
+  min-width: 0;
+  min-inline-size: 0;
+  inline-size: 100%;
+  max-inline-size: 72px;
   height: 18px;
   min-block-size: var(--ui-space-5);
   margin: 0;
   padding: 0;
-  accent-color: var(--accent);
+  accent-color: var(--ui-accent);
   background: transparent;
   cursor: pointer;
 }
 
 .radio-percent {
+  flex: 0 0 auto;
   min-width: 3ch;
   font-size: var(--ui-type-meta);
-  color: var(--muted);
+  color: var(--ui-muted);
   text-align: right;
 }
 
@@ -298,20 +357,21 @@
 .radio-retry {
   height: 20px;
   padding: 0 8px;
-  border: 1px solid var(--warning);
+  border: 1px solid var(--ui-warn);
   border-radius: 5px;
   background: transparent;
-  color: var(--warning);
+  color: var(--ui-warn);
   font: inherit;
   font-size: var(--ui-type-meta);
   cursor: pointer;
-  transition: background-color var(--ui-motion-fast) var(--ui-ease-out),
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .radio-retry:hover:not(:disabled) {
-    background: rgb(224 138 92 / 0.12);
+    background: var(--ui-warn-soft);
   }
 }
 
@@ -323,10 +383,11 @@
 .radio-credit {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   min-block-size: var(--ui-space-5);
   margin-left: auto;
   border-bottom: 1px solid transparent;
-  color: var(--muted);
+  color: var(--ui-muted);
   font-size: var(--ui-type-meta);
   text-decoration: none;
   transition:
@@ -337,22 +398,31 @@
 
 @media (hover: hover) and (pointer: fine) {
   .radio-credit:hover {
-    border-bottom-color: var(--hairline);
-    color: var(--ink);
+    border-bottom-color: var(--ui-hairline);
+    color: var(--ui-ink);
   }
+}
+
+.radio-credit-local,
+.radio-credit-local:hover {
+  border-bottom-color: transparent;
+  color: var(--ui-ink-muted);
 }
 
 /* Focus is visible on every real control, including the SDK's combobox. */
 .radio :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 
-/* At 375 px the rail is narrow: the volume drops to its own line instead of
-   squeezing the station name to an ellipsis. */
+/* At 375 px the rail is narrow: trim the padding and let the controls wrap. */
 @media (max-width: 420px) {
   .radio {
     padding: var(--ui-gap-inner) var(--ui-edge-panel);
+  }
+
+  .radio-controls {
+    flex-wrap: wrap;
   }
 }
 
@@ -361,7 +431,8 @@
   .radio-station,
   .radio-caret,
   .radio-retry,
-  .radio-credit {
+  .radio-credit,
+  .radio-source-item {
     transition: none;
   }
 

@@ -70,7 +70,7 @@ describe('the legal dialog content', () => {
     expect(html).toContain('schedule data');
   });
 
-  it('states the local-first privacy promise and opt-in local relay', () => {
+  it('states the local-first privacy promise, opt-in local relay and local focus synth', () => {
     const html = renderOpen();
     expect(html).toContain('Zero accounts');
     expect(html).toContain('Zero telemetry or analytics');
@@ -80,6 +80,10 @@ describe('the legal dialog content', () => {
     expect(html).toContain('127.0.0.1');
     expect(html).toContain('opt in');
     expect(html).toContain('local relay');
+    expect(html).toContain('Focus Synth soundscapes');
+    expect(html).toContain('Web Audio API');
+    expect(html).toContain('zero network requests');
+    expect(html).toContain('Your events, blocks, habits, notes and ideas are never sent');
   });
 
   it('names the copyright and open-source components with their licenses', () => {
@@ -99,15 +103,28 @@ describe('the legal dialog content', () => {
     }
   });
 
-  it('attributes Nightride FM with a safe external link and preload none', () => {
+  it('aligns the legal credits for the on-device focus synth and Nightride FM streams', () => {
     const html = renderOpen();
+    // Local procedural soundscapes: Web Audio, on-device, no files or network,
+    // and no copyright restrictions.
+    expect(html).toContain('Built-in Focus Soundscapes');
+    expect(html).toContain('synthesized procedurally on-device');
+    expect(html).toContain('Web Audio API');
+    expect(html).toContain('no audio files');
+    expect(html).toContain('zero external requests');
+    expect(html).toContain('no copyright restrictions');
+
+    // Nightride FM streams stay credited, opt-in and clearly copyrighted.
     expect(html).toContain('Nightride FM');
     expect(html).toContain('href="https://nightride.fm/"');
+    expect(html).toContain('info@nightride.fm');
+    expect(html).toContain('href="mailto:info@nightride.fm"');
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain('target="_blank"');
     expect(html).toContain('preload=&quot;none&quot;');
-    expect(html).toContain('press Play');
+    expect(html).toContain('switch to Nightride FM and press Play');
     expect(html).toContain('copyright of their respective artists');
+    expect(html).toContain('platform operators');
     expect(html).toContain('non-commercial listening');
   });
 });
