@@ -85,30 +85,96 @@
   font-size: var(--ui-text-xs);
 }
 
-.storage-facts {
+.storage-where {
+  container-type: inline-size;
+}
+
+.storage-facts-grid {
   display: grid;
-  gap: var(--ui-space-1);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ui-space-2);
   margin: 0;
 }
 
-.storage-fact {
-  display: grid;
-  grid-template-columns: 5rem minmax(0, 1fr);
-  gap: var(--ui-space-2);
-  align-items: baseline;
+.storage-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-inline-size: 0;
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
 }
 
-.storage-fact dt {
+.storage-stat dt {
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  line-height: var(--ui-leading-tight);
+  text-transform: uppercase;
+}
+
+.storage-stat dd {
+  margin: 0;
+  min-inline-size: 0;
+  font-size: var(--ui-text-sm);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 300px) {
+  .storage-facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 190px) {
+  .storage-facts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.storage-safety {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2) var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+.storage-safety-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.storage-safety-label {
   color: var(--ui-muted);
   font-size: var(--ui-text-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-.storage-fact dd {
-  margin: 0;
+.storage-safety-status {
   min-inline-size: 0;
   overflow-wrap: anywhere;
+}
+
+.storage-persist-note {
+  color: var(--ui-ink);
+}
+
+.storage-persist-check {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
 }
 
 .storage-actions {

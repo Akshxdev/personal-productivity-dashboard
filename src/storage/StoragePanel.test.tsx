@@ -1,7 +1,13 @@
 import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { StorageBanners, StoragePanel, formatSpan, formatWhen } from './StoragePanel';
+import {
+  StorageBanners,
+  StoragePanel,
+  formatCheckTime,
+  formatSpan,
+  formatWhen,
+} from './StoragePanel';
 import { EMPTY_PREFERENCES } from './preferences';
 import type { StorageEngine } from './useStorage';
 
@@ -25,6 +31,8 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
     persist: 'persisted',
     requestPersist: () => undefined,
     persistNote: null,
+    persistChecks: 0,
+    persistCheckedAt: null,
     preferences: EMPTY_PREFERENCES,
     daysSinceExport: null,
     lastExportLabel: 'never',
@@ -86,7 +94,12 @@ describe('where the data is', () => {
     // asserted here; `formatSpan` has its own test for the words.
     expect(html).toContain('2026 → ');
     expect(html).toContain('2.3 MB');
-    expect(html).toContain('Clearing site data');
+    expect(html).toContain('Clearing site data deletes everything here — export backups regularly.');
+    expect(html).toContain('storage-facts-grid');
+    expect(html.match(/class="storage-stat"/g)).toHaveLength(3);
+    expect(html).toContain('<dt>Items</dt>');
+    expect(html).toContain('<dt>Span</dt>');
+    expect(html).toContain('<dt>Used</dt>');
   });
 
   it('writes the reading, empty and unreadable states', () => {
@@ -129,17 +142,34 @@ describe('the persist() status', () => {
     const html = render({
       persist: 'best-effort',
       persistNote: 'The browser declined persistent storage right now.',
+      persistChecks: 2,
+      persistCheckedAt: '2026-12-06T09:00:01.000Z',
     });
     expect(html).toContain('The browser declined persistent storage right now.');
     expect(html).toContain('role="status"');
+    expect(html).toContain('Checked at ');
+    expect(html).toContain('(attempt 2)');
     expect(html).toContain('Check browser protection again');
     expect(html).not.toContain('Ask the browser to keep it');
+    // The declined note is the only explanation: no duplicate "Clearing site
+    // data ... export regularly" paragraph beneath it.
+    expect(html).not.toContain('Clearing site data');
+    expect(html.match(/export backups regularly/gi)).toBeNull();
   });
 
   it('offers no note before the browser has been asked', () => {
     const html = render({ persist: 'best-effort', persistNote: null });
     expect(html).not.toContain('role="status"');
     expect(html).toContain('Ask the browser to keep it');
+    expect(html).toContain('Clearing site data deletes everything here — export backups regularly.');
+  });
+
+  it('disables the action and says Checking while waiting for the browser', () => {
+    const html = render({ persist: 'asking' });
+    expect(html).toContain('Waiting for browser answer…');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Checking…<\/button>/);
+    expect(html).not.toContain('Ask the browser to keep it');
+    expect(html).not.toContain('Check browser protection again');
   });
 });
 
@@ -357,6 +387,14 @@ describe('the sentences the panel formats', () => {
     const formatted = formatWhen('2026-12-06T09:30:00.000Z');
     expect(formatted).not.toBeNull();
     expect(String(formatted)).toMatch(/2026/);
+  });
+
+  it('formats a check time to the second, and nothing from nothing', () => {
+    expect(formatCheckTime(null)).toBeNull();
+    expect(formatCheckTime('not a date')).toBeNull();
+    const formatted = formatCheckTime('2026-12-06T09:30:15.000Z');
+    expect(formatted).not.toBeNull();
+    expect(String(formatted)).toMatch(/\d{2}:\d{2}:\d{2}/);
   });
 });
 
