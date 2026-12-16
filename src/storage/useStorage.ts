@@ -87,6 +87,10 @@ export interface StorageEngine {
   readonly requestPersist: () => void;
   /** Why an explicit `persist()` request came back best-effort, or null. */
   readonly persistNote: string | null;
+  /** Settled explicit `requestPersist()` attempts since the last grant. */
+  readonly persistChecks: number;
+  /** ISO time of the last settled explicit `requestPersist()` attempt, or null. */
+  readonly persistCheckedAt: string | null;
   readonly preferences: StoragePreferences;
   readonly daysSinceExport: number | null;
   readonly lastExportLabel: string;
@@ -138,6 +142,47 @@ export const PERSIST_DECLINED_NOTE =
 /** The note an explicit request leaves behind, or null when it was granted. */
 export function persistNoteAfter(granted: boolean): string | null {
   return granted ? null : PERSIST_DECLINED_NOTE;
+}
+
+/** What an explicit `persist()` attempt leaves on the panel. */
+export interface PersistFeedback {
+  readonly persistNote: string | null;
+  readonly persistChecks: number;
+  readonly persistCheckedAt: string | null;
+}
+
+export const EMPTY_PERSIST_FEEDBACK: PersistFeedback = {
+  persistNote: null,
+  persistChecks: 0,
+  persistCheckedAt: null,
+};
+
+/**
+ * One settled explicit `persist()` attempt. A refusal keeps the sentence and
+ * stamps the attempt, so a repeat click changes the live text even when the
+ * browser answers `false` again; a grant clears the warning and resets the
+ * count.
+ */
+export function persistFeedbackAfter(
+  granted: boolean,
+  previous: PersistFeedback,
+  now: Date,
+): PersistFeedback {
+  if (granted) return EMPTY_PERSIST_FEEDBACK;
+  return {
+    persistNote: persistNoteAfter(false),
+    persistChecks: previous.persistChecks + 1,
+    persistCheckedAt: now.toISOString(),
+  };
+}
+
+/** A rejected explicit request is still a settled attempt: stamp it, drop the note. */
+export function persistFailureAfter(previous: PersistFeedback, now: Date): PersistFeedback {
+  return {
+    persistNote: null,
+    persistChecks: previous.persistChecks + 1,
+    persistCheckedAt: now.toISOString(),
+  };
 }
 
 /**
@@ -400,7 +445,8 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const [usageBytes, setUsageBytes] = useState<number | null>(null);
   const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
   const [persist, setPersist] = useState<PersistState>('reading');
-  const [persistNote, setPersistNote] = useState<string | null>(null);
+  const [persistFeedback, setPersistFeedback] =
+    useState<PersistFeedback>(EMPTY_PERSIST_FEEDBACK);
 
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -452,7 +498,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
       .then((yes) => {
         if (!live) return;
         setPersist(yes ? 'persisted' : 'best-effort');
-        if (yes) setPersistNote(null);
+        if (yes) setPersistFeedback(EMPTY_PERSIST_FEEDBACK);
       })
       .catch(() => {
         if (live) setPersist('unsupported');
@@ -484,16 +530,18 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const requestPersist = useCallback(() => {
     if (!canPersist) return;
     setPersist('asking');
-    setPersistNote(null);
+    setPersistFeedback((previous) => ({ ...previous, persistNote: null }));
     navigator.storage
       .persist()
       .then((yes) => {
+        const settledAt = new Date();
         setPersist(yes ? 'persisted' : 'best-effort');
-        setPersistNote(persistNoteAfter(yes));
+        setPersistFeedback((previous) => persistFeedbackAfter(yes, previous, settledAt));
       })
       .catch(() => {
+        const settledAt = new Date();
         setPersist('unsupported');
-        setPersistNote(null);
+        setPersistFeedback((previous) => persistFailureAfter(previous, settledAt));
       });
   }, [canPersist]);
 
@@ -866,7 +914,9 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     quotaBytes,
     persist,
     requestPersist,
-    persistNote,
+    persistNote: persistFeedback.persistNote,
+    persistChecks: persistFeedback.persistChecks,
+    persistCheckedAt: persistFeedback.persistCheckedAt,
     preferences,
     daysSinceExport,
     lastExportLabel,

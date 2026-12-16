@@ -7,7 +7,10 @@ import {
   folderChoiceOutcome,
   importOutcomeAfterAbort,
   isAbortFailure,
+  EMPTY_PERSIST_FEEDBACK,
   PERSIST_DECLINED_NOTE,
+  persistFailureAfter,
+  persistFeedbackAfter,
   persistNoteAfter,
   watchForReload,
   writePreferences,
@@ -99,6 +102,44 @@ describe('an explicit persist() request', () => {
     expect(persistNoteAfter(false)).toBe(PERSIST_DECLINED_NOTE);
     expect(PERSIST_DECLINED_NOTE).toContain('declined persistent storage');
     expect(PERSIST_DECLINED_NOTE).toContain('Export backups regularly');
+  });
+
+  it('counts and timestamps every settled declined attempt', () => {
+    const firstAt = new Date(2026, 11, 6, 9, 0, 1);
+    const secondAt = new Date(2026, 11, 6, 9, 0, 2);
+    const first = persistFeedbackAfter(false, EMPTY_PERSIST_FEEDBACK, firstAt);
+    expect(first.persistNote).toBe(PERSIST_DECLINED_NOTE);
+    expect(first.persistChecks).toBe(1);
+    expect(first.persistCheckedAt).toBe(firstAt.toISOString());
+
+    const second = persistFeedbackAfter(false, first, secondAt);
+    expect(second.persistNote).toBe(PERSIST_DECLINED_NOTE);
+    expect(second.persistChecks).toBe(2);
+    expect(second.persistCheckedAt).toBe(secondAt.toISOString());
+  });
+
+  it('clears the note and counters once the browser grants persistent storage', () => {
+    const declined = persistFeedbackAfter(
+      false,
+      EMPTY_PERSIST_FEEDBACK,
+      new Date(2026, 11, 6, 9, 0, 1),
+    );
+    expect(
+      persistFeedbackAfter(true, declined, new Date(2026, 11, 6, 9, 0, 2)),
+    ).toEqual(EMPTY_PERSIST_FEEDBACK);
+  });
+
+  it('stamps a rejected request as a settled attempt without keeping a note', () => {
+    const declined = persistFeedbackAfter(
+      false,
+      EMPTY_PERSIST_FEEDBACK,
+      new Date(2026, 11, 6, 9, 0, 1),
+    );
+    const rejectedAt = new Date(2026, 11, 6, 9, 0, 2);
+    const rejected = persistFailureAfter(declined, rejectedAt);
+    expect(rejected.persistNote).toBeNull();
+    expect(rejected.persistChecks).toBe(2);
+    expect(rejected.persistCheckedAt).toBe(rejectedAt.toISOString());
   });
 });
 

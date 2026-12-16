@@ -51,6 +51,19 @@ export function formatWhen(iso: string | null): string | null {
   }).format(at);
 }
 
+/** A check timestamp with seconds, so two clicks in one minute still differ. */
+export function formatCheckTime(iso: string | null): string | null {
+  if (iso === null) return null;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(at);
+}
+
 /** The span a log covers, so an import can be compared with what it replaces. */
 export function formatSpan(first: string | null, last: string | null): string {
   if (first === null || last === null) return 'no events yet';
@@ -79,7 +92,7 @@ export interface StoragePanelProps {
 
 export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
   const facts = storage.facts;
-  const persistStatusRef = useRef<HTMLParagraphElement>(null);
+  const persistStatusRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const exportNowRef = useRef<HTMLButtonElement>(null);
@@ -106,6 +119,20 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
 
   const lastExportAt = formatWhen(storage.preferences.lastExportAt);
 
+  const persistCheckLabel =
+    storage.persistChecks > 0
+      ? `Checked at ${formatCheckTime(storage.persistCheckedAt) ?? 'just now'} (attempt ${storage.persistChecks}) · `
+      : null;
+  const showPersistAction =
+    storage.supportsPersist &&
+    (storage.persist === 'best-effort' || storage.persist === 'asking');
+  const persistActionLabel =
+    storage.persist === 'asking'
+      ? 'Checking…'
+      : storage.persistNote !== null || storage.persistChecks > 0
+        ? 'Check browser protection again'
+        : 'Ask the browser to keep it';
+
   // The calendar snapshot is a one-way `.ics` export of whatever view is open:
   // Day or Week. Cadence has no snapshot, and a view that has not loaded yet
   // has nothing to export, so the control says why it is disabled.
@@ -131,22 +158,22 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         Stored locally in this browser with no account, server, or cloud sync.
       </p>
 
-      <section className="storage-block" aria-labelledby="storage-where">
+      <section className="storage-block storage-where" aria-labelledby="storage-where">
         <h3 className="storage-title" id="storage-where">
           Local data
         </h3>
-        <dl className="storage-facts">
-          <div className="storage-fact">
+        <dl className="storage-facts-grid">
+          <div className="storage-stat">
             <dt>Items</dt>
             <dd>{countSentence}</dd>
           </div>
-          <div className="storage-fact">
+          <div className="storage-stat">
             <dt>Span</dt>
             <dd>
               {facts === null ? '—' : formatSpan(facts.firstDay, facts.lastDay)}
             </dd>
           </div>
-          <div className="storage-fact">
+          <div className="storage-stat">
             <dt>Used</dt>
             <dd>
               {storage.usageBytes === 0 && facts !== null && facts.eventCount > 0
@@ -154,36 +181,42 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
                 : formatBytes(storage.usageBytes)}
             </dd>
           </div>
-          <div className="storage-fact">
-            <dt>Safety</dt>
-            <dd
+        </dl>
+        <div className="storage-safety">
+          <p className="storage-safety-line">
+            <span className="storage-safety-label">Safety</span>
+            <span
+              className="storage-safety-status"
               data-persist={storage.persist}
               ref={persistStatusRef}
               tabIndex={-1}
             >
               {PERSIST_SENTENCE[storage.persist]}
-            </dd>
-          </div>
-        </dl>
-        {storage.persist === 'best-effort' && storage.supportsPersist ? (
-          <button
-            type="button"
-            className="storage-action"
-            onClick={storage.requestPersist}
-          >
-            {storage.persistNote === null
-              ? 'Ask the browser to keep it'
-              : 'Check browser protection again'}
-          </button>
-        ) : null}
-        {storage.persistNote === null ? null : (
-          <p className="storage-hint" role="status">
+            </span>
+          </p>
+          {showPersistAction ? (
+            <button
+              type="button"
+              className="storage-action"
+              onClick={storage.requestPersist}
+              disabled={storage.persist === 'asking'}
+            >
+              {persistActionLabel}
+            </button>
+          ) : null}
+        </div>
+        {storage.persistNote !== null ? (
+          <p className="storage-hint storage-persist-note" role="status">
+            {persistCheckLabel === null ? null : (
+              <span className="storage-persist-check">{persistCheckLabel}</span>
+            )}
             {storage.persistNote}
           </p>
+        ) : (
+          <p className="storage-hint">
+            Clearing site data deletes everything here — export backups regularly.
+          </p>
         )}
-        <p className="storage-hint">
-          Clearing site data in your browser deletes everything here. Export regularly for a copy.
-        </p>
       </section>
 
       <section className="storage-block" aria-labelledby="storage-export">
