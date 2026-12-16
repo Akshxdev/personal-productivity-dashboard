@@ -91,27 +91,27 @@ function statusFor(
     if (enabled) {
       return {
         kind: 'native',
-        label: 'Native browser AI connected',
-        hint: 'Built-in browser AI can use tools directly on this tab.',
+        label: 'Browser AI & WebMCP bridge · Active',
+        hint: 'Ready for built-in browser AI and external MCP agents on this tab.',
       };
     }
     return {
       kind: 'off',
-      label: 'Native browser AI detected',
-      hint: "Turn on to let your browser's AI agent access this tab.",
+      label: 'Browser AI detected · WebMCP Off',
+      hint: 'Turn on to let built-in browser AI or external MCP agents access this tab.',
     };
   }
   if (enabled) {
     return {
       kind: 'relay',
       label: 'WebMCP bridge · Active',
-      hint: 'Ready for a connected local agent while this tab stays open.',
+      hint: 'Ready for external MCP agents while this tab stays open.',
     };
   }
   return {
     kind: 'off',
     label: 'WebMCP bridge · Off',
-    hint: 'Turn on to connect external AI agents through the WebMCP bridge.',
+    hint: 'Turn on to connect external AI agents to this tab through the WebMCP bridge.',
   };
 }
 
@@ -315,6 +315,7 @@ export function ConnectAgentDialog({
               type="button"
               className="agent-dialog-copy"
               aria-label="Copy the command for your agent"
+              data-copied={copied === 'command' ? 'true' : 'false'}
               onClick={() => void copyText(llmsCommand, 'command')}
             >
               {copied === 'command' ? 'Copied ✓' : 'Copy'}

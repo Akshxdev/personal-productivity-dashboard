@@ -265,10 +265,10 @@
   min-inline-size: 4.25rem;
   min-block-size: 28px;
   padding: 0 var(--ui-space-3);
-  border: 1px solid var(--ui-action);
+  border: 1px solid var(--ui-accent);
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-action);
-  color: var(--ui-on-action);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
   font: inherit;
   font-size: var(--ui-type-label);
   font-weight: 600;
@@ -278,6 +278,12 @@
   transition:
     filter var(--ui-motion-fast) var(--ui-ease-out),
     transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.agent-dialog-copy[data-copied='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 html[data-input-modality='pointer'] .agent-dialog-copy:active {

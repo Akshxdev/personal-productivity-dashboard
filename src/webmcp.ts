@@ -110,10 +110,10 @@ export function writeWebMcpOptIn(enabled: boolean, storage?: Storage | null): vo
 
 function hasModelContext(): boolean {
   const root = scope();
-  const doc = root.document;
-  if (typeof doc === 'object' && doc !== null && 'modelContext' in doc) return true;
-  const nav = root.navigator;
-  return typeof nav === 'object' && nav !== null && 'modelContext' in nav;
+  return (
+    usableContext(root.document?.modelContext) !== null ||
+    usableContext(root.navigator?.modelContext) !== null
+  );
 }
 
 let polyfillInjected = false;
@@ -121,14 +121,14 @@ let polyfillInjected = false;
 /**
  * Which WebMCP path this page can take right now:
  * - `file-blocked`: `file://` cannot host the local relay or a worker;
- * - `native`: the browser already exposes a model context;
- * - `polyfill`: the self-hosted polyfill is needed before registering tools.
+ * - `native`: the browser already exposes a usable, non-polyfill model context;
+ * - `polyfill`: the self-hosted polyfill is needed, or already supplied the context.
  */
 export function detectWebMcpMode(): WebMcpMode {
   const root = scope();
   const protocol = root.window?.location?.protocol ?? root.location?.protocol ?? '';
   if (protocol === 'file:') return 'file-blocked';
-  if (hasModelContext()) return 'native';
+  if (hasModelContext() && !isOurPolyfillContext()) return 'native';
   return 'polyfill';
 }
 
@@ -395,7 +395,8 @@ export async function installWebMcp(options: WebMcpBridgeOptions = {}): Promise<
 
 let polyfillPromise: Promise<void> | null = null;
 let polyfillDocument: Document | undefined;
-let polyfillContext: unknown = undefined;
+let polyfillDocContext: unknown = undefined;
+let polyfillNavContext: unknown = undefined;
 let activeCleanup: (() => void) | null = null;
 let activeMode: 'native' | 'polyfill' | null = null;
 
@@ -406,8 +407,13 @@ export function getWebMcpBridgeMode(): 'native' | 'polyfill' | null {
 
 function isOurPolyfillContext(): boolean {
   if (!polyfillInjected) return false;
-  const doc = scope().document;
-  return doc !== undefined && (doc as { modelContext?: unknown }).modelContext === polyfillContext;
+  const root = scope();
+  const ourDoc = usableContext(polyfillDocContext);
+  if (ourDoc !== null && usableContext(root.document?.modelContext) === ourDoc) {
+    return true;
+  }
+  const ourNav = usableContext(polyfillNavContext);
+  return ourNav !== null && usableContext(root.navigator?.modelContext) === ourNav;
 }
 
 function ensurePolyfill(): Promise<void> {
@@ -431,8 +437,12 @@ function ensurePolyfill(): Promise<void> {
       if (settled) return;
       settled = true;
       if (ok) {
+        const root = scope();
         polyfillInjected = true;
-        polyfillContext = (doc as { modelContext?: unknown }).modelContext;
+        polyfillDocContext = usableContext(
+          (doc as { modelContext?: unknown }).modelContext,
+        );
+        polyfillNavContext = usableContext(root.navigator?.modelContext);
         polyfillDocument = doc;
         resolve();
       } else {
@@ -551,8 +561,7 @@ export async function enableWebMcpBridge(
   if (activeCleanup) return activeCleanup;
 
   const initialMode = detectWebMcpMode();
-  activeMode =
-    initialMode === 'native' && !isOurPolyfillContext() ? 'native' : 'polyfill';
+  activeMode = initialMode === 'native' ? 'native' : 'polyfill';
 
   let cleaned = false;
   let iframe: HTMLIFrameElement | null = null;
