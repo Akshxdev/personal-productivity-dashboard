@@ -59,6 +59,13 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
           dashboard tab is open. Nothing is sent to a remote service, and the
           page has no account, tracking script, or remote font.
         </p>
+        <p>
+          Built-in Focus Synth soundscapes are generated on-device with the Web
+          Audio API and make zero network requests. Audio is the only optional
+          network feature: choosing Nightride FM and pressing Play requests that
+          public stream directly from Nightride FM. Your events, blocks, habits,
+          notes and ideas are never sent anywhere.
+        </p>
       </>
     ),
   },
@@ -99,7 +106,12 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
     content: (
       <>
         <p>
-          Built-in radio streams from{' '}
+          Built-in Focus Soundscapes are synthesized procedurally on-device via
+          the Web Audio API. They use no audio files, make zero external
+          requests, and carry no copyright restrictions.
+        </p>
+        <p>
+          Optional live radio streams come from{' '}
           <a
             href="https://nightride.fm/"
             target="_blank"
@@ -107,10 +119,13 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
           >
             Nightride FM
           </a>{' '}
-          never load until you press Play (<code>preload=&quot;none&quot;</code>
-          ). Individual music tracks remain the copyright of their respective
-          artists and platform operators; built-in streams are intended for
-          personal, non-commercial listening unless otherwise licensed.
+          (contact{' '}
+          <a href="mailto:info@nightride.fm">info@nightride.fm</a>). Nightride FM
+          streams never load until you switch to Nightride FM and press Play (
+          <code>preload=&quot;none&quot;</code>). Individual music tracks remain
+          the copyright of their respective artists and platform operators;
+          built-in streams are intended for personal, non-commercial listening
+          unless otherwise licensed.
         </p>
       </>
     ),

@@ -1,20 +1,35 @@
 /**
  * The Radio's rules, kept apart from React.
  *
- * The page streams free, ad-free HTTPS audio from Nightride FM. The stream is an
- * `audio/mpeg` endpoint that a plain `Audio` element can play. This module owns
- * the four facts that must not drift apart:
+ * The Radio has two sources that stay honest about what needs the network:
  *
- * - which stations exist, and the only URL shape that may be requested;
+ * - `offline`: built-in Focus Synth soundscapes generated on-device with the
+ *   Web Audio API. They make zero network requests and keep playing even when
+ *   the browser reports `navigator.onLine === false`.
+ * - `nightride`: free, ad-free HTTPS audio from Nightride FM. The stream is an
+ *   `audio/mpeg` endpoint that a plain `Audio` element can play, loaded only
+ *   after a person chooses Nightride FM and presses Play.
+ *
+ * This module owns the facts that must not drift apart:
+ *
+ * - which stations and synth sounds exist, and the only URL shape requested;
  * - what a saved preference is allowed to say (`playing` is never read back as
- *   true, because the page must not start a stream on its own);
- * - the small state machine that decides whether a request may start;
+ *   true, because the page must not start sound on its own);
+ * - the small state machine that decides whether a request may start, where
+ *   losing the network stops Nightride FM but never the local synth;
  * - the one place the stream URL is built, so a corrupted preference cannot
  *   point the player at another host.
  *
  * Nothing here touches `window`, `Audio` or storage beyond the interface it is
  * handed, so the rules are testable without a DOM.
  */
+
+import {
+  DEFAULT_SYNTH_PRESET,
+  SYNTH_PRESETS,
+  isSynthPresetId,
+  type SynthPresetId,
+} from './focusSynth';
 
 export interface Station {
   readonly id: string;
@@ -32,13 +47,32 @@ export const STATIONS: readonly Station[] = [
   { id: 'ebsm', label: 'EBSM' },
 ];
 
+/** Built-in procedural Focus Synth soundscapes, playable with zero network. */
+export const SYNTH_STATIONS: readonly Station[] = SYNTH_PRESETS.map((preset) => ({
+  id: preset.id,
+  label: preset.label,
+}));
+
+export type RadioSource = 'offline' | 'nightride';
+export type SynthId = SynthPresetId;
+
+export const DEFAULT_SOURCE: RadioSource = 'offline';
+export const DEFAULT_SYNTH: SynthId = DEFAULT_SYNTH_PRESET;
 export const DEFAULT_STATION = 'chillsynth';
 export const DEFAULT_VOLUME = 0.65;
 export const STREAM_ORIGIN = 'https://stream.nightride.fm';
 export const SITE_URL = 'https://nightride.fm';
 
-/** One key, one object: station, volume and the playing flag. */
+/** One key, one object: source, synth, station, volume and the playing flag. */
 export const RADIO_STORAGE_KEY = 'ppd.radio';
+
+export function isSource(value: unknown): value is RadioSource {
+  return value === 'offline' || value === 'nightride';
+}
+
+export function isSynthId(value: unknown): value is SynthId {
+  return isSynthPresetId(value);
+}
 
 export function isStation(id: unknown): id is string {
   return typeof id === 'string' && STATIONS.some((station) => station.id === id);
@@ -47,6 +81,10 @@ export function isStation(id: unknown): id is string {
 export function stationLabel(id: string): string {
   // The id itself is the honest fallback if the list ever loses an entry.
   return STATIONS.find((station) => station.id === id)?.label ?? id;
+}
+
+export function synthLabel(id: string): string {
+  return SYNTH_STATIONS.find((station) => station.id === id)?.label ?? id;
 }
 
 /**
@@ -66,13 +104,16 @@ export function clampVolume(volume: unknown): number {
 /* ---------- the state machine ---------- */
 
 /**
- * `off` — nothing is requested. `tuning` — a request is in flight and has not
- * reported back. `playing` — the stream started. `unavailable` — it failed;
- * no retry happens until a person presses Retry.
+ * `off` — nothing is playing. `tuning` — a stream request is in flight and has
+ * not reported back (the local synth starts synchronously). `playing` — audio
+ * is coming out. `unavailable` — it failed; no retry happens until a person
+ * presses Retry.
  */
 export type RadioStatus = 'off' | 'tuning' | 'playing' | 'unavailable';
 
 export interface RadioState {
+  readonly source: RadioSource;
+  readonly synthId: string;
   readonly station: string;
   readonly volume: number;
   readonly status: RadioStatus;
@@ -86,11 +127,15 @@ export type RadioAction =
   | { readonly type: 'failed' }
   | { readonly type: 'retry' }
   | { readonly type: 'station'; readonly station: string }
+  | { readonly type: 'synth'; readonly synthId: string }
+  | { readonly type: 'source'; readonly source: RadioSource }
   | { readonly type: 'volume'; readonly volume: number }
   | { readonly type: 'online' }
   | { readonly type: 'offline' };
 
 export interface RadioPrefs {
+  readonly source: RadioSource;
+  readonly synthId: string;
   readonly station: string;
   readonly volume: number;
   /** Stored for completeness, never honoured: load always starts off. */
@@ -98,11 +143,22 @@ export interface RadioPrefs {
 }
 
 export function defaultPrefs(): RadioPrefs {
-  return { station: DEFAULT_STATION, volume: DEFAULT_VOLUME, playing: false };
+  return {
+    source: DEFAULT_SOURCE,
+    synthId: DEFAULT_SYNTH,
+    station: DEFAULT_STATION,
+    volume: DEFAULT_VOLUME,
+    playing: false,
+  };
 }
 
-export function initialRadioState(online: boolean, prefs: RadioPrefs = defaultPrefs()): RadioState {
+export function initialRadioState(
+  online: boolean,
+  prefs: RadioPrefs = defaultPrefs(),
+): RadioState {
   return {
+    source: isSource(prefs.source) ? prefs.source : DEFAULT_SOURCE,
+    synthId: isSynthId(prefs.synthId) ? prefs.synthId : DEFAULT_SYNTH,
     station: isStation(prefs.station) ? prefs.station : DEFAULT_STATION,
     volume: clampVolume(prefs.volume),
     status: 'off',
@@ -117,19 +173,24 @@ export function isActive(state: RadioState): boolean {
 
 /** The play/pause button is the way in and out of playback; Retry is separate. */
 export function isPlayButtonDisabled(state: RadioState): boolean {
+  if (state.source === 'offline') return state.status === 'unavailable';
   return !state.online || state.status === 'unavailable';
 }
 
 export function radioReducer(state: RadioState, action: RadioAction): RadioState {
   switch (action.type) {
     case 'play':
-      // Nothing starts except a press, and only while the page believes it is
-      // online. From `unavailable` the explicit Retry is the way back.
-      if (!state.online || state.status !== 'off') return state;
+      // Nothing starts except a press. The offline synth needs no network; a
+      // Nightride stream only starts while the page believes it is online.
+      if (state.status !== 'off') return state;
+      if (state.source === 'offline') return { ...state, status: 'playing' };
+      if (!state.online) return state;
       return { ...state, status: 'tuning' };
 
     case 'retry':
-      if (!state.online || state.status !== 'unavailable') return state;
+      if (state.status !== 'unavailable') return state;
+      if (state.source === 'offline') return { ...state, status: 'playing' };
+      if (!state.online) return state;
       return { ...state, status: 'tuning' };
 
     case 'pause':
@@ -143,20 +204,36 @@ export function radioReducer(state: RadioState, action: RadioAction): RadioState
       return { ...state, status: 'playing' };
 
     case 'failed':
-      // A rejection or a stream error ends the attempt. There is no timer and
-      // no backoff loop: the next request is a person pressing Retry.
+      // A rejection, a missing AudioContext or a stream error ends the
+      // attempt. There is no timer and no backoff loop: the next request is a
+      // person pressing Retry.
       if (state.status !== 'tuning' && state.status !== 'playing') return state;
       return { ...state, status: 'unavailable' };
 
     case 'station': {
       if (!isStation(action.station) || action.station === state.station) return state;
-      // Changing the station while playing re-points the same audio element,
-      // so the new stream starts as a fresh attempt.
+      // Changing the station while a Nightride stream plays re-points the
+      // same audio element, so the new stream starts as a fresh attempt.
       return {
         ...state,
         station: action.station,
-        status: isActive(state) ? 'tuning' : state.status,
+        status:
+          state.source === 'nightride' && isActive(state) ? 'tuning' : state.status,
       };
+    }
+
+    case 'synth': {
+      if (!isSynthId(action.synthId) || action.synthId === state.synthId) return state;
+      // The synth crossfades to the new preset while playing; while off this
+      // only remembers the preference.
+      return { ...state, synthId: action.synthId };
+    }
+
+    case 'source': {
+      if (!isSource(action.source) || action.source === state.source) return state;
+      // Switching source stops the prior audio cleanly; the new source waits
+      // for an explicit Play, and Nightride FM never loads on the switch.
+      return { ...state, source: action.source, status: 'off' };
     }
 
     case 'volume': {
@@ -170,7 +247,9 @@ export function radioReducer(state: RadioState, action: RadioAction): RadioState
 
     case 'offline':
       if (!state.online) return state;
-      // Losing the network ends playback; coming back does not resume it.
+      // Losing the network ends Nightride FM playback; the on-device synth
+      // keeps playing uninterrupted. Coming back does not resume a stream.
+      if (state.source === 'offline') return { ...state, online: false };
       return { ...state, online: false, status: 'off' };
   }
 }
@@ -178,8 +257,10 @@ export function radioReducer(state: RadioState, action: RadioAction): RadioState
 /* ---------- the saved preference ---------- */
 
 /**
- * What may be read back. A malformed value, a foreign station id or a volume
- * outside 0..1 becomes the default; `playing` is always false.
+ * What may be read back. A malformed value, a foreign station or synth id or
+ * a volume outside 0..1 becomes the default; `playing` is always false.
+ * Legacy `{ station, volume, playing }` objects load their station and volume
+ * and fall back to the default offline source and synth.
  */
 export function parsePrefs(raw: string | null | undefined): RadioPrefs {
   const fallback = defaultPrefs();
@@ -195,14 +276,23 @@ export function parsePrefs(raw: string | null | undefined): RadioPrefs {
 
   const record = value as Record<string, unknown>;
   return {
+    source: isSource(record.source) ? record.source : fallback.source,
+    synthId: isSynthId(record.synthId) ? record.synthId : fallback.synthId,
     station: isStation(record.station) ? record.station : fallback.station,
     volume: clampVolume(record.volume),
     playing: false,
   };
 }
 
-export function serializePrefs(state: Pick<RadioState, 'station' | 'volume' | 'status'>): string {
+export type RadioPrefSnapshot = Pick<
+  RadioState,
+  'source' | 'synthId' | 'station' | 'volume' | 'status'
+>;
+
+export function serializePrefs(state: RadioPrefSnapshot): string {
   return JSON.stringify({
+    source: state.source,
+    synthId: state.synthId,
     station: state.station,
     volume: state.volume,
     playing: state.status === 'playing',
@@ -225,15 +315,12 @@ export function readPrefs(storage: PrefStorage | null): RadioPrefs {
 }
 
 /** Best effort: a blocked or full store must not break playback. */
-export function writePrefs(
-  storage: PrefStorage | null,
-  state: Pick<RadioState, 'station' | 'volume' | 'status'>,
-): void {
+export function writePrefs(storage: PrefStorage | null, state: RadioPrefSnapshot): void {
   if (!storage) return;
   try {
     storage.setItem(RADIO_STORAGE_KEY, serializePrefs(state));
   } catch {
-    // Private mode, a full quota, a blocked origin: the stream still plays.
+    // Private mode, a full quota, a blocked origin: audio still plays.
   }
 }
 

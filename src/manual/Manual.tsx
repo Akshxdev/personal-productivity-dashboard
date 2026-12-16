@@ -8,7 +8,7 @@ import { QuickStart } from '../QuickStart';
 import { BacklogPanel } from '../BacklogPanel';
 import { HabitsPanel } from '../HabitsPanel';
 import { RadioView } from '../radio/RadioPlayer';
-import { STATIONS } from '../radio/radio';
+import { DEFAULT_SYNTH, STATIONS } from '../radio/radio';
 import { LogRailPreview, NoteRailPreview } from '../app/RailPreviews';
 import { LegalDialog } from '../legal/LegalDialog';
 import type { BacklogItem, DayBlock, HabitsPayload } from '../api';
@@ -238,6 +238,8 @@ function LandingPreview() {
             />
             <RadioView
               state={{
+                source: 'nightride',
+                synthId: DEFAULT_SYNTH,
                 station: STATIONS[0]?.id ?? 'chillsynth',
                 volume: 0.65,
                 status: 'off',
@@ -247,6 +249,8 @@ function LandingPreview() {
               onPause={() => undefined}
               onRetry={() => undefined}
               onStation={() => undefined}
+              onSynth={() => undefined}
+              onSource={() => undefined}
               onVolume={() => undefined}
             />
           </div>
@@ -493,11 +497,20 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </div>
               <div className="manual-walk-preview" inert>
                 <RadioView
-                  state={{ station: STATIONS[0]!.id, volume: 0.65, status: 'off', online: true }}
+                  state={{
+                    source: 'nightride',
+                    synthId: DEFAULT_SYNTH,
+                    station: STATIONS[0]!.id,
+                    volume: 0.65,
+                    status: 'off',
+                    online: true,
+                  }}
                   onPlay={refuseRadio}
                   onPause={refuseRadio}
                   onRetry={refuseRadio}
                   onStation={() => undefined}
+                  onSynth={() => undefined}
+                  onSource={() => undefined}
                   onVolume={() => undefined}
                 />
               </div>
