@@ -86,7 +86,9 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('Connect AI Agent');
     expect(html).toContain('Let an AI assistant read and schedule blocks directly on this tab.');
     expect(html).toContain('WebMCP bridge · Off');
-    expect(html).toContain('Turn on to connect external AI agents through the WebMCP bridge.');
+    expect(html).toContain(
+      'Turn on to connect external AI agents to this tab through the WebMCP bridge.',
+    );
     expect(html).toContain('aria-label="Allow AI agent access"');
     expect(html).toContain('data-slot="switch"');
     expect(html).toContain('data-slot="switch-thumb"');
@@ -97,6 +99,7 @@ describe('ConnectAgentDialog', () => {
       'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
     );
     expect(html).toContain('class="agent-dialog-copy"');
+    expect(html).toContain('data-copied="false"');
     expect(html).toContain('>Copy</button>');
     expect(html).toContain('class="agent-dialog-copy-full"');
     expect(html).toContain('Copy full offline prompt');
@@ -118,7 +121,21 @@ describe('ConnectAgentDialog', () => {
     const html = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
-    expect(html).toContain('Ready for a connected local agent while this tab stays open.');
+    expect(html).toContain('Ready for external MCP agents while this tab stays open.');
+  });
+
+  it('does not report a navigator.modelContext stub without registerTool as native', () => {
+    vi.stubGlobal('window', {
+      location: { protocol: 'https:', origin: 'https://ppd.example' },
+      localStorage: fakeStorage({ [WEBMCP_OPT_IN_KEY]: 'true' }),
+    });
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('navigator', { modelContext: {} });
+    const html = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
+    expect(html).toContain('data-status="relay"');
+    expect(html).toContain('WebMCP bridge · Active');
+    expect(html).not.toContain('data-status="native"');
+    expect(html).not.toContain('Browser AI');
   });
 
   it('reports native browser AI as connected or merely detected', () => {
@@ -130,8 +147,10 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const activeHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(activeHtml).toContain('data-status="native"');
-    expect(activeHtml).toContain('Native browser AI connected');
-    expect(activeHtml).toContain('Built-in browser AI can use tools directly on this tab.');
+    expect(activeHtml).toContain('Browser AI &amp; WebMCP bridge · Active');
+    expect(activeHtml).toContain(
+      'Ready for built-in browser AI and external MCP agents on this tab.',
+    );
 
     vi.stubGlobal('window', {
       location: { protocol: 'https:', origin: 'https://ppd.example' },
@@ -140,9 +159,10 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('document', { modelContext: { registerTool: () => undefined } });
     vi.stubGlobal('navigator', {});
     const detectedHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
-    expect(detectedHtml).toContain('Native browser AI detected');
-    expect(detectedHtml).toContain('Turn on to let your browser');
-    expect(detectedHtml).toContain('AI agent access this tab.');
+    expect(detectedHtml).toContain('Browser AI detected · WebMCP Off');
+    expect(detectedHtml).toContain(
+      'Turn on to let built-in browser AI or external MCP agents access this tab.',
+    );
   });
 
   it('reports file-blocked mode clearly', () => {

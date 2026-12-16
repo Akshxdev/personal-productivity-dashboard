@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Engine } from '../engine/engine'
 import type { EngineOptions } from '../engine/engine'
 import { createRouter } from '../engine/router.mjs'
@@ -10,6 +10,13 @@ import type {
   WebMcpCallResult,
   WebMcpRouter,
 } from '../engine/webmcp-tools'
+import type { EngineWorkerPort } from '../src/api'
+import {
+  detectWebMcpMode,
+  disableWebMcpBridge,
+  enableWebMcpBridge,
+  getWebMcpBridgeMode,
+} from '../src/webmcp'
 import { MemoryJournal, createStore } from './support/memory-journal'
 import type { MemoryStore } from './support/memory-journal'
 import { closeEngines, locks, makeId, sleep, track } from './support/harness'
@@ -718,6 +725,135 @@ describe('webmcp worker protocol and live notifications', () => {
   })
 })
 
+
+interface FakeBridgeElement {
+  tagName: string
+  src?: string
+  attributes: Map<string, string>
+  style: Record<string, string>
+  onload?: (() => void) | null
+  onerror?: (() => void) | null
+  parentNode?: unknown
+  addEventListener(type: string, listener: () => void): void
+  setAttribute(name: string, value: string): void
+  remove(): void
+}
+
+function bridgeToolPort(): EngineWorkerPort {
+  const tools = listWebMcpTools()
+  const listeners: ((event: MessageEvent) => void)[] = []
+  return {
+    postMessage(message: unknown) {
+      const request = message as { type?: unknown; requestId?: unknown }
+      if (request.type !== 'webmcp-list') return
+      for (const listener of listeners) {
+        listener({
+          data: { type: 'result', requestId: request.requestId, value: { tools } },
+        } as MessageEvent)
+      }
+    },
+    addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+      listeners.push(listener)
+    },
+  } as unknown as EngineWorkerPort
+}
+
+function fakeBridgeDom(contextOn: 'document' | 'navigator', context: unknown) {
+  const nav: { modelContext?: unknown } = {}
+  const children: FakeBridgeElement[] = []
+  let doc: Record<string, unknown> = {}
+
+  const removeChild = (child: FakeBridgeElement) => {
+    const index = children.indexOf(child)
+    if (index >= 0) children.splice(index, 1)
+    child.parentNode = null
+  }
+  const makeElement = (tag: string): FakeBridgeElement => {
+    const listeners = new Map<string, (() => void)[]>()
+    const element: FakeBridgeElement = {
+      tagName: tag.toUpperCase(),
+      attributes: new Map(),
+      style: {},
+      onload: null,
+      onerror: null,
+      addEventListener(type, listener) {
+        const list = listeners.get(type) ?? []
+        list.push(listener)
+        listeners.set(type, list)
+      },
+      setAttribute(name, value) {
+        element.attributes.set(name, value)
+        if (name === 'src') element.src = value
+      },
+      remove() {
+        removeChild(element)
+      },
+    }
+    return element
+  }
+  const body = {
+    children,
+    appendChild(child: FakeBridgeElement) {
+      children.push(child)
+      child.parentNode = body
+      if (child.tagName === 'SCRIPT') {
+        if (contextOn === 'navigator') nav.modelContext = context
+        else doc.modelContext = context
+        child.onload?.()
+      }
+    },
+  }
+  doc = {
+    title: 'Personal Productivity',
+    body,
+    head: body,
+    documentElement: body,
+    createElement: makeElement,
+    querySelectorAll(selector: string) {
+      if (selector !== 'iframe[data-webmcp-relay]') return []
+      return children.filter((child) => child.tagName === 'IFRAME')
+    },
+  }
+  const win = {
+    location: {
+      protocol: 'https:',
+      origin: 'https://ppd.example',
+      href: 'https://ppd.example/dashboard',
+    },
+  }
+  return { doc, nav, win, children }
+}
+
+describe('webmcp mode detection regressions', () => {
+  afterEach(() => {
+    disableWebMcpBridge()
+    vi.unstubAllGlobals()
+  })
+
+  it('does not treat a navigator.modelContext stub without registerTool as native', () => {
+    vi.stubGlobal('window', { location: { protocol: 'https:' } })
+    vi.stubGlobal('document', {})
+    vi.stubGlobal('navigator', { modelContext: {} })
+    expect(detectWebMcpMode()).toBe('polyfill')
+  })
+
+  it('keeps reporting polyfill after the injected navigator.modelContext is disabled', async () => {
+    const polyfill = { registerTool: vi.fn(() => undefined) }
+    const dom = fakeBridgeDom('navigator', polyfill)
+    vi.stubGlobal('window', dom.win)
+    vi.stubGlobal('document', dom.doc)
+    vi.stubGlobal('navigator', dom.nav)
+
+    expect(detectWebMcpMode()).toBe('polyfill')
+    await enableWebMcpBridge({ port: bridgeToolPort() })
+    expect(getWebMcpBridgeMode()).toBe('polyfill')
+    expect(polyfill.registerTool).toHaveBeenCalledTimes(30)
+
+    disableWebMcpBridge()
+    expect(getWebMcpBridgeMode()).toBeNull()
+    expect(detectWebMcpMode()).toBe('polyfill')
+  })
+})
 
 describe('webmcp actor provenance', () => {
   it('tags agent writes in the event payload and log, but leaves sweeps as user', async () => {
