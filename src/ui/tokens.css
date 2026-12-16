@@ -46,21 +46,25 @@
 
   /* A control's own line, not a divider. The darkest sage-gray that clears
      WCAG 1.4.11 3:1 on the raised surface: 3.16:1 on raised, 3.50:1 on
-     panel, 3.78:1 on ground and 3.93:1 on rail. A text input or quiet
-     button stays a visible control rather than a shape found by hovering;
-     the hairline is only for dividing between surfaces. */
+     panel, 3.78:1 on ground and 3.93:1 on rail. Neutral secondary button
+     borders use this token; a text input or quiet button stays a visible
+     control rather than a shape found by hovering, and the hairline is only
+     for dividing between surfaces. */
   --ui-line-strong: #6b736b;
 
-  /* Warm amber accent marks the present moment and focus. on-accent is the
-     dark ink for text on amber fills (8.03:1). accent-soft is the container
-     wash for the current-week band and active tints. */
+  /* Warm amber accent is the ONLY primary CTA fill/border role (Play, Copy,
+     Export now, Open Dashboard), and also marks the present moment, progress
+     and focus. on-accent is the dark ink for text on amber fills (8.03:1).
+     accent-soft is the container wash for the current-week band and active
+     tints. */
   --ui-accent: #e09f3e;
   --ui-accent-soft: #2b2212;
   --ui-accent-tint: rgb(224 159 62 / 14%);
   --ui-on-accent: #1a1405;
 
-  /* Lively Stitch botanical sage for primary CTA fills, completed habits and
-     block accents. on-action clears 7:1 on the sage fill (7.66:1);
+  /* Lively Stitch botanical sage strictly reserved for completed habit ticks,
+     active switch/toggle fills and done-block accents - never generic button
+     borders or copy CTAs. on-action clears 7:1 on the sage fill (7.66:1);
      action-strong is the sage container / active border. */
   --ui-action: #accfae;
   --ui-action-strong: #78997a;
