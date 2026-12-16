@@ -85,20 +85,26 @@ describe('ConnectAgentDialog', () => {
     const html = renderToStaticMarkup(<ConnectAgentDialog initialOpen origin="https://ppd.example" />);
     expect(html).toContain('Connect AI Agent');
     expect(html).toContain('Let an AI assistant read and schedule blocks directly on this tab.');
+    expect(html).toContain('data-status="off"');
     expect(html).toContain('WebMCP bridge · Off');
     expect(html).toContain(
-      'Turn on to connect external AI agents to this tab through the WebMCP bridge.',
+      'Turn on to expose dashboard tools (via WebMCP polyfill) so external or local AI agents can use this tab.',
     );
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
     expect(html).toContain('aria-label="Allow AI agent access"');
+    expect(html).toContain('aria-label="Close"');
     expect(html).toContain('data-slot="switch"');
     expect(html).toContain('data-slot="switch-thumb"');
-    expect(html).toContain('Give this to your agent');
+    expect(html).toContain('Connect an external or local AI agent');
+    expect(html).not.toContain('Give this to your agent');
     expect(html).toContain('agent-dialog-command-box');
     expect(html).toContain('agent-dialog-command-text');
     expect(html).toContain(
       'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
     );
     expect(html).toContain('class="agent-dialog-copy"');
+    expect(html).toContain('aria-label="Copy the command for your agent"');
     expect(html).toContain('data-copied="false"');
     expect(html).toContain('>Copy</button>');
     expect(html).toContain('class="agent-dialog-copy-full"');
@@ -121,7 +127,9 @@ describe('ConnectAgentDialog', () => {
     const html = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
-    expect(html).toContain('Ready for external MCP agents while this tab stays open.');
+    expect(html).toContain(
+      'Ready for external or local AI agents while this tab stays open (via WebMCP polyfill).',
+    );
   });
 
   it('does not report a navigator.modelContext stub without registerTool as native', () => {
@@ -135,10 +143,11 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
     expect(html).not.toContain('data-status="native"');
-    expect(html).not.toContain('Browser AI');
+    expect(html).not.toContain('Native + Relay');
+    expect(html).not.toContain('Native AI ready');
   });
 
-  it('reports native browser AI as connected or merely detected', () => {
+  it('reports native browser AI as active or merely ready', () => {
     vi.stubGlobal('window', {
       location: { protocol: 'https:', origin: 'https://ppd.example' },
       localStorage: fakeStorage({ [WEBMCP_OPT_IN_KEY]: 'true' }),
@@ -147,9 +156,9 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const activeHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(activeHtml).toContain('data-status="native"');
-    expect(activeHtml).toContain('Browser AI &amp; WebMCP bridge · Active');
+    expect(activeHtml).toContain('WebMCP tools · Active (Native + Relay)');
     expect(activeHtml).toContain(
-      'Ready for built-in browser AI and external MCP agents on this tab.',
+      'Built-in browser AI uses native WebMCP directly; external or local agents connect via the relay while this tab is open.',
     );
 
     vi.stubGlobal('window', {
@@ -159,9 +168,10 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('document', { modelContext: { registerTool: () => undefined } });
     vi.stubGlobal('navigator', {});
     const detectedHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
-    expect(detectedHtml).toContain('Browser AI detected · WebMCP Off');
+    expect(detectedHtml).toContain('data-status="off"');
+    expect(detectedHtml).toContain('WebMCP tools · Off (Native AI ready)');
     expect(detectedHtml).toContain(
-      'Turn on to let built-in browser AI or external MCP agents access this tab.',
+      'Turn on to expose dashboard tools directly to built-in browser AI, plus local MCP agents.',
     );
   });
 
