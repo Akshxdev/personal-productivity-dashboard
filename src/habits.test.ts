@@ -43,6 +43,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       {
         day: '2026-12-09',
         scheduled: true,
+        markedOff: false,
         sealed: true,
         clean: true,
         judged: true,
@@ -52,6 +53,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       {
         day: '2026-12-10',
         scheduled: true,
+        markedOff: false,
         sealed: false,
         clean: false,
         judged: false,
@@ -109,22 +111,22 @@ describe('the day verdict', () => {
   const cases: Array<[string, Parameters<typeof verdictOf>[0], DayVerdict]> = [
     [
       'a day with no blocks is off',
-      { day: 'd', scheduled: false, sealed: true, clean: false, judged: true, misses: 0, ticks: {} },
+      { day: 'd', scheduled: false, markedOff: false, sealed: true, clean: false, judged: true, misses: 0, ticks: {} },
       'off',
     ],
     [
       'a scheduled day that met is clean',
-      { day: 'd', scheduled: true, sealed: true, clean: true, judged: true, misses: 0, ticks: {} },
+      { day: 'd', scheduled: true, markedOff: false, sealed: true, clean: true, judged: true, misses: 0, ticks: {} },
       'clean',
     ],
     [
       'a scheduled day that did not meet failed',
-      { day: 'd', scheduled: true, sealed: true, clean: false, judged: true, misses: 2, ticks: {} },
+      { day: 'd', scheduled: true, markedOff: false, sealed: true, clean: false, judged: true, misses: 2, ticks: {} },
       'failed',
     ],
     [
       'a day still ahead of itself is pending',
-      { day: 'd', scheduled: true, sealed: false, clean: false, judged: false, misses: 0, ticks: {} },
+      { day: 'd', scheduled: true, markedOff: false, sealed: false, clean: false, judged: false, misses: 0, ticks: {} },
       'pending',
     ],
   ];
@@ -142,6 +144,7 @@ describe('the day verdict', () => {
       verdictOf({
         day: 'd',
         scheduled: false,
+        markedOff: false,
         sealed: false,
         clean: false,
         judged: false,

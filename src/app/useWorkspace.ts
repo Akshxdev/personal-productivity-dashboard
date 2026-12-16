@@ -42,6 +42,7 @@ import {
   reorderIdeas as reorderIdeasRequest,
   rescheduleBacklogItem,
   saveBacklogNote,
+  setDayOff as setDayOffRequest,
   startSession,
   startUrgent,
   stopSession,
@@ -178,6 +179,11 @@ function queuedNotStarted(start: QueuedStart): string {
   return 'queued work not started';
 }
 
+/** The result of toggling a day's explicit Off state. */
+export type DayOffWriteResult =
+  | { ok: true; movedToBacklog: number }
+  | { ok: false; error: string | null; detail: string; blockCount: number | null };
+
 /** A day with no blocks, for the first write before any read has answered. */
 function emptyPlan(day: string): DayPayload {
   const { start, end } = dayBounds(day);
@@ -189,6 +195,7 @@ function emptyPlan(day: string): DayPayload {
     sessions: [],
     openSession: null,
     sealed: false,
+    markedOff: false,
     stats: { plannedMinutes: 0, workedMinutes: 0 },
     generatedAt: new Date().toISOString(),
   };
@@ -276,6 +283,9 @@ export function useWorkspace() {
   const [pendingIdeaWrites, setPendingIdeaWrites] = useState(0);
   const [now, setNow] = useState<Date>(() => new Date());
   const [sessionBusy, setSessionBusy] = useState<SessionBusy>(null);
+  // The Off-day toggle is one write with one answer: while it is in flight the
+  // pill waits, so a double click cannot send two marks.
+  const [offBusy, setOffBusy] = useState(false);
   // The quick-start line: its text survives a refusal, so the person does not
   // retype what they were interrupted by. The sheet is the service's question,
   // never the page's guess.
@@ -1168,8 +1178,14 @@ export function useWorkspace() {
    * is answered from the record, so a double submit cannot start the work
    * twice or queue the displaced block twice.
    */
+  const markedOff = visiblePlan?.markedOff === true;
+
   const handleQuickStart = useCallback(
     (durationMinutes?: number) => {
+      if (markedOff) {
+        setQuickError('Resume the day before scheduling blocks on it.');
+        return;
+      }
       const title = quickTitle.trim();
       if (title.length === 0 || quickBusy || interrupt !== null) return;
       runUrgent({
@@ -1178,7 +1194,7 @@ export function useWorkspace() {
         ...(durationMinutes !== undefined ? { durationMinutes } : {}),
       });
     },
-    [interrupt, quickBusy, quickTitle, runUrgent],
+    [interrupt, markedOff, quickBusy, quickTitle, runUrgent],
   );
 
   const resolveInterruption = useCallback(
@@ -1949,6 +1965,97 @@ export function useWorkspace() {
   );
 
   /**
+   * Mark or resume the displayed day. The service commits the Off-day event
+   * (and any confirmed move of planned blocks into the backlog) before this
+   * answer; the workspace then refreshes every surface that reads the same
+   * log: Day, Week, Month, Habits, Backlog and the open Log.
+   */
+  const handleSetDayOff = useCallback(
+    async (
+      off: boolean,
+      options?: { movePlannedToBacklog?: boolean },
+    ): Promise<DayOffWriteResult> => {
+      if (offBusy) {
+        return {
+          ok: false,
+          error: 'busy',
+          detail: 'The day is already being updated. Wait for its answer.',
+          blockCount: null,
+        };
+      }
+      const day = displayedDay;
+      setOffBusy(true);
+      mutated.current = true;
+      writeSeq.current += 1;
+      try {
+        const result = await setDayOffRequest(day, {
+          off,
+          ...(options?.movePlannedToBacklog === true
+            ? { movePlannedToBacklog: true }
+            : {}),
+        });
+        const { movedToBacklog, ...payload } = result;
+        setPlan(payload);
+        setStatus('ok');
+        setLastRemoved(null);
+        setMonthReload((count) => count + 1);
+        setHabitsReload((count) => count + 1);
+        setLogRevision((revision) => revision + 1);
+        weekSeq.current += 1;
+        weekUnconfirmedSeq.current = weekSeq.current;
+        setWeekStatus('unconfirmed');
+        setWeekReload((count) => count + 1);
+
+        if (movedToBacklog > 0) {
+          backlogSeq.current += 1;
+          const seq = backlogSeq.current;
+          fetchBacklog()
+            .then((payload) => {
+              if (seq !== backlogSeq.current) return;
+              backlogRead.current = true;
+              setBacklog(sortBacklog(payload.items));
+              setBacklogStatus('ok');
+            })
+            .catch((error) => {
+              if (seq !== backlogSeq.current) return;
+              setBacklogStatus(
+                error instanceof DayRequestError ? 'bad-answer' : 'offline',
+              );
+            });
+        } else {
+          setBacklogReload((count) => count + 1);
+        }
+        return { ok: true, movedToBacklog };
+      } catch (error) {
+        if (
+          error instanceof DayRequestError &&
+          error.code === 'day_has_blocks' &&
+          error.blockCount !== null
+        ) {
+          return {
+            ok: false,
+            error: 'day_has_blocks',
+            detail: failureDetail(error, 'This day has planned blocks.'),
+            blockCount: error.blockCount,
+          };
+        }
+        setStatus(isRefused(error) ? 'rejected' : 'offline');
+        return {
+          ok: false,
+          error: error instanceof DayRequestError ? error.code : null,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The day was not changed.')
+            : 'The service did not answer. The day was not changed.',
+          blockCount: error instanceof DayRequestError ? error.blockCount : null,
+        };
+      } finally {
+        setOffBusy(false);
+      }
+    },
+    [displayedDay, offBusy],
+  );
+
+  /**
    * A refused week write reads the same way as every other refusal: the
    * service's own sentence when it gave one, a plain fallback otherwise. The
    * board keeps its columns; only the sentence and the mark change.
@@ -2327,6 +2434,9 @@ export function useWorkspace() {
     thisMonth,
     label,
     sealed,
+    markedOff,
+    offBusy,
+    handleSetDayOff,
     stripTitle,
     stripWindow,
     stripNote,

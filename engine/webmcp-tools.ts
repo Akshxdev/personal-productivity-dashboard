@@ -56,6 +56,7 @@ export interface WebMcpError {
   readonly message: string
   readonly detail?: string
   readonly prompt?: unknown
+  readonly blockCount?: number
 }
 
 export type WebMcpCallResult =
@@ -283,6 +284,20 @@ async function moveBlock(router: WebMcpRouter, args: Args): Promise<ToolReply> {
 async function removeBlock(router: WebMcpRouter, args: Args): Promise<ToolReply> {
   const blockId = requireId(args, 'blockId')
   return call(router, 'DELETE', `/api/blocks/${encodeURIComponent(blockId)}`)
+}
+
+async function setDayOff(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+  const day = requireDay(args)
+  const rawOff = args.off
+  if (typeof rawOff !== 'boolean') invalid('off must be true or false.')
+  const rawMove = args.movePlannedToBacklog
+  if (rawMove !== undefined && typeof rawMove !== 'boolean') {
+    invalid('movePlannedToBacklog must be true or false.')
+  }
+  return call(router, 'POST', `/api/day/${encodeURIComponent(day)}/off`, {
+    off: rawOff,
+    ...(rawMove !== undefined ? { movePlannedToBacklog: rawMove } : {}),
+  })
 }
 
 /* ------------------------------------------------------------------ */
@@ -668,6 +683,28 @@ const CATALOG: readonly ToolDefinition[] = [
     run: removeBlock,
   },
   {
+    name: 'set_day_off',
+    description:
+      'Mark a day as an explicit Off day (off: true) or resume it (off: false). Off days stay neutral for the streak and refuse new blocks until resumed. A day that already has planned blocks answers day_has_blocks (409) with blockCount; pass movePlannedToBacklog: true to move those blocks to the backlog in the same transaction.',
+    inputSchema: schema(
+      {
+        day: dayProperty,
+        off: {
+          type: 'boolean',
+          description: 'True marks the day Off; false resumes the day.',
+        },
+        movePlannedToBacklog: {
+          type: 'boolean',
+          description:
+            'When marking off a day with planned blocks, move them to the backlog instead of refusing with day_has_blocks.',
+        },
+      },
+      ['day', 'off'],
+    ),
+    readOnly: false,
+    run: setDayOff,
+  },
+  {
     name: 'start_session',
     description:
       'Start work on a block now. Refuses with session_running (409) when another session is open.',
@@ -1010,11 +1047,13 @@ function routerFailure(status: number, body: unknown): WebMcpCallResult {
     message: string
     detail?: string
     prompt?: unknown
+    blockCount?: number
   } = {
     code,
     message,
     ...(detail !== undefined ? { detail } : {}),
     ...(record.prompt !== undefined ? { prompt: record.prompt } : {}),
+    ...(typeof record.blockCount === 'number' ? { blockCount: record.blockCount } : {}),
   }
   return { ok: false, status, error }
 }

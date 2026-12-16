@@ -494,6 +494,12 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
     case 'day_sealed':
       return 'Sealed the day';
 
+    case 'day_marked_off':
+      return 'Marked day as off';
+
+    case 'day_unmarked_off':
+      return 'Resumed day';
+
     case 'block_missed':
     case 'block_interrupted': {
       const title = named(str(facts.title), 'a block');

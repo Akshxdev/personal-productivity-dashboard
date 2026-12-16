@@ -89,6 +89,7 @@ function expectError(result: WebMcpCallResult): {
   message: string
   detail?: string
   prompt?: unknown
+  blockCount?: number
 } {
   if (result.ok) {
     throw new Error(`expected error result, got ${JSON.stringify(result)}`)
@@ -141,8 +142,8 @@ describe('webmcp tool registry', () => {
   it('lists the full dashboard surface with accurate annotations', () => {
     const tools = listWebMcpTools()
     const names = tools.map((tool) => tool.name)
-    expect(names).toHaveLength(30)
-    expect(new Set(names).size).toBe(30)
+    expect(names).toHaveLength(31)
+    expect(new Set(names).size).toBe(31)
     expect(names).toEqual(
       expect.arrayContaining([
         'get_day_plan',
@@ -152,6 +153,7 @@ describe('webmcp tool registry', () => {
         'update_block',
         'move_block',
         'remove_block',
+        'set_day_off',
         'start_session',
         'stop_session',
         'start_urgent_block',
@@ -365,6 +367,117 @@ describe('webmcp schedule, sessions and urgent', () => {
     expectOk(await callTool(router, 'remove_block', { blockId: block.id }))
     const gone = expectOk(await callTool(router, 'get_day_plan', { day: DAY }))
     expect(gone.blocks.map((entry: any) => entry.id)).not.toContain(block.id)
+  })
+})
+
+describe('webmcp off days', () => {
+  it('marks and resumes a day with block handling and agent provenance', async () => {
+    const { router } = await setup()
+
+    const block = expectOk(
+      await callTool(router, 'create_block', {
+        day: DAY,
+        startMin: 540,
+        endMin: 600,
+        title: 'Planned before off',
+      }),
+    )
+    const refused = expectError(await callTool(router, 'set_day_off', { day: DAY, off: true }))
+    expect(refused.status).toBe(409)
+    expect(refused.code).toBe('day_has_blocks')
+    expect((refused as any).blockCount).toBe(1)
+
+    const marked = expectOk(
+      await callTool(router, 'set_day_off', {
+        day: DAY,
+        off: true,
+        movePlannedToBacklog: true,
+      }),
+    )
+    expect(marked).toMatchObject({
+      day: DAY,
+      date: DAY,
+      markedOff: true,
+      movedToBacklog: 1,
+      blocks: [],
+    })
+
+    const day = expectOk(await callTool(router, 'get_day_plan', { day: DAY }))
+    expect(day.markedOff).toBe(true)
+    expect(day.blocks).toEqual([])
+
+    const blocked = expectError(
+      await callTool(router, 'create_block', {
+        day: DAY,
+        startMin: 660,
+        endMin: 720,
+        title: 'While off',
+      }),
+    )
+    expect(blocked.status).toBe(409)
+    expect(blocked.code).toBe('day_marked_off')
+
+    const backlog = expectOk(await callTool(router, 'get_backlog'))
+    expect(backlog.items).toHaveLength(1)
+    expect(backlog.items[0]).toMatchObject({
+      blockId: block.id,
+      cause: 'interrupted',
+      status: 'open',
+    })
+
+    const habits = expectOk(await callTool(router, 'get_habits', { day: DAY }))
+    expect(habits.days.find((entry: any) => entry.day === DAY)).toMatchObject({
+      markedOff: true,
+      scheduled: false,
+    })
+
+    const log = expectOk(await callTool(router, 'query_log', { day: DAY }))
+    const markedEntry = log.entries.find((entry: any) => entry.type === 'day_marked_off')
+    expect(markedEntry).toMatchObject({ sentence: 'Marked day as off', actor: 'agent' })
+
+    const raw = await router.handle({ method: 'GET', path: '/api/events' })
+    const markedEvent = (raw.body.events as any[]).find(
+      (event) => event.kind === 'day.marked_off',
+    )
+    expect(JSON.parse(markedEvent.payload)).toMatchObject({
+      day: DAY,
+      actor: 'agent',
+    })
+
+    const resumed = expectOk(await callTool(router, 'set_day_off', { day: DAY, off: false }))
+    expect(resumed.markedOff).toBe(false)
+    const resumedLog = expectOk(await callTool(router, 'query_log', { day: DAY }))
+    const resumedEntry = resumedLog.entries.find(
+      (entry: any) => entry.type === 'day_unmarked_off',
+    )
+    expect(resumedEntry).toMatchObject({ sentence: 'Resumed day', actor: 'agent' })
+
+    expectOk(
+      await callTool(router, 'create_block', {
+        day: DAY,
+        startMin: 660,
+        endMin: 720,
+        title: 'After resume',
+      }),
+    )
+  })
+
+  it('rejects malformed arguments', async () => {
+    const { router } = await setup()
+    expect(expectError(await callTool(router, 'set_day_off', { day: DAY })).code).toBe(
+      'invalid_arguments',
+    )
+    expect(
+      expectError(await callTool(router, 'set_day_off', { day: DAY, off: 'yes' })).code,
+    ).toBe('invalid_arguments')
+    expect(
+      expectError(
+        await callTool(router, 'set_day_off', {
+          day: 'not-a-day',
+          off: true,
+        }),
+      ).code,
+    ).toBe('invalid_arguments')
   })
 })
 
@@ -681,7 +794,7 @@ describe('webmcp worker protocol and live notifications', () => {
       value?: { tools?: { name: string }[] }
     }
     expect(listed.type).toBe('result')
-    expect(listed.value?.tools).toHaveLength(30)
+    expect(listed.value?.tools).toHaveLength(31)
 
     const created = (await ask('call-1', {
       type: 'webmcp-call',
@@ -847,7 +960,7 @@ describe('webmcp mode detection regressions', () => {
     expect(detectWebMcpMode()).toBe('polyfill')
     await enableWebMcpBridge({ port: bridgeToolPort() })
     expect(getWebMcpBridgeMode()).toBe('polyfill')
-    expect(polyfill.registerTool).toHaveBeenCalledTimes(30)
+    expect(polyfill.registerTool).toHaveBeenCalledTimes(31)
 
     disableWebMcpBridge()
     expect(getWebMcpBridgeMode()).toBeNull()

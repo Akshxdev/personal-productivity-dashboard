@@ -37,6 +37,7 @@ const DECEMBER = '2026-12';
 function day(overrides: Partial<MonthDay> & { day: string }): MonthDay {
   return {
     known: true,
+    markedOff: false,
     sealed: false,
     hasNote: false,
     slips: 0,

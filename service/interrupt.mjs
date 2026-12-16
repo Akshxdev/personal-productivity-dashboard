@@ -10,6 +10,7 @@ import { firstFreeSlot, enterBacklogInTransaction, dropBacklogInTransaction, fin
 import { dayBounds, dayOf, minutesSinceDayStart } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 import {
   closeSessionInTransaction,
   consumeQueueInTransaction,
@@ -500,8 +501,9 @@ export function startUrgent(db, input, now = new Date()) {
     }
 
     // Urgent work starts now, and now belongs to this day. A sealed day is
-    // over: nothing new starts on it.
+    // over: nothing new starts on it. An Off day refuses new blocks too.
     if (isDaySealed(db, day)) return sealedDayFailure(day);
+    if (isDayMarkedOff(db, day)) return markedOffDayFailure(day);
 
     const urgent = urgentRange(now, durationMinutes);
     const running = findOpenSession(db);

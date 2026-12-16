@@ -1,6 +1,7 @@
 import { isDayKey, weekStart } from './day.mjs';
 import { readDayProjection } from './blocks.mjs';
 import { isDaySealed } from './seal.mjs';
+import { isDayMarkedOff } from './off-day-state.mjs';
 import { firstRecordedDay } from './habits.mjs';
 
 /**
@@ -135,6 +136,7 @@ function notedDays(db, fromDay, toDay) {
  *       days: Array<{
  *         day: string,
  *         sealed: boolean,
+ *         markedOff: boolean,
  *         hasNote: boolean,
  *         slips: number,
  *         stats: { plannedMinutes: number, workedMinutes: number },
@@ -181,6 +183,7 @@ export function readMonthProjection(db, monthKey, now = new Date()) {
     return {
       day,
       sealed: isDaySealed(db, day),
+      markedOff: isDayMarkedOff(db, day),
       hasNote: notes.has(day),
       slips,
       stats: {

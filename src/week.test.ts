@@ -54,6 +54,7 @@ function block(overrides: Partial<DayBlock> = {}): DayBlock {
 
 function day(overrides: Partial<WeekDay> & { day: string }): WeekDay {
   return {
+    markedOff: false,
     sealed: false,
     blocks: [],
     stats: { plannedMinutes: 0, workedMinutes: 0 },

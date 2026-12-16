@@ -445,6 +445,116 @@ describe('the router: two tabs cannot both resolve one backlog item', () => {
   })
 })
 
+describe('the router: explicit Off days', () => {
+  it('marks and resumes a day, moves blocks to the backlog, and guards writes', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const created = await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 540,
+      endMin: 600,
+      title: 'Planned before off',
+    })
+    expect(created.status).toBe(201)
+    expect(store.bySeq.size).toBe(1)
+
+    const refused = await request(router, 'POST', `/api/day/${DAY}/off`, { off: true })
+    expect(refused.status).toBe(409)
+    expect(refused.body).toMatchObject({ error: 'day_has_blocks', blockCount: 1 })
+    expect(store.bySeq.size).toBe(1)
+
+    const marked = await request(router, 'POST', `/api/day/${DAY}/off`, {
+      off: true,
+      movePlannedToBacklog: true,
+    })
+    expect(marked.status).toBe(200)
+    expect(marked.body).toMatchObject({
+      date: DAY,
+      day: DAY,
+      markedOff: true,
+      movedToBacklog: 1,
+      blocks: [],
+    })
+    const kinds = rowsInOrder(store).map((row) => row.kind)
+    expect(kinds).toEqual(
+      expect.arrayContaining([
+        'block.created',
+        'block.interrupted',
+        'block.removed',
+        'day.marked_off',
+      ]),
+    )
+
+    const day = await request(router, 'GET', `/api/day/${DAY}`)
+    expect(day.body).toMatchObject({ markedOff: true, blocks: [] })
+    const week = await request(router, 'GET', `/api/week/${DAY}`)
+    expect(week.body.days.find((entry: any) => entry.day === DAY).markedOff).toBe(true)
+    const month = await request(router, 'GET', '/api/month/2026-12')
+    expect(month.body.days.find((entry: any) => entry.day === DAY).markedOff).toBe(true)
+    const habits = await request(router, 'GET', `/api/habits?day=${DAY}`)
+    expect(habits.body.days.find((entry: any) => entry.day === DAY)).toMatchObject({
+      markedOff: true,
+      scheduled: false,
+    })
+    const backlog = await request(router, 'GET', '/api/backlog')
+    expect(backlog.body.items).toHaveLength(1)
+    expect(backlog.body.items[0]).toMatchObject({ cause: 'interrupted', status: 'open' })
+
+    const blocked = await request(router, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 660,
+      endMin: 720,
+      title: 'While off',
+    })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body).toMatchObject({
+      error: 'day_marked_off',
+      detail: 'Resume the day before scheduling blocks on it.',
+    })
+
+    // The Off fact is in the journal: a reload keeps it and the log sentence.
+    engine.close()
+    const reloaded = await bootEngine(store)
+    const second = await createRouter({ engine: reloaded, now: NOW })
+    const afterReload = await request(second, 'GET', `/api/day/${DAY}`)
+    expect(afterReload.body.markedOff).toBe(true)
+    const log = await request(second, 'GET', `/api/day/${DAY}/log`)
+    expect(log.body.entries.map((entry: any) => entry.sentence)).toContain(
+      'Marked day as off',
+    )
+
+    const resumed = await request(second, 'POST', `/api/day/${DAY}/off`, { off: false })
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.markedOff).toBe(false)
+    const unblocked = await request(second, 'POST', '/api/blocks', {
+      day: DAY,
+      startMin: 660,
+      endMin: 720,
+      title: 'After resume',
+    })
+    expect(unblocked.status).toBe(201)
+  })
+
+  it('validates the body and refuses the wrong method or a sealed day', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    expect((await request(router, 'GET', `/api/day/${DAY}/off`)).status).toBe(405)
+    expect((await request(router, 'POST', `/api/day/${DAY}/off`, { off: 'yes' })).status).toBe(400)
+    expect((await request(router, 'POST', `/api/day/${DAY}/off`, 'nope')).status).toBe(400)
+    expect((await request(router, 'POST', '/api/day/2026-02-30/off', { off: true })).status).toBe(400)
+
+    const sealed = await request(router, 'POST', '/api/day/2026-12-02/seal')
+    expect(sealed.status).toBe(200)
+    const refused = await request(router, 'POST', '/api/day/2026-12-02/off', { off: true })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toBe('day_sealed')
+  })
+})
+
 describe('the router: export and import over the engine', () => {
   it('exports one snapshot and imports it into a new generation', async () => {
     const first = createStore()

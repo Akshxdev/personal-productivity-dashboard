@@ -330,6 +330,20 @@ export function WeekBoard({
           // underneath it must not dispatch a second move.
           if (busyRef.current) return;
 
+          const targetColumn = week.days.find((entry) => entry.day === targetDay);
+          if (targetColumn?.sealed) {
+            setSentence(
+              `${columnLabel(targetDay)} is sealed. A sealed day cannot be changed.`,
+            );
+            return;
+          }
+          if (targetColumn?.markedOff) {
+            setSentence(
+              `${columnLabel(targetDay)} is off. Resume the day before scheduling blocks on it.`,
+            );
+            return;
+          }
+
           if (next.kind === 'block') {
             if (targetDay === next.fromDay) return;
             setBusyGuarded(true);
@@ -368,7 +382,7 @@ export function WeekBoard({
         },
       });
     },
-    [onMoveBlock, onRescheduleBacklog, setBusyGuarded],
+    [onMoveBlock, onRescheduleBacklog, setBusyGuarded, week.days],
   );
 
   const onBlockKeyDown = useCallback(
@@ -382,11 +396,13 @@ export function WeekBoard({
       const direction = event.key === 'ArrowRight' ? 1 : -1;
       const index = week.days.findIndex((day) => day.day === fromDay);
       const target = week.days[index + direction];
-      if (!target || target.sealed) {
+      if (!target || target.sealed || target.markedOff) {
         setSentence(
-          target
-            ? `${columnLabel(target.day)} is sealed. A sealed day cannot be changed.`
-            : 'That block is already on the edge of the week.',
+          !target
+            ? 'That block is already on the edge of the week.'
+            : target.sealed
+              ? `${columnLabel(target.day)} is sealed. A sealed day cannot be changed.`
+              : `${columnLabel(target.day)} is off. Resume the day before scheduling blocks on it.`,
         );
         return;
       }
@@ -1029,7 +1045,7 @@ function WeekColumn({
   onOpenDay: (day: string) => void;
 }) {
   const bars = barRatio(day.stats, scale);
-  const target = drag?.targetDay === day.day;
+  const target = drag?.targetDay === day.day && !day.sealed && !day.markedOff;
   const isToday = day.day === today;
 
   return (
@@ -1038,6 +1054,7 @@ function WeekColumn({
       data-week-day={day.day}
       data-today={isToday ? 'true' : undefined}
       data-sealed={day.sealed ? 'true' : undefined}
+      data-marked-off={day.markedOff ? 'true' : undefined}
       data-drop-target={target ? 'true' : undefined}
       data-dragging={drag !== null ? 'true' : undefined}
     >
@@ -1058,6 +1075,7 @@ function WeekColumn({
           </button>
         </h3>
         {isToday ? <span className="week-today">today</span> : null}
+        {day.markedOff ? <span className="week-off">off</span> : null}
         {day.sealed ? <span className="week-sealed">sealed</span> : null}
       </header>
 
@@ -1100,7 +1118,9 @@ function WeekColumn({
             ? 'Nothing read.'
             : day.sealed
               ? 'Sealed. Its plan cannot change.'
-              : 'No blocks.'}
+              : day.markedOff
+                ? 'Off day.'
+                : 'No blocks.'}
         </p>
       ) : (
         <ul className="week-blocks">
@@ -1109,7 +1129,7 @@ function WeekColumn({
               <article
                 className="week-block"
                 tabIndex={0}
-                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${block.urgent ? ', urgent' : ''}${day.sealed ? ', sealed. A sealed day cannot be changed' : '. Alt left or right moves it to another day'}.`}
+                aria-label={`${block.title}, ${formatDayMinutes(block.startMin)} to ${formatDayMinutes(block.endMin)}, on ${columnLabel(day.day)}${block.urgent ? ', urgent' : ''}${day.sealed ? ', sealed. A sealed day cannot be changed' : day.markedOff ? ', off day. Resume the day before scheduling blocks on it' : '. Alt left or right moves it to another day'}.`}
                 aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
                 data-dragging={drag?.kind === 'block' && drag.id === block.id ? 'true' : undefined}
                 data-unsaved={block.conflict ? 'true' : undefined}
@@ -1186,12 +1206,17 @@ function WeekBacklogRow({
   onSentence: (text: string | null) => void;
   onBusy: (busy: boolean) => void;
 }) {
-  const firstDay = days.find((day) => !day.sealed)?.day ?? days[0]?.day ?? item.day;
+  const firstDay =
+    days.find((day) => !day.sealed && !day.markedOff)?.day ?? days[0]?.day ?? item.day;
   const [day, setDay] = useState(firstDay);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDay((current) => (days.some((entry) => entry.day === current) ? current : firstDay));
+    setDay((current) =>
+      days.some((entry) => entry.day === current && !entry.sealed && !entry.markedOff)
+        ? current
+        : firstDay,
+    );
   }, [days, firstDay]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1230,9 +1255,11 @@ function WeekBacklogRow({
           if (event.key !== 'Enter' && event.key !== ' ') return;
           event.preventDefault();
           setDay((current) => {
-            const target = days.find((entry) => entry.day === current && !entry.sealed);
+            const target = days.find(
+              (entry) => entry.day === current && !entry.sealed && !entry.markedOff,
+            );
             if (!target) {
-              onSentence('There is no unsealed day to reschedule onto.');
+              onSentence('There is no open day to reschedule onto.');
               return current;
             }
             if (busy) return current;
@@ -1277,9 +1304,13 @@ function WeekBacklogRow({
             onChange={(event) => setDay(event.target.value)}
           >
             {days.map((entry) => (
-              <option key={entry.day} value={entry.day} disabled={entry.sealed}>
+              <option
+                key={entry.day}
+                value={entry.day}
+                disabled={entry.sealed || entry.markedOff}
+              >
                 {columnLabel(entry.day)}
-                {entry.sealed ? ' · sealed' : ''}
+                {entry.sealed ? ' · sealed' : entry.markedOff ? ' · off' : ''}
               </option>
             ))}
           </select>

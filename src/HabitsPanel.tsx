@@ -338,7 +338,7 @@ export function HabitsPanel({
               const verdict = verdictOf(entry);
               const label = `${habit.title} on ${entry.day}: ${
                 ticked ? 'ticked' : 'not ticked'
-              }${locked ? ', sealed day' : ''}`;
+              }${entry.markedOff ? ', off day' : ''}${locked ? ', sealed day' : ''}`;
               return (
                 <button
                   key={entry.day}
@@ -351,6 +351,7 @@ export function HabitsPanel({
                   data-unsaved={unsaved}
                   data-today={entry.day === today}
                   data-verdict={verdict}
+                  data-marked-off={entry.markedOff ? 'true' : undefined}
                   aria-pressed={ticked}
                   aria-label={label}
                   title={`${entry.day} (${weekdayLetter(entry.day)})`}
@@ -786,7 +787,10 @@ export function HabitsPanel({
                     className="habits-day-head"
                     data-today={entry.day === today}
                     data-verdict={verdict}
+                    data-marked-off={entry.markedOff ? 'true' : undefined}
                     title={`${entry.day} · ${VERDICT_LABEL[verdict]}${
+                      entry.markedOff ? ' · off day' : ''
+                    }${
                       verdict === 'failed' && entry.misses > 0
                         ? ` (${entry.misses} missed)`
                         : ''
@@ -854,9 +858,14 @@ export function HabitsPanel({
                   const verdict = verdictOf(entry);
                   const label = `${habit.title} on ${entry.day}: ${
                     ticked ? 'ticked' : 'not ticked'
-                  }${locked ? ', sealed day' : ''}`;
+                  }${entry.markedOff ? ', off day' : ''}${locked ? ', sealed day' : ''}`;
                   return (
-                    <td key={entry.day} className="habits-cell" data-verdict={verdict}>
+                    <td
+                      key={entry.day}
+                      className="habits-cell"
+                      data-verdict={verdict}
+                      data-marked-off={entry.markedOff ? 'true' : undefined}
+                    >
                       <button
                         type="button"
                         className="habits-tick"
@@ -867,6 +876,7 @@ export function HabitsPanel({
                         data-unsaved={unsaved}
                         data-today={entry.day === today}
                         data-verdict={verdict}
+                        data-marked-off={entry.markedOff ? 'true' : undefined}
                         aria-pressed={ticked}
                         aria-label={label}
                         // A sealed day is history: it is readable and it can

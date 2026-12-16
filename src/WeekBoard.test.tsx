@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { BacklogItem, DayBlock, Idea, WeekDay, WeekPayload } from './api';
+import { copyPlanRefusal } from './week';
 import {
   CopyPlanConfirm,
   WeekBoard,
@@ -41,6 +42,7 @@ function block(overrides: Partial<DayBlock> = {}): DayBlock {
 
 function day(overrides: Partial<WeekDay> & { day: string }): WeekDay {
   return {
+    markedOff: false,
     sealed: false,
     blocks: [],
     stats: { plannedMinutes: 0, workedMinutes: 0 },
@@ -461,6 +463,53 @@ describe('the copy confirm', () => {
     expect(html).toContain('Copying…');
     expect(html).toMatch(/class="sheet-submit"[^>]*disabled/);
     expect(html).toMatch(/class="sheet-cancel"[^>]*disabled/);
+  });
+});
+
+describe('explicit Off days on the week board', () => {
+  it('draws a subtle Off column with Off day instead of No blocks', () => {
+    const offWeek = week([
+      day({ day: MONDAY }),
+      day({ day: TUESDAY }),
+      day({ day: WEDNESDAY, markedOff: true }),
+      day({ day: '2026-12-03' }),
+      day({ day: '2026-12-04' }),
+      day({ day: '2026-12-05' }),
+      day({ day: '2026-12-06' }),
+    ]);
+    const html = render({ week: offWeek, hasRead: true, status: 'ok' });
+
+    expect(html).toContain('data-marked-off="true"');
+    expect(html.match(/data-marked-off="true"/g)).toHaveLength(1);
+    expect(html).toContain('class="week-off">off</span>');
+    expect(html).toContain('Off day.');
+    // Only the Off column says Off day; the other empty columns keep No blocks.
+    expect(html.match(/Off day\./g)).toHaveLength(1);
+    expect(html).toContain('No blocks.');
+  });
+
+  it('labels a planned block on an Off column as read-only until resumed', () => {
+    const offWeek = week([
+      day({
+        day: WEDNESDAY,
+        markedOff: true,
+        blocks: [block()],
+        stats: { plannedMinutes: 60, workedMinutes: 0 },
+      }),
+    ]);
+    const html = render({ week: offWeek, hasRead: true, status: 'ok' });
+    expect(html).toContain(', off day. Resume the day before scheduling blocks on it');
+    expect(html).not.toContain('Alt left or right moves it to another day');
+  });
+
+  it('refuses copying a plan onto an Off column before the round trip', () => {
+    const days = [
+      day({ day: MONDAY, blocks: [block({ day: MONDAY })] }),
+      day({ day: TUESDAY, markedOff: true }),
+    ];
+    expect(copyPlanRefusal(MONDAY, TUESDAY, days)).toBe(
+      'Tue 1 Dec is off. Resume the day before scheduling blocks on it.',
+    );
   });
 });
 

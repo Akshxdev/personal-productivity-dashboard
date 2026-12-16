@@ -62,6 +62,8 @@ export const GRID_HEIGHT = MINUTES_PER_DAY * (HOUR_HEIGHT / 60);
 
 /** The sealed notice's id, so the grid can point at the sentence. */
 const SEALED_NOTE_ID = 'day-grid-sealed';
+/** The explicit Off-day notice's id, so the grid can point at its card. */
+const OFF_NOTE_ID = 'day-grid-off';
 /** No pending patches, in one object, so the memo is not rebuilt each render. */
 const EMPTY_PATCHES: ReadonlyMap<string, BlockPatch> = new Map();
 
@@ -171,6 +173,8 @@ export interface DayGridProps {
   elapsed: string | null;
   /** A sealed day is over and immutable: every write is refused. */
   sealed: boolean;
+  /** An explicit Off day is muted and read-only until resumed. */
+  markedOff?: boolean;
   /**
    * Blocks whose patch the service has not answered yet. Each is drawn where
    * the person put it and marked as pending; nothing here says saved.
@@ -204,6 +208,10 @@ export interface DayGridProps {
   /** Overlays pinned to the grid coordinates, such as the now line. */
   children?: ReactNode;
   sealedNoteId?: string | undefined;
+  offNoteId?: string | undefined;
+  /** Resume an explicit Off day from the empty/off card. */
+  onResumeDay?: (() => void | Promise<void>) | undefined;
+  resumeBusy?: boolean | undefined;
   /**
    * Bumped by the Schedule task action. Each change opens a fresh
    * draft (or focuses the open one), even when the grid was hidden behind
@@ -241,6 +249,7 @@ export function DayGrid({
   runningId,
   elapsed,
   sealed,
+  markedOff = false,
   pendingPatches,
   onToggleSession,
   onCreate,
@@ -254,6 +263,9 @@ export function DayGrid({
   onBacklogDropTargetChange,
   children,
   sealedNoteId = SEALED_NOTE_ID,
+  offNoteId = OFF_NOTE_ID,
+  onResumeDay,
+  resumeBusy = false,
   createSignal = 0,
   onConsumeCreateSignal,
   externalDropPreview = null,
@@ -261,6 +273,7 @@ export function DayGrid({
   onPlaceItem,
   onCancelPlace,
 }: DayGridProps) {
+  const locked = sealed || markedOff;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -412,7 +425,7 @@ export function DayGrid({
    */
   const commitChanges = useCallback(
     async (label: string, changes: { block: DayBlock; from: MinuteRange; to: MinuteRange }[]) => {
-      if (sealed || moveBusy || moveInFlight.current) return;
+      if (locked || moveBusy || moveInFlight.current) return;
       const real = changes.filter(
         (change) =>
           change.from.startMin !== change.to.startMin ||
@@ -452,7 +465,7 @@ export function DayGrid({
         setNotice({ kind: 'error', text: failure });
       }
     },
-    [moveBusy, onPatch, sealed],
+    [locked, moveBusy, onPatch],
   );
 
   /** Resize through the same refusal rule as the pointer. */
@@ -505,7 +518,7 @@ export function DayGrid({
 
   const startEditing = useCallback(
     (block: DayBlock) => {
-      if (sealed) return;
+      if (locked) return;
       setSelectedId(block.id);
       setNotice((current) => (current?.kind === 'running' ? null : current));
       setEditingId(block.id);
@@ -515,7 +528,7 @@ export function DayGrid({
       setEditError(null);
       setEditBusy(false);
     },
-    [sealed],
+    [locked],
   );
 
   const closeEditing = useCallback(
@@ -570,7 +583,7 @@ export function DayGrid({
       setEditBusy(false);
       setEditError('Not saved. The service did not confirm this change. Try again.');
     }
-  }, [blocks, closeEditing, editBusy, editEndMin, editStartMin, editTitle, editingId, onPatch]);
+  }, [blocks, closeEditing, editBusy, editEndMin, editStartMin, editTitle, editingId, locked, onPatch]);
 
   const cancelEditing = useCallback(() => {
     if (editBusy) return;
@@ -661,14 +674,14 @@ export function DayGrid({
    */
   const attemptRemove = useCallback(
     (block: DayBlock) => {
-      if (sealed || actionBusy) return;
+      if (locked || actionBusy) return;
       if (runningId === block.id) {
         setNotice({ kind: 'running', block });
         return;
       }
       void runRemove(block, 'remove');
     },
-    [actionBusy, runRemove, runningId, sealed],
+    [actionBusy, locked, runRemove, runningId],
   );
 
   const runDuplicate = useCallback(
@@ -730,7 +743,7 @@ export function DayGrid({
 
   const sendToBacklog = useCallback(
     async (block: DayBlock) => {
-      if (!onSendToBacklog || backlogBusyId !== null || sealed) return;
+      if (!onSendToBacklog || backlogBusyId !== null || locked) return;
       if (runningId === block.id) {
         setNotice({
           kind: 'error',
@@ -755,13 +768,13 @@ export function DayGrid({
         });
       }
     },
-    [backlogBusyId, onSendToBacklog, runningId, sealed],
+    [backlogBusyId, locked, onSendToBacklog, runningId],
   );
 
   /** The keyboard's schedule: the next free slot on this day. */
   const reschedule = useCallback(
     (block: DayBlock) => {
-      if (sealed) return;
+      if (locked) return;
       const duration = block.endMin - block.startMin;
       const next = nextFreeRange(blocks, duration, block.endMin, block.id);
       if (!next) {
@@ -772,7 +785,7 @@ export function DayGrid({
         { block, from: { startMin: block.startMin, endMin: block.endMin }, to: next },
       ]);
     },
-    [blocks, commitChanges, sealed],
+    [blocks, commitChanges, locked],
   );
 
   const handleMenuAction = useCallback(
@@ -869,21 +882,21 @@ export function DayGrid({
       if (actionBusy || editBusy || moveBusy) return;
 
       if (event.key === 's' || event.key === 'S') {
-        if (sealed) return;
+        if (locked) return;
         event.preventDefault();
         onToggleSession(block);
         return;
       }
 
       if (event.key === 'Enter' || event.key === 'e' || event.key === 'E') {
-        if (sealed) return;
+        if (locked) return;
         event.preventDefault();
         startEditing(block);
         return;
       }
 
       if (event.key === 'b' || event.key === 'B') {
-        if (sealed || !onSendToBacklog) return;
+        if (locked || !onSendToBacklog) return;
         event.preventDefault();
         event.stopPropagation();
         void sendToBacklog(block);
@@ -891,21 +904,21 @@ export function DayGrid({
       }
 
       if (event.key === 'r' || event.key === 'R') {
-        if (sealed) return;
+        if (locked) return;
         event.preventDefault();
         reschedule(block);
         return;
       }
 
       if (event.key === 'd' || event.key === 'D') {
-        if (sealed || !onDuplicate) return;
+        if (locked || !onDuplicate) return;
         event.preventDefault();
         void runDuplicate(block);
         return;
       }
 
       if (event.key === 'Delete') {
-        if (sealed || !onRemove) return;
+        if (locked || !onRemove) return;
         event.preventDefault();
         attemptRemove(block);
       }
@@ -928,7 +941,7 @@ export function DayGrid({
       onUndoRemove,
       reschedule,
       runDuplicate,
-      sealed,
+      locked,
       sendToBacklog,
       startEditing,
       undoLast,
@@ -939,7 +952,7 @@ export function DayGrid({
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>, block: DayBlock, mode: DragMode) => {
-      if (sealed || moveBusy) return;
+      if (locked || moveBusy) return;
       if (event.button !== 0) return;
       if (editingId === block.id) return;
 
@@ -1078,7 +1091,7 @@ export function DayGrid({
         },
       });
     },
-    [blocks, commitChanges, editingId, moveBusy, resizeRefusal, sealed, sendToBacklog, showDrag],
+    [blocks, commitChanges, editingId, locked, moveBusy, resizeRefusal, sendToBacklog, showDrag],
   );
 
   // ---------------- creation ----------------
@@ -1093,6 +1106,7 @@ export function DayGrid({
 
   const commitDraft = useCallback(
     async (options: { emptyCancels?: boolean } = {}) => {
+      if (locked) return;
       const current = draftRef.current;
       if (!current || current.status !== 'editing') return;
 
@@ -1150,7 +1164,7 @@ export function DayGrid({
       draftRef.current = failed;
       setDraft(failed);
     },
-    [blocks, focusBlock, onCreate],
+    [blocks, focusBlock, locked, onCreate],
   );
 
   // Escape on a new block's title throws the draft away. The input unmounts
@@ -1162,6 +1176,7 @@ export function DayGrid({
   }, []);
 
   const startDraft = useCallback((minute: number) => {
+    if (locked) return;
     setHoverMin(null);
     // An unsaved draft stays until the person deliberately starts another.
     // That keeps a failed write from deadlocking creation for the session.
@@ -1176,7 +1191,7 @@ export function DayGrid({
     };
     draftRef.current = next;
     setDraft(next);
-  }, [blocks]);
+  }, [blocks, locked]);
 
   /**
    * The title field is a field, not a keyboard trap: typing keys stay typing,
@@ -1223,7 +1238,7 @@ export function DayGrid({
   const beginDraftResize = useCallback(
     (event: ReactPointerEvent<HTMLElement>, edge: 'start' | 'end' | 'move') => {
       const current = draftRef.current;
-      if (!current || current.status !== 'editing' || sealed) return;
+      if (!current || current.status !== 'editing' || locked) return;
       if (event.button !== 0) return;
 
       event.preventDefault();
@@ -1257,7 +1272,7 @@ export function DayGrid({
         },
       });
     },
-    [sealed, updateDraftRange],
+    [locked, updateDraftRange],
   );
 
   const pending = pendingPatches ?? EMPTY_PATCHES;
@@ -1281,7 +1296,7 @@ export function DayGrid({
     createSignalRef.current = createSignal;
     if (createSignal === previous || createSignal === 0) return;
     onConsumeCreateSignal?.();
-    if (sealed) return;
+    if (locked) return;
     const input = gridRef.current?.querySelector<HTMLInputElement>('.block-title-input');
     if (input) {
       input.focus();
@@ -1289,7 +1304,7 @@ export function DayGrid({
       return;
     }
     startDraft(defaultCreateMinute);
-  }, [createSignal, defaultCreateMinute, onConsumeCreateSignal, sealed, startDraft]);
+  }, [createSignal, defaultCreateMinute, locked, onConsumeCreateSignal, startDraft]);
 
   const onGridKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -1312,7 +1327,7 @@ export function DayGrid({
 
       if (event.key === 'Enter') {
         event.preventDefault();
-        if (sealed || nowMinutes === null) return;
+        if (locked || nowMinutes === null) return;
         startDraft(defaultCreateMinute);
         return;
       }
@@ -1333,9 +1348,9 @@ export function DayGrid({
       moveSelection,
       nowMinutes,
       onCancelPlace,
+      locked,
       onUndoRemove,
       placingItem,
-      sealed,
       startDraft,
       undoLast,
     ],
@@ -1343,7 +1358,7 @@ export function DayGrid({
 
   const onGridClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (sealed) return;
+      if (locked) return;
       const target = event.target;
       if (target instanceof Element && target.closest('.block, .block-ghost')) return;
       if (target instanceof Element && target.closest('.grid-notices')) return;
@@ -1378,7 +1393,7 @@ export function DayGrid({
       }
       startDraft(minute);
     },
-    [blocks, onPlaceItem, placeBusy, placingItem, sealed, select, startDraft],
+    [blocks, locked, onPlaceItem, placeBusy, placingItem, select, startDraft],
   );
 
   // ---------------- render ----------------
@@ -1451,7 +1466,7 @@ export function DayGrid({
   const onBlockLayerPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
       if (
-        sealed ||
+        locked ||
         draft !== null ||
         drag !== null ||
         event.pointerType !== 'mouse' ||
@@ -1470,7 +1485,7 @@ export function DayGrid({
       const clamped = Math.max(0, Math.min(DAY_MINUTES - MIN_DURATION_MINUTES, snapped));
       if (clamped !== hoverMin) setHoverMin(clamped);
     },
-    [drag, draft, hoverMin, sealed],
+    [drag, draft, hoverMin, locked],
   );
 
   const onBlockLayerPointerLeave = useCallback(() => {
@@ -1478,7 +1493,7 @@ export function DayGrid({
   }, []);
 
   const hoverRange = useMemo(() => {
-    if (hoverMin === null || sealed || draft !== null || drag !== null) return null;
+    if (hoverMin === null || locked || draft !== null || drag !== null) return null;
     if (placingItem) {
       const duration = Math.max(MIN_DURATION_MINUTES, placingItem.durationMinutes);
       const startMin = Math.max(0, Math.min(DAY_MINUTES - duration, hoverMin));
@@ -1489,7 +1504,7 @@ export function DayGrid({
       (b) => !b.interrupted && candidate.startMin < b.endMin && candidate.endMin > b.startMin,
     );
     return overlapsExisting ? null : candidate;
-  }, [displayedBlocks, drag, draft, hoverMin, placingItem, sealed]);
+  }, [displayedBlocks, drag, draft, hoverMin, locked, placingItem]);
 
   return (
     <div
@@ -1498,8 +1513,9 @@ export function DayGrid({
       style={{ height: GRID_HEIGHT }}
       role="group"
       aria-label="Day schedule"
-      aria-describedby={sealed ? sealedNoteId : undefined}
+      aria-describedby={sealed ? sealedNoteId : markedOff ? offNoteId : undefined}
       data-sealed={sealed ? 'true' : undefined}
+      data-off={markedOff ? 'true' : undefined}
       data-day={day}
       data-hour-height={HOUR_HEIGHT}
       tabIndex={0}
@@ -1511,6 +1527,8 @@ export function DayGrid({
             <span>
               {sealed
                 ? `“${placingItem.title}” cannot be placed on a sealed day — switch to an open day.`
+                : markedOff
+                  ? `“${placingItem.title}” cannot be placed on an off day — resume the day first.`
                 : placeBusy
                   ? `Scheduling “${placingItem.title}”…`
                   : `Click a time on the timeline to place “${placingItem.title}” (${formatDuration(placingItem.durationMinutes)}).`}
@@ -1534,12 +1552,16 @@ export function DayGrid({
             <span>
               Removed “{lastRemoved.title}”, {formatDayMinutes(lastRemoved.startMin)} –{' '}
               {formatDayMinutes(lastRemoved.endMin)}
-              {sealed ? '. This day is sealed, so it cannot be restored.' : '.'}
+              {sealed
+                ? '. This day is sealed, so it cannot be restored.'
+                : markedOff
+                  ? '. This day is off, so it cannot be restored.'
+                  : '.'}
             </span>
             <Button
               type="button"
               className="block-action-btn"
-              disabled={undoBusy || sealed}
+              disabled={undoBusy || locked}
               aria-busy={undoBusy || undefined}
               aria-keyshortcuts="Control+Z"
               onClick={() => void runUndo()}
@@ -1741,8 +1763,8 @@ export function DayGrid({
               // selection a screen reader can read on it, `data-selected` is the
               // outline the page draws.
               aria-current={selected ? 'true' : undefined}
-              aria-keyshortcuts={sealed ? undefined : 'S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown'}
-              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${urgent ? ', urgent' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${sending ? ', sending to the backlog' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${sealed ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize'}`}
+              aria-keyshortcuts={locked ? undefined : 'S E D B R Delete Enter Alt+ArrowUp Alt+ArrowDown'}
+              aria-label={`${block.title}, ${formatDayMinutes(range.startMin)} to ${formatDayMinutes(range.endMin)}${coverage ? `, ${coverage}` : ''}${later ? ', later' : ''}${conflict ? ', overlap' : ''}${urgent ? ', urgent' : ''}${saving ? ', saving' : ''}${unsaved ? ', not saved' : ''}${running ? ', running' : ''}${sending ? ', sending to the backlog' : ''}${busyAction ? `, ${busyAction === 'duplicate' ? 'duplicating' : busyAction === 'stop-remove' ? 'stopping' : 'removing'}` : ''}${fromIdea ? ', picked from an idea' : ''}${locked ? '' : '; keyboard: S start or stop, E or Enter edit, D duplicate, B send to backlog, R reschedule, Delete remove, Alt+Arrow resize'}`}
               onPointerDown={(event) => beginDrag(event, block, 'move')}
               onFocus={() => setSelectedId(block.id)}
               onKeyDown={(event) => onBlockKeyDown(event, block)}
@@ -1887,7 +1909,7 @@ export function DayGrid({
                         className="block-actions"
                         onPointerDown={(event) => event.stopPropagation()}
                       >
-                        {!sealed || running ? (
+                        {!locked || running ? (
                           <button
                             type="button"
                             className="block-quick-toggle motion-press"
@@ -1915,22 +1937,22 @@ export function DayGrid({
                             <Icon name="more" size={16} />
                           </MenuTrigger>
                           <MenuContent className="block-menu" align="end" aria-label={`Actions for ${block.title}`}>
-                            <MenuItem value="toggle" shortcut="S" disabled={sealed && !running}>
+                            <MenuItem value="toggle" shortcut="S" disabled={locked && !running}>
                               <Icon name={running ? 'pause' : 'play'} size={16} />
                               <span>{running ? 'Stop session' : 'Start session'}</span>
                             </MenuItem>
-                            <MenuItem value="edit" shortcut="E" disabled={sealed}>
+                            <MenuItem value="edit" shortcut="E" disabled={locked}>
                               <Icon name="edit" size={16} />
                               <span>Edit title and time</span>
                             </MenuItem>
-                            <MenuItem value="reschedule" shortcut="R" disabled={sealed || moveBusy}>
+                            <MenuItem value="reschedule" shortcut="R" disabled={locked || moveBusy}>
                               <Icon name="day" size={16} />
                               <span>Reschedule to the next free slot</span>
                             </MenuItem>
                             <MenuItem
                               value="duplicate"
                               shortcut="D"
-                              disabled={sealed || !onDuplicate || busyAction !== null}
+                              disabled={locked || !onDuplicate || busyAction !== null}
                             >
                               <Icon name="duplicate" size={16} />
                               <span>Duplicate block</span>
@@ -1939,7 +1961,7 @@ export function DayGrid({
                             <MenuItem
                               value="backlog"
                               shortcut="B"
-                              disabled={sealed || !onSendToBacklog || sending || moveBusy}
+                              disabled={locked || !onSendToBacklog || sending || moveBusy}
                             >
                               <Icon name="backlog" size={16} />
                               <span>Send to the backlog</span>
@@ -1948,7 +1970,7 @@ export function DayGrid({
                               value="remove"
                               shortcut="Delete"
                               className="block-menu-remove"
-                              disabled={sealed || !onRemove || busyAction !== null}
+                              disabled={locked || !onRemove || busyAction !== null}
                             >
                               <Icon name="remove" size={16} />
                               <span>Remove block</span>
@@ -2179,25 +2201,56 @@ export function DayGrid({
         ) : null}
 
         {isEmpty ? (
-          <div className="grid-empty" id={sealed ? sealedNoteId : undefined}>
-            <p className="grid-empty-text">
-              {sealed
-                ? 'This day is sealed. Its plan cannot change.'
-                : 'No blocks yet. Click an hour, or add one now.'}
-            </p>
-            {!sealed ? (
-              <Button
-                type="button"
-                className="block-action-btn grid-empty-action"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  startDraft(defaultCreateMinute);
-                }}
-              >
-                Add a block
-              </Button>
-            ) : null}
+          <div
+            className={`grid-empty${markedOff && !sealed ? ' grid-off' : ''}`}
+            id={sealed ? sealedNoteId : markedOff ? offNoteId : undefined}
+          >
+            {sealed ? (
+              <>
+                <p className="grid-empty-text">
+                  This day is sealed. Its plan cannot change.
+                </p>
+              </>
+            ) : markedOff ? (
+              <>
+                <p className="grid-empty-text">Off day — streak stays intact</p>
+                {onResumeDay ? (
+                  <Button
+                    type="button"
+                    className="block-action-btn grid-empty-action grid-off-resume"
+                    disabled={resumeBusy}
+                    aria-busy={resumeBusy || undefined}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void onResumeDay();
+                    }}
+                  >
+                    {resumeBusy ? 'Resuming…' : 'Resume day'}
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <p className="grid-empty-text">
+                  No blocks yet. Click an hour, or add one now.
+                </p>
+                <Button
+                  type="button"
+                  className="block-action-btn grid-empty-action"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    startDraft(defaultCreateMinute);
+                  }}
+                >
+                  Add a block
+                </Button>
+              </>
+            )}
           </div>
+        ) : markedOff && !sealed ? (
+          <p className="grid-off-note" id={offNoteId} role="status">
+            Off day — streak stays intact
+          </p>
         ) : sealed ? (
           <p className="grid-sealed" id={sealedNoteId} role="status">
             Sealed · this plan cannot change

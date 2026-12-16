@@ -177,6 +177,7 @@ export function unknownMonthDay(dayKey: string): MonthDay {
     day: dayKey,
     known: false,
     sealed: false,
+    markedOff: false,
     hasNote: false,
     slips: 0,
     stats: { plannedMinutes: 0, workedMinutes: 0 },

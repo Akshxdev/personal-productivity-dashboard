@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { markedOffDays } from './off-day-state.mjs';
 import { DONE_COVERAGE } from './coverage.mjs';
 
 /**
@@ -352,6 +353,8 @@ export function readSchedules(db, fromDay, toDay) {
     worked.set(blockId, (worked.get(blockId) ?? 0) + minutes);
   }
 
+  /** @type {Set<string>} */
+  const offDays = markedOffDays(db, fromDay, toDay);
   /** @type {Map<string, { scheduled: boolean, busy: Array<{ endMin: number, coverage: number }> }>} */
   const schedules = new Map();
   for (const [day, entry] of days) {
@@ -363,7 +366,10 @@ export function readSchedules(db, fromDay, toDay) {
           ? 0
           : Math.min(1, Math.max(0, (worked.get(block.id) ?? 0) / block.planned)),
     }));
-    schedules.set(day, { scheduled: entry.planned >= SCHEDULED_MINUTES, busy });
+    // An explicit Off day is never scheduled, even if a stale block sits on
+    // it; the streak is neutral and the day is not judged as a failure.
+    const scheduled = !offDays.has(day) && entry.planned >= SCHEDULED_MINUTES;
+    schedules.set(day, { scheduled, busy });
   }
   return schedules;
 }
@@ -525,11 +531,16 @@ function sealedDays(db, toDay) {
  * @param {string} todayKey
  * @param {number} nowMinutes
  * @param {Set<string>} sealed
+ * @param {Set<string>} markedOff
  * @param {Map<string, { scheduled: boolean, busy: Array<{ endMin: number, coverage: number }> }>} schedules
- * @returns {{ day: string, scheduled: boolean, judged: boolean, met: boolean, misses: number }}
+ * @returns {{ day: string, scheduled: boolean, markedOff: boolean, judged: boolean, met: boolean, misses: number }}
  */
-function judgeDay(day, todayKey, nowMinutes, sealed, schedules) {
-  const schedule = schedules.get(day) ?? { scheduled: false, busy: [] };
+function judgeDay(day, todayKey, nowMinutes, sealed, markedOff, schedules) {
+  const raw = schedules.get(day) ?? { scheduled: false, busy: [] };
+  const off = markedOff.has(day);
+  // An explicit Off day is neutral: it never counts as scheduled, even when a
+  // stale or force-written block still sits on it. The streak skips it.
+  const schedule = { ...raw, scheduled: !off && raw.scheduled };
   const isToday = day === todayKey;
   const isFuture = day > todayKey;
   // A day in the past is over whether or not its seal was written: sealing is
@@ -545,6 +556,7 @@ function judgeDay(day, todayKey, nowMinutes, sealed, schedules) {
   return {
     day,
     scheduled: schedule.scheduled,
+    markedOff: off,
     judged: clean.judged,
     met: clean.met,
     misses: clean.misses,
@@ -580,12 +592,13 @@ export function readHabitsSurface(db, today, now = new Date()) {
   const walkFrom = historyFrom === null ? from : historyFrom < from ? historyFrom : from;
   const schedules = readSchedules(db, walkFrom, today);
   const sealed = sealedDays(db, today);
+  const markedOff = markedOffDays(db, walkFrom, today);
 
   /** @type {Array<HabitsDay>} */
   const days = [];
   for (let offset = 0; offset < HABIT_WINDOW_DAYS; offset += 1) {
     const day = shiftDay(from, offset);
-    const judged = judgeDay(day, todayKey, currentMinutes, sealed, schedules);
+    const judged = judgeDay(day, todayKey, currentMinutes, sealed, markedOff, schedules);
 
     /** @type {Record<string, boolean>} */
     const dayTicks = {};
@@ -597,6 +610,7 @@ export function readHabitsSurface(db, today, now = new Date()) {
     days.push({
       day,
       scheduled: judged.scheduled,
+      markedOff: judged.markedOff,
       sealed: day <= todayKey && sealed.has(day),
       clean: judged.met,
       judged: judged.judged,
@@ -613,7 +627,7 @@ export function readHabitsSurface(db, today, now = new Date()) {
   const ruleEnd = today < todayKey ? today : todayKey;
   let day = walkFrom;
   while (day <= ruleEnd) {
-    ruleInput.push(judgeDay(day, todayKey, currentMinutes, sealed, schedules));
+    ruleInput.push(judgeDay(day, todayKey, currentMinutes, sealed, markedOff, schedules));
     day = shiftDay(day, 1);
   }
   const streak = streakFrom(ruleInput);
@@ -843,6 +857,7 @@ export function rebuildHabits(db) {
  * @typedef {{
  *   day: string,
  *   scheduled: boolean,
+ *   markedOff: boolean,
  *   sealed: boolean,
  *   clean: boolean,
  *   judged: boolean,

@@ -10,6 +10,7 @@ import {
 } from './blocks.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 
 /**
  * The week board is a read over seven day projections, never a second store.
@@ -73,6 +74,7 @@ function invalid(error, detail, status) {
  *       days: Array<{
  *         day: string,
  *         sealed: boolean,
+ *         markedOff: boolean,
  *         blocks: import('./blocks.mjs').DayBlock[],
  *         stats: { plannedMinutes: number, workedMinutes: number },
  *       }>,
@@ -92,6 +94,7 @@ export function readWeekProjection(db, dayKey, now = new Date()) {
     return {
       day,
       sealed: isDaySealed(db, day),
+      markedOff: isDayMarkedOff(db, day),
       blocks: projection.blocks,
       stats: {
         plannedMinutes: projection.plannedMinutes,
@@ -190,9 +193,11 @@ function move(db, block, target, startMin, now) {
   const result = transact(db, () => {
     // Both days change: the source plan loses a block and the target plan gains
     // one. Either seal refuses the move, with the one sentence every write path
-    // uses for a sealed day.
+    // uses for a sealed day. An Off target refuses new blocks until resumed.
     if (isDaySealed(db, block.day)) return sealedDayFailure(block.day);
     if (isDaySealed(db, target)) return sealedDayFailure(target);
+    if (isDayMarkedOff(db, block.day)) return markedOffDayFailure(block.day);
+    if (isDayMarkedOff(db, target)) return markedOffDayFailure(target);
 
     const payload = {
       blockId: block.id,
@@ -267,14 +272,16 @@ export function copyDayPlan(db, fromDayKey, toDayKey, now = new Date()) {
   // The target day's plan is what changes, so its seal is the one that decides.
   // Reading a sealed source is allowed: a copy is a read of it.
   if (isDaySealed(db, to)) return sealedDayFailure(to);
+  if (isDayMarkedOff(db, to)) return markedOffDayFailure(to);
 
   const source = readDayProjection(db, from, now).blocks;
   const at = now.toISOString();
 
   const result = transact(db, () => {
-    // Re-check inside the transaction: a seal could have landed between the
-    // read above and this write.
+    // Re-check inside the transaction: a seal or an Off mark could have landed
+    // between the read above and this write.
     if (isDaySealed(db, to)) return sealedDayFailure(to);
+    if (isDayMarkedOff(db, to)) return markedOffDayFailure(to);
 
     /** @type {string[]} */
     const ids = [];

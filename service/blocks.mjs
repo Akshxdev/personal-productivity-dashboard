@@ -4,6 +4,7 @@ import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
 import { coverageOf, outcomeForBlock, plannedMinutesOf } from './coverage.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 import { sessionMinutes } from './sessions.mjs';
 
 /**
@@ -203,7 +204,7 @@ function toProjectedBlock(row) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  * @param {Date} [now]
- * @returns {{ blocks: DayBlock[], plannedMinutes: number, workedMinutes: number }}
+ * @returns {{ blocks: DayBlock[], plannedMinutes: number, workedMinutes: number, markedOff: boolean }}
  */
 export function readDayProjection(db, dayKey, now = new Date()) {
   const rows = db
@@ -346,7 +347,7 @@ export function readDayProjection(db, dayKey, now = new Date()) {
     0,
   );
 
-  return { blocks, plannedMinutes, workedMinutes };
+  return { blocks, plannedMinutes, workedMinutes, markedOff: isDayMarkedOff(db, dayKey) };
 }
 
 /**
@@ -412,6 +413,7 @@ export function createBlock(db, input, now = new Date()) {
     // transaction, so the client cannot create a block the service would then
     // have to pretend it accepted.
     if (isDaySealed(db, block.day)) return sealedDayFailure(block.day);
+    if (isDayMarkedOff(db, block.day)) return markedOffDayFailure(block.day);
 
     appendEvent(db, {
       at,
@@ -466,6 +468,7 @@ export function updateBlock(db, id, patch, now = new Date()) {
   return transact(db, () => {
     // No move, resize or rename on a sealed day, whatever the client asked.
     if (isDaySealed(db, current.day)) return sealedDayFailure(current.day);
+    if (isDayMarkedOff(db, current.day)) return markedOffDayFailure(current.day);
 
     if (next.timesChanged) {
       appendEvent(db, {
@@ -656,6 +659,7 @@ export function restoreBlock(db, id, now = new Date()) {
   const at = now.toISOString();
   return transact(db, () => {
     if (isDaySealed(db, block.day)) return sealedDayFailure(block.day);
+    if (isDayMarkedOff(db, block.day)) return markedOffDayFailure(block.day);
     appendEvent(db, {
       at,
       day: block.day,

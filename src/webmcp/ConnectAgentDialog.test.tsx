@@ -46,7 +46,7 @@ describe('buildAgentSetupPrompt', () => {
     expect(prompt).not.toContain('Enable browser WebMCP bridge');
     expect(prompt).toContain("actor: 'agent'");
     expect(prompt).toContain('Activity Log');
-    expect(prompt).toContain('30 domain tools');
+    expect(prompt).toContain('31 domain tools');
   });
 });
 

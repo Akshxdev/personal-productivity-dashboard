@@ -150,6 +150,7 @@ export function cellLabel(
     parts.push(entry.slips === 1 ? '1 slip' : `${entry.slips} slips`);
   }
   if (entry.sealed) parts.push('sealed');
+  if (entry.markedOff) parts.push('off day');
   if (entry.hasNote) parts.push('has a note');
   if (options.today) parts.push('today');
   if (options.selected) parts.push('selected');
@@ -519,6 +520,9 @@ function MonthCell({
   const head = (
     <span className="month-cell-head">
       <span className="month-cell-day mono">{dayNumber}</span>
+      {interactive && entry.markedOff ? (
+        <span className="month-off-mark" aria-hidden="true" />
+      ) : null}
       {interactive && cellHasEntries(entry) ? (
         <span className="month-entries-dot" aria-hidden="true" />
       ) : null}
@@ -533,6 +537,7 @@ function MonthCell({
       data-today={showToday ? 'true' : undefined}
       data-selected={showSelected ? 'true' : undefined}
       data-sealed={interactive && entry.sealed ? 'true' : undefined}
+      data-off={entry.markedOff ? 'true' : undefined}
       data-known={entry.known ? 'true' : 'false'}
       data-has-planned={entry.known && entry.stats.plannedMinutes > 0 ? 'true' : undefined}
       data-has-worked={entry.known && entry.stats.workedMinutes > 0 ? 'true' : undefined}

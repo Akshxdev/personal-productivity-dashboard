@@ -407,6 +407,12 @@ export interface DayPayload {
    * from before sealing existed has no flag and is treated as unsealed.
    */
   sealed: boolean;
+  /**
+   * True when the day is explicitly marked Off: neutral for the streak and
+   * refusing new blocks until resumed. An older snapshot has no flag and is
+   * treated as not Off.
+   */
+  markedOff: boolean;
   stats: DayStats;
   generatedAt: string;
 }
@@ -418,6 +424,7 @@ export interface DayPayload {
 export interface WeekDay {
   day: string;
   sealed: boolean;
+  markedOff: boolean;
   blocks: DayBlock[];
   stats: DayStats;
 }
@@ -448,6 +455,7 @@ export interface MonthDay {
   day: string;
   known: boolean;
   sealed: boolean;
+  markedOff: boolean;
   hasNote: boolean;
   /** Blocks on the day whose outcome was `slip` or `missed`. */
   slips: number;
@@ -719,6 +727,7 @@ export interface Habit {
 export interface HabitDay {
   day: string;
   scheduled: boolean;
+  markedOff: boolean;
   sealed: boolean;
   clean: boolean;
   /** False when the day has not ended and still has blocks ahead of it. */
@@ -844,18 +853,26 @@ export class DayRequestError extends Error {
   readonly detail: string | null;
   /** The interruption question, when the service asked instead of writing. */
   readonly prompt: InterruptionPrompt | null;
+  /** The planned block count on a refused Off-day mark, when the service gave one. */
+  readonly blockCount: number | null;
+  /** The service's machine error code, when it gave one. */
+  readonly code: string | null;
 
   constructor(
     message: string,
     status: number | null = null,
     detail: string | null = null,
     prompt: InterruptionPrompt | null = null,
+    blockCount: number | null = null,
+    code: string | null = null,
   ) {
     super(message);
     this.name = 'DayRequestError';
     this.status = status;
     this.detail = detail;
     this.prompt = prompt;
+    this.blockCount = blockCount;
+    this.code = code;
   }
 }
 
@@ -1081,6 +1098,7 @@ export function parseDayPayload(value: unknown): DayPayload | null {
     ...(queuedUrgent ? { queuedUrgent } : {}),
     ...(queuedStart ? { queuedStart } : {}),
     sealed: value.sealed === true,
+    markedOff: value.markedOff === true,
     stats: {
       plannedMinutes: stats.plannedMinutes,
       workedMinutes: stats.workedMinutes,
@@ -1135,6 +1153,7 @@ export function parseWeekPayload(value: unknown): WeekPayload | null {
     parsedDays.push({
       day,
       sealed,
+      markedOff: entry.markedOff === true,
       blocks: parsedBlocks,
       stats: {
         plannedMinutes: dayStats.plannedMinutes,
@@ -1240,17 +1259,77 @@ async function readErrorDetail(response: ServiceAnswer): Promise<string | null> 
  */
 async function readErrorBody(
   response: ServiceAnswer,
-): Promise<{ detail: string | null; prompt: InterruptionPrompt | null }> {
+): Promise<{
+  detail: string | null;
+  prompt: InterruptionPrompt | null;
+  blockCount: number | null;
+  code: string | null;
+}> {
   try {
     const body: unknown = await response.json();
-    if (!isRecord(body)) return { detail: null, prompt: null };
+    if (!isRecord(body)) {
+      return { detail: null, prompt: null, blockCount: null, code: null };
+    }
     return {
       detail: typeof body.detail === 'string' ? body.detail : null,
       prompt: parseInterruptionPrompt(body.prompt),
+      blockCount: isFiniteNumber(body.blockCount) ? body.blockCount : null,
+      code: typeof body.error === 'string' ? body.error : null,
     };
   } catch {
-    return { detail: null, prompt: null };
+    return { detail: null, prompt: null, blockCount: null, code: null };
   }
+}
+
+/** The Off-day toggle body: mark/resume and whether planned blocks move. */
+export interface SetDayOffInput {
+  off: boolean;
+  movePlannedToBacklog?: boolean;
+}
+
+/** The answer to toggling a day Off: the day payload plus how many blocks moved. */
+export interface SetDayOffResult extends DayPayload {
+  movedToBacklog: number;
+}
+
+export async function setDayOff(
+  day: string,
+  input: SetDayOffInput,
+  options: FetchDayOptions = {},
+): Promise<SetDayOffResult> {
+  const response = await call(
+    `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/off`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      cache: 'no-store',
+      signal: signalFor(options, 'write'),
+    },
+  );
+
+  if (!response.ok) {
+    const failure = await readErrorBody(response);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      failure.detail,
+      failure.prompt,
+      failure.blockCount,
+      failure.code,
+    );
+  }
+
+  const body = await readServiceJson(response, 'off-day result');
+  const payload = parseDayPayload(body);
+  if (!payload) {
+    throw new DayRequestError('Service answered with a malformed off-day result');
+  }
+  return {
+    ...payload,
+    movedToBacklog:
+      isRecord(body) && isFiniteNumber(body.movedToBacklog) ? body.movedToBacklog : 0,
+  };
 }
 
 /**
@@ -1501,6 +1580,7 @@ export function parseMonthPayload(value: unknown): MonthPayload | null {
       // A day the service answered for is known; the page marks the rest.
       known: true,
       sealed,
+      markedOff: entry.markedOff === true,
       hasNote,
       slips,
       stats: {
@@ -2718,6 +2798,7 @@ function parseHabitDay(value: unknown): HabitDay | null {
   return {
     day,
     scheduled,
+    markedOff: value.markedOff === true,
     sealed,
     clean,
     judged,

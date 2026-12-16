@@ -27,6 +27,11 @@ import {
 } from '../service/sessions.mjs'
 import { isDaySealed, recordInstallDay, sealDay, sealDueDays } from '../service/seal.mjs'
 import {
+  isDayMarkedOff,
+  markDayOff,
+  unmarkDayOff,
+} from '../service/off-days.mjs'
+import {
   IDEA_STATUSES,
   createIdea,
   findIdea,
@@ -100,6 +105,7 @@ const MONTH_PATH = /^\/api\/month\/([^/]+)$/
 const COPY_DAY_PATH = /^\/api\/day\/([^/]+)\/copy$/
 const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/
+const DAY_OFF_PATH = /^\/(?:api\/)?day\/([^/]+)\/off$/
 const EVENT_ANNOTATION_PATH = /^\/api\/events\/([^/]+)\/annotation$/
 const EVENT_PATH = /^\/api\/events\/([^/]+)$/
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/
@@ -642,6 +648,7 @@ export async function createRouter(options) {
           }
         : null,
       sealed: isDaySealed(db(), dayKey),
+      markedOff: isDayMarkedOff(db(), dayKey),
       stats: { plannedMinutes, workedMinutes },
       generatedAt: now.toISOString(),
     }
@@ -941,6 +948,54 @@ export async function createRouter(options) {
       })
     }
     return answer(200, { day: result.day, sealed: true, alreadySealed: result.alreadySealed })
+  }
+
+  function handleDayOff(dayKey, body, now) {
+    if (!isDayKey(dayKey)) {
+      return answer(400, {
+        error: 'invalid_day',
+        detail: 'day must be a day key such as 2026-12-04.',
+      })
+    }
+    if (!isRecord(body)) {
+      return answer(400, { error: 'invalid_body', detail: 'Expected a JSON object.' })
+    }
+    if (typeof body.off !== 'boolean') {
+      return answer(400, { error: 'invalid_off', detail: 'off must be true or false.' })
+    }
+    if (body.movePlannedToBacklog !== undefined && typeof body.movePlannedToBacklog !== 'boolean') {
+      return answer(400, {
+        error: 'invalid_body',
+        detail: 'movePlannedToBacklog must be true or false.',
+      })
+    }
+
+    const result = body.off
+      ? markDayOff(
+          db(),
+          dayKey,
+          { movePlannedToBacklog: body.movePlannedToBacklog === true },
+          now,
+        )
+      : unmarkDayOff(db(), dayKey, now)
+
+    if (!result.ok) {
+      return answer(typeof result.status === 'number' ? result.status : 400, {
+        error: result.error,
+        detail: result.detail,
+        ...('blockCount' in result && typeof result.blockCount === 'number'
+          ? { blockCount: result.blockCount }
+          : {}),
+      })
+    }
+
+    const render = () => ({
+      ...dayPayload(dayKey, now),
+      day: dayKey,
+      markedOff: result.markedOff,
+      movedToBacklog: result.movedToBacklog ?? 0,
+    })
+    return projected(200, render(), render)
   }
 
   function handleCreateIdea(body, now) {
@@ -1417,6 +1472,19 @@ export async function createRouter(options) {
     if (match) {
       if (method !== 'POST') return methodNotAllowed()
       return handleSealDay(match[1], now)
+    }
+
+    match = DAY_OFF_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const dayKey = decode(match[1])
+      if (dayKey === null) {
+        return answer(400, {
+          error: 'invalid_day',
+          detail: 'day must be a day key such as 2026-12-04.',
+        })
+      }
+      return handleDayOff(dayKey, body, now)
     }
 
     match = BACKLOG_SWEEP_PATH.exec(pathname)

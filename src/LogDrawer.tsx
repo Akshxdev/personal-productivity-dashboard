@@ -120,6 +120,8 @@ export function shouldCancelAnnotationOnEscape(args: {
 export interface LogDrawerProps {
   /** The day the page is showing. The drawer starts here and can move. */
   day: string;
+  /** Bumped when this tab commits an event the log should re-read. */
+  revision?: number;
   onClose: () => void;
   /**
    * True only for the log's genuine first arrival (its first opening in a
@@ -130,7 +132,12 @@ export interface LogDrawerProps {
   firstArrival?: boolean;
 }
 
-export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps) {
+export function LogDrawer({
+  day,
+  revision = 0,
+  onClose,
+  firstArrival = false,
+}: LogDrawerProps) {
   const today = todayKey();
   const [openDay, setOpenDay] = useState(day);
   const [payload, setPayload] = useState<DayLogPayload | null>(() => {
@@ -268,7 +275,7 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
       active = false;
       controller.abort();
     };
-  }, [openDay, reload]);
+  }, [openDay, reload, revision]);
 
   // Commits arrive from two places while the drawer is open: this tab's worker
   // and another tab's `ppd` channel. One read per burst is enough, and the day

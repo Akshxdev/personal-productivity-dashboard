@@ -33,6 +33,7 @@ import {
   restoreBlock,
   saveBacklogNote,
   saveNote,
+  setDayOff,
   setNoteCheck,
   startSession,
   stopSession,
@@ -65,6 +66,7 @@ const payload: DayPayload = {
   ],
   sessions: [],
   openSession: null,
+  markedOff: false,
   sealed: false,
   stats: { plannedMinutes: 120, workedMinutes: 0 },
   generatedAt: '2026-12-04T20:00:00.000Z',
@@ -1174,6 +1176,7 @@ describe('worker cold-start read deadlines', () => {
         month: '2026-12',
         days: Array.from({ length: 7 }, (_, index) => ({
           day: `2026-12-0${index + 1}`,
+          markedOff: false,
           sealed: false,
           hasNote: false,
           slips: 0,
@@ -1466,6 +1469,7 @@ describe('parseHabitsPayload', () => {
       {
         day: '2026-12-09',
         scheduled: true,
+        markedOff: false,
         sealed: true,
         clean: true,
         judged: true,
@@ -2182,5 +2186,57 @@ describe('parseDayPayload interrupted block flag (#56)', () => {
     expect(parsed?.blocks[1]?.interrupted).toBe(true);
     expect(parsed?.blocks[1]?.urgent).toBeUndefined();
     expect(parsed?.blocks[2]?.urgent).toBe(true);
+  });
+});
+
+describe('setDayOff', () => {
+  it('posts the toggle and returns the day payload with movedToBacklog', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response({
+        ...payload,
+        blocks: [],
+        markedOff: true,
+        movedToBacklog: 2,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await setDayOff('2026-12-04', {
+      off: true,
+      movePlannedToBacklog: true,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:4317/api/day/2026-12-04/off',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ off: true, movePlannedToBacklog: true }),
+      }),
+    );
+    expect(result).toMatchObject({ markedOff: true, movedToBacklog: 2, blocks: [] });
+  });
+
+  it('surfaces day_has_blocks with blockCount and code on the refusal', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            error: 'day_has_blocks',
+            detail: '2026-12-04 has 3 planned blocks.',
+            blockCount: 3,
+          },
+          409,
+        ),
+      ),
+    );
+
+    await expect(setDayOff('2026-12-04', { off: true })).rejects.toMatchObject({
+      name: 'DayRequestError',
+      status: 409,
+      code: 'day_has_blocks',
+      blockCount: 3,
+      detail: '2026-12-04 has 3 planned blocks.',
+    });
   });
 });
