@@ -948,7 +948,7 @@
    never intercepts pointer events; the thumb track follows via transform. */
 .shell-scroll-rail {
   position: absolute;
-  inset-block: 4px;
+  inset-block: 0;
   inset-inline-end: 2px;
   inline-size: 4px;
   border-radius: 999px;
