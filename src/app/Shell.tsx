@@ -238,6 +238,45 @@ function TimelineBar({
       : blockCount === 0
         ? 'No blocks'
         : `${blockCount} ${blockCount === 1 ? 'block' : 'blocks'}`;
+  const [offConfirm, setOffConfirm] = useState<number | null>(null);
+  const [offError, setOffError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOffConfirm(null);
+    setOffError(null);
+  }, [ws.displayedDay]);
+
+  const toggleDayOff = async () => {
+    if (ws.offBusy || ws.sealed) return;
+    setOffError(null);
+    if (ws.markedOff) {
+      const result = await ws.handleSetDayOff(false);
+      if (!result.ok) setOffError(result.detail);
+      return;
+    }
+    const result = await ws.handleSetDayOff(true);
+    if (!result.ok) {
+      if (result.error === 'day_has_blocks' && typeof result.blockCount === 'number') {
+        setOffConfirm(result.blockCount);
+        return;
+      }
+      setOffError(result.detail);
+    }
+  };
+
+  const confirmDayOff = async () => {
+    if (ws.offBusy) return;
+    setOffError(null);
+    const result = await ws.handleSetDayOff(true, { movePlannedToBacklog: true });
+    setOffConfirm(null);
+    if (!result.ok) setOffError(result.detail);
+  };
+
+  const dayBlockedTitle = ws.sealed
+    ? 'This day is sealed'
+    : ws.markedOff
+      ? 'Resume the day before scheduling blocks on it.'
+      : undefined;
 
   return (
     <div className="shell-present shell-timeline-bar">
@@ -275,6 +314,63 @@ function TimelineBar({
         ) : null}
 
         <span className="shell-timeline-day-meta mono">{blockCountLabel}</span>
+
+        {!ws.sealed ? (
+          <div className="shell-day-off-control">
+            <button
+              type="button"
+              className="shell-off-toggle motion-press"
+              aria-pressed={ws.markedOff}
+              data-active={ws.markedOff ? 'true' : undefined}
+              title={
+                ws.markedOff
+                  ? 'Resume this day'
+                  : 'Mark day off (keeps streak intact)'
+              }
+              aria-busy={ws.offBusy || undefined}
+              disabled={ws.offBusy}
+              onClick={() => void toggleDayOff()}
+            >
+              {ws.markedOff ? 'Off day' : 'Mark off'}
+            </button>
+            {offConfirm !== null ? (
+              <div
+                className="shell-off-confirm"
+                role="group"
+                aria-label="Move planned blocks to Backlog"
+              >
+                <span className="shell-off-confirm-text">
+                  Move {offConfirm} planned {offConfirm === 1 ? 'block' : 'blocks'} to
+                  Backlog and mark day Off?
+                </span>
+                <button
+                  type="button"
+                  className="shell-off-confirm-btn motion-press"
+                  disabled={ws.offBusy}
+                  onClick={() => void confirmDayOff()}
+                >
+                  {ws.offBusy ? 'Moving…' : 'Move & mark Off'}
+                </button>
+                <button
+                  type="button"
+                  className="shell-off-cancel"
+                  disabled={ws.offBusy}
+                  onClick={() => {
+                    setOffConfirm(null);
+                    setOffError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : null}
+            {offError ? (
+              <span className="shell-off-error" role="alert">
+                {offError}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="shell-timeline-actions">
@@ -285,9 +381,9 @@ function TimelineBar({
           type="button"
           className="shell-urgent-btn motion-press"
           onClick={onOpenUrgent}
-          disabled={ws.sealed || ws.quickBusy || ws.interrupt !== null}
+          disabled={ws.sealed || ws.markedOff || ws.quickBusy || ws.interrupt !== null}
           aria-label="Urgent"
-          title={ws.sealed ? 'This day is sealed' : 'Start an urgent task right now'}
+          title={dayBlockedTitle ?? 'Start an urgent task right now'}
         >
           <Icon name="urgent" size={16} />
           <span>Urgent</span>
@@ -296,9 +392,9 @@ function TimelineBar({
           type="button"
           className="shell-add-block motion-press"
           onClick={ws.requestAddBlock}
-          disabled={ws.sealed}
+          disabled={ws.sealed || ws.markedOff}
           aria-label="Schedule task"
-          title={ws.sealed ? 'This day is sealed' : 'Schedule a task on the timeline'}
+          title={dayBlockedTitle ?? 'Schedule a task on the timeline'}
         >
           <span className="shell-add-block-plus" aria-hidden="true">
             +
@@ -494,6 +590,11 @@ function DaySurface({
             runningId={ws.present.openSession?.blockId ?? null}
             elapsed={ws.present.elapsed}
             sealed={ws.sealed}
+            markedOff={ws.markedOff}
+            resumeBusy={ws.offBusy}
+            onResumeDay={() => {
+              void ws.handleSetDayOff(false);
+            }}
             onToggleSession={ws.toggleSession}
             onCreate={ws.handleCreate}
             onPatch={ws.handlePatch}
@@ -798,7 +899,7 @@ export function Shell() {
     blocks: ws.visiblePlan?.blocks,
     dayStart: ws.visiblePlan?.dayStart ?? null,
     session: ws.visiblePlan?.openSession ?? null,
-    sealed: ws.sealed,
+    sealed: ws.sealed || ws.markedOff,
   });
   const homeLink = homeHref();
   const manualLink = manualHref();
@@ -1310,6 +1411,7 @@ export function Shell() {
           <LogDrawer
             key={ws.displayedDay}
             day={ws.displayedDay}
+            revision={ws.logRevision}
             onClose={ws.closeLog}
             firstArrival={logFirstArrivalRef.current}
           />

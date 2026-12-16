@@ -23,6 +23,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       {
         day: '2026-12-09',
         scheduled: true,
+        markedOff: false,
         sealed: true,
         clean: true,
         judged: true,
@@ -32,6 +33,7 @@ function payload(overrides: Partial<HabitsPayload> = {}): HabitsPayload {
       {
         day: '2026-12-10',
         scheduled: true,
+        markedOff: false,
         sealed: false,
         clean: false,
         judged: false,
@@ -180,6 +182,7 @@ describe('the habits rail content', () => {
           {
             day: '2026-12-08',
             scheduled: true,
+            markedOff: false,
             sealed: true,
             clean: true,
             judged: true,
@@ -189,6 +192,7 @@ describe('the habits rail content', () => {
           {
             day: '2026-12-09',
             scheduled: true,
+            markedOff: false,
             sealed: true,
             clean: false,
             judged: true,
@@ -198,6 +202,7 @@ describe('the habits rail content', () => {
           {
             day: '2026-12-10',
             scheduled: false,
+            markedOff: false,
             sealed: true,
             clean: false,
             judged: true,
@@ -385,6 +390,7 @@ describe('the compact standalone habits card in the left rail', () => {
           {
             day: '2026-12-10',
             scheduled: true,
+            markedOff: false,
             sealed: false,
             clean: false,
             judged: false,
@@ -419,5 +425,33 @@ describe('the compact standalone habits card in the left rail', () => {
 
     const unsaved = renderCompact(payload(), 'ok', new Set(['2026-12-10']));
     expect(strip(unsaved)).toContain('Not saved');
+  });
+});
+
+describe('explicit Off days in the habits grid', () => {
+  it('renders an explicit Off day as the neutral off verdict with a marked-off hook', () => {
+    const html = render(
+      payload({
+        days: [
+          {
+            day: '2026-12-10',
+            scheduled: false,
+            markedOff: true,
+            sealed: true,
+            clean: false,
+            judged: true,
+            misses: 0,
+            ticks: {},
+          },
+        ],
+      }),
+      'ok',
+    );
+    expect(html).toContain('data-verdict="off"');
+    expect(html).toContain('data-marked-off="true"');
+    expect(html).toContain('off day');
+    // The neutral off cell is still the dashed off state, never pending.
+    expect(html).toContain('class="habits-cell" data-verdict="off" data-marked-off="true"');
+    expect(html).not.toContain('data-verdict="pending"');
   });
 });

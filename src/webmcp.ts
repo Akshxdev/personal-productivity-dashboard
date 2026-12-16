@@ -547,7 +547,7 @@ function mountRelayIframe(): HTMLIFrameElement | null {
 
 /**
  * Turn on the WebMCP bridge on an HTTP(S) page: inject the self-hosted
- * polyfill when the browser has no model context, register all 30 tools with
+ * polyfill when the browser has no model context, register all 31 tools with
  * the data worker, and mount the hidden same-origin relay widget iframe.
  * Returns a cleanup function; the bridge is a no-op on `file://`.
  */

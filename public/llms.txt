@@ -46,7 +46,7 @@ relay.
 
 ## Tools and safety
 
-The agent can autonomously use 30 domain tools covering:
+The agent can autonomously use 31 domain tools covering:
 
 - the schedule and time blocks
 - focus sessions and urgent tasks

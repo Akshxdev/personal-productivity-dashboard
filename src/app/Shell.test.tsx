@@ -5,6 +5,7 @@ import { HeaderDate, NowJumpButton, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
 import { executeShellEscape } from './keyboard';
+import { dayOf } from '../../service/day.mjs';
 
 /**
  * The shell's first paint at the three widths, the landing-page rule, and the
@@ -1320,5 +1321,65 @@ describe('the Shell keyboard guard and Escape ladder', () => {
     expect(executeShellEscape(base)).toBe('close-drawer');
     expect(executeShellEscape({ ...base, logOpen: false })).toBe('return-day');
     expect(actions).toEqual(['closeLog', 'returnToDay']);
+  });
+});
+
+describe('explicit Off day on the Day surface', () => {
+  it('offers a quiet Mark off pill on an unsealed normal day', () => {
+    const html = renderShell(1280, SEEN);
+    expect(html).toContain('class="shell-off-toggle motion-press"');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('title="Mark day off (keeps streak intact)"');
+    expect(html).toContain('>Mark off</button>');
+    expect(html).not.toContain('data-off="true"');
+  });
+
+  it('shows the active Off day pill, the calm card and disabled scheduling from cached state', () => {
+    const today = dayOf(new Date());
+    const snapshot = {
+      payload: {
+        date: today,
+        dayStart: `${today}T00:00:00.000Z`,
+        dayEnd: `${today}T23:59:59.000Z`,
+        blocks: [],
+        sessions: [],
+        openSession: null,
+        sealed: false,
+        markedOff: true,
+        stats: { plannedMinutes: 0, workedMinutes: 0 },
+        generatedAt: new Date().toISOString(),
+      },
+      fetchedAt: new Date().toISOString(),
+    };
+    const html = renderShell(1280, {
+      ...SEEN,
+      'ppd.snapshot': JSON.stringify(snapshot),
+    });
+
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('data-active="true"');
+    expect(html).toContain('>Off day</button>');
+    expect(html).toContain('data-off="true"');
+    expect(html).toContain('Off day — streak stays intact');
+    expect(html).toContain('>Resume day</button>');
+    expect(html).toContain('title="Resume the day before scheduling blocks on it."');
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Schedule task"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Urgent"/);
+    // The toolbar toggle stays reachable (not disabled) so the day can resume.
+    expect(html).toMatch(/class="shell-off-toggle motion-press"[^>]*aria-pressed="true"/);
+    expect(html).not.toMatch(/class="shell-off-toggle motion-press"[^>]*disabled/);
+  });
+
+  it('styles the Off controls with tokens only and no layout transition', () => {
+    const css =
+      Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
+    const start = css.indexOf('.shell-off-toggle {');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const rule = css.slice(start, css.indexOf('}', start));
+    expect(rule).toContain('var(--ui-panel)');
+    expect(rule).toContain('var(--ui-muted)');
+    expect(rule).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(rule).not.toMatch(/transition:[^;]*\b(width|height|top|left)\b/i);
+    expect(css).toContain('.shell-off-toggle[aria-pressed=\'true\']');
   });
 });

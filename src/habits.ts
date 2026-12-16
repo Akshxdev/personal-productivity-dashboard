@@ -79,7 +79,7 @@ export function replaceHabit(habits: readonly Habit[], updated: Habit): Habit[] 
 export type DayVerdict = 'off' | 'clean' | 'failed' | 'pending';
 
 export function verdictOf(day: HabitDay): DayVerdict {
-  if (!day.scheduled) return 'off';
+  if (!day.scheduled || day.markedOff) return 'off';
   if (!day.judged) return 'pending';
   return day.clean ? 'clean' : 'failed';
 }

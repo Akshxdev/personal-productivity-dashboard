@@ -1196,6 +1196,55 @@ body {
   pointer-events: auto;
 }
 
+/* Explicit Off day: the timeline keeps its hour rules but goes quiet, and the
+   card says the streak is safe with the one action that resumes the day. */
+.day-grid[data-off='true'] {
+  background: color-mix(in srgb, var(--ui-ground) 86%, var(--ui-panel));
+}
+
+.day-grid[data-off='true'] .hour-lines {
+  opacity: 0.5;
+}
+
+.day-grid[data-off='true'] .now-line {
+  opacity: 0.35;
+}
+
+.day-grid[data-off='true'] .block,
+.day-grid[data-off='true'] .block-layer {
+  cursor: default;
+}
+
+.day-grid[data-off='true'] .block-handle {
+  display: none;
+}
+
+.grid-empty.grid-off {
+  border-color: var(--ui-border-subtle);
+  background: var(--ui-panel);
+  pointer-events: auto;
+}
+
+.grid-off-resume {
+  border-color: var(--ui-line-strong);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+
+.grid-off-note {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  margin: 0;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+  pointer-events: none;
+}
+
 /* ---------- the quick-start line ---------- */
 
 /* Permanent, above the day: an interruption is one line of typing and Enter. */
@@ -4023,6 +4072,23 @@ body {
   color: var(--muted);
 }
 
+/* Explicit Off column: subtle muted state, distinct from sealed's copy. */
+.week-column[data-marked-off='true'] {
+  border-color: var(--ui-border-subtle);
+  background: color-mix(in srgb, var(--ui-ground) 88%, var(--ui-panel));
+}
+
+.week-column[data-marked-off='true'] .week-column-open,
+.week-column[data-marked-off='true'] .week-block-title {
+  color: var(--ui-muted);
+}
+
+.week-off {
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-meta);
+  color: var(--ui-muted);
+}
+
 /* The column a drag would land on, marked before the drop. */
 .week-column[data-drop-target='true'] {
   border-color: var(--accent);
@@ -4925,6 +4991,17 @@ body {
   margin-left: auto;
   border-radius: 50%;
   background: var(--ink);
+}
+
+/* Explicit Off day: one quiet hairline rest-dash beside the day number and
+   the words in the cell label. No loud fill, no second colour vocabulary. */
+.month-off-mark {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 1px;
+  border-radius: 1px;
+  background: var(--ui-muted);
+  flex: none;
 }
 
 /*

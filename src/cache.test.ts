@@ -33,6 +33,7 @@ const payload: DayPayload = {
   blocks: [],
   sessions: [],
   openSession: null,
+  markedOff: false,
   sealed: false,
   stats: { plannedMinutes: 0, workedMinutes: 0 },
   generatedAt: '2026-12-04T20:00:00.000Z',
@@ -350,6 +351,7 @@ const weekPayload: WeekPayload = {
   days: ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'].map(
     (day) => ({
       day,
+      markedOff: false,
       sealed: false,
       blocks: [],
       stats: { plannedMinutes: 0, workedMinutes: 0 },

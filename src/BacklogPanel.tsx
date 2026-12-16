@@ -744,6 +744,7 @@ function BacklogRow({
     y: number;
     target: { day: string; startMin: number; endMin: number } | null;
     sealed?: boolean;
+    off?: boolean;
   } | null>(null);
   const rowTarget = useRef<{ day: string; startMin: number; endMin: number } | null>(null);
   const didDragRef = useRef(false);
@@ -982,7 +983,13 @@ function BacklogRow({
       cancelOnEscape: true,
       onStart: () => {
         didDragRef.current = true;
-        setRowDrag({ x: event.clientX, y: event.clientY, target: null, sealed: false });
+        setRowDrag({
+          x: event.clientX,
+          y: event.clientY,
+          target: null,
+          sealed: false,
+          off: false,
+        });
         return true;
       },
       onMove: (sample) => {
@@ -992,9 +999,12 @@ function BacklogRow({
 
         let target: { day: string; startMin: number; endMin: number } | null = null;
         let sealed = false;
+        let off = false;
         if (grid) {
           if (grid.dataset.sealed === 'true') {
             sealed = true;
+          } else if (grid.dataset.off === 'true') {
+            off = true;
           } else {
             const rect = grid.getBoundingClientRect();
             target = backlogDropSlot({
@@ -1007,7 +1017,7 @@ function BacklogRow({
         }
         rowTarget.current = target;
         onDragPreview?.(target ? { title: item.title, ...target } : null);
-        setRowDrag({ x: sample.x, y: sample.y, target, sealed });
+        setRowDrag({ x: sample.x, y: sample.y, target, sealed, off });
       },
       onEnd: (_up, canceled) => {
         const target = rowTarget.current;
@@ -1436,9 +1446,11 @@ function BacklogRow({
               <span className="backlog-drag-ghost-time mono">
                 {rowDrag.sealed
                   ? 'This day is sealed'
-                  : rowDrag.target
-                    ? `${formatDayMinutes(rowDrag.target.startMin)} – ${formatDayMinutes(rowDrag.target.endMin)} · ${humanDayLabel(rowDrag.target.day, today)}`
-                    : 'Drop on the timeline to schedule'}
+                  : rowDrag.off
+                    ? 'This day is off — resume it first'
+                    : rowDrag.target
+                      ? `${formatDayMinutes(rowDrag.target.startMin)} – ${formatDayMinutes(rowDrag.target.endMin)} · ${humanDayLabel(rowDrag.target.day, today)}`
+                      : 'Drop on the timeline to schedule'}
               </span>
             </div>,
             document.body,

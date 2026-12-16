@@ -10,6 +10,7 @@ import {
 import { dayOf, isDayKey, minutesSinceDayStart } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 
 /**
  * The backlog is the one queue for blocks that ended without reaching done.
@@ -916,6 +917,7 @@ export function rescheduleBacklogItem(db, id, input, now = new Date()) {
   // `createBlock` does. Check before looking for a slot: the reason is the
   // seal, not "no room".
   if (isDaySealed(db, day)) return sealedDayFailure(day);
+  if (isDayMarkedOff(db, day)) return markedOffDayFailure(day);
 
   const duration = Math.max(0, item.endMin - item.startMin);
   if (duration < GRID_MINUTES) {

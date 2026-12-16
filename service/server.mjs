@@ -17,6 +17,11 @@ import {
 import { readDaySessions, rebuildSessions, startSession, stopSession } from './sessions.mjs';
 import { isDaySealed, recordInstallDay, sealDay, sealDueDays } from './seal.mjs';
 import {
+  isDayMarkedOff,
+  markDayOff,
+  unmarkDayOff,
+} from './off-days.mjs';
+import {
   IDEA_STATUSES,
   createIdea,
   findIdea,
@@ -62,6 +67,7 @@ const MONTH_PATH = /^\/api\/month\/([^/]+)$/;
 const COPY_DAY_PATH = /^\/api\/day\/([^/]+)\/copy$/;
 const LOG_PATH = /^\/api\/day\/([^/]+)\/log$/;
 const SEAL_PATH = /^\/api\/day\/([^/]+)\/seal$/;
+const DAY_OFF_PATH = /^\/(?:api\/)?day\/([^/]+)\/off$/;
 const EVENT_ANNOTATION_PATH = /^\/api\/events\/([^/]+)\/annotation$/;
 const EVENT_PATH = /^\/api\/events\/([^/]+)$/;
 const REBUILD_PATH = /^\/api\/day\/([^/]+)\/rebuild$/;
@@ -314,6 +320,8 @@ function dayPayload(db, dayKey, now = new Date()) {
     // A sealed day is read-only. The page needs the fact to disable its
     // controls; the service refuses writes either way.
     sealed: isDaySealed(db, dayKey),
+    // An explicit Off day is neutral for the streak and refuses new blocks.
+    markedOff: isDayMarkedOff(db, dayKey),
     stats: { plannedMinutes, workedMinutes },
     generatedAt: new Date().toISOString(),
   };
@@ -863,6 +871,82 @@ function handleSealDay(res, db, dayKey, now) {
     day: result.day,
     sealed: true,
     alreadySealed: result.alreadySealed,
+  });
+}
+
+/**
+ * Answer POST /api/day/:date/off. The body names whether the day is Off and
+ * whether blocks already on it should move to the backlog. A day with blocks
+ * answers 409 `day_has_blocks` (with `blockCount`) until the caller confirms
+ * with `movePlannedToBacklog: true`. The answer is the whole day payload plus
+ * the day key and the number of blocks moved.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @param {Date} now
+ */
+async function handleDayOff(req, res, db, dayKey, now = new Date()) {
+  if (!isDayKey(dayKey)) {
+    sendJson(res, 400, {
+      error: 'invalid_day',
+      detail: 'day must be a day key such as 2026-12-04.',
+    });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+  const input = body.value;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    sendFailure(res, req, { error: 'invalid_body', detail: 'Expected a JSON object.' });
+    return;
+  }
+  const record = /** @type {Record<string, unknown>} */ (input);
+  if (typeof record.off !== 'boolean') {
+    sendFailure(res, req, { error: 'invalid_off', detail: 'off must be true or false.' });
+    return;
+  }
+  if (
+    record.movePlannedToBacklog !== undefined &&
+    typeof record.movePlannedToBacklog !== 'boolean'
+  ) {
+    sendFailure(res, req, {
+      error: 'invalid_body',
+      detail: 'movePlannedToBacklog must be true or false.',
+    });
+    return;
+  }
+
+  const result = record.off
+    ? markDayOff(
+        db,
+        dayKey,
+        { movePlannedToBacklog: record.movePlannedToBacklog === true },
+        now,
+      )
+    : unmarkDayOff(db, dayKey, now);
+
+  if (!result.ok) {
+    sendJson(res, typeof result.status === 'number' ? result.status : 400, {
+      error: result.error,
+      detail: result.detail,
+      ...('blockCount' in result && typeof result.blockCount === 'number'
+        ? { blockCount: result.blockCount }
+        : {}),
+    });
+    return;
+  }
+
+  sendJson(res, 200, {
+    ...dayPayload(db, dayKey, now),
+    day: dayKey,
+    markedOff: result.markedOff,
+    movedToBacklog: result.movedToBacklog ?? 0,
   });
 }
 
@@ -1491,6 +1575,27 @@ async function handleRequest(req, res, db, context) {
       return;
     }
     handleSealDay(res, db, /** @type {string} */ (sealMatch[1]), context.now());
+    return;
+  }
+
+  const dayOffMatch = DAY_OFF_PATH.exec(pathname);
+  if (dayOffMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let offDay;
+    try {
+      offDay = decodeURIComponent(/** @type {string} */ (dayOffMatch[1]));
+    } catch {
+      sendJson(res, 400, {
+        error: 'invalid_day',
+        detail: 'day must be a day key such as 2026-12-04.',
+      });
+      return;
+    }
+    await handleDayOff(req, res, db, offDay, context.now());
     return;
   }
 

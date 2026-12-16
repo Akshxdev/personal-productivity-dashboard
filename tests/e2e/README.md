@@ -46,6 +46,8 @@ browser proofs:
   validation, accessible names and the running-session label.
 - `notes.spec.ts` — the Day Note drawer: open, markdown formatting, save,
   committed-state preview and reload persistence (ticket #55).
+- `off-day.spec.ts` — the explicit Off-day toggle, block-to-backlog confirm,
+  day guard, Activity Log sentence, and month/week marks.
 - `stitch-edge-cases.spec.ts` — drag/resize/Escape on the Day grid, drag to
   backlog, populated rails without scrollbars, habits modal and backlog detail.
 

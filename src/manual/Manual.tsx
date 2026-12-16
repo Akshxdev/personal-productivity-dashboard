@@ -268,6 +268,7 @@ function previewHabitsPayload(today: string): HabitsPayload {
     return {
       day,
       scheduled: true,
+      markedOff: false,
       sealed: index < 6,
       clean: index === 4 || index === 5,
       judged: index < 6,

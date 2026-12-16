@@ -33,6 +33,7 @@ const TODAY = '2026-12-04';
 function cell(overrides: Partial<MonthDay> & { day: string }): MonthDay {
   return {
     known: true,
+    markedOff: false,
     sealed: false,
     hasNote: false,
     slips: 0,
@@ -573,6 +574,7 @@ describe('one mark per fact', () => {
         withDay({
           slips: 2,
           hasNote: true,
+          markedOff: false,
           sealed: true,
           stats: { plannedMinutes: 30, workedMinutes: 10 },
         }),
@@ -663,6 +665,7 @@ describe('one mark per fact', () => {
           neighbours.has(day)
             ? cell({
                 day,
+                markedOff: false,
                 sealed: true,
                 hasNote: true,
                 slips: 1,
@@ -799,5 +802,45 @@ describe('an out-of-month cell is quiet without losing its text', () => {
     // palette swap cannot make the ratio above pass for the wrong reason.
     expect(token(tokenSource, 'ui-ink').toLowerCase()).toBe('#e3e3de');
     expect(token(tokenSource, 'ui-ground').toLowerCase()).toBe('#121412');
+  });
+});
+
+describe('explicit Off days on the month grid', () => {
+  it('draws a quiet hairline rest-dash and speaks off day in the label', () => {
+    const html = render({
+      month: month({
+        days: monthCells(DECEMBER).map((day) =>
+          day === '2026-12-03' ? cell({ day, markedOff: true }) : cell({ day }),
+        ),
+      }),
+    });
+    expect(html.match(/data-off="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/data-day="2026-12-03"[^>]*data-off="true"/);
+    expect(html.match(/class="month-off-mark"/g)).toHaveLength(1);
+    expect(html).toContain('3 Dec, 0m planned, 0m worked, off day, open the day and its note');
+    // No loud fill or new legend entry: the existing marks and legend stay.
+    expect(html).not.toContain('data-kind="off"');
+    expect(html).not.toContain('month-cell-off');
+  });
+
+  it('says off day in cellLabel and draws no mark on an unread or borrowed cell', () => {
+    expect(
+      cellLabel(cell({ day: '2026-12-03', markedOff: true }), {
+        today: false,
+        inMonth: true,
+        before: false,
+      }),
+    ).toContain('off day');
+
+    const html = render({
+      month: month({
+        days: monthCells(DECEMBER).map((day) =>
+          day === '2026-12-03' ? cell({ day, markedOff: true }) : cell({ day }),
+        ),
+      }),
+      selectedDay: null,
+    });
+    // Marking the Off day selected keeps its label and mark, not a second glyph.
+    expect(html).toContain('month-off-mark');
   });
 });

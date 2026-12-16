@@ -3,6 +3,7 @@ import { findBlock } from './blocks.mjs';
 import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 import {
   markQueuedConsumedInTransaction,
   readPendingQueue,
@@ -331,6 +332,7 @@ export function startSession(db, blockId, now = new Date()) {
       // A sealed day is over: nothing new starts on it. Stopping is still
       // allowed, or a session open at midnight could never be closed.
       if (isDaySealed(db, day)) return sealedDayFailure(day);
+      if (isDayMarkedOff(db, day)) return markedOffDayFailure(day);
 
       const running = findOpenSession(db);
       if (running) {

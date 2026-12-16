@@ -132,6 +132,7 @@ export function emptyWeek(dayKey: string): WeekPayload {
   const days: WeekDay[] = Array.from({ length: WEEK_LENGTH }, (_, index) => ({
     day: addDays(start, index),
     sealed: false,
+    markedOff: false,
     blocks: [],
     stats: { plannedMinutes: 0, workedMinutes: 0 },
   }));
@@ -282,6 +283,9 @@ export function copyPlanRefusal(
   const target = days.find((day) => day.day === to) ?? null;
   if (target?.sealed) {
     return `${columnLabel(to)} is sealed. A sealed day cannot be changed.`;
+  }
+  if (target?.markedOff) {
+    return `${columnLabel(to)} is off. Resume the day before scheduling blocks on it.`;
   }
   return null;
 }

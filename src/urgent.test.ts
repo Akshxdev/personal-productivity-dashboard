@@ -14,6 +14,7 @@ const day: DayPayload = {
   blocks: [],
   sessions: [],
   openSession: null,
+  markedOff: false,
   sealed: false,
   stats: { plannedMinutes: 0, workedMinutes: 0 },
   generatedAt: '2026-12-04T12:00:00.000Z',

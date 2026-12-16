@@ -3,6 +3,7 @@ import { DAY_MINUTES, GRID_MINUTES, validateRange, validateTitle } from './block
 import { dayOf, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
+import { isDayMarkedOff, markedOffDayFailure } from './off-day-state.mjs';
 
 /**
  * Ideas are a standing surface: a title, a body, a status and an action-taken
@@ -797,6 +798,7 @@ export function pickIdea(db, id, input, now = new Date()) {
   // Refuse before looking for a slot: a sealed day is the reason, not "no
   // room", even when it happens to be full.
   if (isDaySealed(db, day)) return sealedDayFailure(day);
+  if (isDayMarkedOff(db, day)) return markedOffDayFailure(day);
 
   const existing = db
     .prepare('SELECT start_min, end_min FROM blocks WHERE day = ?')
@@ -824,6 +826,7 @@ export function pickIdea(db, id, input, now = new Date()) {
   const written = transact(db, () => {
     // Picking an idea puts a block on the day, so a sealed day refuses it.
     if (isDaySealed(db, day)) return sealedDayFailure(day);
+    if (isDayMarkedOff(db, day)) return markedOffDayFailure(day);
 
     appendEvent(db, {
       at,
