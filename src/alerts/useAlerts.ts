@@ -66,6 +66,8 @@ export interface PageAlerts {
   /** Preview active alert channels on demand from settings. */
   sendTestAlert: () => void;
   dismiss: () => void;
+  /** Clear every waiting alert at once. */
+  dismissAll: () => void;
 }
 
 function titleOf(alert: InPageAlert): { title: string; body: string } {
@@ -221,6 +223,10 @@ export function usePageAlerts(input: PageAlertInput): PageAlerts {
     setQueue((previous) => previous.slice(1));
   }, []);
 
+  const dismissAll = useCallback(() => {
+    setQueue([]);
+  }, []);
+
   return {
     alert: queue[0] ?? null,
     pending: queue.length,
@@ -232,5 +238,6 @@ export function usePageAlerts(input: PageAlertInput): PageAlerts {
     requestNotifications,
     sendTestAlert,
     dismiss,
+    dismissAll,
   };
 }
