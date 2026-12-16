@@ -17,7 +17,8 @@ import type { InPageAlert } from './schedule';
  * The banner is the alert itself: polite, because a block starting is news, not
  * an interruption of what a person is doing. It carries the block's title and
  * its planned window, and one Dismiss button; the rest wait their turn behind
- * it rather than vanishing unread.
+ * it rather than vanishing unread, with Dismiss all offered once more than one
+ * waits.
  *
  * The control is the three settings the ticket asks for: alerts on or off, the
  * chime on or off, and browser notifications, which are asked for only when
@@ -47,13 +48,20 @@ export interface AlertsBannerProps {
   /** How many lines are waiting, including the one shown. */
   pending: number;
   onDismiss: () => void;
+  /** Clear every waiting alert at once, offered only when more than one waits. */
+  onDismissAll?: () => void;
 }
 
 /**
  * The banner's empty state is no banner: a page with nothing to say says
  * nothing, rather than drawing a strip that is usually blank.
  */
-export function AlertsBanner({ alert, pending, onDismiss }: AlertsBannerProps) {
+export function AlertsBanner({
+  alert,
+  pending,
+  onDismiss,
+  onDismissAll,
+}: AlertsBannerProps) {
   if (!alert) return null;
 
   const isTest = alert.test === true;
@@ -89,6 +97,16 @@ export function AlertsBanner({ alert, pending, onDismiss }: AlertsBannerProps) {
         >
           Dismiss
         </button>
+        {pending > 1 && onDismissAll ? (
+          <button
+            type="button"
+            className="alerts-banner-dismiss-all"
+            onClick={onDismissAll}
+            aria-label="Dismiss all alerts"
+          >
+            Dismiss all
+          </button>
+        ) : null}
       </span>
     </div>
   );

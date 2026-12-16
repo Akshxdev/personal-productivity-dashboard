@@ -39,6 +39,35 @@ describe('AlertsBanner', () => {
       <AlertsBanner alert={alert} pending={3} onDismiss={() => undefined} />,
     );
     expect(html).toContain('2 more waiting');
+    expect(html).not.toContain('alerts-banner-dismiss-all');
+  });
+
+  it('offers Dismiss all only when more than one alert waits and the handler is given', () => {
+    const several = renderToStaticMarkup(
+      <AlertsBanner
+        alert={alert}
+        pending={3}
+        onDismiss={() => undefined}
+        onDismissAll={() => undefined}
+      />,
+    );
+    expect(several).toContain('2 more waiting');
+    expect(several).toContain('class="alerts-banner-dismiss-all"');
+    expect(several).toContain('aria-label="Dismiss all alerts"');
+    expect(several).toContain('>Dismiss all</button>');
+    expect(several).toContain('class="alerts-banner-dismiss"');
+
+    const single = renderToStaticMarkup(
+      <AlertsBanner
+        alert={alert}
+        pending={1}
+        onDismiss={() => undefined}
+        onDismissAll={() => undefined}
+      />,
+    );
+    expect(single).not.toContain('Dismiss all');
+    expect(single).not.toContain('more waiting');
+    expect(single).toContain('class="alerts-banner-dismiss"');
   });
 
   it('reads a catch-up as a block already under way, not as a late start', () => {

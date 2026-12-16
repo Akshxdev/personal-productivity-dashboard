@@ -991,6 +991,7 @@ export function Shell() {
         alert={pageAlerts.alert}
         pending={pageAlerts.pending}
         onDismiss={pageAlerts.dismiss}
+        onDismissAll={pageAlerts.dismissAll}
       />
       <TabsPanel className="shell-view" value="day">
         <DaySurface

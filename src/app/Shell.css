@@ -860,6 +860,7 @@
   .shell-sheet-close,
   .shell-tool,
   .alerts-banner-dismiss,
+  .alerts-banner-dismiss-all,
   .alerts-control-button,
   .alerts-control-field [data-slot='switch'],
   .alerts-control-field [data-slot='switch-thumb'],
@@ -1787,12 +1788,16 @@
 
 .alerts-banner-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-space-2);
+  min-inline-size: 0;
+  max-inline-size: 100%;
   margin-inline-start: auto;
 }
 
-.alerts-banner-dismiss {
+.alerts-banner-dismiss,
+.alerts-banner-dismiss-all {
   padding: var(--ui-space-1) var(--ui-space-2);
   border: 1px solid var(--ui-hairline);
   border-radius: var(--ui-radius-sm);
@@ -1800,6 +1805,7 @@
   color: var(--ui-ink);
   font: inherit;
   font-size: var(--ui-type-meta);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -1808,8 +1814,16 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .alerts-banner-dismiss:hover {
+  .alerts-banner-dismiss:hover,
+  .alerts-banner-dismiss-all:hover {
     background: var(--ui-panel);
+  }
+}
+
+@media (max-width: 540px) {
+  .alerts-banner-actions {
+    inline-size: 100%;
+    margin-inline-start: 0;
   }
 }
 
