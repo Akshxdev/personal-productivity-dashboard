@@ -64,6 +64,7 @@ describe('Cloudflare _headers', () => {
     const llms = readFileSync(llmsPath, 'utf8');
     expect(llms.length).toBeGreaterThan(200);
     expect(llms).toContain('@mcp-b/webmcp-local-relay@latest');
+    expect(llms).toContain('/dashboard');
     expect(llms).toContain('ws://127.0.0.1:9333');
     expect(llms).toContain('Allow AI agent access');
     expect(llms).toContain("actor: 'agent'");

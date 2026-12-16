@@ -33,15 +33,16 @@ Any other MCP client that launches stdio servers can use the JSON above.
 
 ### 2. Keep a dashboard tab open
 
-The relay listens on WebSocket port 9333 (`ws://127.0.0.1:9333`) and bridges to
-the dashboard tab open in your browser. A background tab works; a closed tab
-cannot be reached. With no dashboard tab open, the tools are unavailable until
-one is.
+Open the dashboard at `/dashboard` in your browser and keep that tab open. The
+relay listens on WebSocket port 9333 (`ws://127.0.0.1:9333`) and bridges to the
+dashboard tab. A background tab works; a closed tab cannot be reached. With no
+dashboard tab open, the tools are unavailable until one is.
 
 ### 3. Allow AI agent access in the dashboard
 
-In the dashboard, open "Connect AI Agent" and turn on "Allow AI agent access".
-That opt-in registers the domain tools and mounts the local relay.
+In the dashboard at `/dashboard`, open "Connect AI Agent" and turn on "Allow AI
+agent access". That opt-in registers the domain tools and mounts the local
+relay.
 
 ## Tools and safety
 
