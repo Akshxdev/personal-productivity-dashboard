@@ -12,6 +12,12 @@ import { defineConfig, devices } from '@playwright/test';
 const env =
   (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
+if (!env.PPD_E2E_BASE_URL && env.PPD_E2E_ALLOW_DIRECT !== '1') {
+  throw new Error(
+    'Missing PPD_E2E_BASE_URL. Run "npm run e2e -- [spec]" (or pass PPD_E2E_ALLOW_DIRECT=1).',
+  );
+}
+
 const catalog = {
   chromium: devices['Desktop Chrome'],
   firefox: devices['Desktop Firefox'],

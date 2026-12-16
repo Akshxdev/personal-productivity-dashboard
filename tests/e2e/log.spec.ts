@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { FIXED_NOW, freezeClock } from './support';
 import { DAY_START_HOUR } from '../../service/day.mjs';
 
 /**
@@ -41,6 +42,7 @@ interface WindowWithLog {
 
 /** Skip the manual and remember the worker's boot, the same way the gates do. */
 async function prepare(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript((key: string) => {
     try {
       localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
@@ -173,7 +175,7 @@ test.describe('the log drawer', () => {
     // frame behind the drawer is inert, so the write comes through the data
     // worker (the same commit path another surface or tab uses), not by
     // reaching behind the dialog.
-    const today = dayKey(new Date());
+    const today = dayKey(FIXED_NOW);
     const dayPlan = await engineAsk<{ blocks?: Array<{ startMin: number; endMin: number }> }>(
       page,
       { type: 'request', method: 'GET', path: `/api/day/${today}` },
@@ -257,7 +259,7 @@ test.describe('the log drawer', () => {
     const log = await engineAsk<{ entries?: Array<{ sentence?: string }> }>(page, {
       type: 'request',
       method: 'GET',
-      path: `/api/day/${dayKey(new Date())}/log`,
+      path: `/api/day/${dayKey(FIXED_NOW)}/log`,
     });
     expect(log.entries?.map((entry) => entry.sentence)).toContain('The hard part');
 
@@ -284,7 +286,7 @@ test.describe('the log drawer', () => {
     await prepare(context);
     await openApp(page);
 
-    const today = dayKey(new Date());
+    const today = dayKey(FIXED_NOW);
     const [year, month, day] = today.split('-').map(Number);
     // 09:00 on the calendar day before the app's today: an instant that
     // belongs to that day under the 05:00 boundary.
@@ -360,6 +362,7 @@ test.describe('the log drawer', () => {
     // The page falls back to the local service over HTTP, which is not running
     // in this suite. Both transports are down: the drawer must say the record
     // could not be read, and must not claim a service answered with nonsense.
+    await freezeClock(context);
     await context.addInitScript((key: string) => {
       try {
         localStorage.setItem(key, '2026-01-01T00:00:00.000Z');

@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { freezeClock } from './support';
 
 /**
  * The four browser gates from spec v2, Testing item 2:
@@ -39,6 +40,7 @@ interface JournalRow {
 
 /** Make the manual skippable, and remember the worker's `ready` report. */
 async function installGates(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript(() => {
     try {
       localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
