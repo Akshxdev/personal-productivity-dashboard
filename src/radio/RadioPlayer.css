@@ -214,7 +214,7 @@
 
 .radio-station {
   display: inline-flex;
-  flex: 1 1 72px;
+  flex: 2 1 108px;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -318,7 +318,7 @@
 
 .radio-volume {
   display: inline-flex;
-  flex: 1 1 56px;
+  flex: 0 1 78px;
   flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
@@ -330,7 +330,7 @@
   min-width: 0;
   min-inline-size: 0;
   inline-size: 100%;
-  max-inline-size: 72px;
+  max-inline-size: 48px;
   height: 18px;
   min-block-size: var(--ui-space-5);
   margin: 0;
