@@ -28,6 +28,22 @@ const PERSIST_SENTENCE: Record<StorageEngine['persist'], string> = {
   asking: 'Waiting for browser answer…',
 };
 
+const PERSIST_BADGE: Record<StorageEngine['persist'], string> = {
+  reading: 'Reading…',
+  persisted: 'Protected',
+  'best-effort': 'Best-effort',
+  unsupported: 'Unsupported',
+  asking: 'Checking…',
+};
+
+const PERSIST_HELP =
+  'Browsers decide silently without a popup — bookmarking this page usually enables protection. Export backups regularly.';
+
+/** A count a person reads, with the singular where it belongs. */
+export function eventCountLabel(count: number): string {
+  return count === 1 ? '1 event' : `${count} events`;
+}
+
 const FOLDER_SENTENCE: Record<StorageEngine['folder'], string> = {
   unsupported: 'Automatic folder backup is not supported here.',
   none: 'No backup folder chosen yet.',
@@ -115,13 +131,13 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
           ? 'Not read yet.'
           : facts.eventCount === 0
             ? 'No events yet.'
-            : `${facts.eventCount} events`;
+            : eventCountLabel(facts.eventCount);
 
   const lastExportAt = formatWhen(storage.preferences.lastExportAt);
 
   const persistCheckLabel =
     storage.persistChecks > 0
-      ? `Checked at ${formatCheckTime(storage.persistCheckedAt) ?? 'just now'} (attempt ${storage.persistChecks}) · `
+      ? `Checked ${formatCheckTime(storage.persistCheckedAt) ?? 'just now'} (attempt ${storage.persistChecks}) · `
       : null;
   const showPersistAction =
     storage.supportsPersist &&
@@ -129,9 +145,13 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
   const persistActionLabel =
     storage.persist === 'asking'
       ? 'Checking…'
-      : storage.persistNote !== null || storage.persistChecks > 0
-        ? 'Check browser protection again'
-        : 'Ask the browser to keep it';
+      : storage.persistChecks > 0 || storage.persistNote !== null
+        ? 'Re-check protection'
+        : 'Request persistent storage';
+  const showPersistHelp =
+    storage.persist === 'best-effort' &&
+    storage.persistNote === null &&
+    storage.persistChecks === 0;
 
   // The calendar snapshot is a one-way `.ics` export of whatever view is open:
   // Day or Week. Cadence has no snapshot, and a view that has not loaded yet
@@ -162,18 +182,18 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         <h3 className="storage-title" id="storage-where">
           Local data
         </h3>
-        <dl className="storage-facts-grid">
-          <div className="storage-stat">
-            <dt>Items</dt>
+        <dl className="storage-facts">
+          <div className="storage-fact-row">
+            <dt>Events</dt>
             <dd>{countSentence}</dd>
           </div>
-          <div className="storage-stat">
+          <div className="storage-fact-row">
             <dt>Span</dt>
             <dd>
               {facts === null ? '—' : formatSpan(facts.firstDay, facts.lastDay)}
             </dd>
           </div>
-          <div className="storage-stat">
+          <div className="storage-fact-row">
             <dt>Used</dt>
             <dd>
               {storage.usageBytes === 0 && facts !== null && facts.eventCount > 0
@@ -184,16 +204,17 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         </dl>
         <div className="storage-safety">
           <p className="storage-safety-line">
-            <span className="storage-safety-label">Safety</span>
+            <span className="storage-safety-label">Protection</span>
             <span
-              className="storage-safety-status"
+              className="storage-safety-badge"
               data-persist={storage.persist}
               ref={persistStatusRef}
               tabIndex={-1}
             >
-              {PERSIST_SENTENCE[storage.persist]}
+              {PERSIST_BADGE[storage.persist]}
             </span>
           </p>
+          <p className="storage-safety-sentence">{PERSIST_SENTENCE[storage.persist]}</p>
           {showPersistAction ? (
             <button
               type="button"
@@ -212,11 +233,9 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
             )}
             {storage.persistNote}
           </p>
-        ) : (
-          <p className="storage-hint">
-            Clearing site data deletes everything here — export backups regularly.
-          </p>
-        )}
+        ) : showPersistHelp ? (
+          <p className="storage-hint storage-persist-help">{PERSIST_HELP}</p>
+        ) : null}
       </section>
 
       <section className="storage-block" aria-labelledby="storage-export">
@@ -237,7 +256,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         <div className="storage-actions">
           <button
             type="button"
-            className="storage-action"
+            className="storage-action storage-action-primary"
             onClick={storage.runExport}
             disabled={storage.exportBusy}
             ref={exportNowRef}
@@ -331,7 +350,11 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
                 : `It has been ${storage.nudgeDays} days since your last backup.`}
             </p>
             <div className="storage-actions">
-              <button type="button" className="storage-action" onClick={storage.runExport}>
+              <button
+                type="button"
+                className="storage-action storage-action-primary"
+                onClick={storage.runExport}
+              >
                 Export now
               </button>
               <button
@@ -396,11 +419,11 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         {storage.importPreview === null ? null : (
           <div className="storage-preview" ref={previewRef} tabIndex={-1}>
             <p className="storage-fact-line">
-              Incoming: <strong>{storage.importPreview.eventCount} events</strong> ·{' '}
+              Incoming: <strong>{eventCountLabel(storage.importPreview.eventCount)}</strong> ·{' '}
               {formatSpan(storage.importPreview.firstTs, storage.importPreview.lastTs)}
             </p>
             <p className="storage-fact-line">
-              Current: <strong>{facts?.eventCount ?? 0} events</strong> ·{' '}
+              Current: <strong>{eventCountLabel(facts?.eventCount ?? 0)}</strong> ·{' '}
               {formatSpan(facts?.firstDay ?? null, facts?.lastDay ?? null)}
             </p>
             <p className="storage-hint">
@@ -414,7 +437,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
                 onClick={storage.confirmImport}
                 disabled={storage.importBusy}
               >
-                Replace everything · {storage.importPreview.eventCount} events
+                Replace everything · {eventCountLabel(storage.importPreview.eventCount)}
               </button>
               <button
                 type="button"
@@ -565,7 +588,11 @@ export function StorageBanners({ storage }: StoragePanelProps) {
           : `Last export ${storage.lastExportLabel}. A cleared browser takes every event with it.`}
       </span>
       <span className="storage-banner-actions">
-        <button type="button" className="storage-action" onClick={storage.runExport}>
+        <button
+          type="button"
+          className="storage-action storage-action-primary"
+          onClick={storage.runExport}
+        >
           Export now
         </button>
         <button

@@ -137,7 +137,7 @@ export const WIPE_WORD = 'wipe';
  * than silently flipping back to best-effort.
  */
 export const PERSIST_DECLINED_NOTE =
-  'The browser declined persistent storage right now (browsers often grant it automatically once bookmarked or used repeatedly). Export backups regularly.';
+  'Browser declined persistent storage silently (Chrome/Brave decide without a popup — bookmarking or repeated visits usually grant it). Export backups regularly.';
 
 /** The note an explicit request leaves behind, or null when it was granted. */
 export function persistNoteAfter(granted: boolean): string | null {

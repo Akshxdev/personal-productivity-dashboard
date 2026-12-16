@@ -86,7 +86,7 @@ function render(
 }
 
 describe('where the data is', () => {
-  it('names the count, the span and the space, and what deletes it', () => {
+  it('names the count, the span and the space as hairline rows', () => {
     const html = render();
     expect(html).toContain('132 events');
     expect(html).not.toContain('to seq 132');
@@ -94,10 +94,11 @@ describe('where the data is', () => {
     // asserted here; `formatSpan` has its own test for the words.
     expect(html).toContain('2026 → ');
     expect(html).toContain('2.3 MB');
-    expect(html).toContain('Clearing site data deletes everything here — export backups regularly.');
-    expect(html).toContain('storage-facts-grid');
-    expect(html.match(/class="storage-stat"/g)).toHaveLength(3);
-    expect(html).toContain('<dt>Items</dt>');
+    expect(html).toContain('class="storage-facts"');
+    expect(html).not.toContain('storage-facts-grid');
+    expect(html).not.toContain('storage-stat');
+    expect(html.match(/class="storage-fact-row"/g)).toHaveLength(3);
+    expect(html).toContain('<dt>Events</dt>');
     expect(html).toContain('<dt>Span</dt>');
     expect(html).toContain('<dt>Used</dt>');
   });
@@ -117,25 +118,53 @@ describe('where the data is', () => {
     expect(unreadable).toContain('Could not be read');
     expect(unreadable).toContain('the data worker did not answer');
   });
+
+  it('uses singular grammar for one event and plural for more', () => {
+    const one = render({
+      facts: {
+        eventCount: 1,
+        lastSeq: 1,
+        firstDay: '2026-12-01T08:00:00.000Z',
+        lastDay: '2026-12-01T09:00:00.000Z',
+      },
+    });
+    expect(one).toContain('1 event');
+    expect(one).not.toContain('1 events');
+    expect(one).not.toContain('0 events');
+
+    const none = render({
+      facts: { eventCount: 0, lastSeq: 0, firstDay: null, lastDay: null },
+    });
+    expect(none).toContain('No events yet');
+    expect(none).not.toContain('0 events');
+    expect(render()).toContain('132 events');
+  });
 });
 
 describe('the persist() status', () => {
   it('says what a granted promise means and offers nothing to ask for', () => {
     const html = render({ persist: 'persisted' });
+    expect(html).toContain('Protection');
+    expect(html).toContain('>Protected</span>');
     expect(html).toContain('Protected from automatic browser cleanup');
-    expect(html).not.toContain('Ask the browser to keep it');
+    expect(html).toContain('data-persist="persisted"');
+    expect(html).not.toContain('Request persistent storage');
   });
 
   it('says what best-effort means and offers the one-click request', () => {
     const html = render({ persist: 'best-effort' });
+    expect(html).toContain('>Best-effort</span>');
     expect(html).toContain('May be cleared if disk space runs low');
-    expect(html).toContain('Ask the browser to keep it');
+    expect(html).toContain('Request persistent storage');
+    expect(html).toContain('Browsers decide silently without a popup');
+    expect(html).toContain('bookmarking this page usually enables protection');
   });
 
   it('does not offer a request the browser cannot answer', () => {
     const html = render({ persist: 'unsupported', supportsPersist: false });
+    expect(html).toContain('>Unsupported</span>');
     expect(html).toContain('Browser cleanup protection is unsupported');
-    expect(html).not.toContain('Ask the browser to keep it');
+    expect(html).not.toContain('Request persistent storage');
   });
 
   it('answers a declined request with the note and keeps a way to check again', () => {
@@ -147,29 +176,28 @@ describe('the persist() status', () => {
     });
     expect(html).toContain('The browser declined persistent storage right now.');
     expect(html).toContain('role="status"');
-    expect(html).toContain('Checked at ');
+    expect(html).toContain('storage-persist-note');
+    expect(html).toContain('Checked ');
     expect(html).toContain('(attempt 2)');
-    expect(html).toContain('Check browser protection again');
-    expect(html).not.toContain('Ask the browser to keep it');
-    // The declined note is the only explanation: no duplicate "Clearing site
-    // data ... export regularly" paragraph beneath it.
-    expect(html).not.toContain('Clearing site data');
-    expect(html.match(/export backups regularly/gi)).toBeNull();
+    expect(html).toContain('Re-check protection');
+    expect(html).not.toContain('Request persistent storage');
+    expect(html).not.toContain('Browsers decide silently');
   });
 
-  it('offers no note before the browser has been asked', () => {
+  it('offers the silent-decision explanation before the first click', () => {
     const html = render({ persist: 'best-effort', persistNote: null });
     expect(html).not.toContain('role="status"');
-    expect(html).toContain('Ask the browser to keep it');
-    expect(html).toContain('Clearing site data deletes everything here — export backups regularly.');
+    expect(html).toContain('Request persistent storage');
+    expect(html).toContain('Browsers decide silently without a popup — bookmarking this page usually enables protection. Export backups regularly.');
   });
 
   it('disables the action and says Checking while waiting for the browser', () => {
     const html = render({ persist: 'asking' });
+    expect(html).toContain('>Checking…</span>');
     expect(html).toContain('Waiting for browser answer…');
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Checking…<\/button>/);
-    expect(html).not.toContain('Ask the browser to keep it');
-    expect(html).not.toContain('Check browser protection again');
+    expect(html).not.toContain('Request persistent storage');
+    expect(html).not.toContain('Re-check protection');
   });
 });
 
@@ -225,6 +253,17 @@ describe('the last export', () => {
     });
     expect(three).toContain('Last export: <strong>3 days ago</strong>');
     expect(three).toContain('Export now');
+  });
+
+  it('styles Export now as the warm-amber primary action', () => {
+    const html = render();
+    expect(html).toMatch(
+      /<button[^>]*class="storage-action storage-action-primary"[^>]*>Export now<\/button>/,
+    );
+    const nudge = render({ nudge: true, supportsFolder: false, daysSinceExport: 20 });
+    expect(nudge).toMatch(
+      /<button[^>]*class="storage-action storage-action-primary"[^>]*>Export now<\/button>/,
+    );
   });
 
   it('reports what was written, and a failure as a failure', () => {
@@ -308,6 +347,22 @@ describe('import', () => {
     expect(html).toContain('<strong>132 events</strong>');
     expect(html).toContain('Replace everything · 41 events');
     expect(html).toContain('backup-2026-12-01.zip');
+  });
+
+  it('uses singular grammar for a one-event archive', () => {
+    const html = render({
+      importPreview: {
+        filename: 'backup-2026-12-01.zip',
+        eventCount: 1,
+        lastSeq: 1,
+        exportedAt: '2026-12-01T18:00:00.000Z',
+        firstTs: '2026-12-01T17:00:00.000Z',
+        lastTs: '2026-12-01T17:00:00.000Z',
+      },
+    });
+    expect(html).toContain('<strong>1 event</strong>');
+    expect(html).toContain('Replace everything · 1 event</button>');
+    expect(html).not.toContain('1 events');
   });
 
   it('reports a refusal and says the record was not replaced', () => {
