@@ -87,7 +87,7 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('Let an AI assistant read and schedule blocks directly on this tab.');
     expect(html).toContain('data-status="off"');
     expect(html).toContain('WebMCP bridge · Off');
-    expect(html).toContain('Turn on to let external or local AI agents access this tab.');
+    expect(html).toContain('Turn on to let external and browser-native AI agents use this tab.');
     expect(html).not.toContain('polyfill');
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
@@ -95,7 +95,7 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('aria-label="Close"');
     expect(html).toContain('data-slot="switch"');
     expect(html).toContain('data-slot="switch-thumb"');
-    expect(html).toContain('Connect an external or local AI agent');
+    expect(html).toContain('Connect an external AI agent');
     expect(html).not.toContain('Give this to your agent');
     expect(html).toContain('agent-dialog-command-box');
     expect(html).toContain('agent-dialog-command-text');
@@ -127,7 +127,7 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
     expect(html).toContain(
-      'Ready for external or local AI agents while this tab stays open.',
+      'Ready for external and browser-native AI agents (works in the background until closed).',
     );
     expect(html).not.toContain('polyfill');
   });
@@ -143,8 +143,8 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
     expect(html).not.toContain('data-status="native"');
-    expect(html).not.toContain('Native + Relay');
-    expect(html).not.toContain('Native AI ready');
+    expect(html).not.toContain('Browser AI + Relay');
+    expect(html).not.toContain('Browser AI detected');
   });
 
   it('reports native browser AI as active or merely ready', () => {
@@ -156,9 +156,9 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const activeHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(activeHtml).toContain('data-status="native"');
-    expect(activeHtml).toContain('WebMCP · Active (Native + Relay)');
+    expect(activeHtml).toContain('WebMCP · Active (Browser AI + Relay)');
     expect(activeHtml).toContain(
-      'Browser AI and local MCP agents can use this tab while it stays open.',
+      'Ready for browser-native and external AI agents (works in the background until closed).',
     );
     expect(activeHtml).not.toContain('polyfill');
 
@@ -170,9 +170,9 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const detectedHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(detectedHtml).toContain('data-status="off"');
-    expect(detectedHtml).toContain('WebMCP · Off (Native AI ready)');
+    expect(detectedHtml).toContain('WebMCP · Off (Browser AI detected)');
     expect(detectedHtml).toContain(
-      'Turn on to let your browser AI and external MCP agents use this tab.',
+      'Turn on to let browser-native and external AI agents use this tab.',
     );
     expect(detectedHtml).not.toContain('polyfill');
   });

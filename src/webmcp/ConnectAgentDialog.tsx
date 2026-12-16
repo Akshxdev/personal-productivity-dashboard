@@ -91,27 +91,27 @@ function statusFor(
     if (enabled) {
       return {
         kind: 'native',
-        label: 'WebMCP · Active (Native + Relay)',
-        hint: 'Browser AI and local MCP agents can use this tab while it stays open.',
+        label: 'WebMCP · Active (Browser AI + Relay)',
+        hint: 'Ready for browser-native and external AI agents (works in the background until closed).',
       };
     }
     return {
       kind: 'off',
-      label: 'WebMCP · Off (Native AI ready)',
-      hint: 'Turn on to let your browser AI and external MCP agents use this tab.',
+      label: 'WebMCP · Off (Browser AI detected)',
+      hint: 'Turn on to let browser-native and external AI agents use this tab.',
     };
   }
   if (enabled) {
     return {
       kind: 'relay',
       label: 'WebMCP bridge · Active',
-      hint: 'Ready for external or local AI agents while this tab stays open.',
+      hint: 'Ready for external and browser-native AI agents (works in the background until closed).',
     };
   }
   return {
     kind: 'off',
     label: 'WebMCP bridge · Off',
-    hint: 'Turn on to let external or local AI agents access this tab.',
+    hint: 'Turn on to let external and browser-native AI agents use this tab.',
   };
 }
 
@@ -307,7 +307,7 @@ export function ConnectAgentDialog({
         <div className="agent-dialog-command">
           <p className="agent-dialog-command-label">
             <Icon name="agent" size={16} className="agent-dialog-command-icon" />
-            <span>Connect an external or local AI agent</span>
+            <span>Connect an external AI agent</span>
           </p>
           <div className="agent-dialog-command-box">
             <code className="agent-dialog-command-text">{llmsCommand}</code>
