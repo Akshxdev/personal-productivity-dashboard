@@ -868,6 +868,9 @@
   .shell-day-nav-today,
   .shell-mark-retry,
   .shell-urgent-btn,
+  .shell-now-jump,
+  .shell-scroll-thumb,
+  .shell-scroll-rail,
   .urgent-dialog .quick-start-cancel,
   .urgent-dialog .quick-start-go,
   .backlog-preset-btn,
@@ -916,6 +919,16 @@
   min-inline-size: 0;
 }
 
+.shell-day-scroll-wrap {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 .shell-day-scroll {
   --scrollbar-thumb: var(--ui-line-strong);
   --scrollbar-track: transparent;
@@ -929,6 +942,47 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* Custom timeline scroll indicator: a quiet 4px rail on the right edge that
+   never intercepts pointer events; the thumb track follows via transform. */
+.shell-scroll-rail {
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-end: 2px;
+  inline-size: 4px;
+  border-radius: 999px;
+  background: var(--ui-hairline);
+  pointer-events: none;
+}
+
+.shell-scroll-rail[data-visible='false'] {
+  display: none;
+}
+
+.shell-scroll-thumb {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--ui-line-strong);
+  opacity: 0.55;
+  transform-origin: top center;
+  transition:
+    transform var(--ui-motion-fast) var(--ui-ease-out),
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-day-scroll-wrap:hover .shell-scroll-thumb {
+    background: var(--ui-line-strong);
+    opacity: 0.85;
+  }
+}
+
+.shell-day-scroll-wrap[data-scrolling='true'] .shell-scroll-thumb {
+  background: var(--ui-accent);
+  opacity: 1;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1074,6 +1128,40 @@
   font-size: var(--ui-type-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* Jump back to the current-time line when it has scrolled out of view. */
+.shell-now-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-block-size: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shell-now-jump-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-now-jump:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
 }
 
 /* Right-rail Focus Timer card (Stitch-inspired boundary above Backlog) */
@@ -3489,5 +3577,13 @@
 @media (prefers-reduced-motion: reduce) {
   .shell[data-arriving='true'] .shell-frame {
     animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-now-jump,
+  .shell-scroll-thumb,
+  .shell-scroll-rail {
+    transition: none;
   }
 }

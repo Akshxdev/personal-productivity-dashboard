@@ -31,6 +31,7 @@ import {
 } from './keyboard';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
+import { computeScrollThumb, isNowOutOfView } from './nowScroll';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
 import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
@@ -201,15 +202,33 @@ interface PlacingBacklogItem {
   durationMinutes: number;
 }
 
+/** Compact return-to-now control shown when the present moment scrolls out of view. */
+export function NowJumpButton({ onJump }: { onJump: () => void }) {
+  return (
+    <button
+      type="button"
+      className="shell-now-jump motion-press"
+      aria-label="Scroll timeline to current time"
+      title="Scroll timeline to current time"
+      onClick={onJump}
+    >
+      <span className="shell-now-jump-dot" aria-hidden="true" />
+      Now
+    </button>
+  );
+}
+
 /** Top-of-timeline navigation, block count summary, and Urgent / Schedule task actions. */
 function TimelineBar({
   ws,
   onToday,
   onOpenUrgent,
+  nowOutOfView,
 }: {
   ws: Workspace;
   onToday: () => void;
   onOpenUrgent: () => void;
+  nowOutOfView: boolean;
 }) {
   const blockCount = ws.visiblePlan?.blocks.length ?? null;
   const blockCountLabel =
@@ -258,6 +277,9 @@ function TimelineBar({
       </div>
 
       <div className="shell-timeline-actions">
+        {ws.isToday && nowOutOfView ? (
+          <NowJumpButton onJump={() => ws.scrollToNow('smooth')} />
+        ) : null}
         <button
           type="button"
           className="shell-urgent-btn motion-press"
@@ -349,6 +371,10 @@ function DaySurface({
   const [urgentOpen, setUrgentOpen] = useState(false);
   const [urgentDuration, setUrgentDuration] = useState<number>(60);
   const wasUrgentBusy = useRef(false);
+  const [nowOutOfView, setNowOutOfView] = useState(false);
+  const [scrollThumb, setScrollThumb] = useState({ visible: false, top: 0, ratio: 1 });
+  const [scrolling, setScrolling] = useState(false);
+  const scrollEndTimer = useRef<number | null>(null);
 
   useEffect(() => {
     if (ws.interrupt !== null) {
@@ -365,6 +391,69 @@ function DaySurface({
     }
   }, [ws.interrupt, ws.quickBusy, ws.quickError, ws.quickTitle]);
 
+  useEffect(() => {
+    return () => {
+      if (scrollEndTimer.current !== null) {
+        window.clearTimeout(scrollEndTimer.current);
+        scrollEndTimer.current = null;
+      }
+    };
+  }, []);
+
+  // Passive scroll/resize tracking for the Now jump pill and the custom
+  // timeline scrollbar. The measurements are rAF-throttled; the scrolling flag
+  // clears shortly after the last scroll so the thumb settles quietly.
+  useEffect(() => {
+    const container = ws.scrollRef.current;
+    if (!container) return;
+    let frame = 0;
+
+    const measure = () => {
+      frame = 0;
+      const { scrollTop, scrollHeight, clientHeight } = container;
+      setScrollThumb(computeScrollThumb({ scrollTop, scrollHeight, clientHeight }));
+      const line = container.querySelector<HTMLElement>('.now-line');
+      if (!line || clientHeight <= 0) {
+        setNowOutOfView(false);
+        return;
+      }
+      const lineTop =
+        line.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop;
+      setNowOutOfView(isNowOutOfView({ lineTop, scrollTop, clientHeight }));
+    };
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(measure);
+    };
+    const onScroll = () => {
+      scheduleMeasure();
+      setScrolling(true);
+      if (scrollEndTimer.current !== null) window.clearTimeout(scrollEndTimer.current);
+      scrollEndTimer.current = window.setTimeout(() => {
+        scrollEndTimer.current = null;
+        setScrolling(false);
+      }, 500);
+    };
+
+    measure();
+    container.addEventListener('scroll', onScroll, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(scheduleMeasure);
+      observer.observe(container);
+    } else {
+      window.addEventListener('resize', scheduleMeasure);
+    }
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      container.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+    };
+  }, [ws.scrollRef, ws.isToday, ws.displayedDay, ws.nowMinutes]);
+
   return (
     <div className="shell-day">
       <h2 className="visually-hidden">Day schedule</h2>
@@ -372,6 +461,7 @@ function DaySurface({
         ws={ws}
         onToday={onToday}
         onOpenUrgent={() => setUrgentOpen(true)}
+        nowOutOfView={nowOutOfView}
       />
 
       <Dialog
@@ -432,35 +522,52 @@ function DaySurface({
         </DialogContent>
       </Dialog>
 
-      <div className="shell-day-scroll" ref={ws.scrollRef}>
-        <DayGrid
-          day={ws.displayedDay}
-          blocks={ws.visiblePlan?.blocks ?? []}
-          nowMinutes={ws.nowMinutes}
-          unsavedIds={ws.unsavedIds}
-          pendingPatches={ws.pendingBlockPatches}
-          runningId={ws.present.openSession?.blockId ?? null}
-          elapsed={ws.present.elapsed}
-          sealed={ws.sealed}
-          onToggleSession={ws.toggleSession}
-          onCreate={ws.handleCreate}
-          onPatch={ws.handlePatch}
-          onRemove={ws.handleRemoveBlock}
-          onDuplicate={ws.handleDuplicateBlock}
-          lastRemoved={ws.lastRemoved}
-          onUndoRemove={ws.handleUndoRemove}
-          onDismissRemoved={ws.dismissRemoved}
-          onSendToBacklog={ws.handleSendToBacklog}
-          onBacklogDropTargetChange={ws.setBacklogDropActive}
-          externalDropPreview={externalDropPreview}
-          placingItem={placingItem}
-          onPlaceItem={onPlaceItem}
-          onCancelPlace={onCancelPlace}
-          createSignal={ws.addBlockSignal}
-          onConsumeCreateSignal={ws.consumeAddBlockSignal}
+      <div
+        className="shell-day-scroll-wrap"
+        data-scrolling={scrolling ? 'true' : undefined}
+      >
+        <div className="shell-day-scroll" ref={ws.scrollRef}>
+          <DayGrid
+            day={ws.displayedDay}
+            blocks={ws.visiblePlan?.blocks ?? []}
+            nowMinutes={ws.nowMinutes}
+            unsavedIds={ws.unsavedIds}
+            pendingPatches={ws.pendingBlockPatches}
+            runningId={ws.present.openSession?.blockId ?? null}
+            elapsed={ws.present.elapsed}
+            sealed={ws.sealed}
+            onToggleSession={ws.toggleSession}
+            onCreate={ws.handleCreate}
+            onPatch={ws.handlePatch}
+            onRemove={ws.handleRemoveBlock}
+            onDuplicate={ws.handleDuplicateBlock}
+            lastRemoved={ws.lastRemoved}
+            onUndoRemove={ws.handleUndoRemove}
+            onDismissRemoved={ws.dismissRemoved}
+            onSendToBacklog={ws.handleSendToBacklog}
+            onBacklogDropTargetChange={ws.setBacklogDropActive}
+            externalDropPreview={externalDropPreview}
+            placingItem={placingItem}
+            onPlaceItem={onPlaceItem}
+            onCancelPlace={onCancelPlace}
+            createSignal={ws.addBlockSignal}
+            onConsumeCreateSignal={ws.consumeAddBlockSignal}
+          >
+            {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
+            </DayGrid>
+        </div>
+        <div
+          className="shell-scroll-rail"
+          aria-hidden="true"
+          data-visible={scrollThumb.visible ? 'true' : 'false'}
         >
-          {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
-        </DayGrid>
+          <div
+            className="shell-scroll-thumb"
+            style={{
+              transform: `translateY(${scrollThumb.top}px) scaleY(${scrollThumb.ratio})`,
+            }}
+          />
+        </div>
       </div>
     </div>
   );
@@ -897,6 +1004,9 @@ export function Shell() {
     ws.setSelectedDay(null);
     if (ws.view === 'week') ws.setWeekAnchor(ws.today);
     ws.setMonthAnchor(ws.today);
+    if (ws.view === 'day') {
+      requestAnimationFrame(() => ws.scrollToNow('smooth'));
+    }
   };
 
   const exportSnapshot = () => {

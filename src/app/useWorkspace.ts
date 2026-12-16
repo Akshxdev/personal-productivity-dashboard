@@ -123,6 +123,7 @@ import {
 } from '../sessions';
 import { dayBounds, dayOf, minutesSinceDayStart } from '../../service/day.mjs';
 import { focusForView } from './focus';
+import { computeNowScrollTop } from './nowScroll';
 import {
   GLOBAL_SHORTCUT_KEYS,
   pageShortcutsAllowed,
@@ -399,10 +400,13 @@ export function useWorkspace() {
     return () => window.clearInterval(timer);
   }, []);
 
-  // The day is 1296px tall, so the present moment is usually below the fold.
-  // Bring it about a third of the way down once, on mount. Doing this on every
-  // tick would fight someone reading the morning.
-  useEffect(() => {
+  /**
+   * Bring the current-time line about a third of the way down the Day
+   * timeline. `behavior` is `'auto'` for initial positioning (no motion on
+   * load) and `'smooth'` for a person-initiated jump (Today / Jump to now).
+   * Reduced motion always resolves to an instant jump.
+   */
+  const scrollToNow = useCallback((behavior: 'auto' | 'smooth' = 'auto') => {
     const container = scrollRef.current;
     if (!container) return;
     const line = container.querySelector<HTMLElement>('.now-line');
@@ -413,9 +417,21 @@ export function useWorkspace() {
       line.getBoundingClientRect().top -
       container.getBoundingClientRect().top +
       container.scrollTop;
-    const rawTarget = lineTop - container.clientHeight / 3;
-    const snappedHour = Math.floor((rawTarget - gridTop) / 54) * 54 + gridTop;
-    if (snappedHour > 0) container.scrollTop = snappedHour;
+    const target = computeNowScrollTop({
+      gridTop,
+      lineTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+    });
+    const reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const resolved: 'auto' | 'smooth' = behavior === 'smooth' && !reducedMotion ? 'smooth' : 'auto';
+    if (resolved === 'auto' || typeof container.scrollTo !== 'function') {
+      container.scrollTop = target;
+      return;
+    }
+    container.scrollTo({ top: target, behavior: resolved });
   }, []);
 
   const today = dayOf(now);
@@ -535,6 +551,65 @@ export function useWorkspace() {
   // "current minute", so both rest instead of naming a block by today's clock.
   const isToday = displayedDay === today;
   const nowMinutes = isToday ? Math.floor(minutesSinceDayStart(now) * 2) / 2 : null;
+
+  // The day is 1296px tall, so the present moment is usually below the fold.
+  // Bring it about a third of the way down on mount/refresh, then once more on
+  // the next frame in case async panel sizing or banners moved the grid after
+  // first paint. A manual gesture (or a script moving the scroll port) cancels
+  // that follow-up so the page never fights a person reading the morning.
+  useEffect(() => {
+    if (view !== 'day' || !isToday) return;
+    const container = scrollRef.current;
+    if (!container) return;
+
+    let cancelled = false;
+    let expectedTop: number | null = null;
+    const cancel = () => {
+      cancelled = true;
+    };
+    const manualEvents = ['pointerdown', 'wheel', 'touchstart'] as const;
+    for (const type of manualEvents) {
+      container.addEventListener(type, cancel, { passive: true });
+    }
+    const onScroll = () => {
+      if (expectedTop === null) return;
+      if (Math.abs(container.scrollTop - expectedTop) > 1) cancelled = true;
+    };
+    container.addEventListener('scroll', onScroll, { passive: true });
+
+    scrollToNow('auto');
+    expectedTop = container.scrollTop;
+
+    const frame = requestAnimationFrame(() => {
+      if (cancelled) return;
+      scrollToNow('auto');
+      expectedTop = container.scrollTop;
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      for (const type of manualEvents) {
+        container.removeEventListener(type, cancel);
+      }
+      container.removeEventListener('scroll', onScroll);
+    };
+    // Mount/refresh positioning only: later view returns are handled below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollToNow]);
+
+  // Switching back to the Day on today (tab, shortcut, or a day cell) should
+  // land on the present moment when the timeline was still at its top. An
+  // explicit Today click scrolls smoothly through `backToToday` instead.
+  const scrollDayActive = view === 'day' && isToday;
+  const previousScrollDayActive = useRef(scrollDayActive);
+  useEffect(() => {
+    const wasActive = previousScrollDayActive.current;
+    previousScrollDayActive.current = scrollDayActive;
+    if (!scrollDayActive || wasActive) return;
+    const container = scrollRef.current;
+    if (container && container.scrollTop === 0) scrollToNow('auto');
+  }, [scrollDayActive, scrollToNow]);
 
   // A snapshot from a previous day must never render under today's header.
   const cachedPlan =
@@ -2164,6 +2239,7 @@ export function useWorkspace() {
     monthReload,
     setMonthReload,
     scrollRef,
+    scrollToNow,
     weekRef,
     monthRef,
     viewTabsRef,

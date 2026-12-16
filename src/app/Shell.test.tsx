@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Tabs } from '@ui-sdk/react/tabs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HeaderDate, Shell } from './Shell';
+import { HeaderDate, NowJumpButton, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
 import { MANUAL_SEEN_KEY } from '../manual/Manual';
@@ -937,6 +937,98 @@ describe('the frame bounds each rail and lets it scroll', () => {
     const body = rule('.shell-sheet-body');
     expect(body).toContain('min-block-size: 0');
     expect(body).toContain('overflow-y: auto');
+  });
+});
+
+/**
+ * Issue #75: the day timeline keeps its own scroll port inside a relative
+ * wrapper that carries an aria-hidden custom scroll rail, and the day still
+ * auto-scrolls to the current-time line while offering a Now jump pill when it
+ * leaves view.
+ */
+describe('timeline now auto-scroll and custom scrollbar indicator', () => {
+  const css =
+    Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ??
+    '';
+  const shell =
+    Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1] ?? '';
+  const workspaceSource =
+    Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/useWorkspace.ts') || file === 'useWorkspace.ts',
+    )?.[1] ?? '';
+
+  function rule(selector: string): string {
+    const start = css.indexOf(`${selector} {`);
+    expect(start, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+    const end = css.indexOf('}', start);
+    return css.slice(start, end + 1);
+  }
+
+  it('wraps the scrolling day grid in a relative container with a hidden custom rail', () => {
+    const html = renderShell(1280, SEEN);
+    const wrapStart = html.indexOf('class="shell-day-scroll-wrap"');
+    const scrollStart = html.indexOf('class="shell-day-scroll"');
+    const railStart = html.indexOf('class="shell-scroll-rail"');
+    expect(wrapStart).toBeGreaterThan(-1);
+    expect(scrollStart).toBeGreaterThan(wrapStart);
+    expect(railStart).toBeGreaterThan(scrollStart);
+    expect(html.indexOf('class="now-line"')).toBeGreaterThan(scrollStart);
+    expect(html).toContain('class="shell-scroll-thumb"');
+    expect(html).toMatch(/class="shell-scroll-rail"[^>]*aria-hidden="true"/);
+
+    expect(rule('.shell-day-scroll-wrap')).toContain('position: relative');
+    const scroll = rule('.shell-day-scroll');
+    expect(scroll).toContain('scrollbar-width: thin');
+    expect(scroll).toContain('scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track)');
+    expect(scroll).toContain('overflow-y: auto');
+  });
+
+  it('draws the rail with tokens, pointer-events none, and transform-only motion', () => {
+    const rail = rule('.shell-scroll-rail');
+    expect(rail).toContain('pointer-events: none');
+    expect(rail).toContain('inline-size: 4px');
+    expect(rail).toContain('background: var(--ui-hairline)');
+    expect(css).toContain(".shell-scroll-rail[data-visible='false']");
+    const thumb = rule('.shell-scroll-thumb');
+    expect(thumb).toContain('transform-origin: top center');
+    expect(thumb).toContain('background: var(--ui-line-strong)');
+    expect(thumb).toContain('transform var(--ui-motion-fast) var(--ui-ease-out)');
+    expect(css).toContain(".shell-day-scroll-wrap[data-scrolling='true'] .shell-scroll-thumb");
+    expect(css).toContain('background: var(--ui-accent)');
+    expect(css).toContain('.shell-day-scroll-wrap:hover .shell-scroll-thumb');
+    expect(css).toContain('transition: none;');
+    expect(renderShell(1280, SEEN)).toContain('data-visible="false"');
+    expect(rule('.shell-scroll-thumb')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('renders the Now jump button with an accessible name and pointer press', () => {
+    const jump = renderToStaticMarkup(<NowJumpButton onJump={() => undefined} />);
+    expect(jump).toContain('class="shell-now-jump motion-press"');
+    expect(jump).toContain('type="button"');
+    expect(jump).toContain('aria-label="Scroll timeline to current time"');
+    expect(jump).toContain('title="Scroll timeline to current time"');
+    expect(jump).toContain('Now');
+    expect(shell).toContain('ws.isToday && nowOutOfView');
+    expect(shell).toContain("ws.scrollToNow('smooth')");
+    const button = rule('.shell-now-jump');
+    expect(button).toContain('color: var(--ui-accent)');
+    expect(button).toContain('background: var(--ui-panel)');
+  });
+
+  it('exposes scrollToNow and positions the timeline on mount with a single rAF follow-up', () => {
+    expect(workspaceSource).toContain('const scrollToNow = useCallback');
+    expect(workspaceSource).toContain('scrollToNow,');
+    expect(workspaceSource).toContain('computeNowScrollTop');
+    expect(workspaceSource).toContain("prefers-reduced-motion: reduce");
+    expect(workspaceSource).toContain('requestAnimationFrame');
+    for (const event of ['pointerdown', 'wheel', 'touchstart']) {
+      expect(workspaceSource).toContain(`'${event}'`);
+    }
+    expect(shell).toContain('ws.scrollToNow');
+    expect(shell).toContain('computeScrollThumb');
+    expect(shell).toContain('isNowOutOfView');
   });
 });
 
