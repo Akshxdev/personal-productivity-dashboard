@@ -99,19 +99,41 @@ export interface ScrollRailProps {
   thumb: ScrollThumbState;
   /** `subtle` is the compact Backlog rail; `timeline` is the Day rail. */
   variant?: 'timeline' | 'subtle';
+  /** True while the paired port is actively scrolling, to brighten the thumb. */
+  scrolling?: boolean;
+  /** Optional accessible label (the rail itself stays decorative/hidden). */
+  label?: string;
+  /** Replaces the default rail class (and derives `<stem>-thumb` for the thumb). */
+  className?: string;
 }
 
-/** The aria-hidden custom rail and transform-driven thumb shared by both ports. */
-export function ScrollRail({ thumb, variant = 'timeline' }: ScrollRailProps) {
+/** The aria-hidden custom rail and transform-driven thumb shared by the ports. */
+export function ScrollRail({
+  thumb,
+  variant = 'timeline',
+  scrolling = false,
+  label,
+  className,
+}: ScrollRailProps) {
   const subtle = variant === 'subtle';
+  const railClass = className ?? (subtle ? 'backlog-scroll-rail' : 'shell-scroll-rail');
+  const thumbClass = className
+    ? className.endsWith('-rail')
+      ? `${className.slice(0, -'-rail'.length)}-thumb`
+      : `${className}-thumb`
+    : subtle
+      ? 'backlog-scroll-thumb'
+      : 'shell-scroll-thumb';
   return (
     <div
-      className={subtle ? 'backlog-scroll-rail' : 'shell-scroll-rail'}
+      className={railClass}
       aria-hidden="true"
+      aria-label={label}
       data-visible={thumb.visible ? 'true' : 'false'}
+      data-scrolling={scrolling ? 'true' : undefined}
     >
       <div
-        className={subtle ? 'backlog-scroll-thumb' : 'shell-scroll-thumb'}
+        className={thumbClass}
         style={{
           transform: `translateY(${thumb.top}px) scaleY(${thumb.ratio})`,
         }}

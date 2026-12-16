@@ -26,6 +26,24 @@ describe('ScrollRail', () => {
     expect(html).toContain('aria-hidden="true"');
     expect(html).toContain('data-visible="false"');
   });
+
+  it('supports a custom rail class, scrolling state and label for drawer ports', () => {
+    const html = renderToStaticMarkup(
+      <ScrollRail
+        thumb={{ visible: true, top: 12, ratio: 0.4 }}
+        scrolling
+        label="Drawer scroll position"
+        className="shell-sheet-scroll-rail"
+      />,
+    );
+
+    expect(html).toContain('class="shell-sheet-scroll-rail"');
+    expect(html).toContain('class="shell-sheet-scroll-thumb"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('aria-label="Drawer scroll position"');
+    expect(html).toContain('data-scrolling="true"');
+    expect(html).toContain('transform:translateY(12px) scaleY(0.4)');
+  });
 });
 
 describe('useScrollIndicator', () => {

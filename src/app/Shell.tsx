@@ -747,6 +747,11 @@ function RailDrawer({
   keepMounted = false,
   children,
 }: RailDrawerProps) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const scroll = useScrollIndicator(bodyRef, {
+    enabled: open || keepMounted,
+    deps: [open],
+  });
   return (
     <Drawer side={side} open={open} onOpenChange={onOpenChange}>
       <DrawerTrigger className={triggerClassName} aria-label={triggerLabel} title={triggerTitle}>
@@ -764,7 +769,20 @@ function RailDrawer({
             <span aria-hidden="true">×</span>
           </DrawerClose>
         </div>
-        <div className="shell-sheet-body">{children}</div>
+        <div
+          className="shell-sheet-body-wrap"
+          data-scrolling={scroll.scrolling ? 'true' : undefined}
+        >
+          <div className="shell-sheet-body" ref={bodyRef}>
+            {children}
+          </div>
+          <ScrollRail
+            thumb={scroll.thumb}
+            scrolling={scroll.scrolling}
+            label="Drawer scroll position"
+            className="shell-sheet-scroll-rail"
+          />
+        </div>
       </DrawerContent>
     </Drawer>
   );

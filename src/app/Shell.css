@@ -629,18 +629,71 @@
   }
 }
 
+.shell-sheet-body-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
 .shell-sheet-body {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--ui-space-3);
   min-block-size: 0;
   min-inline-size: 0;
   padding-block-end: var(--ui-space-2);
-  padding-inline-end: var(--ui-space-2);
+  padding-inline-end: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ui-line-strong) transparent;
+  /* The custom rail is the only scrollbar on this port. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.shell-sheet-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* Drawer scroll indicator: the same quiet 3px amber rail as the compact
+   Backlog, pinned to the right edge of the sheet body. */
+.shell-sheet-scroll-rail {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: var(--ui-hairline);
+  pointer-events: none;
+}
+
+.shell-sheet-scroll-rail[data-visible='false'] {
+  display: none;
+}
+
+.shell-sheet-scroll-thumb {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+  opacity: 0.22;
+  transform-origin: top center;
+  transition:
+    transform var(--ui-motion-fast) var(--ui-ease-out),
+    opacity var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-sheet-body-wrap:hover .shell-sheet-scroll-thumb {
+    opacity: 0.42;
+  }
+}
+
+.shell-sheet-body-wrap[data-scrolling='true'] .shell-sheet-scroll-thumb {
+  opacity: 0.68;
 }
 
 /* ---------- the manual's content ---------- */
@@ -879,6 +932,8 @@
   .shell-scroll-rail,
   .backlog-scroll-thumb,
   .backlog-scroll-rail,
+  .shell-sheet-scroll-thumb,
+  .shell-sheet-scroll-rail,
   .urgent-dialog .quick-start-cancel,
   .urgent-dialog .quick-start-go,
   .backlog-preset-btn,
@@ -3672,6 +3727,11 @@
   .shell-scroll-rail,
   .backlog-scroll-thumb,
   .backlog-scroll-rail {
+    transition: none;
+  }
+
+  .shell-sheet-scroll-thumb,
+  .shell-sheet-scroll-rail {
     transition: none;
   }
 
