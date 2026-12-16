@@ -941,6 +941,11 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
     Object.entries(shellSources).find(
       ([file]) => file.endsWith('/useWorkspace.ts') || file === 'useWorkspace.ts',
     )?.[1] ?? '';
+  const scrollIndicatorSource =
+    Object.entries(shellSources).find(
+      ([file]) =>
+        file.endsWith('/ScrollIndicator.tsx') || file === 'ScrollIndicator.tsx',
+    )?.[1] ?? '';
 
   function rule(selector: string): string {
     const start = css.indexOf(`${selector} {`);
@@ -963,12 +968,15 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
 
     expect(rule('.shell-day-scroll-wrap')).toContain('position: relative');
     const scroll = rule('.shell-day-scroll');
-    expect(scroll).toContain('scrollbar-width: thin');
-    expect(scroll).toContain('scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track)');
+    expect(scroll).toContain('scrollbar-width: none');
+    expect(scroll).not.toContain('scrollbar-color');
+    expect(scroll).toContain('overscroll-behavior: contain');
     expect(scroll).toContain('overflow-y: auto');
+    expect(css).toContain('.shell-day-scroll::-webkit-scrollbar');
+    expect(css).toContain('display: none;');
   });
 
-  it('draws the rail with tokens, pointer-events none, and transform-only motion', () => {
+  it('keeps the timeline thumb amber at rest, on hover and while scrolling', () => {
     const rail = rule('.shell-scroll-rail');
     expect(rail).toContain('pointer-events: none');
     expect(rail).toContain('inline-size: 4px');
@@ -976,14 +984,51 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
     expect(css).toContain(".shell-scroll-rail[data-visible='false']");
     const thumb = rule('.shell-scroll-thumb');
     expect(thumb).toContain('transform-origin: top center');
-    expect(thumb).toContain('background: var(--ui-line-strong)');
+    expect(thumb).toContain('background: var(--ui-accent)');
+    expect(thumb).toContain('opacity: 0.36');
     expect(thumb).toContain('transform var(--ui-motion-fast) var(--ui-ease-out)');
-    expect(css).toContain(".shell-day-scroll-wrap[data-scrolling='true'] .shell-scroll-thumb");
-    expect(css).toContain('background: var(--ui-accent)');
-    expect(css).toContain('.shell-day-scroll-wrap:hover .shell-scroll-thumb');
+    const hoverAt = css.indexOf('.shell-day-scroll-wrap:hover .shell-scroll-thumb');
+    expect(hoverAt).toBeGreaterThan(-1);
+    expect(css.slice(hoverAt, css.indexOf('}', hoverAt))).toContain('opacity: 0.65');
+    const scrollingAt = css.indexOf(".shell-day-scroll-wrap[data-scrolling='true'] .shell-scroll-thumb");
+    expect(scrollingAt).toBeGreaterThan(-1);
+    expect(css.slice(scrollingAt, css.indexOf('}', scrollingAt))).toContain('opacity: 1');
     expect(css).toContain('transition: none;');
     expect(renderShell(1280, SEEN)).toContain('data-visible="false"');
     expect(rule('.shell-scroll-thumb')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('gives compact Backlog the same shared rail with a quieter 3px treatment', () => {
+    const wrap = rule('.backlog-scroll-wrap');
+    expect(wrap).toContain('position: relative');
+    expect(wrap).toContain('display: flex');
+    expect(wrap).toContain('flex-direction: column');
+    expect(wrap).toContain('flex: 1 1 auto');
+    expect(wrap).toContain('min-block-size: 0');
+
+    const list = rule('.shell-rail-right .backlog-compact .backlog-list');
+    expect(list).toContain('overflow-y: auto');
+    expect(list).toContain('overscroll-behavior: contain');
+    expect(list).toContain('scrollbar-width: none');
+    expect(list).not.toContain('scrollbar-color');
+    expect(css).toContain('.shell-rail-right .backlog-compact .backlog-list::-webkit-scrollbar');
+
+    const rail = rule('.backlog-scroll-rail');
+    expect(rail).toContain('pointer-events: none');
+    expect(rail).toContain('inline-size: 3px');
+    expect(rail).toContain('inset-inline-end: 0');
+    expect(css).toContain(".backlog-scroll-rail[data-visible='false']");
+    const thumb = rule('.backlog-scroll-thumb');
+    expect(thumb).toContain('background: var(--ui-accent)');
+    expect(thumb).toContain('opacity: 0.22');
+    expect(thumb).toContain('transform var(--ui-motion-fast) var(--ui-ease-out)');
+    const hoverAt = css.indexOf('.backlog-scroll-wrap:hover .backlog-scroll-thumb');
+    expect(hoverAt).toBeGreaterThan(-1);
+    expect(css.slice(hoverAt, css.indexOf('}', hoverAt))).toContain('opacity: 0.42');
+    const scrollingAt = css.indexOf(".backlog-scroll-wrap[data-scrolling='true'] .backlog-scroll-thumb");
+    expect(scrollingAt).toBeGreaterThan(-1);
+    expect(css.slice(scrollingAt, css.indexOf('}', scrollingAt))).toContain('opacity: 0.68');
+    expect(css).toContain('.backlog-scroll-thumb,\n  .backlog-scroll-rail {\n    transition: none;');
   });
 
   it('renders the Now jump button with an accessible name and pointer press', () => {
@@ -1010,7 +1055,12 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
       expect(workspaceSource).toContain(`'${event}'`);
     }
     expect(shell).toContain('ws.scrollToNow');
-    expect(shell).toContain('computeScrollThumb');
+    expect(scrollIndicatorSource).toContain('computeScrollThumb');
+    expect(scrollIndicatorSource).toContain('useScrollIndicator');
+    expect(scrollIndicatorSource).toContain('ResizeObserver');
+    expect(scrollIndicatorSource).toContain('requestAnimationFrame');
+    expect(shell).toContain('useScrollIndicator');
+    expect(shell).toContain('ScrollRail');
     expect(shell).toContain('isNowOutOfView');
   });
 });
