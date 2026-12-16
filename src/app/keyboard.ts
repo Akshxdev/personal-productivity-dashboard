@@ -431,7 +431,8 @@ export interface EscapeTargetLike {
 export function executeShellEscape(args: {
   target: EscapeTargetLike | null;
   narrow: boolean;
-  manualOpen: boolean;
+  /** Kept optional for callers that used to host the manual as an overlay. */
+  manualOpen?: boolean;
   noteOpen: boolean;
   logOpen: boolean;
   habitsOpen: boolean;
@@ -439,7 +440,7 @@ export function executeShellEscape(args: {
   blurredPanel: 'backlog' | 'habits' | null;
   view: string;
   onBlurredPanel: (panel: 'backlog' | 'habits' | null) => void;
-  closeManual: () => void;
+  closeManual?: () => void;
   closeNote: () => void;
   closeLog: () => void;
   closeHabits: () => void;
@@ -469,7 +470,7 @@ export function executeShellEscape(args: {
     args.onBlurredPanel(left === 'backlog' || left === 'habits' ? left : null);
   } else if (stage === 'close-drawer') {
     args.onBlurredPanel(null);
-    if (args.manualOpen) args.closeManual();
+    if (args.manualOpen) args.closeManual?.();
     else if (args.noteOpen) args.closeNote();
     else if (args.logOpen) args.closeLog();
     else if (desktopHabitsOpen) args.closeHabits();

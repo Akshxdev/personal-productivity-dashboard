@@ -38,16 +38,10 @@ interface JournalRow {
   kind: string;
 }
 
-/** Make the manual skippable, and remember the worker's `ready` report. */
+/** Remember the worker's `ready` report across reloads. */
 async function installGates(context: BrowserContext): Promise<void> {
   await freezeClock(context);
   await context.addInitScript(() => {
-    try {
-      localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app; the manual opens.
-    }
-
     const gates = window as unknown as WindowWithGates;
     gates.__ppdReady = undefined;
     let worker: { addEventListener(type: 'message', listener: (event: MessageEvent) => void): void } | undefined;
@@ -79,7 +73,7 @@ async function waitReady(page: Page): Promise<void> {
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/dashboard');
   await waitReady(page);
 }
 
@@ -405,7 +399,7 @@ test.describe('browser gates', () => {
     await openApp(page);
 
     const second = await context.newPage();
-    await second.goto('/');
+    await second.goto('/dashboard');
     await waitReady(second);
 
     console.log(`[gate 2] engine: ${browserName}`);

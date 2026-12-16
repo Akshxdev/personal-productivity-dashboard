@@ -8,8 +8,6 @@ import { freezeClock } from './support';
  * and verify persistence across reload (ticket #55).
  */
 
-const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
 interface WindowWithWorker {
   __ppdReady?: boolean;
   __ppdWorker?: {
@@ -19,12 +17,7 @@ interface WindowWithWorker {
 
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript((key: string) => {
-    try {
-      localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-    } catch {
-      // Contexts without localStorage still open the app.
-    }
+  await context.addInitScript(() => {
     const gates = window as unknown as WindowWithWorker;
     gates.__ppdReady = false;
     let worker: WindowWithWorker['__ppdWorker'];
@@ -39,11 +32,11 @@ async function prepare(context: BrowserContext): Promise<void> {
         });
       },
     });
-  }, MANUAL_SEEN_KEY);
+  });
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/dashboard');
   await page.waitForFunction(() => {
     const gates = window as unknown as WindowWithWorker;
     return Boolean(gates.__ppdWorker) && gates.__ppdReady === true;

@@ -16,17 +16,8 @@ import { freezeClock } from './support';
  *    the rail's foot is never clipped inside its box.
  */
 
-const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript((key: string) => {
-    try {
-      localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app.
-    }
-  }, MANUAL_SEEN_KEY);
 }
 
 interface Box {
@@ -152,7 +143,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await expect(page.locator('.shell-panel-month .month-range')).toBeVisible();
     expectHeaderDisjoint(await headerBoxes(page));
     await page.locator('.shell-panel-month button[aria-label="Previous month"]').click();
@@ -167,7 +158,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await expect(page.locator('.day-grid')).toBeVisible();
     await page
       .getByRole('button', { name: 'Open the calendar, habits and streak' })
@@ -185,7 +176,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     // Standalone card starts empty; opening the modal has no verdict legend noise.
     await expect(page.locator('.habits-card-count')).toContainText('0 habits');
@@ -222,7 +213,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     const rail = page.locator('.shell-rail-left');
     await expect(rail).toBeVisible();

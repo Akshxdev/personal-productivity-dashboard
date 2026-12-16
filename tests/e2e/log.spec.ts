@@ -20,8 +20,6 @@ import { DAY_START_HOUR } from '../../service/day.mjs';
  * what.
  */
 
-const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
 function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
@@ -40,16 +38,10 @@ interface WindowWithLog {
   };
 }
 
-/** Skip the manual and remember the worker's boot, the same way the gates do. */
+/** Remember the worker's boot, the same way the gates do. */
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript((key: string) => {
-    try {
-      localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app.
-    }
-
+  await context.addInitScript(() => {
     const gates = window as unknown as WindowWithLog;
     gates.__ppdReady = false;
     let worker: WindowWithLog['__ppdWorker'];
@@ -64,12 +56,12 @@ async function prepare(context: BrowserContext): Promise<void> {
         });
       },
     });
-  }, MANUAL_SEEN_KEY);
+  });
 }
 
 /** Open the app and wait until the day it draws has been read. */
 async function openApp(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/dashboard');
   await page.waitForFunction(() => {
     const gates = window as unknown as WindowWithLog;
     return Boolean(gates.__ppdWorker) && gates.__ppdReady === true;
@@ -363,18 +355,13 @@ test.describe('the log drawer', () => {
     // in this suite. Both transports are down: the drawer must say the record
     // could not be read, and must not claim a service answered with nonsense.
     await freezeClock(context);
-    await context.addInitScript((key: string) => {
-      try {
-        localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-      } catch {
-        // Nothing cached is exactly the state under test.
-      }
+    await context.addInitScript(() => {
       Object.defineProperty(window, 'Worker', { configurable: true, value: undefined });
-    }, MANUAL_SEEN_KEY);
+    });
 
     await page.route('http://127.0.0.1:4317/**', (route) => route.abort());
 
-    await page.goto('/');
+    await page.goto('/dashboard');
     await page.keyboard.press('l');
 
     const drawer = page.locator('#log-drawer');

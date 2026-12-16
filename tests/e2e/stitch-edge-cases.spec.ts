@@ -11,13 +11,6 @@ interface WindowWithWorker {
 
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript(() => {
-    try {
-      localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
-    } catch {
-      // Contexts without localStorage still open the app.
-    }
-  });
 }
 
 async function waitReady(page: Page): Promise<void> {
@@ -95,7 +88,7 @@ test.describe('Stitch UI + logic edge cases', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await waitReady(page);
 
     const day = await todayKey(page);
@@ -216,7 +209,7 @@ test.describe('Stitch UI + logic edge cases', () => {
 
     await page.setViewportSize({ width: 1280, height: 800 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await waitReady(page);
 
     const day = await todayKey(page);

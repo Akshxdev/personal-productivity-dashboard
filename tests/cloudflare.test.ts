@@ -33,14 +33,24 @@ describe('Cloudflare _headers', () => {
       '/*',
       '/',
       '/index.html',
+      '/dashboard',
+      '/dashboard.html',
+      '/manual',
+      '/manual.html',
       '/sw.js',
       '/llms.txt',
+      '/route-gate.js',
       '/assets/*',
     ]);
     expect(routes.get('/')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/index.html')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/dashboard')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/dashboard.html')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/manual')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/manual.html')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/sw.js')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/llms.txt')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/route-gate.js')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/llms.txt')?.get('Content-Type')).toBe(
       'text/plain; charset=utf-8',
     );

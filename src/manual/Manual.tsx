@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Ref } from 'react';
 import './Manual.css';
 import { DayGrid } from '../DayGrid';
 import { NowLine } from '../NowLine';
@@ -7,14 +6,17 @@ import { CurrentStrip } from '../CurrentStrip';
 import { QuickStart } from '../QuickStart';
 import { BacklogPanel } from '../BacklogPanel';
 import { HabitsPanel } from '../HabitsPanel';
+import { IdeasPanel } from '../IdeasPanel';
+import { NoteMarkdown } from '../NoteMarkdown';
 import { RadioView } from '../radio/RadioPlayer';
 import { DEFAULT_SYNTH, STATIONS } from '../radio/radio';
-import { LogRailPreview, NoteRailPreview } from '../app/RailPreviews';
 import { LegalDialog } from '../legal/LegalDialog';
-import type { BacklogItem, DayBlock, HabitsPayload } from '../api';
+import type { BacklogItem, DayBlock, HabitsPayload, Idea } from '../api';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
+import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
 import { addDays } from '../../service/day.mjs';
+import { dashboardHref, homeHref } from '../routes';
 import {
   KEYBOARD_MAP,
   KEYBOARD_SCOPES,
@@ -24,47 +26,6 @@ import {
 // Rows whose parts are alternatives (J or K), drawn with a space rather
 // than a plus: every other multi-part row is a chord.
 const ALTERNATIVE_ROWS = new Set(['ideas-move', 'cadence-move', 'block-move', 'block-move-horizontal']);
-
-export const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
-export interface ManualStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
-
-function defaultStore(): ManualStorage | null {
-  try {
-    if (typeof window === 'undefined') return null;
-    return window.localStorage ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function hasSeenManual(store: ManualStorage | null = defaultStore()): boolean {
-  if (!store) return false;
-  try {
-    const value = store.getItem(MANUAL_SEEN_KEY);
-    return value !== null && value !== '';
-  } catch {
-    return false;
-  }
-}
-
-export function markManualSeen(store: ManualStorage | null = defaultStore()): boolean {
-  if (!store) return false;
-  try {
-    store.setItem(MANUAL_SEEN_KEY, new Date().toISOString());
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function completeManual(onDone: () => void, store: ManualStorage | null = defaultStore()): void {
-  markManualSeen(store);
-  onDone();
-}
 
 const PREVIEW_START_MINUTES = 612;
 const PREVIEW_LOOP_SECONDS = 96;
@@ -132,6 +93,30 @@ const previewRefused = async (): Promise<{ ok: false; detail: string }> => ({
   detail: 'This preview writes nothing.',
 });
 
+function previewBacklogItems(today: string, idPrefix: string): BacklogItem[] {
+  const enteredAt = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  return [
+    {
+      id: idPrefix + '-backlog-1',
+      blockId: idPrefix + '-old-block',
+      cause: 'missed',
+      note: 'Reschedule for a quieter morning.',
+      status: 'open',
+      day: today,
+      startMin: 540,
+      endMin: 600,
+      title: 'Reply to the invoices',
+      enteredAt,
+      updatedAt: enteredAt,
+      resolvedAt: null,
+      rescheduledBlockId: null,
+      rescheduledDay: null,
+      late: false,
+      dropReason: null,
+    },
+  ];
+}
+
 function LandingPreview() {
   const today = useMemo(() => dayKeyOf(new Date()), []);
   const [tick, setTick] = useState(0);
@@ -151,32 +136,7 @@ function LandingPreview() {
   const elapsed = formatElapsed(754 + tick);
   const offsetTop = Math.round(150 - PREVIEW_START_MINUTES * 0.9);
   const now = useMemo(() => new Date(), []);
-  const enteredAt = useMemo(
-    () => new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    [],
-  );
-
-  const backlogItems: BacklogItem[] = [
-    {
-      id: 'manual-preview-backlog-1',
-      blockId: 'manual-preview-old-block',
-      cause: 'missed',
-      note: 'Reschedule for a quieter morning.',
-      status: 'open',
-      day: today,
-      startMin: 540,
-      endMin: 600,
-      title: 'Reply to the invoices',
-      enteredAt,
-      updatedAt: enteredAt,
-      resolvedAt: null,
-      rescheduledBlockId: null,
-      rescheduledDay: null,
-      late: false,
-      dropReason: null,
-    },
-  ];
-
+  const backlogItems = useMemo(() => previewBacklogItems(today, 'manual-preview'), [today]);
   const refuseBacklog = async (): Promise<BacklogWriteResult> => previewRefused();
 
   return (
@@ -277,6 +237,29 @@ function WalkQuickStart() {
   );
 }
 
+function BacklogSandbox() {
+  const today = useMemo(() => dayKeyOf(new Date()), []);
+  const now = useMemo(() => new Date(), []);
+  const items = useMemo(() => previewBacklogItems(today, 'manual-walk'), [today]);
+  const refuseBacklog = async (): Promise<BacklogWriteResult> => previewRefused();
+  return (
+    <div className="manual-walk-preview" inert>
+      <BacklogPanel
+        items={items}
+        status="ok"
+        now={now}
+        today={today}
+        open={true}
+        onToggle={() => undefined}
+        onNote={refuseBacklog}
+        onReschedule={refuseBacklog}
+        onDrop={refuseBacklog}
+        onRetry={() => undefined}
+      />
+    </div>
+  );
+}
+
 function previewHabitsPayload(today: string): HabitsPayload {
   const habitId = 'manual-preview-habit-read';
   const days = Array.from({ length: 7 }, (_, index) => {
@@ -303,81 +286,177 @@ function previewHabitsPayload(today: string): HabitsPayload {
   };
 }
 
-export interface ManualProps {
-  onDone: () => void;
-  reopened?: boolean | undefined;
-  store?: ManualStorage | null | undefined;
+function previewIdeas(today: string): Idea[] {
+  const stamp = today + 'T09:00:00.000Z';
+  return [
+    {
+      id: 'manual-preview-idea-1',
+      title: 'Sketch a weekly review',
+      body: 'A fifteen-minute Friday ritual before the week closes.',
+      status: 'open',
+      actionTaken: '',
+      qOrder: 0,
+      tags: ['ritual'],
+      dropReason: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+      droppedAt: null,
+      picks: [],
+    },
+    {
+      id: 'manual-preview-idea-2',
+      title: 'Tidy the reading list',
+      body: 'Keep only what still matters.',
+      status: 'open',
+      actionTaken: '',
+      qOrder: 1,
+      tags: ['reading'],
+      dropReason: null,
+      createdAt: stamp,
+      updatedAt: stamp,
+      droppedAt: null,
+      picks: [],
+    },
+  ];
 }
 
-export function Manual({ onDone, reopened = false, store }: ManualProps) {
-  const resolvedStore = store === undefined ? defaultStore() : store;
-  const dialogRef = useRef<HTMLElement | null>(null);
+function CadenceSandbox() {
+  const today = useMemo(() => dayKeyOf(new Date()), []);
+  const ideas = useMemo(() => previewIdeas(today), [today]);
+  const refuseIdea = async (): Promise<IdeaWriteResult> => previewRefused();
+  const refuseList = async (): Promise<IdeaListWriteResult> => previewRefused();
+  return (
+    <div className="manual-walk-preview manual-sandbox-cadence" inert>
+      <IdeasPanel
+        day={today}
+        sealed={false}
+        ideas={ideas}
+        status="ok"
+        unsavedIds={new Set<string>()}
+        onCreate={refuseIdea}
+        onPatch={refuseIdea}
+        onPick={refuseIdea}
+        onReorder={refuseList}
+        onRetry={() => undefined}
+        onClose={() => undefined}
+      />
+    </div>
+  );
+}
+
+function NotesAndLogSandbox({ today }: { today: string }) {
+  const note = ['## Notes for the day', '', '- [x] Read and plan', '- [ ] Write the week notes'].join(
+    '\n',
+  );
+  return (
+    <div className="manual-preview manual-notes-log">
+      <div className="manual-preview-head">
+        <p className="manual-preview-title">Note and event log</p>
+        <p className="manual-preview-note">Example only — writes nothing.</p>
+      </div>
+      <div className="manual-notes-log-grid">
+        <article className="manual-sandbox-card" aria-label={'Example note for ' + today}>
+          <p className="manual-sandbox-label">Today’s note</p>
+          <NoteMarkdown markdown={note} />
+        </article>
+        <ol className="manual-sandbox-log" aria-label="Example event log">
+          <li>
+            <span className="manual-sandbox-time">09:00</span>
+            <span>Block created: Read and plan</span>
+            <span className="manual-sandbox-actor">you</span>
+          </li>
+          <li>
+            <span className="manual-sandbox-time">09:12</span>
+            <span>Session started: Write the week notes</span>
+            <span className="manual-sandbox-actor">you</span>
+          </li>
+          <li>
+            <span className="manual-sandbox-time">09:14</span>
+            <span>Block scheduled: Walk and reset</span>
+            <span className="manual-sandbox-actor manual-sandbox-agent">agent</span>
+          </li>
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+function AgentFlowSandbox() {
+  const [step, setStep] = useState(0);
+  const steps = [
+    'Turn on Allow AI agent access in the dashboard’s AI Agent dialog.',
+    'A local relay on this device bridges your agent over loopback.',
+    'Agent writes commit through the same worker router and log with actor: “agent”.',
+  ];
+  return (
+    <div className="manual-preview manual-agent-sandbox">
+      <div className="manual-preview-head">
+        <p className="manual-preview-title">Local agent flow</p>
+        <p className="manual-preview-note">Opt-in · loopback only · preview writes nothing.</p>
+      </div>
+      <ol className="manual-agent-steps">
+        {steps.map((text, index) => (
+          <li key={text} data-active={index === step ? 'true' : undefined}>
+            <span className="manual-agent-step-index" aria-hidden="true">
+              {index + 1}
+            </span>
+            <span>{text}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="manual-agent-actions">
+        <button
+          type="button"
+          className="manual-agent-next motion-press"
+          onClick={() => setStep((value) => (value + 1) % steps.length)}
+        >
+          Next step
+        </button>
+        <code className="manual-agent-command">npx -y @mcp-b/webmcp-local-relay</code>
+      </div>
+      <p className="manual-agent-foot" role="status">
+        {step === 2
+          ? 'The Activity log shows the agent badge beside every agent-committed fact.'
+          : 'Wipe, import and seal stay human-only.'}
+      </p>
+    </div>
+  );
+}
+
+export function Manual() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [leaving, setLeaving] = useState(false);
-  const leaveTimer = useRef<number | null>(null);
   const today = useMemo(() => dayKeyOf(new Date()), []);
   const walkOffsetTop = Math.round(120 - PREVIEW_START_MINUTES * 0.9);
 
   useEffect(() => {
-    // Focus lands on the scroll region so PageDown, ArrowDown and Space
-    // scroll the manual immediately on first run; the dialog itself is the
-    // fallback if the region is absent.
-    (scrollRef.current ?? dialogRef.current)?.focus();
+    const node = scrollRef.current;
+    if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
   }, []);
-
-  // Escape closes the manual through the shell's ladder (stage two);
-  // the shell owns the manual's open state and gives focus back.
-
-  useEffect(() => {
-    return () => {
-      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
-    };
-  }, []);
-
-  const finish = (): void => completeManual(onDone, resolvedStore);
-
-  const goToDashboard = (): void => {
-    if (leaving) return;
-    if (prefersReducedMotion()) {
-      finish();
-      return;
-    }
-    setLeaving(true);
-    leaveTimer.current = window.setTimeout(finish, 360);
-  };
 
   const refuseHabit = async (): Promise<HabitWriteResult> => previewRefused();
   const refuseRadio = (): void => undefined;
+  const homeLink = homeHref();
+  const dashboardLink = dashboardHref();
 
   return (
-    <section
-      className="manual"
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="manual-title"
-      tabIndex={-1}
-      data-leaving={leaving ? 'true' : undefined}
-      data-reopened={reopened ? 'true' : undefined}
-    >
-      <div className="manual-bar">
+    <div className="manual">
+      <header className="manual-bar">
         <p className="manual-mark">Manual</p>
-        <div className="manual-bar-actions">
-          <button type="button" className="manual-skip" onClick={finish}>
-            Skip
-          </button>
-          <button type="button" className="manual-go" onClick={goToDashboard}>
-            Go to dashboard
-          </button>
-        </div>
-      </div>
+        <nav className="manual-nav" aria-label="Manual navigation">
+          <a className="manual-nav-link" href={homeLink}>
+            Home
+          </a>
+          <a className="manual-nav-link manual-nav-primary motion-press" href={dashboardLink}>
+            Open Dashboard
+          </a>
+        </nav>
+      </header>
 
-      <div
+      <main
         className="manual-scroll"
         ref={scrollRef}
-        tabIndex={0}
-        role="region"
-        aria-label="Manual"
+        tabIndex={-1}
+        id="manual-main"
       >
         <div className="manual-page">
           <header className="manual-hero">
@@ -388,7 +467,9 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               <p className="manual-lead">
                 A plan, a backlog, notes and a log of what happened here.
               </p>
-              <p className="manual-hero-note">Scroll down to meet each part of the dashboard.</p>
+              <p className="manual-hero-note">
+                Try the examples below. Every preview writes nothing.
+              </p>
             </div>
             <LandingPreview />
           </header>
@@ -396,8 +477,11 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
           <div className="manual-walk">
             <section className="manual-walk-item" aria-labelledby="manual-walk-timeline">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-timeline">Timeline</h2>
-                <p>A day runs from 00:00 to 24:00, and the line marks where now sits in it.</p>
+                <h2 id="manual-walk-timeline">Day timeline</h2>
+                <p>
+                  A day runs from 00:00 to 24:00, and the line marks where now sits in it. Click or
+                  drag to plan a block.
+                </p>
               </div>
               <div className="manual-walk-preview" inert>
                 <div className="manual-walk-timeline-clip">
@@ -426,7 +510,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 <h2 id="manual-walk-quickstart">Quick start</h2>
                 <p>Type a task and press Enter to start it now.</p>
               </div>
-              <div className="manual-walk-preview" inert>
+              <div className="manual-walk-preview">
                 <WalkQuickStart />
               </div>
             </section>
@@ -434,11 +518,12 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
             <section className="manual-walk-item" aria-labelledby="manual-walk-backlog">
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-backlog">Backlog</h2>
-                <p>What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.</p>
+                <p>
+                  What a block did not finish lands here, with its cause, until you schedule, defer
+                  or dismiss it.
+                </p>
               </div>
-              <div className="manual-walk-preview manual-walk-preview-note">
-                <p>The example day above shows the backlog open, with one missed block waiting.</p>
-              </div>
+              <BacklogSandbox />
             </section>
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-habits">
@@ -460,34 +545,37 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </div>
             </section>
 
+            <section className="manual-walk-item" aria-labelledby="manual-walk-cadence">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-cadence">Habits + Cadence</h2>
+                <p>
+                  Ideas wait in a queue, in order, until you pick one into the day. Every note and
+                  idea stays searchable in Cadence.
+                </p>
+              </div>
+              <CadenceSandbox />
+            </section>
+
             <section className="manual-walk-item" aria-labelledby="manual-walk-notes">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-notes">Notes</h2>
-                <p>Each day has one note, so the day&rsquo;s words stay with the day.</p>
+                <h2 id="manual-walk-notes">Notes + Log</h2>
+                <p>
+                  Each day has one note, so the day’s words stay with the day. Every action is
+                  written to the log as it happens, in order, and nothing is edited after.
+                </p>
               </div>
-              <div className="manual-walk-preview">
-                <NoteRailPreview day={today} revision={0} />
-              </div>
+              <NotesAndLogSandbox today={today} />
             </section>
 
-            <section className="manual-walk-item" aria-labelledby="manual-walk-ideas">
+            <section className="manual-walk-item" aria-labelledby="manual-walk-agent">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-ideas">Ideas</h2>
-                <p>Ideas wait in a queue, in order, until you pick one into the day.</p>
+                <h2 id="manual-walk-agent">AI Agent (WebMCP)</h2>
+                <p>
+                  An optional local browser agent can read and schedule through the same log,
+                  tagged as agent. Nothing runs until you opt in.
+                </p>
               </div>
-              <div className="manual-walk-preview manual-walk-preview-note">
-                <p>The example day above shows an idea in the queue, ready to pick.</p>
-              </div>
-            </section>
-
-            <section className="manual-walk-item" aria-labelledby="manual-walk-log">
-              <div className="manual-walk-copy">
-                <h2 id="manual-walk-log">Log</h2>
-                <p>Every action is written down as it happens, in order, and nothing is edited after.</p>
-              </div>
-              <div className="manual-walk-preview">
-                <LogRailPreview day={today} revision={0} />
-              </div>
+              <AgentFlowSandbox />
             </section>
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-radio">
@@ -519,7 +607,10 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
             <section className="manual-walk-item" aria-labelledby="manual-walk-storage">
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-storage">Storage</h2>
-                <p>Everything lives in this browser, on this device, with no account, no server and no sync.</p>
+                <p>
+                  Everything lives in this browser, on this device, with no account, no server and
+                  no sync.
+                </p>
               </div>
               <div className="manual-walk-preview">
                 <dl className="manual-facts manual-walk-storage-facts">
@@ -529,7 +620,10 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                   </div>
                   <div className="manual-fact">
                     <dt>Last export</dt>
-                    <dd>Shown in the app shell and in the Storage panel, with the time since it happened.</dd>
+                    <dd>
+                      Shown in the app shell and in the Storage panel, with the time since it
+                      happened.
+                    </dd>
                   </div>
                 </dl>
               </div>
@@ -738,7 +832,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
               </p>
               <ol className="manual-list">
                 <li>Leave the field. An edit being cancelled is spent there; a plain field gives focus back to its surface.</li>
-                <li>Close the open drawer or panel: the manual, a note, the log, a sheet, or the open backlog or habits panel.</li>
+                <li>Close the open drawer or panel: a note, the log, a sheet, or the open backlog or habits panel.</li>
                 <li>Return to the Day.</li>
               </ol>
               {KEYBOARD_SCOPES.map((scope) => (
@@ -760,12 +854,13 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                     ))}
                   </dl>
                 </div>
-              ))}            </section>
+              ))}
+            </section>
 
             <footer className="manual-foot">
               <p>
-                This page is text. It opens with the network unplugged, and it is the same
-                words whenever you come back.
+                This page is text and live examples. It opens with the network unplugged, and it is
+                the same words whenever you come back.
               </p>
               <div className="manual-foot-legal">
                 <LegalDialog />
@@ -773,38 +868,7 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
             </footer>
           </div>
         </div>
-      </div>
-    </section>
-  );
-}
-
-export interface ManualButtonProps {
-  onOpen: () => void;
-  buttonRef?: Ref<HTMLButtonElement> | undefined;
-  /** Visible compact label shown beside the `?` mark in expanded toolbars. */
-  label?: string;
-}
-
-export function ManualButton({ onOpen, buttonRef, label }: ManualButtonProps) {
-  return (
-    <button
-      type="button"
-      ref={buttonRef}
-      className="manual-open"
-      onClick={onOpen}
-      aria-label="Open the manual"
-      title="Open the manual"
-    >
-      {label ? (
-        <>
-          <span className="manual-open-mark" aria-hidden="true">
-            ?
-          </span>
-          <span className="shell-tool-label">{label}</span>
-        </>
-      ) : (
-        '?'
-      )}
-    </button>
+      </main>
+    </div>
   );
 }
