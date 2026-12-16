@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const headersPath = fileURLToPath(new URL('../public/_headers', import.meta.url));
+const text = readFileSync(headersPath, 'utf8');
+
+/** Parse a Cloudflare `_headers` file into route -> header name/value pairs. */
+function parseHeaders(source: string): Map<string, Map<string, string>> {
+  const routes = new Map<string, Map<string, string>>();
+  let current: Map<string, string> | undefined;
+  for (const rawLine of source.split(/\r?\n/)) {
+    if (rawLine.trim() === '' || rawLine.trimStart().startsWith('#')) continue;
+    if (!/^\s/.test(rawLine)) {
+      current = new Map();
+      routes.set(rawLine.trim(), current);
+      continue;
+    }
+    const line = rawLine.trim();
+    const colon = line.indexOf(':');
+    if (colon === -1 || !current) continue;
+    current.set(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+  }
+  return routes;
+}
+
+const routes = parseHeaders(text);
+const all = routes.get('/*');
+
+describe('Cloudflare _headers', () => {
+  it('declares the expected routes with cache rules', () => {
+    expect([...routes.keys()]).toEqual([
+      '/*',
+      '/',
+      '/index.html',
+      '/sw.js',
+      '/assets/*',
+    ]);
+    expect(routes.get('/')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/index.html')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/sw.js')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/assets/*')?.get('Cache-Control')).toBe(
+      'public, max-age=31536000, immutable',
+    );
+  });
+
+  it('sets a strict CSP with the allowed local and media origins', () => {
+    const csp = all?.get('Content-Security-Policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(csp).toContain("worker-src 'self'");
+    expect(csp).toContain("connect-src 'self' ws://127.0.0.1:* ws://[::1]:*");
+    expect(csp).toContain('media-src https://stream.nightride.fm');
+    expect(csp).toContain('frame-src blob:');
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(csp).not.toMatch(/script-src[^;]*'unsafe-eval'/);
+  });
+
+  it('sets the remaining hardening headers', () => {
+    expect(all?.get('Permissions-Policy')).toBe(
+      'tools=(self), loopback-network=(self)',
+    );
+    expect(all?.get('Cross-Origin-Opener-Policy')).toBe('same-origin');
+    expect(all?.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(all?.get('Referrer-Policy')).toBe('no-referrer');
+  });
+
+  it('loads no remote font or script origins', () => {
+    const csp = all?.get('Content-Security-Policy') ?? '';
+    const fontSrc = /font-src ([^;]+)/.exec(csp)?.[1] ?? '';
+    const scriptSrc = /script-src ([^;]+)/.exec(csp)?.[1] ?? '';
+    expect(fontSrc.trim()).toBe("'self'");
+    expect(scriptSrc.trim()).toBe("'self' 'wasm-unsafe-eval'");
+    expect(csp).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
+  });
+});

@@ -4,6 +4,7 @@ import './styles.css';
 import { startDataWorker } from './worker-boot';
 import { installWebMcp } from './webmcp';
 import { installPressModality } from './app/pressModality';
+import { registerServiceWorker } from './sw-register';
 import { Shell } from './app/Shell';
 
 const container = document.getElementById('root');
@@ -36,6 +37,12 @@ void installWebMcp({ port: worker });
  * pointer presses only, never to a keyboard Space/Enter activation.
  */
 installPressModality();
+
+/**
+ * Offline precache on HTTP(S) production builds only; deferred to `load` so it
+ * never competes with first paint, and silent on browsers that refuse workers.
+ */
+registerServiceWorker();
 
 /**
  * The shell is the app. It renders the real surfaces in its slots, and the
