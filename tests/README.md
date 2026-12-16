@@ -1,8 +1,9 @@
 # Engine tests (#18)
 
 `engine.test.ts` drives the real `Engine` over `support/memory-journal.ts`, with
-Node's real `navigator.locks` and `BroadcastChannel`. What that does and does not
-prove:
+Node's real `navigator.locks` when available (and a per-name FIFO in-memory
+fallback in `support/harness.ts` on Node 22 CI) and `BroadcastChannel`. What that
+does and does not prove:
 
 - **Proved:** the write path (lock, replay of `seq > localSeq`, seq assignment,
   apply, release, broadcast), atomic commits, the checkpoint rule, boot from

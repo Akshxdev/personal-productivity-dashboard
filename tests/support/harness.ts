@@ -13,9 +13,10 @@ import type {
 import { MemoryJournal, type MemoryStore } from './memory-journal'
 
 /**
- * Shared setup for the engine tests: a boot helper, the real Web Locks, and
- * the two ways a test builds a deliberately broken checkpoint. Keeping it here
- * means the tests read as the rule they prove.
+ * Shared setup for the engine tests: a boot helper, Web Locks when the runtime
+ * has them (with a per-name FIFO fallback for Node 22), and the two ways a test
+ * builds a deliberately broken checkpoint. Keeping it here means the tests
+ * read as the rule they prove.
  */
 
 export const FIXED_NOW = Date.parse('2026-12-10T09:00:00.000Z')
@@ -23,17 +24,57 @@ export const FIXED_NOW = Date.parse('2026-12-10T09:00:00.000Z')
 export const makeId: IdFactory = (timestampMs) =>
   uuidv7(timestampMs, (bytes) => crypto.getRandomValues(bytes))
 
+/**
+ * A strict FIFO exclusive lock per name for runtimes without `navigator.locks`
+ * (Node 22 in CI). Each request chains onto the previous tail, so callbacks for
+ * one name never interleave; a rejected callback still releases the lock, and
+ * the map entry is removed once the last queued caller finishes.
+ */
+export function createMemoryLocks(): LockManagerLike {
+  const tails = new Map<string, Promise<void>>()
+  return {
+    async request<T>(
+      name: string,
+      _options: { mode: 'exclusive' },
+      callback: () => Promise<T>,
+    ): Promise<T> {
+      const previous = tails.get(name) ?? Promise.resolve()
+      let release!: () => void
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const tail = previous.then(() => held)
+      tails.set(name, tail)
+      await previous
+      try {
+        return await callback()
+      } finally {
+        release()
+        if (tails.get(name) === tail) tails.delete(name)
+      }
+    },
+  }
+}
+
+const memoryLocks = createMemoryLocks()
+
 export const locks: LockManagerLike = {
   async request<T>(
     name: string,
     options: { mode: 'exclusive' },
     callback: () => Promise<T>,
   ): Promise<T> {
-    let value: T | undefined
-    await navigator.locks.request(name, options, async () => {
-      value = await callback()
-    })
-    return value as T
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.locks?.request === 'function'
+    ) {
+      let value: T | undefined
+      await navigator.locks.request(name, options, async () => {
+        value = await callback()
+      })
+      return value as T
+    }
+    return memoryLocks.request(name, options, callback)
   },
 }
 
