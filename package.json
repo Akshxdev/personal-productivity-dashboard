@@ -16,7 +16,7 @@
     "test:sqljs": "PPD_DRIVER=sqljs vitest run service/",
     "test:drivers": "node scripts/check-two-drivers.mjs",
     "check": "npm run typecheck && npm run test:rules && npm test",
-    "verify": "npm run check && npm run test:drivers && npm run build && node scripts/check-bundle.mjs",
+    "verify": "npm run check && npm run test:drivers && npm run build && node scripts/check-bundle.mjs --strict",
     "setup:worktree": "node scripts/setup-worktree.mjs",
     "prepare": "node scripts/install-hooks.mjs",
     "service": "node service/server.mjs",
