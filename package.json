@@ -3,13 +3,25 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test:rules": "vitest run src/ui/tokens.test.ts src/motion.test.ts src/app/Shell.test.tsx",
     "test": "vitest run",
+    "test:quiet": "vitest run --reporter=dot",
+    "test:sqljs": "PPD_DRIVER=sqljs vitest run service/",
     "test:drivers": "node scripts/check-two-drivers.mjs",
+    "check": "npm run typecheck && npm run test:rules && npm test",
+    "verify": "npm run check && npm run test:drivers && npm run build && node scripts/check-bundle.mjs",
+    "setup:worktree": "node scripts/setup-worktree.mjs",
+    "prepare": "node scripts/install-hooks.mjs",
     "service": "node service/server.mjs",
-    "e2e": "node tests/e2e/run.mjs"
+    "e2e": "node tests/e2e/run.mjs",
+    "e2e:chromium": "PPD_E2E_ENGINES=chromium node tests/e2e/run.mjs"
   },
   "dependencies": {
     "@ui-sdk/core": "0.1.0-beta.24",

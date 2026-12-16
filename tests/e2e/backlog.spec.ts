@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { freezeClock } from './support';
 
 /**
  * The backlog panel, driven in a real browser: the three verbs, the keyboard
@@ -44,6 +45,7 @@ interface EventRow {
 }
 
 async function installGates(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   // The manual is a first-run overlay; the gate is about the backlog.
   await context.addInitScript(() => {
     try {

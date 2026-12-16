@@ -20,7 +20,9 @@ const requested = (process.env.PPD_E2E_ENGINES ?? 'chromium,firefox,webkit')
   .split(',')
   .map((name) => name.trim())
   .filter(Boolean);
-const skipBuild = process.argv.includes('--no-build');
+const args = process.argv.slice(2);
+const skipBuild = args.includes('--no-build');
+const forwarded = args.filter((arg) => arg !== '--no-build');
 
 function npmCommand() {
   return process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -97,7 +99,13 @@ async function main() {
   const cli = join(repoRoot, 'node_modules', '@playwright', 'test', 'cli.js');
   const child = spawn(
     process.execPath,
-    [cli, 'test', '--config', join(repoRoot, 'tests', 'e2e', 'playwright.config.ts')],
+    [
+      cli,
+      'test',
+      '--config',
+      join(repoRoot, 'tests', 'e2e', 'playwright.config.ts'),
+      ...forwarded,
+    ],
     {
       cwd: repoRoot,
       stdio: 'inherit',
@@ -122,6 +130,7 @@ async function main() {
     enginesSkipped: skipped,
     playwrightExitCode: status ?? 1,
     resultsFile: jsonPath,
+    args: forwarded,
   };
   writeFileSync(join(resultsDir, 'gates-summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
   console.log(`[e2e] results: ${jsonPath}`);
