@@ -49,11 +49,16 @@ export function buildAgentSetupPrompt(origin: string): string {
   }
 }
 
-2. Keep this dashboard tab open in the browser. The relay listens on WebSocket port ${WEBMCP_RELAY_PORT} (ws://127.0.0.1:${WEBMCP_RELAY_PORT}) and bridges to the active tab. A background tab works; a closed tab cannot be reached. In the dashboard, open "Connect AI Agent" and turn on "Enable browser WebMCP bridge".
+2. Keep this dashboard tab open in the browser. The relay listens on WebSocket port ${WEBMCP_RELAY_PORT} (ws://127.0.0.1:${WEBMCP_RELAY_PORT}) and bridges to the active tab. A background tab works; a closed tab cannot be reached. In the dashboard, open "Connect AI Agent" and turn on "Allow AI agent access".
 
 3. The agent can autonomously use 30 domain tools covering the schedule and blocks, sessions and urgent tasks, backlog, habits, ideas, notes and the activity log. Destructive tools (remove_block, drop_backlog_item, retire_habit, drop_idea) execute without a confirmation prompt; wiping or importing the whole record and sealing a day remain human-only.
 
 4. Every write the agent makes is tagged actor: 'agent' in its event payload and marked with an "agent" badge in the Activity Log (query_log includes actor too). Use query_log to verify what happened.`;
+}
+
+export function buildAgentLlmsCommand(origin: string): string {
+  const base = origin.replace(/\/+$/, '');
+  return `Set up Personal Productivity Dashboard — ${base}/llms.txt`;
 }
 
 export interface ConnectAgentDialogProps {
@@ -134,11 +139,14 @@ export function ConnectAgentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'command' | 'prompt' | null>(null);
   const [fallbackOpen, setFallbackOpen] = useState(false);
   const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const promptOrigin = origin ?? pageOrigin();
   const prompt = buildAgentSetupPrompt(promptOrigin);
+  const llmsCommand = buildAgentLlmsCommand(promptOrigin);
   const status = statusFor(enabled, mode, bridgeMode);
 
   useEffect(() => {
@@ -148,6 +156,13 @@ export function ConnectAgentDialog({
     if (typeof node.focus === 'function') node.focus();
     if (typeof node.select === 'function') node.select();
   }, [fallbackOpen]);
+
+  useEffect(
+    () => () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    },
+    [],
+  );
 
   const refreshRuntime = (): void => {
     setMode(detectWebMcpMode());
@@ -192,9 +207,16 @@ export function ConnectAgentDialog({
     }
   };
 
-  const copyInstructions = async (): Promise<void> => {
+  const copyText = async (
+    text: string,
+    kind: 'command' | 'prompt',
+  ): Promise<void> => {
     setCopyNote(null);
     setFallbackOpen(false);
+    if (copyTimer.current) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
     try {
       if (
         typeof navigator === 'undefined' ||
@@ -203,10 +225,17 @@ export function ConnectAgentDialog({
       ) {
         throw new Error('clipboard unavailable');
       }
-      await navigator.clipboard.writeText(prompt);
-      setCopyNote('Copied — paste into your agent.');
+      await navigator.clipboard.writeText(text);
+      setCopied(kind);
+      setCopyNote(
+        kind === 'command'
+          ? 'Command copied — paste it to your agent.'
+          : 'Full prompt copied — paste it into your agent.',
+      );
+      copyTimer.current = setTimeout(() => setCopied(null), 2000);
       return;
     } catch {
+      setCopied(null);
       setFallbackOpen(true);
       setCopyNote('Clipboard unavailable — select and copy the instructions below.');
     }
@@ -219,6 +248,7 @@ export function ConnectAgentDialog({
         setOpen(next);
         if (next) {
           setCopyNote(null);
+          setCopied(null);
           setFallbackOpen(false);
           setError(null);
           refreshRuntime();
@@ -274,13 +304,28 @@ export function ConnectAgentDialog({
           </p>
         ) : null}
 
-        <div className="agent-dialog-actions">
+        <div className="agent-dialog-command">
+          <p className="agent-dialog-command-label">
+            <Icon name="agent" size={16} className="agent-dialog-command-icon" />
+            <span>Give this to your agent</span>
+          </p>
+          <div className="agent-dialog-command-box">
+            <code className="agent-dialog-command-text">{llmsCommand}</code>
+            <button
+              type="button"
+              className="agent-dialog-copy"
+              aria-label="Copy the command for your agent"
+              onClick={() => void copyText(llmsCommand, 'command')}
+            >
+              {copied === 'command' ? 'Copied ✓' : 'Copy'}
+            </button>
+          </div>
           <button
             type="button"
-            className="agent-dialog-copy motion-press"
-            onClick={() => void copyInstructions()}
+            className="agent-dialog-copy-full"
+            onClick={() => void copyText(prompt, 'prompt')}
           >
-            Copy instructions for your agent
+            Copy full offline prompt
           </button>
           {copyNote ? (
             <p className="agent-dialog-copy-note" role="status">

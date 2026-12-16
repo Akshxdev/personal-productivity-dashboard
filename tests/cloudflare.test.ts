@@ -34,14 +34,29 @@ describe('Cloudflare _headers', () => {
       '/',
       '/index.html',
       '/sw.js',
+      '/llms.txt',
       '/assets/*',
     ]);
     expect(routes.get('/')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/index.html')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/sw.js')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/llms.txt')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/llms.txt')?.get('Content-Type')).toBe(
+      'text/plain; charset=utf-8',
+    );
     expect(routes.get('/assets/*')?.get('Cache-Control')).toBe(
       'public, max-age=31536000, immutable',
     );
+  });
+
+  it('ships an llms.txt that documents the latest relay setup', () => {
+    const llmsPath = fileURLToPath(new URL('../public/llms.txt', import.meta.url));
+    const llms = readFileSync(llmsPath, 'utf8');
+    expect(llms.length).toBeGreaterThan(200);
+    expect(llms).toContain('@mcp-b/webmcp-local-relay@latest');
+    expect(llms).toContain('ws://127.0.0.1:9333');
+    expect(llms).toContain('Allow AI agent access');
+    expect(llms).toContain("actor: 'agent'");
   });
 
   it('sets a strict CSP with the allowed local and media origins', () => {

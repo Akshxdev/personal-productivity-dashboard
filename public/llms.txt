@@ -1,0 +1,68 @@
+# Personal Productivity Dashboard
+
+A local-first personal productivity app that runs entirely in your browser: a
+time-blocked schedule with a backlog, notes and ideas, habits, and an event log
+that records what actually happened. There is no account, no cloud and no
+backend. Every event lives in IndexedDB on this machine, and the page works
+offline after the first load.
+
+## Connect an MCP-capable agent
+
+The dashboard exposes its domain tools to an external agent through the WebMCP
+local relay, `@mcp-b/webmcp-local-relay@latest`. The relay runs on your machine
+over stdio and bridges to the dashboard tab over a loopback WebSocket.
+
+### 1. Add the relay to your agent's MCP configuration
+
+Standard `mcpServers` JSON:
+
+{
+  "mcpServers": {
+    "productivity-dashboard": {
+      "command": "npx",
+      "args": ["-y", "@mcp-b/webmcp-local-relay@latest"]
+    }
+  }
+}
+
+Claude Code quick add:
+
+claude mcp add webmcp-local-relay -- npx -y @mcp-b/webmcp-local-relay@latest
+
+Any other MCP client that launches stdio servers can use the JSON above.
+
+### 2. Keep a dashboard tab open
+
+The relay listens on WebSocket port 9333 (`ws://127.0.0.1:9333`) and bridges to
+the dashboard tab open in your browser. A background tab works; a closed tab
+cannot be reached. With no dashboard tab open, the tools are unavailable until
+one is.
+
+### 3. Allow AI agent access in the dashboard
+
+In the dashboard, open "Connect AI Agent" and turn on "Allow AI agent access".
+That opt-in registers the domain tools and mounts the local relay.
+
+## Tools and safety
+
+The agent can autonomously use 30 domain tools covering:
+
+- the schedule and time blocks
+- focus sessions and urgent tasks
+- the backlog
+- habits
+- ideas
+- notes
+- the activity log
+
+Every write the agent makes is tagged `actor: 'agent'` in its event payload and
+marked with an "agent" badge in the Activity Log; `query_log` exposes the actor
+too. Use `query_log` to verify what the agent did.
+
+Safety rules:
+
+- Wiping or importing the whole record (`wipe`, `import`) and sealing a day
+  (`seal`) are human-only and are not available to the agent.
+- Destructive per-item tools (`remove_block`, `drop_backlog_item`,
+  `retire_habit`, `drop_idea`) execute without a confirmation prompt.
+- The record is local to this machine. Nothing leaves it.

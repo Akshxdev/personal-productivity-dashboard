@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ConnectAgentDialog,
+  buildAgentLlmsCommand,
   buildAgentSetupPrompt,
 } from './ConnectAgentDialog';
 import { WEBMCP_OPT_IN_KEY } from '../webmcp';
@@ -41,9 +42,22 @@ describe('buildAgentSetupPrompt', () => {
     expect(prompt).toContain('127.0.0.1:9333');
     expect(prompt).toContain('background tab works');
     expect(prompt).toContain('closed tab cannot be reached');
+    expect(prompt).toContain('Allow AI agent access');
+    expect(prompt).not.toContain('Enable browser WebMCP bridge');
     expect(prompt).toContain("actor: 'agent'");
     expect(prompt).toContain('Activity Log');
     expect(prompt).toContain('30 domain tools');
+  });
+});
+
+describe('buildAgentLlmsCommand', () => {
+  it('points at the static llms.txt without a double slash', () => {
+    expect(buildAgentLlmsCommand('https://ppd.example/')).toBe(
+      'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
+    );
+    expect(buildAgentLlmsCommand('http://127.0.0.1:5173')).toBe(
+      'Set up Personal Productivity Dashboard — http://127.0.0.1:5173/llms.txt',
+    );
   });
 });
 
@@ -61,7 +75,7 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('AI Agent');
   });
 
-  it('opens minimal: concise subtitle, unified toggle row and a single copy CTA with no prompt wall', () => {
+  it('opens minimal: concise subtitle, unified toggle row and a command-copy bar with no prompt wall', () => {
     vi.stubGlobal('window', {
       location: { protocol: 'https:', origin: 'https://ppd.example' },
       localStorage: fakeStorage(),
@@ -76,7 +90,17 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('aria-label="Allow AI agent access"');
     expect(html).toContain('data-slot="switch"');
     expect(html).toContain('data-slot="switch-thumb"');
-    expect(html).toContain('Copy instructions for your agent');
+    expect(html).toContain('Give this to your agent');
+    expect(html).toContain('agent-dialog-command-box');
+    expect(html).toContain('agent-dialog-command-text');
+    expect(html).toContain(
+      'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
+    );
+    expect(html).toContain('class="agent-dialog-copy"');
+    expect(html).toContain('>Copy</button>');
+    expect(html).toContain('class="agent-dialog-copy-full"');
+    expect(html).toContain('Copy full offline prompt');
+    expect(html).not.toContain('Copy instructions for your agent');
     expect(html).not.toContain('<pre');
     expect(html).not.toContain('agent-dialog-prompt');
     expect(html).not.toContain('agent-dialog-status-row');
