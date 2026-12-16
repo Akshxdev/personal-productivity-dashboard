@@ -102,6 +102,15 @@ describe('RadioPlayer', () => {
     expect(html).toContain('type="range"');
     expect(html).toContain('role="status"');
     expect(html).toContain('local synth');
+    // Volume sits on its own row below the play/station controls, with a quiet
+    // cue on the left and the screen-reader key hint kept inside the row.
+    expect(html).toContain('class="radio-volume"');
+    expect(html).toContain('class="radio-volume-label"');
+    expect(html).toContain('>VOL<');
+    expect(html).toContain('aria-describedby="radio-volume-keys"');
+    expect(html.indexOf('class="radio-controls"')).toBeLessThan(
+      html.indexOf('class="radio-volume"'),
+    );
   });
 
   it('uses the UI SDK select scoped to the active source', () => {

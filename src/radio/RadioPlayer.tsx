@@ -63,12 +63,16 @@ import './RadioPlayer.css';
  *     a.radio-credit[href][rel=noopener noreferrer]   nightride.fm
  *     span.radio-credit.radio-credit-local        local synth
  *     div.radio-source-group [role=radiogroup]    Focus synth | Nightride FM
- *     button.radio-play[aria-pressed][disabled]   "Play" | "Pause"
- *     button.radio-station[role=combobox]         the SDK Select trigger,
- *        > span[data-slot=select-value]            showing the active label
- *        > span.radio-caret[aria-hidden]
- *     input.radio-slider[type=range][aria-label="Volume"]
- *     span.radio-percent[aria-hidden]             "65%"
+ *     div.radio-controls                          row 3: play + station picker
+ *       button.radio-play[aria-pressed][disabled] "Play" | "Pause"
+ *       button.radio-station[role=combobox]       the SDK Select trigger,
+ *          > span[data-slot=select-value]          showing the active label
+ *          > span.radio-caret[aria-hidden]
+ *     div.radio-volume                            row 4: its own full-width row
+ *       span.radio-volume-label[aria-hidden]      "VOL"
+ *       input.radio-slider[type=range][aria-label="Volume"]
+ *       span.radio-percent[aria-hidden]           "65%"
+ *       p.keyboard-hint#radio-volume-keys         screen-reader hint
  *     button.radio-retry                          only when unavailable
  */
 
@@ -205,7 +209,7 @@ export function RadioView({
         </SegmentedControlItem>
       </SegmentedControl>
 
-      <span className="radio-controls">
+      <div className="radio-controls">
         <button
           type="button"
           className="radio-play"
@@ -248,27 +252,30 @@ export function RadioView({
                 ))}
           </SelectContent>
         </Select>
+      </div>
 
-        <span className="radio-volume">
-          <input
-            className="radio-slider"
-            type="range"
-            min={0}
-            max={1}
-            step={0.01}
-            aria-describedby="radio-volume-keys"
-            value={state.volume}
-            aria-label="Volume"
-            onChange={(event) => onVolume(clampVolume(Number(event.currentTarget.value)))}
-          />
-          <span className="radio-percent mono" aria-hidden="true">
-            {Math.round(state.volume * 100)}%
-          </span>
-          <FieldHint id="radio-volume-keys">
-            Arrow keys turn it down and up. Esc leaves the slider.
-          </FieldHint>
+      <div className="radio-volume">
+        <span className="radio-volume-label" aria-hidden="true">
+          VOL
         </span>
-      </span>
+        <input
+          className="radio-slider"
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          aria-describedby="radio-volume-keys"
+          value={state.volume}
+          aria-label="Volume"
+          onChange={(event) => onVolume(clampVolume(Number(event.currentTarget.value)))}
+        />
+        <span className="radio-percent mono" aria-hidden="true">
+          {Math.round(state.volume * 100)}%
+        </span>
+        <FieldHint id="radio-volume-keys">
+          Arrow keys turn it down and up. Esc leaves the slider.
+        </FieldHint>
+      </div>
 
       {failed ? (
         <span className="radio-foot">
