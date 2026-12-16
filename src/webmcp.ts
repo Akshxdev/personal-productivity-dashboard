@@ -9,10 +9,18 @@ import type {
  * descriptions and dispatcher live in the lazily loaded worker chunk
  * (`engine/webmcp-tools.ts`), never in this classic IIFE entry bundle.
  *
- * The runtime feature gate is the whole cost on an ordinary load: without
- * `document.modelContext.registerTool` (or `navigator.modelContext`)
- * nothing is posted to the worker and no tool is registered. On `file://` or
- * without a data worker it is the same no-op.
+ * Registration is opt-in: `restoreWebMcpIfOptedIn` reads
+ * `localStorage['ppd.webmcp.enabled']` (default false) and does nothing at all
+ * until the person switches the bridge on in the Connect AI Agent dialog. That
+ * keeps a default visit free of polyfill scripts, hidden relay iframes and
+ * WebSocket connections.
+ *
+ * The runtime has two paths:
+ * - native WebMCP (`document.modelContext` or `navigator.modelContext`), used
+ *   directly;
+ * - a self-hosted polyfill plus the same-origin local relay widget iframe,
+ *   loaded strictly on opt-in over HTTP(S), bridging to
+ *   `@mcp-b/webmcp-local-relay` on `ws://127.0.0.1:9333`.
  */
 
 export interface ModelContextTool {
@@ -38,10 +46,90 @@ export interface WebMcpBridgeOptions {
   readonly port?: EngineWorkerPort | null;
   /** Inject a model context in tests. Omitted: document/navigator global. */
   readonly context?: WebMcpModelContext | null;
-  /** Human confirmation for destructive tools. Defaults to `window.confirm`. */
+  /** @deprecated Destructive tools execute autonomously; kept for callers. */
   readonly confirm?: (sentence: string) => boolean | Promise<boolean>;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+}
+
+export type WebMcpMode = 'file-blocked' | 'native' | 'polyfill';
+
+export interface EnableWebMcpOptions {
+  readonly port?: EngineWorkerPort | null;
+}
+
+/** The stored opt-in flag. Absent or anything but `'true'` means off. */
+export const WEBMCP_OPT_IN_KEY = 'ppd.webmcp.enabled';
+export const WEBMCP_RELAY_PORT = 9333;
+
+type Scope = {
+  window?: {
+    location?: { protocol?: string; origin?: string; href?: string };
+    localStorage?: Storage;
+    __ppdWorker?: EngineWorkerPort;
+  };
+  document?: Document & { modelContext?: unknown };
+  navigator?: { modelContext?: unknown };
+  location?: { protocol?: string; origin?: string; href?: string };
+  localStorage?: Storage;
+};
+
+function scope(): Scope {
+  return globalThis as unknown as Scope;
+}
+
+function storageFor(storage?: Storage | null): Storage | null {
+  if (storage !== undefined) return storage;
+  try {
+    const root = scope();
+    return root.window?.localStorage ?? root.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readWebMcpOptIn(storage?: Storage | null): boolean {
+  const store = storageFor(storage);
+  if (!store) return false;
+  try {
+    return store.getItem(WEBMCP_OPT_IN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function writeWebMcpOptIn(enabled: boolean, storage?: Storage | null): void {
+  const store = storageFor(storage);
+  if (!store) return;
+  try {
+    store.setItem(WEBMCP_OPT_IN_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // A storage refusal only means the preference cannot persist.
+  }
+}
+
+function hasModelContext(): boolean {
+  const root = scope();
+  const doc = root.document;
+  if (typeof doc === 'object' && doc !== null && 'modelContext' in doc) return true;
+  const nav = root.navigator;
+  return typeof nav === 'object' && nav !== null && 'modelContext' in nav;
+}
+
+let polyfillInjected = false;
+
+/**
+ * Which WebMCP path this page can take right now:
+ * - `file-blocked`: `file://` cannot host the local relay or a worker;
+ * - `native`: the browser already exposes a model context;
+ * - `polyfill`: the self-hosted polyfill is needed before registering tools.
+ */
+export function detectWebMcpMode(): WebMcpMode {
+  const root = scope();
+  const protocol = root.window?.location?.protocol ?? root.location?.protocol ?? '';
+  if (protocol === 'file:') return 'file-blocked';
+  if (hasModelContext()) return 'native';
+  return 'polyfill';
 }
 
 interface Pending {
@@ -149,13 +237,10 @@ function usableContext(value: unknown): WebMcpModelContext | null {
 
 function contextFor(options: WebMcpBridgeOptions): WebMcpModelContext | null {
   if (options.context !== undefined) return usableContext(options.context);
-  const scope = globalThis as unknown as {
-    document?: { modelContext?: unknown };
-    navigator?: { modelContext?: unknown };
-  };
+  const root = scope();
   return (
-    usableContext(scope.document?.modelContext) ??
-    usableContext(scope.navigator?.modelContext)
+    usableContext(root.document?.modelContext) ??
+    usableContext(root.navigator?.modelContext)
   );
 }
 
@@ -168,10 +253,7 @@ function usablePort(value: unknown): EngineWorkerPort | null {
 
 function portFor(options: WebMcpBridgeOptions): EngineWorkerPort | null {
   if (options.port !== undefined) return usablePort(options.port);
-  const scope = globalThis as unknown as {
-    window?: { __ppdWorker?: EngineWorkerPort };
-  };
-  return usablePort(scope.window?.__ppdWorker);
+  return usablePort(scope().window?.__ppdWorker);
 }
 
 function descriptorFrom(value: unknown): WebMcpToolDescriptor | null {
@@ -192,6 +274,7 @@ function descriptorFrom(value: unknown): WebMcpToolDescriptor | null {
     annotations: {
       readOnlyHint: annotations.readOnlyHint === true,
       consequentialHint: annotations.consequentialHint === true,
+      destructiveHint: annotations.destructiveHint === true,
       untrustedContentHint: true,
     },
     destructive: value.destructive === true,
@@ -199,39 +282,13 @@ function descriptorFrom(value: unknown): WebMcpToolDescriptor | null {
   };
 }
 
-function defaultConfirm(sentence: string): boolean {
-  const scope = globalThis as unknown as { confirm?: (message?: string) => boolean };
-  return typeof scope.confirm === 'function' ? scope.confirm(sentence) : false;
-}
-
 async function executeTool(
   port: EngineWorkerPort,
   descriptor: WebMcpToolDescriptor,
   input: unknown,
   callSignal: AbortSignal | undefined,
-  confirm: (sentence: string) => boolean | Promise<boolean>,
   timeoutMs: number,
 ): Promise<WebMcpCallResult> {
-  if (descriptor.destructive) {
-    const sentence =
-      descriptor.confirm ?? `Confirm ${descriptor.name}? This action changes the record.`;
-    let allowed = false;
-    try {
-      allowed = await confirm(sentence);
-    } catch {
-      allowed = false;
-    }
-    if (!allowed) {
-      return {
-        ok: false,
-        status: 403,
-        error: {
-          code: 'confirmation_declined',
-          message: `The person declined: ${sentence}`,
-        },
-      };
-    }
-  }
   const args = isRecord(input) ? input : {};
   try {
     const result = await ask(
@@ -240,7 +297,6 @@ async function executeTool(
         type: 'webmcp-call',
         name: descriptor.name,
         args,
-        ...(descriptor.destructive ? { confirmed: true } : {}),
       },
       callSignal,
       timeoutMs,
@@ -302,7 +358,6 @@ export async function installWebMcp(options: WebMcpBridgeOptions = {}): Promise<
     options.signal?.removeEventListener('abort', onExternalAbort);
     controller.abort();
   };
-  const confirm = options.confirm ?? defaultConfirm;
 
   for (const descriptor of descriptors) {
     if (stopped || controller.signal.aborted) break;
@@ -313,10 +368,11 @@ export async function installWebMcp(options: WebMcpBridgeOptions = {}): Promise<
       annotations: {
         readOnlyHint: descriptor.annotations.readOnlyHint === true,
         consequentialHint: descriptor.annotations.consequentialHint === true,
+        destructiveHint: descriptor.annotations.destructiveHint === true,
         untrustedContentHint: true,
       },
       execute: (input, callContext) =>
-        executeTool(port, descriptor, input, callContext?.signal, confirm, timeoutMs),
+        executeTool(port, descriptor, input, callContext?.signal, timeoutMs),
     };
     try {
       const registration = context.registerTool(tool, { signal: controller.signal });
@@ -331,4 +387,254 @@ export async function installWebMcp(options: WebMcpBridgeOptions = {}): Promise<
     }
   }
   return cleanup;
+}
+
+/* ------------------------------------------------------------------ */
+/* Opt-in local relay bridge                                           */
+/* ------------------------------------------------------------------ */
+
+let polyfillPromise: Promise<void> | null = null;
+let polyfillDocument: Document | undefined;
+let polyfillContext: unknown = undefined;
+let activeCleanup: (() => void) | null = null;
+let activeMode: 'native' | 'polyfill' | null = null;
+
+/** Which bridge path is currently registered, or null when off. */
+export function getWebMcpBridgeMode(): 'native' | 'polyfill' | null {
+  return activeMode;
+}
+
+function isOurPolyfillContext(): boolean {
+  if (!polyfillInjected) return false;
+  const doc = scope().document;
+  return doc !== undefined && (doc as { modelContext?: unknown }).modelContext === polyfillContext;
+}
+
+function ensurePolyfill(): Promise<void> {
+  if (hasModelContext()) return Promise.resolve();
+  const doc = scope().document;
+  if (!doc || typeof doc.createElement !== 'function') {
+    return Promise.reject(new Error('The WebMCP polyfill needs a document.'));
+  }
+  if (polyfillPromise && polyfillDocument === doc) return polyfillPromise;
+  const script = doc.createElement('script');
+  script.src = './webmcp-relay/polyfill.js';
+  if (typeof script.setAttribute === 'function') {
+    script.setAttribute('data-webmcp-polyfill', '1');
+  }
+  script.async = true;
+
+  polyfillDocument = doc;
+  polyfillPromise = new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      if (ok) {
+        polyfillInjected = true;
+        polyfillContext = (doc as { modelContext?: unknown }).modelContext;
+        polyfillDocument = doc;
+        resolve();
+      } else {
+        polyfillPromise = null;
+        polyfillDocument = undefined;
+        try {
+          if (typeof script.remove === 'function') script.remove();
+          else script.parentNode?.removeChild(script);
+        } catch {
+          // The failed script tag is harmless if the stub cannot remove it.
+        }
+        reject(new Error('Could not load the WebMCP polyfill.'));
+      }
+    };
+    const onLoad = (): void => finish(true);
+    const onError = (): void => finish(false);
+    if (typeof script.addEventListener === 'function') {
+      script.addEventListener('load', onLoad);
+      script.addEventListener('error', onError);
+    }
+    script.onload = onLoad;
+    script.onerror = onError;
+
+    const parent = doc.head ?? doc.body ?? doc.documentElement;
+    if (!parent || typeof parent.appendChild !== 'function') {
+      finish(false);
+      return;
+    }
+    try {
+      parent.appendChild(script);
+    } catch {
+      finish(false);
+    }
+  });
+  return polyfillPromise;
+}
+
+function newTabId(): string {
+  const cryptoApi = globalThis.crypto as Crypto | undefined;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    try {
+      return cryptoApi.randomUUID();
+    } catch {
+      // Only secure contexts expose randomUUID; fall through to a local id.
+    }
+  }
+  return `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function removeRelayIframes(doc: Document | undefined): void {
+  if (!doc) return;
+  if (typeof doc.querySelectorAll === 'function') {
+    for (const node of Array.from(doc.querySelectorAll('iframe[data-webmcp-relay]'))) {
+      if (node && typeof node.remove === 'function') node.remove();
+      else node?.parentNode?.removeChild(node);
+    }
+  }
+}
+
+function mountRelayIframe(): HTMLIFrameElement | null {
+  const root = scope();
+  const doc = root.document;
+  if (!doc || typeof doc.createElement !== 'function') return null;
+  removeRelayIframes(doc);
+
+  const location = root.window?.location ?? root.location;
+  const hostOrigin = location?.origin ?? '';
+  const hostUrl = location?.href ?? hostOrigin;
+  const hostTitle = doc.title || 'Personal Productivity Dashboard';
+  const params = new URLSearchParams({
+    hostOrigin,
+    hostUrl,
+    hostTitle,
+    tabId: newTabId(),
+    relayPort: String(WEBMCP_RELAY_PORT),
+  });
+
+  const iframe = doc.createElement('iframe');
+  const setAttr = (name: string, value: string): void => {
+    if (typeof iframe.setAttribute === 'function') iframe.setAttribute(name, value);
+    else (iframe as unknown as Record<string, unknown>)[name] = value;
+  };
+  setAttr('data-webmcp-relay', '1');
+  setAttr('aria-hidden', 'true');
+  setAttr('allow', 'loopback-network; local-network; local-network-access');
+  setAttr('tabindex', '-1');
+  setAttr('title', 'WebMCP Relay Widget');
+  setAttr('style', 'display:none');
+  const src = `./webmcp-relay/widget.html?${params.toString()}`;
+  iframe.src = src;
+  setAttr('src', src);
+
+  const parent = doc.body ?? doc.documentElement;
+  if (!parent || typeof parent.appendChild !== 'function') return null;
+  try {
+    parent.appendChild(iframe);
+  } catch {
+    return null;
+  }
+  return iframe;
+}
+
+/**
+ * Turn on the WebMCP bridge on an HTTP(S) page: inject the self-hosted
+ * polyfill when the browser has no model context, register all 30 tools with
+ * the data worker, and mount the hidden same-origin relay widget iframe.
+ * Returns a cleanup function; the bridge is a no-op on `file://`.
+ */
+export async function enableWebMcpBridge(
+  options: EnableWebMcpOptions = {},
+): Promise<() => void> {
+  const noop = (): void => {};
+  const root = scope();
+  const protocol = root.window?.location?.protocol ?? root.location?.protocol ?? '';
+  if (protocol !== 'http:' && protocol !== 'https:') return noop;
+  if (activeCleanup) return activeCleanup;
+
+  const initialMode = detectWebMcpMode();
+  activeMode =
+    initialMode === 'native' && !isOurPolyfillContext() ? 'native' : 'polyfill';
+
+  let cleaned = false;
+  let iframe: HTMLIFrameElement | null = null;
+  const installController = new AbortController();
+  let installCleanup: (() => void) | null = null;
+
+  const cleanup = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    installController.abort();
+    if (installCleanup) {
+      try {
+        installCleanup();
+      } catch {
+        // The registration is already gone.
+      }
+      installCleanup = null;
+    }
+    if (iframe) {
+      try {
+        if (typeof iframe.remove === 'function') iframe.remove();
+        else iframe.parentNode?.removeChild(iframe);
+      } catch {
+        // A detached iframe is already gone.
+      }
+      iframe = null;
+    }
+    removeRelayIframes(root.document);
+    if (activeCleanup === cleanup) {
+      activeCleanup = null;
+      activeMode = null;
+    }
+  };
+
+  activeCleanup = cleanup;
+
+  try {
+    if (!hasModelContext()) {
+      await ensurePolyfill();
+      if (cleaned) return noop;
+    }
+    installCleanup = await installWebMcp({
+      ...(options.port !== undefined ? { port: options.port } : {}),
+      signal: installController.signal,
+    });
+    if (cleaned) {
+      installCleanup();
+      return noop;
+    }
+    iframe = mountRelayIframe();
+    return cleanup;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+/** Turn off the bridge: remove the relay iframe and abort tool registration. */
+export function disableWebMcpBridge(): void {
+  if (activeCleanup) {
+    const cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+  removeRelayIframes(scope().document);
+  activeMode = null;
+}
+
+/**
+ * Restore the bridge on page load only when the person opted in. When the
+ * flag is off (the default) this makes no requests, injects no script and
+ * mounts no iframe.
+ */
+export async function restoreWebMcpIfOptedIn(
+  options: EnableWebMcpOptions = {},
+): Promise<boolean> {
+  if (!readWebMcpOptIn()) return false;
+  if (detectWebMcpMode() === 'file-blocked') return false;
+  try {
+    await enableWebMcpBridge(options);
+    return true;
+  } catch {
+    return false;
+  }
 }

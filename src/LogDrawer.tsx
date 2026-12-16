@@ -643,6 +643,9 @@ export function LogDrawer({ day, onClose, firstArrival = false }: LogDrawerProps
                                     +1 day
                                   </span>
                                 ) : null}
+                                {entry.actor === 'agent' ? (
+                                  <span className="log-actor mono">agent</span>
+                                ) : null}
                                 <span className="log-sentence">{entry.sentence}</span>
                               </p>
 

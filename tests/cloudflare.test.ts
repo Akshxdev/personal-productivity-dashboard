@@ -51,7 +51,9 @@ describe('Cloudflare _headers', () => {
     expect(csp).toContain("worker-src 'self'");
     expect(csp).toContain("connect-src 'self' ws://127.0.0.1:* ws://[::1]:*");
     expect(csp).toContain('media-src https://stream.nightride.fm');
-    expect(csp).toContain('frame-src blob:');
+    expect(csp).toContain("frame-src 'self'");
+    expect(csp).not.toContain('frame-src blob:');
+    expect(csp).not.toContain('blob:');
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
@@ -75,5 +77,27 @@ describe('Cloudflare _headers', () => {
     expect(fontSrc.trim()).toBe("'self'");
     expect(scriptSrc.trim()).toBe("'self' 'wasm-unsafe-eval'");
     expect(csp).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
+  });
+});
+
+
+describe('self-hosted WebMCP relay assets', () => {
+  const relayRoot = fileURLToPath(new URL('../public/webmcp-relay/', import.meta.url));
+
+  it('serves a same-origin widget shell with no inline scripts', () => {
+    const html = readFileSync(`${relayRoot}widget.html`, 'utf8');
+    expect(html).toContain('src="./widget.js"');
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/i);
+    expect(html).not.toContain('blob:');
+    expect(readFileSync(`${relayRoot}widget.js`, 'utf8').length).toBeGreaterThan(1000);
+    expect(readFileSync(`${relayRoot}polyfill.js`, 'utf8').length).toBeGreaterThan(1000);
+    expect(readFileSync(`${relayRoot}POLYFILL-LICENSE.txt`, 'utf8')).toContain('Apache');
+    expect(readFileSync(`${relayRoot}RELAY-LICENSE.txt`, 'utf8').length).toBeGreaterThan(100);
+  });
+
+  it('keeps frame-src same-origin and blob-free', () => {
+    const csp = all?.get('Content-Security-Policy') ?? '';
+    const frameSrc = /frame-src ([^;]+)/.exec(csp)?.[1] ?? '';
+    expect(frameSrc.trim()).toBe("'self'");
   });
 });

@@ -52,6 +52,7 @@ import { WeekBoard } from '../WeekBoard';
 import { HabitsPanel } from '../HabitsPanel';
 import { BacklogPanel, type BacklogDragPreview } from '../BacklogPanel';
 import { RadioPlayer } from '../radio/RadioPlayer';
+import { ConnectAgentDialog } from '../webmcp/ConnectAgentDialog';
 import { useStorage } from '../storage/useStorage';
 import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
 import { NoteDrawer } from '../NoteDrawer';
@@ -1213,6 +1214,7 @@ export function Shell() {
                     setManualOpen(true);
                   }}
                 />
+                <ConnectAgentDialog />
                 <RailDrawer
                   side="end"
                   title="Storage"

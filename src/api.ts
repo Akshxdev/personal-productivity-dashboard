@@ -572,6 +572,8 @@ export interface LogEntry {
   day: string;
   type: string;
   kind: 'system' | 'annotation';
+  /** Who recorded the fact: the person (default) or a connected agent. */
+  readonly actor?: 'user' | 'agent';
   timeLabel: string;
   afterMidnight: boolean;
   outOfDay: boolean;
@@ -1837,12 +1839,16 @@ export function parseLogEntry(value: unknown): LogEntry | null {
     value.target === null || value.target === undefined ? null : parseLogTarget(value.target);
   if (value.target !== null && value.target !== undefined && !target) return null;
 
+  const actor =
+    value.actor === 'agent' || value.actor === 'user' ? value.actor : undefined;
+
   return {
     id,
     at,
     day,
     type,
     kind,
+    ...(actor !== undefined ? { actor } : {}),
     timeLabel,
     afterMidnight,
     outOfDay,

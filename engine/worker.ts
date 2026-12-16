@@ -9,6 +9,7 @@ interface Router {
     readonly method: string
     readonly path: string
     readonly body?: unknown
+    readonly actor?: 'agent'
   }): Promise<{
     readonly status: number
     readonly body: unknown
@@ -248,14 +249,22 @@ export function startWorker(
         case 'webmcp-call': {
           const tools = await webmcpToolsFor()
           // Build the service-shaped mirror only when a valid call reaches
-          // the router: an unknown tool, bad arguments or a refused
-          // confirmation must not pay for (or depend on) opening it.
+          // the router: an unknown tool or bad arguments must not pay for (or
+          // depend on) opening it. The surface forwards the agent actor so
+          // WebMCP writes stay tagged in their event payloads.
           const surface = {
             handle: async (next: {
               readonly method: string
               readonly path: string
               readonly body?: unknown
-            }) => (await routerFor(running)).handle(next),
+              readonly actor?: 'agent'
+            }) =>
+              (await routerFor(running)).handle({
+                method: next.method,
+                path: next.path,
+                ...(next.body !== undefined ? { body: next.body } : {}),
+                ...(next.actor !== undefined ? { actor: next.actor } : {}),
+              }),
           }
           const result = await tools.callWebMcpTool(surface, {
             name: request.name,
