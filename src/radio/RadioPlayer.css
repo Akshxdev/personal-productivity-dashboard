@@ -3,11 +3,12 @@
  * in tokens.css. No remote font, no icon file — the caret is a character and
  * the play button is a word.
  *
- * Layout is three tight rows: identity/status/credit, the Focus synth |
- * Nightride FM source rail, and the play/select/volume controls on one line so
- * the right rail keeps its height at 1280x800. The only thing that changes on a
- * person's action is colour, over the fast token; reduced motion turns the
- * transitions off.
+ * Layout is four tight rows: identity/status/credit, the Focus synth |
+ * Nightride FM source rail, the play/station controls on one line, and volume
+ * on its own full-width row below so the slider has room to drag cleanly while
+ * the right rail still keeps its height at 1280x800. The only thing that
+ * changes on a person's action is colour, over the fast token; reduced motion
+ * turns the transitions off.
  */
 
 .radio {
@@ -156,7 +157,7 @@
   }
 }
 
-/* ---------- play / selector / volume ---------- */
+/* ---------- play / selector ---------- */
 
 .radio-controls {
   flex-wrap: nowrap;
@@ -214,7 +215,7 @@
 
 .radio-station {
   display: inline-flex;
-  flex: 2 1 108px;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
@@ -314,24 +315,33 @@
   color: var(--ui-ink);
 }
 
-/* ---------- volume ---------- */
+/* ---------- volume: own full-width row ---------- */
 
 .radio-volume {
-  display: inline-flex;
-  flex: 0 1 78px;
+  display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--ui-space-2);
+  inline-size: 100%;
   min-width: 0;
+  min-block-size: var(--ui-space-5);
+}
+
+.radio-volume-label {
+  flex: 0 0 auto;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
 }
 
 .radio-slider {
-  flex: 1 1 0;
-  min-width: 0;
-  min-inline-size: 0;
+  flex: 1 1 auto;
   inline-size: 100%;
-  max-inline-size: 48px;
-  height: 18px;
+  min-inline-size: 0;
+  max-inline-size: none;
   min-block-size: var(--ui-space-5);
   margin: 0;
   padding: 0;
@@ -342,10 +352,11 @@
 
 .radio-percent {
   flex: 0 0 auto;
-  min-width: 3ch;
+  min-width: 3.5ch;
   font-size: var(--ui-type-meta);
   color: var(--ui-muted);
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- failure and attribution ---------- */
