@@ -209,7 +209,7 @@ test.describe('Stitch UI + logic edge cases', () => {
   }) => {
     const audioRequests: string[] = [];
     page.on('request', (req) => {
-      if (req.url().includes('fluxfm.de')) audioRequests.push(req.url());
+      if (req.url().includes('nightride.fm')) audioRequests.push(req.url());
     });
 
     await page.setViewportSize({ width: 1280, height: 800 });

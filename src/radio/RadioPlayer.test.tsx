@@ -67,13 +67,13 @@ describe('RadioPlayer', () => {
   it('renders no audio element and no stream URL before a press', () => {
     const html = renderToStaticMarkup(<RadioPlayer />);
 
-    // The attribution link is the only fluxfm.de the first paint may name.
+    // The attribution link is the only nightride.fm the first paint may name.
     expect(html).not.toContain(STREAM_ORIGIN);
     expect(html).not.toContain('<audio');
     expect(html).not.toContain('audio/mpeg');
-    expect(html).toContain('fluxfm.de');
+    expect(html).toContain('nightride.fm');
     expect(html).toContain('aria-pressed="false"');
-    expect(html).toContain('Chillhop · Lo-Fi');
+    expect(html).toContain('Chillsynth FM');
     expect(html).toContain('data-state="off"');
   });
 
@@ -86,7 +86,7 @@ describe('RadioPlayer', () => {
     expect(html).toContain('aria-label="Volume"');
     expect(html).toContain('type="range"');
     expect(html).toContain('role="status"');
-    expect(html).toContain('href="https://www.fluxfm.de"');
+    expect(html).toContain('href="https://nightride.fm"');
     expect(html).toContain('rel="noopener noreferrer"');
     expect(html).toContain('target="_blank"');
   });
@@ -105,7 +105,7 @@ describe('RadioPlayer', () => {
     expect(html).not.toContain('visually-hidden">Station');
     // The selected station's label is the trigger's text.
     expect(html).toContain('data-slot="select-value"');
-    expect(html).toContain('Chillhop · Lo-Fi');
+    expect(html).toContain('Chillsynth FM');
   });
 
   it('turns Play into a pressed Pause while the stream is live', () => {
@@ -123,28 +123,28 @@ describe('RadioPlayer', () => {
     const playing = reduce(initialRadioState(true), { type: 'play' }, { type: 'started' });
     const before = streamUrl(playing.station);
 
-    const changed = radioReducer(playing, { type: 'station', station: 'chillout' });
+    const changed = radioReducer(playing, { type: 'station', station: 'spacesynth' });
     const after = streamUrl(changed.station);
 
-    expect(before).toBe(`${STREAM_ORIGIN}/Chillhop/mp3-128/streams.fluxfm.de/`);
-    expect(after).toBe(`${STREAM_ORIGIN}/chillout/mp3-128/streams.fluxfm.de/`);
+    expect(before).toBe(`${STREAM_ORIGIN}/chillsynth.mp3`);
+    expect(after).toBe(`${STREAM_ORIGIN}/spacesynth.mp3`);
     expect(after).not.toBe(before);
     // The element is re-pointed: a fresh attempt, not a silent station swap.
     expect(changed.status).toBe('tuning');
-    expect(view(changed)).toContain('Chillout');
+    expect(view(changed)).toContain('Spacesynth FM');
 
     const restarted = radioReducer(changed, { type: 'started' });
     expect(restarted.status).toBe('playing');
-    expect(streamUrl(restarted.station)).toBe(`${STREAM_ORIGIN}/chillout/mp3-128/streams.fluxfm.de/`);
+    expect(streamUrl(restarted.station)).toBe(`${STREAM_ORIGIN}/spacesynth.mp3`);
   });
 
   it('changes station without starting anything while off', () => {
-    const off = radioReducer(initialRadioState(true), { type: 'station', station: 'yogasounds' });
+    const off = radioReducer(initialRadioState(true), { type: 'station', station: 'darksynth' });
 
-    expect(off.station).toBe('yogasounds');
+    expect(off.station).toBe('darksynth');
     expect(off.status).toBe('off');
     const html = view(off);
-    expect(html).toContain('Ambient · Yoga');
+    expect(html).toContain('Darksynth');
     expect(html).toContain('data-state="off"');
     expect(html).not.toContain('data-state="tuning"');
   });
@@ -223,10 +223,10 @@ describe('RadioPlayer', () => {
 });
 
 describe('the station list and the one stream URL', () => {
-  it('builds unique station paths under the FluxFM host', () => {
+  it('builds unique station paths under the Nightride FM host', () => {
     const urls = STATIONS.map((station) => streamUrl(station.id));
     for (const [index, station] of STATIONS.entries()) {
-      expect(urls[index]).toBe(`${STREAM_ORIGIN}/${station.id}/mp3-128/streams.fluxfm.de/`);
+      expect(urls[index]).toBe(`${STREAM_ORIGIN}/${station.id}.mp3`);
     }
     expect(new Set(urls).size).toBe(STATIONS.length);
     expect(STATIONS[0]?.id).toBe(DEFAULT_STATION);
@@ -246,9 +246,9 @@ describe('the station list and the one stream URL', () => {
   });
 
   it('falls back to the default station for an id it does not know', () => {
-    expect(streamUrl('../../elsewhere')).toBe(`${STREAM_ORIGIN}/${DEFAULT_STATION}/mp3-128/streams.fluxfm.de/`);
+    expect(streamUrl('../../elsewhere')).toBe(`${STREAM_ORIGIN}/${DEFAULT_STATION}.mp3`);
     expect(streamUrl('https://example.test/x.mp3')).toBe(
-      `${STREAM_ORIGIN}/${DEFAULT_STATION}/mp3-128/streams.fluxfm.de/`,
+      `${STREAM_ORIGIN}/${DEFAULT_STATION}.mp3`,
     );
     expect(radioReducer(initialRadioState(true), { type: 'station', station: 'evil' }).station).toBe(
       DEFAULT_STATION,
@@ -259,13 +259,13 @@ describe('the station list and the one stream URL', () => {
 describe('the saved preference', () => {
   it('writes station, volume and playing under ppd.radio', () => {
     const storage = fakeStorage();
-    writePrefs(storage, { station: 'lounge', volume: 0.4, status: 'playing' });
+    writePrefs(storage, { station: 'datawave', volume: 0.4, status: 'playing' });
 
     const raw = storage.data.get(RADIO_STORAGE_KEY);
     expect(RADIO_STORAGE_KEY).toBe('ppd.radio');
     expect(raw).toBeDefined();
     expect(JSON.parse(raw ?? '{}')).toEqual({
-      station: 'lounge',
+      station: 'datawave',
       volume: 0.4,
       playing: true,
     });
@@ -273,19 +273,19 @@ describe('the saved preference', () => {
 
   it('never reads a stored playing flag back as true', () => {
     const storage = fakeStorage({
-      [RADIO_STORAGE_KEY]: JSON.stringify({ station: 'xjazz', volume: 0.2, playing: true }),
+      [RADIO_STORAGE_KEY]: JSON.stringify({ station: 'ebsm', volume: 0.2, playing: true }),
     });
 
     const prefs = readPrefs(storage);
-    expect(prefs.station).toBe('xjazz');
+    expect(prefs.station).toBe('ebsm');
     expect(prefs.volume).toBe(0.2);
     expect(prefs.playing).toBe(false);
 
     const state = initialRadioState(true, prefs);
     expect(state.status).toBe('off');
-    expect(state.station).toBe('xjazz');
+    expect(state.station).toBe('ebsm');
     expect(state.volume).toBe(0.2);
-    expect(view(state)).toContain('XJAZZ');
+    expect(view(state)).toContain('EBSM');
   });
 
   it('falls back to the defaults for a malformed or foreign value', () => {
@@ -337,7 +337,7 @@ describe('the saved preference', () => {
 
   it('serializes the playing flag from the status, not from a stale field', () => {
     const playing = reduce(initialRadioState(true), { type: 'play' }, { type: 'started' });
-    const tuning = radioReducer(playing, { type: 'station', station: 'clubsandwich' });
+    const tuning = radioReducer(playing, { type: 'station', station: 'nightride' });
 
     expect(JSON.parse(serializePrefs(playing)).playing).toBe(true);
     expect(JSON.parse(serializePrefs(tuning)).playing).toBe(false);

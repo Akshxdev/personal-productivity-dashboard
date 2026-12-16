@@ -125,7 +125,7 @@ describe('Shell at the three widths', () => {
     expect(leftRail.indexOf('habits-rail')).toBeLessThan(leftRail.indexOf('shell-streak'));
 
     // The right rail holds the Focus timer card above the scrollable backlog
-    // list and pinned bottom dock (Activity log + FluxFM radio).
+    // list and pinned bottom dock (Activity log + Nightride FM radio).
     for (const surface of [
       'data-slot="focus-timer"',
       'class="focus-timer-card"',

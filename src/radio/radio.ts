@@ -1,7 +1,7 @@
 /**
  * The Radio's rules, kept apart from React.
  *
- * The page streams free, ad-free HTTPS audio from FluxFM. The stream is an
+ * The page streams free, ad-free HTTPS audio from Nightride FM. The stream is an
  * `audio/mpeg` endpoint that a plain `Audio` element can play. This module owns
  * the four facts that must not drift apart:
  *
@@ -21,20 +21,21 @@ export interface Station {
   readonly label: string;
 }
 
-/** FluxFM free, ad-free HTTPS streams verified live with distinct stream endpoints. */
+/** Nightride FM free, ad-free HTTPS streams verified live with distinct stream endpoints. */
 export const STATIONS: readonly Station[] = [
-  { id: 'Chillhop', label: 'Chillhop · Lo-Fi' },
-  { id: 'chillout', label: 'Chillout' },
-  { id: 'lounge', label: 'FluxLounge' },
-  { id: 'yogasounds', label: 'Ambient · Yoga' },
-  { id: 'xjazz', label: 'XJAZZ' },
-  { id: 'clubsandwich', label: 'Club · Electronic' },
+  { id: 'chillsynth', label: 'Chillsynth FM' },
+  { id: 'nightride', label: 'Nightride FM' },
+  { id: 'datawave', label: 'Datawave FM' },
+  { id: 'spacesynth', label: 'Spacesynth FM' },
+  { id: 'darksynth', label: 'Darksynth' },
+  { id: 'horrorsynth', label: 'Horrorsynth' },
+  { id: 'ebsm', label: 'EBSM' },
 ];
 
-export const DEFAULT_STATION = 'Chillhop';
+export const DEFAULT_STATION = 'chillsynth';
 export const DEFAULT_VOLUME = 0.65;
-export const STREAM_ORIGIN = 'https://streams.fluxfm.de';
-export const SITE_URL = 'https://www.fluxfm.de';
+export const STREAM_ORIGIN = 'https://stream.nightride.fm';
+export const SITE_URL = 'https://nightride.fm';
 
 /** One key, one object: station, volume and the playing flag. */
 export const RADIO_STORAGE_KEY = 'ppd.radio';
@@ -54,7 +55,7 @@ export function stationLabel(id: string): string {
  */
 export function streamUrl(station: string): string {
   const id = isStation(station) ? station : DEFAULT_STATION;
-  return `${STREAM_ORIGIN}/${id}/mp3-128/streams.fluxfm.de/`;
+  return `${STREAM_ORIGIN}/${id}.mp3`;
 }
 
 export function clampVolume(volume: unknown): number {

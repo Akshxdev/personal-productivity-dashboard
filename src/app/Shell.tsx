@@ -604,7 +604,7 @@ function LeftRail({ ws }: { ws: Workspace }) {
   );
 }
 
-/** The right rail: Focus Timer card, scrollable draggable Backlog, Activity log, and FluxFM radio. */
+/** The right rail: Focus Timer card, scrollable draggable Backlog, Activity log, and Nightride FM radio. */
 function RightRail({
   ws,
   onDragPreview,
