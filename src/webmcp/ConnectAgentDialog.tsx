@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogBackdrop,
@@ -73,17 +73,40 @@ function statusFor(
   enabled: boolean,
   mode: WebMcpMode,
   bridgeMode: 'native' | 'polyfill' | null,
-): { kind: StatusKind; label: string } {
+): { kind: StatusKind; label: string; hint: string } {
   if (mode === 'file-blocked') {
-    return { kind: 'blocked', label: 'Blocked on file://' };
+    return {
+      kind: 'blocked',
+      label: 'Unavailable on file://',
+      hint: 'Open the dashboard over http(s) to connect an AI agent.',
+    };
   }
-  if (!enabled) return { kind: 'off', label: 'Off' };
-  if (bridgeMode === 'native' || (bridgeMode === null && mode === 'native')) {
-    return { kind: 'native', label: 'Active · Native WebMCP' };
+  const native = mode === 'native' && bridgeMode !== 'polyfill';
+  if (native) {
+    if (enabled) {
+      return {
+        kind: 'native',
+        label: 'Native browser AI connected',
+        hint: 'Built-in browser AI can use tools directly on this tab.',
+      };
+    }
+    return {
+      kind: 'off',
+      label: 'Native browser AI detected',
+      hint: "Turn on to let your browser's AI agent access this tab.",
+    };
+  }
+  if (enabled) {
+    return {
+      kind: 'relay',
+      label: 'WebMCP bridge · Active',
+      hint: 'Ready for a connected local agent while this tab stays open.',
+    };
   }
   return {
-    kind: 'relay',
-    label: `Active · Local Relay (ws://127.0.0.1:${WEBMCP_RELAY_PORT})`,
+    kind: 'off',
+    label: 'WebMCP bridge · Off',
+    hint: 'Turn on to connect external AI agents through the WebMCP bridge.',
   };
 }
 
@@ -111,11 +134,20 @@ export function ConnectAgentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
-  const promptRef = useRef<HTMLPreElement | null>(null);
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+  const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
 
   const promptOrigin = origin ?? pageOrigin();
   const prompt = buildAgentSetupPrompt(promptOrigin);
   const status = statusFor(enabled, mode, bridgeMode);
+
+  useEffect(() => {
+    if (!fallbackOpen) return;
+    const node = fallbackRef.current;
+    if (!node) return;
+    if (typeof node.focus === 'function') node.focus();
+    if (typeof node.select === 'function') node.select();
+  }, [fallbackOpen]);
 
   const refreshRuntime = (): void => {
     setMode(detectWebMcpMode());
@@ -162,6 +194,7 @@ export function ConnectAgentDialog({
 
   const copyInstructions = async (): Promise<void> => {
     setCopyNote(null);
+    setFallbackOpen(false);
     try {
       if (
         typeof navigator === 'undefined' ||
@@ -171,25 +204,11 @@ export function ConnectAgentDialog({
         throw new Error('clipboard unavailable');
       }
       await navigator.clipboard.writeText(prompt);
-      setCopyNote('Copied instructions to the clipboard.');
+      setCopyNote('Copied — paste into your agent.');
       return;
     } catch {
-      const node = promptRef.current;
-      if (node && typeof node.focus === 'function') node.focus();
-      if (node && typeof window !== 'undefined' && typeof window.getSelection === 'function') {
-        try {
-          const selection = window.getSelection();
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          selection?.removeAllRanges();
-          selection?.addRange(range);
-          setCopyNote('Clipboard unavailable — the instructions are selected. Press Ctrl/Cmd+C to copy.');
-          return;
-        } catch {
-          // Fall through to the plain inline message.
-        }
-      }
-      setCopyNote('Clipboard unavailable. Select the instructions above and copy them manually.');
+      setFallbackOpen(true);
+      setCopyNote('Clipboard unavailable — select and copy the instructions below.');
     }
   };
 
@@ -200,6 +219,7 @@ export function ConnectAgentDialog({
         setOpen(next);
         if (next) {
           setCopyNote(null);
+          setFallbackOpen(false);
           setError(null);
           refreshRuntime();
         }
@@ -209,9 +229,11 @@ export function ConnectAgentDialog({
         className="shell-tool shell-agent-trigger motion-press"
         aria-label="Connect AI Agent"
         title="Connect AI Agent"
+        data-status={status.kind}
       >
         <Icon name="agent" size={16} />
         <span className="shell-tool-label">AI Agent</span>
+        <span className="shell-agent-dot" aria-hidden="true" />
       </DialogTrigger>
       <DialogBackdrop className="agent-dialog-backdrop" />
       <DialogContent className="agent-dialog">
@@ -222,34 +244,22 @@ export function ConnectAgentDialog({
           </DialogClose>
         </div>
         <DialogDescription className="agent-dialog-desc">
-          Let an external agent read and update this dashboard through WebMCP. The
-          bridge is off by default: nothing loads or connects until you enable it.
+          Let an AI assistant read and schedule blocks directly on this tab.
         </DialogDescription>
 
-        <div className="agent-dialog-status-row">
-          <span className="agent-dialog-label">Browser WebMCP bridge</span>
-          <span
-            className="agent-dialog-status"
-            data-status={status.kind}
-            role="status"
-            aria-live="polite"
-          >
-            {status.label}
-          </span>
-        </div>
-
-        <label className="agent-dialog-toggle">
+        <label className="agent-dialog-toggle" data-status={status.kind}>
           <span className="agent-dialog-toggle-copy">
-            <span className="agent-dialog-toggle-label">
-              Enable browser WebMCP bridge
+            <span
+              className="agent-dialog-toggle-label"
+              role="status"
+              aria-live="polite"
+            >
+              {status.label}
             </span>
-            <span className="agent-dialog-toggle-hint">
-              Loads the self-hosted polyfill and local relay widget on this page
-              only while enabled.
-            </span>
+            <span className="agent-dialog-toggle-hint">{status.hint}</span>
           </span>
           <Switch
-            aria-label="Enable browser WebMCP bridge"
+            aria-label="Allow AI agent access"
             checked={enabled}
             disabled={busy || mode === 'file-blocked'}
             onCheckedChange={(next) => void toggle(next)}
@@ -264,31 +274,30 @@ export function ConnectAgentDialog({
           </p>
         ) : null}
 
-        <div className="agent-dialog-prompt-head">
-          <span className="agent-dialog-label">Setup instructions for your agent</span>
+        <div className="agent-dialog-actions">
           <button
             type="button"
             className="agent-dialog-copy motion-press"
             onClick={() => void copyInstructions()}
           >
-            Copy instructions
+            Copy instructions for your agent
           </button>
+          {copyNote ? (
+            <p className="agent-dialog-copy-note" role="status">
+              {copyNote}
+            </p>
+          ) : null}
+          {fallbackOpen ? (
+            <textarea
+              ref={fallbackRef}
+              className="agent-dialog-fallback"
+              readOnly
+              rows={8}
+              value={prompt}
+              aria-label="Agent setup instructions"
+            />
+          ) : null}
         </div>
-
-        <pre
-          ref={promptRef}
-          className="agent-dialog-prompt"
-          tabIndex={0}
-          aria-label="Agent setup instructions"
-        >
-          {prompt}
-        </pre>
-
-        {copyNote ? (
-          <p className="agent-dialog-copy-note" role="status">
-            {copyNote}
-          </p>
-        ) : null}
       </DialogContent>
     </Dialog>
   );

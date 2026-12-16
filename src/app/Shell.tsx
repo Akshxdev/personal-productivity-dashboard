@@ -1147,6 +1147,7 @@ export function Shell() {
                 );
               })()}
               <div className="shell-head-controls">
+                <ConnectAgentDialog />
                 <AlertsControl
                   enabled={pageAlerts.enabled}
                   sound={pageAlerts.sound}
@@ -1164,7 +1165,6 @@ export function Shell() {
                     setManualOpen(true);
                   }}
                 />
-                <ConnectAgentDialog />
                 <RailDrawer
                   side="end"
                   title="Storage"

@@ -760,6 +760,10 @@
   padding: 0;
 }
 
+.shell[data-viewport='narrow'] .shell-agent-dot {
+  display: none;
+}
+
 .shell[data-viewport='narrow'] .shell-add-block {
   min-inline-size: 30px;
   inline-size: 30px;
@@ -859,6 +863,7 @@
   .shell-sheet-trigger,
   .shell-sheet-close,
   .shell-tool,
+  .shell-agent-trigger,
   .alerts-banner-dismiss,
   .alerts-banner-dismiss-all,
   .alerts-control-button,
@@ -1630,6 +1635,64 @@
   .shell-tool:hover:not(:disabled) {
     border-color: var(--ui-border-hover);
     background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+}
+
+/* Connect AI Agent: a soft signal in the header, warm amber on standby and
+   botanical sage while native or bridged access is active. */
+.shell-agent-trigger {
+  border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--ui-border-subtle));
+  box-shadow:
+    0 0 0 1px var(--ui-accent-tint),
+    0 0 14px color-mix(in srgb, var(--ui-accent) 10%, transparent);
+}
+
+.shell-agent-trigger[data-status='native'],
+.shell-agent-trigger[data-status='relay'] {
+  border-color: color-mix(in srgb, var(--ui-action) 52%, var(--ui-border-subtle));
+  background: var(--ui-action-soft);
+  color: var(--ui-ink);
+  box-shadow:
+    0 0 0 1px var(--ui-action-soft),
+    0 0 16px color-mix(in srgb, var(--ui-action) 18%, transparent);
+}
+
+.shell-agent-trigger[data-status='blocked'] {
+  border-color: color-mix(in srgb, var(--ui-warn) 40%, var(--ui-border-subtle));
+  box-shadow: none;
+}
+
+.shell-agent-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  box-shadow: 0 0 6px var(--ui-accent-tint);
+  transform-origin: center;
+  animation: motion-live-pulse var(--ui-motion-pulse) var(--ui-ease-in-out) infinite;
+}
+
+.shell-agent-trigger[data-status='native'] .shell-agent-dot,
+.shell-agent-trigger[data-status='relay'] .shell-agent-dot {
+  background: var(--ui-action);
+}
+
+.shell-agent-trigger[data-status='blocked'] .shell-agent-dot {
+  background: var(--ui-warn);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-tool.shell-agent-trigger:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--ui-border-hover));
+    background-color: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+
+  .shell-tool.shell-agent-trigger[data-status='native']:hover:not(:disabled),
+  .shell-tool.shell-agent-trigger[data-status='relay']:hover:not(:disabled) {
+    border-color: var(--ui-action);
+    background-color: color-mix(in srgb, var(--ui-action-soft) 70%, var(--ui-raised));
     color: var(--ui-ink);
   }
 }
@@ -3644,5 +3707,10 @@
   .backlog-scroll-thumb,
   .backlog-scroll-rail {
     transition: none;
+  }
+
+  .shell-agent-dot {
+    animation: none;
+    transform: none;
   }
 }

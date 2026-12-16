@@ -176,15 +176,20 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('aria-label="Open the manual"');
   });
 
-  it('carries the expanded Alerts, Guide, Storage and Export .ics controls in the header', () => {
+  it('carries the expanded AI Agent, Alerts, Guide, Storage and Export .ics controls in the header', () => {
     const html = renderShell(1280, SEEN);
 
+    expect(html).toContain('aria-label="Connect AI Agent"');
     expect(html).toContain('aria-label="Alert settings"');
     expect(html).toContain('aria-label="Export calendar (.ics)"');
+    expect(html).toContain('>AI Agent<');
     expect(html).toContain('>Alerts<');
     expect(html).toContain('>Guide<');
     expect(html).toContain('>Storage<');
     expect(html).toContain('>Export .ics<');
+    expect(html.indexOf('aria-label="Connect AI Agent"')).toBeLessThan(
+      html.indexOf('aria-label="Alert settings"'),
+    );
     expect(html).not.toContain('shell-export-note');
 
     // With no plan read there is nothing to say, so the banner draws nothing.
