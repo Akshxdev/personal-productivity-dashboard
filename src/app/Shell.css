@@ -636,6 +636,7 @@
   min-block-size: 0;
   min-inline-size: 0;
   padding-block-end: var(--ui-space-2);
+  padding-inline-end: var(--ui-space-2);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
