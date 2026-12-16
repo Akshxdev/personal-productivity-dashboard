@@ -55,6 +55,10 @@ browser proofs:
 npm run e2e
 ```
 
+Always invoke the suite through the runner (`npm run e2e` or
+`npm run e2e -- <spec> --no-build`), never raw `npx playwright test`: the
+runner owns the build, the loopback server and `PPD_E2E_BASE_URL`.
+
 The runner builds `dist/`, serves it on a free loopback port (no service on
 `127.0.0.1:4317`), probes which Playwright engines can launch, and runs only
 those. An engine that cannot launch is printed as skipped with its reason; it is
@@ -68,6 +72,10 @@ PPD_E2E_ENGINES=firefox,webkit npm run e2e
 ```
 
 `--no-build` reuses the current `dist/`.
+
+Freeze the clock in browser tests (`context.clock.install(...)`) rather than
+reading real wall-clock `new Date()` for "today" slots; a test bound to the
+wall clock is flaky around day boundaries.
 
 ## Engines
 
