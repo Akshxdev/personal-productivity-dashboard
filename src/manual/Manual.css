@@ -387,6 +387,10 @@
   color: var(--ui-muted);
 }
 
+.manual-foot-legal {
+  margin-top: var(--ui-space-2);
+}
+
 /* The `?` lives in the shell's header, outside `.manual`, so it carries the
    same tokens on its own root. Its label is its accessible name, not its paint. */
 .manual-open {

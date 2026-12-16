@@ -1,0 +1,177 @@
+import type { ReactNode } from 'react';
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from '@ui-sdk/react/dialog';
+import './LegalDialog.css';
+
+/**
+ * Plain-English launch copy: terms, local-first privacy, copyright and
+ * open-source credits, and third-party radio stream attribution. Kept as data
+ * so the dashboard surfaces and the future `/legal` page can share one source
+ * of truth.
+ */
+export interface LegalSection {
+  readonly id: string;
+  readonly title: string;
+  readonly content: ReactNode;
+}
+
+export const LEGAL_SECTIONS: readonly LegalSection[] = [
+  {
+    id: 'terms',
+    title: 'Terms of Use',
+    content: (
+      <>
+        <p>
+          Personal Productivity Dashboard is a local productivity tool provided
+          &ldquo;as is&rdquo;, without warranty of any kind, express or implied.
+        </p>
+        <p>
+          You remain responsible for your schedule data and for keeping your own{' '}
+          <code>.zip</code> exports or backups. Clearing this browser, changing
+          devices, or losing the local browser profile can remove the data stored
+          here.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'privacy',
+    title: 'Local-First Privacy Policy',
+    content: (
+      <>
+        <p>
+          Zero accounts. Zero telemetry or analytics. Zero server or cloud
+          storage. All events, blocks, habits, ideas, and notes stay locally in
+          your browser&rsquo;s IndexedDB and in-browser SQLite WASM worker.
+          Exports are created only when you ask for them and are saved only where
+          you choose.
+        </p>
+        <p>
+          Optional WebMCP integration activates only when you opt in and connects
+          solely to a local relay on your device (<code>127.0.0.1</code>) while a
+          dashboard tab is open. Nothing is sent to a remote service, and the
+          page has no account, tracking script, or remote font.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'copyright',
+    title: 'Copyright & Open-Source Attribution',
+    content: (
+      <>
+        <p>&copy; 2026 Personal Productivity Dashboard.</p>
+        <ul>
+          <li>
+            <code>React</code> — MIT License
+          </li>
+          <li>
+            <code>@ui-sdk/core</code> &amp; <code>@ui-sdk/react</code> —
+            Apache-2.0 License
+          </li>
+          <li>
+            <code>sql.js</code> — MIT License
+          </li>
+          <li>
+            <code>@w3c/webmcp-polyfill</code> — Apache-2.0 License
+          </li>
+          <li>
+            <code>@mcp-b/webmcp-local-relay</code> — MIT License
+          </li>
+        </ul>
+        <p>
+          These open-source components remain the property of their respective
+          authors and are used under their published licenses.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'streams',
+    title: 'Third-Party Radio Stream Notice',
+    content: (
+      <>
+        <p>
+          Built-in radio streams from{' '}
+          <a
+            href="https://nightride.fm/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Nightride FM
+          </a>{' '}
+          never load until you press Play (<code>preload=&quot;none&quot;</code>
+          ). Individual music tracks remain the copyright of their respective
+          artists and platform operators; built-in streams are intended for
+          personal, non-commercial listening unless otherwise licensed.
+        </p>
+      </>
+    ),
+  },
+];
+
+export interface LegalDialogProps {
+  /** Visible trigger text. Defaults to the footer label used by both surfaces. */
+  readonly triggerLabel?: string;
+  /** Extra class for the trigger button, e.g. a quieter footer treatment. */
+  readonly triggerClassName?: string;
+  /** Render the dialog open on first paint. Useful for static tests. */
+  readonly defaultOpen?: boolean;
+}
+
+export function LegalDialog({
+  triggerLabel = 'Terms, Privacy & Attribution',
+  triggerClassName,
+  defaultOpen = false,
+}: LegalDialogProps = {}) {
+  const triggerClasses = triggerClassName
+    ? `legal-trigger ${triggerClassName}`
+    : 'legal-trigger';
+  return (
+    <Dialog defaultOpen={defaultOpen}>
+      <DialogTrigger className={triggerClasses}>{triggerLabel}</DialogTrigger>
+      <DialogBackdrop className="legal-dialog-backdrop" />
+      <DialogContent className="legal-dialog">
+        <div className="legal-dialog-head">
+          <DialogTitle className="legal-dialog-title">
+            Terms, Privacy &amp; Attribution
+          </DialogTitle>
+          <DialogClose className="legal-dialog-close" aria-label="Close">
+            &times;
+          </DialogClose>
+        </div>
+        <DialogDescription className="legal-dialog-desc">
+          The plain-language terms, local-first privacy promise, open-source
+          credits, and radio stream notice for this dashboard.
+        </DialogDescription>
+        <div className="legal-dialog-body">
+          {LEGAL_SECTIONS.map((section) => (
+            <section
+              key={section.id}
+              className="legal-section"
+              aria-labelledby={`legal-section-${section.id}`}
+            >
+              <h3
+                className="legal-section-title"
+                id={`legal-section-${section.id}`}
+              >
+                {section.title}
+              </h3>
+              {section.content}
+            </section>
+          ))}
+        </div>
+        <div className="legal-dialog-actions">
+          <DialogClose className="legal-dialog-done">Close</DialogClose>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

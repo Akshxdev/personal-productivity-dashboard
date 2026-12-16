@@ -10,6 +10,7 @@ import { HabitsPanel } from '../HabitsPanel';
 import { RadioView } from '../radio/RadioPlayer';
 import { STATIONS } from '../radio/radio';
 import { LogRailPreview, NoteRailPreview } from '../app/RailPreviews';
+import { LegalDialog } from '../legal/LegalDialog';
 import type { BacklogItem, DayBlock, HabitsPayload } from '../api';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
@@ -753,6 +754,9 @@ export function Manual({ onDone, reopened = false, store }: ManualProps) {
                 This page is text. It opens with the network unplugged, and it is the same
                 words whenever you come back.
               </p>
+              <div className="manual-foot-legal">
+                <LegalDialog />
+              </div>
             </footer>
           </div>
         </div>

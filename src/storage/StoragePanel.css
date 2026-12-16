@@ -217,6 +217,14 @@
   border-color: var(--ui-warn);
 }
 
+.storage-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-hairline);
+}
+
 .storage-panel code {
   font-family: var(--ui-mono);
   font-size: var(--ui-text-xs);

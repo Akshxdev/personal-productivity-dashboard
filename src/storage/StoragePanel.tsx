@@ -4,6 +4,7 @@ import type { StorageEngine } from './useStorage';
 import { formatBytes } from './useStorage';
 import './StoragePanel.css';
 import { FieldHint } from '../app/FieldHint';
+import { LegalDialog } from '../legal/LegalDialog';
 
 /**
  * The Storage surface. It answers four questions in the order a person asks
@@ -398,6 +399,10 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           </p>
         )}
       </section>
+
+      <footer className="storage-foot">
+        <LegalDialog />
+      </footer>
     </div>
   );
 }

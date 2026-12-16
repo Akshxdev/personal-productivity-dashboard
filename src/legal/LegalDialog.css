@@ -1,0 +1,251 @@
+/*
+ * The legal dialog and its quiet footer trigger. Every colour, size and
+ * duration comes from `src/ui/tokens.css`.
+ */
+
+.legal-trigger {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--ui-space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  transition: color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .legal-trigger:hover {
+    color: var(--ui-ink);
+  }
+}
+
+.legal-trigger:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-sm);
+}
+
+.legal-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  background: var(--ui-scrim);
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.legal-dialog-backdrop[data-starting-style],
+.legal-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.legal-dialog {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  z-index: 63;
+  inline-size: min(38rem, calc(100vw - var(--ui-space-5)));
+  block-size: auto;
+  max-block-size: calc(100dvh - var(--ui-space-5));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-popover);
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+
+.legal-dialog[data-starting-style],
+.legal-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
+}
+
+.legal-dialog[data-ending-style] {
+  transition-duration: var(--ui-motion-fast);
+}
+
+.legal-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.legal-dialog-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.legal-dialog-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-text-md);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .legal-dialog-close:hover {
+    border-color: var(--ui-line-strong);
+    color: var(--ui-ink);
+  }
+}
+
+.legal-dialog-close:focus-visible,
+.legal-dialog-done:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.legal-dialog-desc {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.legal-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+}
+
+.legal-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-hairline);
+  min-inline-size: 0;
+}
+
+.legal-section-title {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  color: var(--ui-ink);
+}
+
+.legal-section p,
+.legal-section ul {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-body);
+}
+
+.legal-section ul {
+  padding-inline-start: var(--ui-space-4);
+}
+
+.legal-section li + li {
+  margin-top: var(--ui-space-1);
+}
+
+.legal-section code {
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+}
+
+.legal-section a {
+  color: var(--ui-accent);
+  text-underline-offset: 2px;
+}
+
+.legal-section a:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  border-radius: var(--ui-radius-sm);
+}
+
+.legal-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
+  padding-top: var(--ui-space-1);
+}
+
+.legal-dialog-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-text-sm);
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .legal-dialog-done:hover {
+    border-color: var(--ui-accent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legal-trigger,
+  .legal-dialog-close,
+  .legal-dialog-done,
+  .legal-dialog-backdrop,
+  .legal-dialog {
+    transition: none;
+  }
+
+  .legal-dialog[data-starting-style],
+  .legal-dialog[data-ending-style] {
+    transform: translate(-50%, -50%);
+  }
+}
