@@ -91,27 +91,27 @@ function statusFor(
     if (enabled) {
       return {
         kind: 'native',
-        label: 'WebMCP tools · Active (Native + Relay)',
-        hint: 'Built-in browser AI uses native WebMCP directly; external or local agents connect via the relay while this tab is open.',
+        label: 'WebMCP · Active (Native + Relay)',
+        hint: 'Browser AI and local MCP agents can use this tab while it stays open.',
       };
     }
     return {
       kind: 'off',
-      label: 'WebMCP tools · Off (Native AI ready)',
-      hint: 'Turn on to expose dashboard tools directly to built-in browser AI, plus local MCP agents.',
+      label: 'WebMCP · Off (Native AI ready)',
+      hint: 'Turn on to let your browser AI and external MCP agents use this tab.',
     };
   }
   if (enabled) {
     return {
       kind: 'relay',
       label: 'WebMCP bridge · Active',
-      hint: 'Ready for external or local AI agents while this tab stays open (via WebMCP polyfill).',
+      hint: 'Ready for external or local AI agents while this tab stays open.',
     };
   }
   return {
     kind: 'off',
     label: 'WebMCP bridge · Off',
-    hint: 'Turn on to expose dashboard tools (via WebMCP polyfill) so external or local AI agents can use this tab.',
+    hint: 'Turn on to let external or local AI agents access this tab.',
   };
 }
 
