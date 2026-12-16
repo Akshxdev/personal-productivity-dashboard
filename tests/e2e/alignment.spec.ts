@@ -43,7 +43,6 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const headDate = document.querySelector('.shell-head-date')!.getBoundingClientRect();
       const headRight = document.querySelector('.shell-head-right')!.getBoundingClientRect();
       const tabs = document.querySelector('.shell-tabs')!.getBoundingClientRect();
-      const moreBtn = document.querySelector('.shell-more-trigger')!.getBoundingClientRect();
       const alertsBtn = document.querySelector('.alerts-control-trigger')!.getBoundingClientRect();
       const manualBtn = document.querySelector('.shell-head .manual-open')!.getBoundingClientRect();
       const storageBtn = document.querySelector('.shell-storage-trigger')!.getBoundingClientRect();
@@ -99,7 +98,6 @@ test.describe('ticket #53 alignment and overflow proof', () => {
         tabsCenterX: (tabs.left + tabs.right) / 2,
         centersY: [
           (tabs.top + tabs.height / 2),
-          (moreBtn.top + moreBtn.height / 2),
           (alertsBtn.top + alertsBtn.height / 2),
           (manualBtn.top + manualBtn.height / 2),
           (storageBtn.top + storageBtn.height / 2),

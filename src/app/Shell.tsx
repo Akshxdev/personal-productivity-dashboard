@@ -91,11 +91,11 @@ import './Shell.css';
  * error and full states. A rail that cannot be wide enough scrolls inside
  * itself; the document never gains a horizontal scrollbar.
  *
- * The header also carries the two things that exist outside a surface: the
- * alerts control and `Export .ics` for the view that is open. The banner sits
- * above the views, because an alert is about the day's blocks, not about the
- * tab a person happens to be looking at. Both are the shell's, because they
- * act on the view rather than on a surface inside it.
+ * The header carries the things that exist outside a surface: the AI Agent,
+ * alerts, guide and storage controls. The calendar snapshot lives inside
+ * Storage, beside the verified backup export. The banner sits above the views,
+ * because an alert is about the day's blocks, not about the tab a person
+ * happens to be looking at.
  */
 
 export type ShellView = 'day' | 'week' | 'cadence';
@@ -935,9 +935,9 @@ export function Shell() {
     });
   }, { allowInInput: true, description: shortcutDescription('escape') });
 
-  // `Export .ics` writes the view's own snapshot: the Day on the day surface,
-  // the Week on the week board. Cadence has no snapshot, so it offers none
-  // rather than exporting something the label did not name.
+  // The calendar snapshot writes the view's own calendar: the Day on the day
+  // surface, the Week on the week board. Cadence has no snapshot, so Storage
+  // offers none rather than exporting something the label did not name.
   const snapshotScope = ws.view === 'week' ? 'week' : ws.view === 'day' ? 'day' : null;
   const canExport =
     snapshotScope === 'week'
@@ -1180,21 +1180,15 @@ export function Shell() {
                   open={storageOpen}
                   onOpenChange={setStorageOpen}
                 >
-                  <StoragePanel storage={storage} />
+                  <StoragePanel
+                    storage={storage}
+                    calendarSnapshot={{
+                      scope: snapshotScope,
+                      canExport,
+                      onExport: exportSnapshot,
+                    }}
+                  />
                 </RailDrawer>
-                {snapshotScope !== null ? (
-                  <button
-                    type="button"
-                    className="shell-tool shell-more-trigger motion-press"
-                    onClick={exportSnapshot}
-                    disabled={!canExport}
-                    aria-label="Export calendar (.ics)"
-                    title="One-way calendar snapshot (.ics) for Google, Apple, or Outlook Calendar"
-                  >
-                    <Icon name="download" size={16} />
-                    <span className="shell-tool-label">Export .ics</span>
-                  </button>
-                ) : null}
               </div>
             </div>
           </header>

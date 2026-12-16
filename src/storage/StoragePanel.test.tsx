@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { StorageBanners, StoragePanel, formatSpan, formatWhen } from './StoragePanel';
@@ -23,6 +24,7 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
     quotaBytes: 40_000_000_000,
     persist: 'persisted',
     requestPersist: () => undefined,
+    persistNote: null,
     preferences: EMPTY_PREFERENCES,
     daysSinceExport: null,
     lastExportLabel: 'never',
@@ -59,8 +61,20 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
   };
 }
 
-function render(overrides: Partial<StorageEngine> = {}): string {
-  return renderToStaticMarkup(<StoragePanel storage={engine(overrides)} />);
+type CalendarSnapshot = NonNullable<
+  ComponentProps<typeof StoragePanel>['calendarSnapshot']
+>;
+
+function render(
+  overrides: Partial<StorageEngine> = {},
+  calendarSnapshot?: CalendarSnapshot,
+): string {
+  return renderToStaticMarkup(
+    <StoragePanel
+      storage={engine(overrides)}
+      {...(calendarSnapshot === undefined ? {} : { calendarSnapshot })}
+    />,
+  );
 }
 
 describe('where the data is', () => {
@@ -109,6 +123,63 @@ describe('the persist() status', () => {
     const html = render({ persist: 'unsupported', supportsPersist: false });
     expect(html).toContain('Browser cleanup protection is unsupported');
     expect(html).not.toContain('Ask the browser to keep it');
+  });
+
+  it('answers a declined request with the note and keeps a way to check again', () => {
+    const html = render({
+      persist: 'best-effort',
+      persistNote: 'The browser declined persistent storage right now.',
+    });
+    expect(html).toContain('The browser declined persistent storage right now.');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('Check browser protection again');
+    expect(html).not.toContain('Ask the browser to keep it');
+  });
+
+  it('offers no note before the browser has been asked', () => {
+    const html = render({ persist: 'best-effort', persistNote: null });
+    expect(html).not.toContain('role="status"');
+    expect(html).toContain('Ask the browser to keep it');
+  });
+});
+
+describe('the calendar snapshot', () => {
+  it('renders nothing when the shell does not provide one', () => {
+    const html = render();
+    expect(html).not.toContain('Calendar snapshot');
+    expect(html).not.toContain('Export calendar');
+  });
+
+  it('exports the Day or Week that is loaded, with the one-way caption', () => {
+    const day = render({}, { scope: 'day', canExport: true, onExport: () => undefined });
+    expect(day).toContain('Calendar snapshot');
+    expect(day).toContain('One-way snapshot for Google, Apple, or Outlook Calendar.');
+    expect(day).toMatch(/<button[^>]*>Export Day \.ics<\/button>/);
+    expect(day).not.toContain('Open Day or Week');
+
+    const week = render(
+      {},
+      { scope: 'week', canExport: true, onExport: () => undefined },
+    );
+    expect(week).toMatch(/<button[^>]*>Export Week \.ics<\/button>/);
+  });
+
+  it('stays disabled with an explanation on Cadence or while the view loads', () => {
+    const cadence = render(
+      {},
+      { scope: null, canExport: false, onExport: () => undefined },
+    );
+    expect(cadence).toMatch(
+      /<button[^>]*disabled=""[^>]*>Export calendar \(\.ics\)<\/button>/,
+    );
+    expect(cadence).toContain('Open Day or Week to export that view as a calendar file.');
+
+    const loading = render(
+      {},
+      { scope: 'day', canExport: false, onExport: () => undefined },
+    );
+    expect(loading).toMatch(/<button[^>]*disabled=""[^>]*>Export Day \.ics<\/button>/);
+    expect(loading).toContain('The day or week is still loading.');
   });
 });
 
@@ -323,11 +394,27 @@ describe('the shell banners', () => {
     expect(renderToStaticMarkup(<StorageBanners storage={engine()} />)).toBe('');
   });
 
-  it('wraps the archive file field hint inside .storage-file-field beside the file label', () => {
+  it('wraps the archive file field hint inside .storage-file-field beside the drop card', () => {
     const html = render();
     expect(html).toMatch(
-      /<div class="storage-file-field">[\s\S]*<label class="storage-file">[\s\S]*<input id="storage-archive-file"[\s\S]*<\/label>[\s\S]*<p class="keyboard-hint" id="storage-file-keys">[\s\S]*<\/div>/,
+      /<div class="storage-file-field">[\s\S]*<label class="storage-file-drop">[\s\S]*Choose verified \.zip backup[\s\S]*Drop a \.zip archive here or click to browse[\s\S]*<input id="storage-archive-file"[^>]*accept="\.zip,application\/zip"[^>]*class="storage-file-input"[\s\S]*<\/label>[\s\S]*<p class="keyboard-hint" id="storage-file-keys">[\s\S]*<\/div>/,
     );
+  });
+
+  it('names the selected archive on the drop card when a preview is present', () => {
+    const html = render({
+      importPreview: {
+        filename: 'backup-2026-12-01.zip',
+        eventCount: 41,
+        lastSeq: 41,
+        exportedAt: '2026-12-01T18:00:00.000Z',
+        firstTs: '2026-11-02T08:00:00.000Z',
+        lastTs: '2026-12-01T17:00:00.000Z',
+      },
+    });
+    expect(html).toContain('storage-file-drop-title');
+    expect(html).toContain('backup-2026-12-01.zip');
+    expect(html).toContain('Click to choose a different archive');
   });
 
   it('says Estimate unavailable instead of 0 B when events exist and estimate is zero', () => {
