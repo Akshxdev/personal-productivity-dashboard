@@ -173,11 +173,31 @@ test.describe('the log drawer', () => {
     // frame behind the drawer is inert, so the write comes through the data
     // worker (the same commit path another surface or tab uses), not by
     // reaching behind the dialog.
+    const today = dayKey(new Date());
+    const dayPlan = await engineAsk<{ blocks?: Array<{ startMin: number; endMin: number }> }>(
+      page,
+      { type: 'request', method: 'GET', path: `/api/day/${today}` },
+    );
+    const existing = dayPlan.blocks ?? [];
+    const overlaps = (startMin: number, endMin: number) =>
+      existing.some((b) => b.startMin < endMin && startMin < b.endMin);
+    let reviewStart = 1380;
+    let reviewEnd = 1440;
+    if (overlaps(reviewStart, reviewEnd)) {
+      const first = existing[0]!;
+      if (first.endMin + 30 <= 1440 && !overlaps(first.endMin, first.endMin + 30)) {
+        reviewStart = first.endMin;
+        reviewEnd = first.endMin + 30;
+      } else {
+        reviewStart = Math.max(0, first.startMin - 30);
+        reviewEnd = first.startMin;
+      }
+    }
     const reviewed = await engineAsk<{ id?: string }>(page, {
       type: 'request',
       method: 'POST',
       path: '/api/blocks',
-      body: { day: dayKey(new Date()), startMin: 840, endMin: 900, title: 'Review' },
+      body: { day: today, startMin: reviewStart, endMin: reviewEnd, title: 'Review' },
     });
     expect(reviewed.id).toBeTruthy();
     await expect(drawer.locator('.log-row')).toHaveCount(2);
