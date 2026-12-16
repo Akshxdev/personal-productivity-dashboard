@@ -87,9 +87,8 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('Let an AI assistant read and schedule blocks directly on this tab.');
     expect(html).toContain('data-status="off"');
     expect(html).toContain('WebMCP bridge · Off');
-    expect(html).toContain(
-      'Turn on to expose dashboard tools (via WebMCP polyfill) so external or local AI agents can use this tab.',
-    );
+    expect(html).toContain('Turn on to let external or local AI agents access this tab.');
+    expect(html).not.toContain('polyfill');
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('aria-label="Allow AI agent access"');
@@ -128,8 +127,9 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('data-status="relay"');
     expect(html).toContain('WebMCP bridge · Active');
     expect(html).toContain(
-      'Ready for external or local AI agents while this tab stays open (via WebMCP polyfill).',
+      'Ready for external or local AI agents while this tab stays open.',
     );
+    expect(html).not.toContain('polyfill');
   });
 
   it('does not report a navigator.modelContext stub without registerTool as native', () => {
@@ -156,10 +156,11 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const activeHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(activeHtml).toContain('data-status="native"');
-    expect(activeHtml).toContain('WebMCP tools · Active (Native + Relay)');
+    expect(activeHtml).toContain('WebMCP · Active (Native + Relay)');
     expect(activeHtml).toContain(
-      'Built-in browser AI uses native WebMCP directly; external or local agents connect via the relay while this tab is open.',
+      'Browser AI and local MCP agents can use this tab while it stays open.',
     );
+    expect(activeHtml).not.toContain('polyfill');
 
     vi.stubGlobal('window', {
       location: { protocol: 'https:', origin: 'https://ppd.example' },
@@ -169,10 +170,11 @@ describe('ConnectAgentDialog', () => {
     vi.stubGlobal('navigator', {});
     const detectedHtml = renderToStaticMarkup(<ConnectAgentDialog initialOpen />);
     expect(detectedHtml).toContain('data-status="off"');
-    expect(detectedHtml).toContain('WebMCP tools · Off (Native AI ready)');
+    expect(detectedHtml).toContain('WebMCP · Off (Native AI ready)');
     expect(detectedHtml).toContain(
-      'Turn on to expose dashboard tools directly to built-in browser AI, plus local MCP agents.',
+      'Turn on to let your browser AI and external MCP agents use this tab.',
     );
+    expect(detectedHtml).not.toContain('polyfill');
   });
 
   it('reports file-blocked mode clearly', () => {
