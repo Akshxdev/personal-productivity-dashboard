@@ -91,27 +91,27 @@ function statusFor(
     if (enabled) {
       return {
         kind: 'native',
-        label: 'Browser AI & WebMCP bridge · Active',
-        hint: 'Ready for built-in browser AI and external MCP agents on this tab.',
+        label: 'WebMCP tools · Active (Native + Relay)',
+        hint: 'Built-in browser AI uses native WebMCP directly; external or local agents connect via the relay while this tab is open.',
       };
     }
     return {
       kind: 'off',
-      label: 'Browser AI detected · WebMCP Off',
-      hint: 'Turn on to let built-in browser AI or external MCP agents access this tab.',
+      label: 'WebMCP tools · Off (Native AI ready)',
+      hint: 'Turn on to expose dashboard tools directly to built-in browser AI, plus local MCP agents.',
     };
   }
   if (enabled) {
     return {
       kind: 'relay',
       label: 'WebMCP bridge · Active',
-      hint: 'Ready for external MCP agents while this tab stays open.',
+      hint: 'Ready for external or local AI agents while this tab stays open (via WebMCP polyfill).',
     };
   }
   return {
     kind: 'off',
     label: 'WebMCP bridge · Off',
-    hint: 'Turn on to connect external AI agents to this tab through the WebMCP bridge.',
+    hint: 'Turn on to expose dashboard tools (via WebMCP polyfill) so external or local AI agents can use this tab.',
   };
 }
 
@@ -307,7 +307,7 @@ export function ConnectAgentDialog({
         <div className="agent-dialog-command">
           <p className="agent-dialog-command-label">
             <Icon name="agent" size={16} className="agent-dialog-command-icon" />
-            <span>Give this to your agent</span>
+            <span>Connect an external or local AI agent</span>
           </p>
           <div className="agent-dialog-command-box">
             <code className="agent-dialog-command-text">{llmsCommand}</code>
