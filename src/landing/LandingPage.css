@@ -26,7 +26,7 @@
   text-rendering: optimizeLegibility;
 }
 
-.landing a {
+:where(.landing a) {
   color: inherit;
 }
 
@@ -463,6 +463,7 @@
   .landing-foot-cta:hover {
     background: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
     border-color: var(--ui-accent);
+    color: var(--ui-on-accent);
     box-shadow: 0 10px 28px color-mix(in srgb, var(--ui-accent) 30%, transparent);
     transform: translateY(-1px);
   }

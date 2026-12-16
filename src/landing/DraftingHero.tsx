@@ -249,7 +249,7 @@ export function DraftingHero() {
       <div className="hero-content">
         <div className="hero-reveal hero-eyebrow-row">
           <p className="landing-eyebrow">Local-first · zero-cookie · offline-capable</p>
-          <span className="hero-sheet-code">Prototype 03 / Kinetic blueprint</span>
+          <span className="hero-sheet-code">Local-first daily desk · 00:00–24:00</span>
         </div>
         <h1 id="landing-title" className="landing-title" ref={titleRef} aria-label="Your quiet desk.">
           Your quiet desk.
