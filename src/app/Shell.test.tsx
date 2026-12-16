@@ -927,10 +927,49 @@ describe('the frame bounds each rail and lets it scroll', () => {
     expect(rail).toContain('scrollbar-width: thin');
   });
 
-  it('lets a sheet body scroll too', () => {
+  it('lets a sheet body scroll with a hidden native scrollbar and a custom rail', () => {
     const body = rule('.shell-sheet-body');
+    expect(body).toContain('flex: 1 1 auto');
     expect(body).toContain('min-block-size: 0');
+    expect(body).toContain('padding-inline-end: 0');
     expect(body).toContain('overflow-y: auto');
+    expect(body).toContain('scrollbar-width: none');
+    expect(body).toContain('-ms-overflow-style: none');
+    expect(css).toContain('.shell-sheet-body::-webkit-scrollbar');
+    expect(css).toContain('display: none;');
+
+    const wrap = rule('.shell-sheet-body-wrap');
+    expect(wrap).toContain('position: relative');
+    expect(wrap).toContain('display: flex');
+    expect(wrap).toContain('flex-direction: column');
+    expect(wrap).toContain('flex: 1 1 auto');
+    expect(wrap).toContain('min-block-size: 0');
+    expect(wrap).toContain('min-inline-size: 0');
+
+    const rail = rule('.shell-sheet-scroll-rail');
+    expect(rail).toContain('pointer-events: none');
+    expect(rail).toContain('inline-size: 3px');
+    expect(rail).toContain('background: var(--ui-hairline)');
+    expect(css).toContain(".shell-sheet-scroll-rail[data-visible='false']");
+
+    const thumb = rule('.shell-sheet-scroll-thumb');
+    expect(thumb).toContain('background: var(--ui-accent)');
+    expect(thumb).toContain('opacity: 0.22');
+    expect(thumb).toContain('transform-origin: top center');
+    expect(thumb).toContain('transform var(--ui-motion-fast) var(--ui-ease-out)');
+    expect(thumb).toContain('opacity var(--ui-motion-fast) var(--ui-ease-out)');
+    expect(thumb).not.toContain('background-color');
+    const hoverAt = css.indexOf('.shell-sheet-body-wrap:hover .shell-sheet-scroll-thumb');
+    expect(hoverAt).toBeGreaterThan(-1);
+    expect(css.slice(hoverAt, css.indexOf('}', hoverAt))).toContain('opacity: 0.42');
+    const scrollingAt = css.indexOf(
+      ".shell-sheet-body-wrap[data-scrolling='true'] .shell-sheet-scroll-thumb",
+    );
+    expect(scrollingAt).toBeGreaterThan(-1);
+    expect(css.slice(scrollingAt, css.indexOf('}', scrollingAt))).toContain('opacity: 0.68');
+    expect(css).toContain(
+      '.shell-sheet-scroll-thumb,\n  .shell-sheet-scroll-rail {\n    transition: none;',
+    );
   });
 });
 
@@ -1054,6 +1093,13 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
     const button = rule('.shell-now-jump');
     expect(button).toContain('color: var(--ui-accent)');
     expect(button).toContain('background: var(--ui-panel)');
+  });
+
+  it('wires the shared scroll rail into the sheet drawer body', () => {
+    expect(shell).toContain('className="shell-sheet-body-wrap"');
+    expect(shell).toContain('useScrollIndicator(bodyRef');
+    expect(shell).toContain('className="shell-sheet-scroll-rail"');
+    expect(shell).toContain('label="Drawer scroll position"');
   });
 
   it('exposes scrollToNow and positions the timeline on mount with a single rAF follow-up', () => {
