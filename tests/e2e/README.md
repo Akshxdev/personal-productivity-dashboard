@@ -73,6 +73,8 @@ PPD_E2E_ENGINES=firefox,webkit npm run e2e
 
 `--no-build` reuses the current `dist/`.
 
+`playwright.config.ts` sets `serviceWorkers: 'block'` so the service worker's precache cannot serve an unpatched `worker-*.js` at real wall-clock time, letting `freezeClock`'s worker route patch apply consistently across reloads and tabs in Firefox.
+
 Freeze the clock in browser tests (`context.clock.install(...)`) rather than
 reading real wall-clock `new Date()` for "today" slots; a test bound to the
 wall clock is flaky around day boundaries.

@@ -43,6 +43,7 @@ export default defineConfig({
   ],
   use: {
     baseURL: env.PPD_E2E_BASE_URL,
+    serviceWorkers: 'block',
     headless: true,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
