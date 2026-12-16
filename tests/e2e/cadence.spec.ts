@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { freezeClock } from './support';
 
 /**
  * The two capture lines on the Cadence archive, driven as a person drives
@@ -27,6 +28,7 @@ interface AppWindow {
 }
 
 async function installApp(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript(() => {
     try {
       localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');

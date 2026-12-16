@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { freezeClock } from './support';
 
 interface WindowWithWorker {
   __ppdWorker?: {
@@ -9,6 +10,7 @@ interface WindowWithWorker {
 }
 
 async function prepare(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript(() => {
     try {
       localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
@@ -333,10 +335,6 @@ test.describe('Stitch UI + logic edge cases', () => {
       const now = new Date();
       return now.getHours() * 60 + now.getMinutes();
     });
-    test.skip(
-      nowMin >= 23 * 60 + 15,
-      'No future 15-minute slot remains on today near midnight',
-    );
     const targetMin = Math.min(
       Math.max(Math.ceil((nowMin + 90) / 15) * 15, 12 * 60),
       23 * 60 + 30,

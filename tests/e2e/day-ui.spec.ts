@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { freezeClock } from './support';
 
 /**
  * The three Day-view screenshot defects, stated in a real browser:
@@ -18,6 +19,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 const MANUAL_SEEN_KEY = 'ppd.seenManual';
 
 async function prepare(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript((key: string) => {
     try {
       localStorage.setItem(key, '2026-01-01T00:00:00.000Z');

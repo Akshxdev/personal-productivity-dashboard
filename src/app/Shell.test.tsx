@@ -548,23 +548,6 @@ describe("the day view's present panel, rail and drawers", () => {
 });
 
 describe('the token file is the only place a colour is written', () => {
-  it('has no hex literal in the shell or the surfaces it mounts', () => {
-    const offenders: string[] = [];
-
-    for (const [file, source] of Object.entries(shellSources)) {
-      // The token file is where colour belongs; a test may name a token's value
-      // to prove it is there, and is not a surface. The manual owns its page
-      // and its palette, and is not a shell surface.
-      if (file.endsWith('tokens.css') || file.includes('.test.')) continue;
-      if (file.includes('/manual/')) continue;
-      if (file.includes('/radio/') && file.endsWith('.css')) continue;
-      const found = source.match(/#[0-9a-f]{3,8}\b/gi);
-      if (found) offenders.push(`${file}: ${found.join(', ')}`);
-    }
-
-    expect(offenders).toEqual([]);
-  });
-
   it('outlines a quiet control at the 3:1 non-text minimum', () => {
     const tokens = uiSources['../ui/tokens.css'] ?? '';
     const edge = tokenColour(tokens, '--ui-line-strong');

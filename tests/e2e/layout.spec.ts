@@ -1,4 +1,5 @@
 import { test, expect, type BrowserContext } from '@playwright/test';
+import { freezeClock } from './support';
 import { MAX_QUICK_TITLE_LENGTH } from '../../src/QuickStart';
 
 /**
@@ -21,6 +22,7 @@ import { MAX_QUICK_TITLE_LENGTH } from '../../src/QuickStart';
 const MANUAL_SEEN_KEY = 'ppd.seenManual';
 
 async function prepare(context: BrowserContext): Promise<void> {
+  await freezeClock(context);
   await context.addInitScript((key: string) => {
     try {
       localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
