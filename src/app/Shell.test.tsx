@@ -176,17 +176,19 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('aria-label="Open the manual"');
   });
 
-  it('carries the expanded AI Agent, Alerts, Guide, Storage and Export .ics controls in the header', () => {
+  it('carries the expanded AI Agent, Alerts, Guide and Storage controls in the header', () => {
     const html = renderShell(1280, SEEN);
 
     expect(html).toContain('aria-label="Connect AI Agent"');
     expect(html).toContain('aria-label="Alert settings"');
-    expect(html).toContain('aria-label="Export calendar (.ics)"');
     expect(html).toContain('>AI Agent<');
     expect(html).toContain('>Alerts<');
     expect(html).toContain('>Guide<');
     expect(html).toContain('>Storage<');
-    expect(html).toContain('>Export .ics<');
+    // The calendar snapshot moved into Storage, so the header stays four
+    // controls and no longer carries a second export button.
+    expect(html).not.toContain('>Export .ics<');
+    expect(html).not.toContain('shell-more-trigger');
     expect(html.indexOf('aria-label="Connect AI Agent"')).toBeLessThan(
       html.indexOf('aria-label="Alert settings"'),
     );
@@ -391,10 +393,10 @@ describe("the day view's present panel, rail and drawers", () => {
     expect(html).toContain('shell-right-bottom');
     expect(html).toContain('class="shell-log-link motion-press"');
     expect(html).toContain('Activity log');
-    const shell = Object.entries(shellSources).find(
-      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    const storagePanel = Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/StoragePanel.tsx') || file === 'StoragePanel.tsx',
     )?.[1];
-    expect(shell).toContain('Export calendar (.ics)');
+    expect(storagePanel).toContain('Export calendar (.ics)');
     expect(html).toContain('aria-label="Open the log"');
     expect(html).toContain('aria-keyshortcuts="l"');
   });

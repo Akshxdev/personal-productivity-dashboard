@@ -69,9 +69,15 @@ export function formatSpan(first: string | null, last: string | null): string {
 
 export interface StoragePanelProps {
   readonly storage: StorageEngine;
+  /** The current view's calendar snapshot, when the shell offers one. */
+  readonly calendarSnapshot?: {
+    readonly scope: 'day' | 'week' | null;
+    readonly canExport: boolean;
+    readonly onExport: () => void;
+  };
 }
 
-export function StoragePanel({ storage }: StoragePanelProps) {
+export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
   const facts = storage.facts;
   const persistStatusRef = useRef<HTMLParagraphElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -99,6 +105,25 @@ export function StoragePanel({ storage }: StoragePanelProps) {
             : `${facts.eventCount} events`;
 
   const lastExportAt = formatWhen(storage.preferences.lastExportAt);
+
+  // The calendar snapshot is a one-way `.ics` export of whatever view is open:
+  // Day or Week. Cadence has no snapshot, and a view that has not loaded yet
+  // has nothing to export, so the control says why it is disabled.
+  const snapshotScope = calendarSnapshot?.scope ?? null;
+  const canSnapshot =
+    calendarSnapshot !== undefined &&
+    snapshotScope !== null &&
+    calendarSnapshot.canExport;
+  const snapshotLabel =
+    snapshotScope === 'day'
+      ? 'Export Day .ics'
+      : snapshotScope === 'week'
+        ? 'Export Week .ics'
+        : 'Export calendar (.ics)';
+  const snapshotBlockedReason =
+    snapshotScope === null
+      ? 'Open Day or Week to export that view as a calendar file.'
+      : 'The day or week is still loading. Try again once it is ready.';
 
   return (
     <div className="storage-panel" data-testid="storage-panel">
@@ -146,9 +171,16 @@ export function StoragePanel({ storage }: StoragePanelProps) {
             className="storage-action"
             onClick={storage.requestPersist}
           >
-            Ask the browser to keep it
+            {storage.persistNote === null
+              ? 'Ask the browser to keep it'
+              : 'Check browser protection again'}
           </button>
         ) : null}
+        {storage.persistNote === null ? null : (
+          <p className="storage-hint" role="status">
+            {storage.persistNote}
+          </p>
+        )}
         <p className="storage-hint">
           Clearing site data in your browser deletes everything here. Export regularly for a copy.
         </p>
@@ -195,6 +227,28 @@ export function StoragePanel({ storage }: StoragePanelProps) {
           <p className="storage-warn">
             This browser cannot save preferences, so the last export time resets on reload.
           </p>
+        )}
+
+        {calendarSnapshot === undefined ? null : (
+          <div className="storage-calendar">
+            <h4 className="storage-subtitle">Calendar snapshot</h4>
+            <p className="storage-body">
+              One-way snapshot for Google, Apple, or Outlook Calendar.
+            </p>
+            <div className="storage-actions">
+              <button
+                type="button"
+                className="storage-action"
+                onClick={calendarSnapshot.onExport}
+                disabled={!canSnapshot}
+              >
+                {snapshotLabel}
+              </button>
+            </div>
+            {canSnapshot ? null : (
+              <p className="storage-hint">{snapshotBlockedReason}</p>
+            )}
+          </div>
         )}
 
         {storage.supportsFolder ? (
@@ -271,13 +325,23 @@ export function StoragePanel({ storage }: StoragePanelProps) {
         </p>
 
         <div className="storage-file-field">
-          <label className="storage-file">
-            <span className="storage-file-label">Choose an archive</span>
+          <label className="storage-file-drop">
+            <span className="storage-file-drop-title">
+              {storage.importPreview === null
+                ? 'Choose verified .zip backup'
+                : storage.importPreview.filename}
+            </span>
+            <span className="storage-file-drop-caption">
+              {storage.importPreview === null
+                ? 'Drop a .zip archive here or click to browse'
+                : 'Click to choose a different archive'}
+            </span>
             <input
               id="storage-archive-file"
               type="file"
               aria-describedby="storage-file-keys"
               accept=".zip,application/zip"
+              className="storage-file-input"
               ref={fileInputRef}
               disabled={storage.importBusy}
               onChange={(event) => storage.proposeImport(event.target.files?.[0] ?? null)}

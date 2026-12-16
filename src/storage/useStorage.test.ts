@@ -7,6 +7,8 @@ import {
   folderChoiceOutcome,
   importOutcomeAfterAbort,
   isAbortFailure,
+  PERSIST_DECLINED_NOTE,
+  persistNoteAfter,
   watchForReload,
   writePreferences,
 } from './useStorage';
@@ -85,6 +87,18 @@ describe('a cancelled folder picker', () => {
     expect(outcome.keepHandleForSession).toBe(true);
     expect(outcome.persistName).toBe(true);
     expect(outcome.note).toBeNull();
+  });
+});
+
+describe('an explicit persist() request', () => {
+  it('leaves no note when the browser grants persistent storage', () => {
+    expect(persistNoteAfter(true)).toBeNull();
+  });
+
+  it('explains a declined request instead of flipping back silently', () => {
+    expect(persistNoteAfter(false)).toBe(PERSIST_DECLINED_NOTE);
+    expect(PERSIST_DECLINED_NOTE).toContain('declined persistent storage');
+    expect(PERSIST_DECLINED_NOTE).toContain('Export backups regularly');
   });
 });
 

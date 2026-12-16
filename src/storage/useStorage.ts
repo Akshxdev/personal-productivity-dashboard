@@ -85,6 +85,8 @@ export interface StorageEngine {
   readonly quotaBytes: number | null;
   readonly persist: PersistState;
   readonly requestPersist: () => void;
+  /** Why an explicit `persist()` request came back best-effort, or null. */
+  readonly persistNote: string | null;
   readonly preferences: StoragePreferences;
   readonly daysSinceExport: number | null;
   readonly lastExportLabel: string;
@@ -123,6 +125,20 @@ export interface StorageEngine {
 
 /** The word a person has to type. Not a checkbox: a decision costs a sentence. */
 export const WIPE_WORD = 'wipe';
+
+/**
+ * What the panel says when the browser answers an explicit `persist()` request
+ * with `false`. Chromium often resolves `false` immediately without prompting;
+ * the person pressed a button, so the panel must answer with a sentence rather
+ * than silently flipping back to best-effort.
+ */
+export const PERSIST_DECLINED_NOTE =
+  'The browser declined persistent storage right now (browsers often grant it automatically once bookmarked or used repeatedly). Export backups regularly.';
+
+/** The note an explicit request leaves behind, or null when it was granted. */
+export function persistNoteAfter(granted: boolean): string | null {
+  return granted ? null : PERSIST_DECLINED_NOTE;
+}
 
 /**
  * The channel that tells every other open tab to reload. An import or a wipe
@@ -384,6 +400,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const [usageBytes, setUsageBytes] = useState<number | null>(null);
   const [quotaBytes, setQuotaBytes] = useState<number | null>(null);
   const [persist, setPersist] = useState<PersistState>('reading');
+  const [persistNote, setPersistNote] = useState<string | null>(null);
 
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -433,7 +450,9 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     navigator.storage
       .persisted()
       .then((yes) => {
-        if (live) setPersist(yes ? 'persisted' : 'best-effort');
+        if (!live) return;
+        setPersist(yes ? 'persisted' : 'best-effort');
+        if (yes) setPersistNote(null);
       })
       .catch(() => {
         if (live) setPersist('unsupported');
@@ -465,10 +484,17 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const requestPersist = useCallback(() => {
     if (!canPersist) return;
     setPersist('asking');
+    setPersistNote(null);
     navigator.storage
       .persist()
-      .then((yes) => setPersist(yes ? 'persisted' : 'best-effort'))
-      .catch(() => setPersist('unsupported'));
+      .then((yes) => {
+        setPersist(yes ? 'persisted' : 'best-effort');
+        setPersistNote(persistNoteAfter(yes));
+      })
+      .catch(() => {
+        setPersist('unsupported');
+        setPersistNote(null);
+      });
   }, [canPersist]);
 
   /* ------------------------------- facts ------------------------------ */
@@ -840,6 +866,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     quotaBytes,
     persist,
     requestPersist,
+    persistNote,
     preferences,
     daysSinceExport,
     lastExportLabel,
