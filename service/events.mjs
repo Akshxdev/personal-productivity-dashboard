@@ -33,7 +33,56 @@ export function transact(db, work) {
 }
 
 /**
+ * The actor whose write is executing on this worker/service turn. The router
+ * serialises requests, so one module-level actor is enough: `withEventActor`
+ * sets it around `route()` and restores the previous value afterwards.
+ *
+ * @type {'agent' | null}
+ */
+let activeActor = null;
+
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Run `work` with every event written inside it tagged `actor: 'agent'`.
+ * Works for both synchronous and promise-returning work: the previous actor is
+ * restored when the work returns, throws, or settles.
+ *
+ * @template T
+ * @param {'agent' | null | undefined} actor
+ * @param {() => T} work
+ * @returns {T}
+ */
+export function withEventActor(actor, work) {
+  const previous = activeActor;
+  activeActor = actor === 'agent' ? 'agent' : null;
+  try {
+    const result = work();
+    if (
+      result !== null &&
+      typeof result === 'object' &&
+      typeof (/** @type {{ then?: unknown }} */ (result).then) === 'function'
+    ) {
+      return /** @type {T} */ (
+        Promise.resolve(result).finally(() => {
+          activeActor = previous;
+        })
+      );
+    }
+    activeActor = previous;
+    return result;
+  } catch (error) {
+    activeActor = previous;
+    throw error;
+  }
+}
+
+/**
  * Append one immutable event. Nothing in the system updates or deletes it.
+ * A write made through the WebMCP router carries `actor: 'agent'` in its
+ * payload; human and system writes stay untagged, which reads as `'user'`.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {{ at: string, day: string, type: string, payload: unknown }} event
@@ -41,9 +90,13 @@ export function transact(db, work) {
  */
 export function appendEvent(db, event) {
   const id = randomUUID();
+  const payload =
+    activeActor === 'agent' && isRecord(event.payload)
+      ? { ...event.payload, actor: 'agent' }
+      : event.payload;
   db.prepare(
     `INSERT INTO events (id, at, day, type, payload)
      VALUES (?, ?, ?, ?, ?)`,
-  ).run(id, event.at, event.day, event.type, JSON.stringify(event.payload));
+  ).run(id, event.at, event.day, event.type, JSON.stringify(payload));
   return id;
 }

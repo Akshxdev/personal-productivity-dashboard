@@ -23,6 +23,17 @@ export function wantsWorker(search: string): boolean {
  * worker at all (`file://`, a browser that refuses module workers, a test): the
  * page then keeps the HTTP service as its transport, and the app still opens.
  */
+/**
+ * The active page worker, if one was started. Components that opt into the
+ * WebMCP bridge read this so they use the same port `api.ts` talks to.
+ */
+export function getDefaultWorkerPort(): EngineWorkerPort | null {
+  if (typeof window === 'undefined') return null;
+  const port = window.__ppdWorker;
+  if (!port || typeof port.postMessage !== 'function') return null;
+  return port;
+}
+
 export function startDataWorker(search: string): EngineWorkerPort | null {
   if (!wantsWorker(search)) return null;
   try {

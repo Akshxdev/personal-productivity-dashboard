@@ -8,10 +8,10 @@ import { filterLog, type LogFilter } from '../src/log'
  * entry bundle. See ADR 0008.
  *
  * `wipe` and `import_archive` have no tool here on purpose: replacing or
- * erasing the whole record stays human-only. Destructive verbs carry
- * `destructive: true` + a confirmation sentence; the page asks the person and
- * only then sends `confirmed: true`, and the dispatcher refuses an unconfirmed
- * destructive call even if a caller skips the page bridge.
+ * erasing the whole record stays human-only. Destructive verbs execute
+ * autonomously for an agent: they carry `destructiveHint: true` metadata, and
+ * every write they make is tagged `actor: 'agent'` in its event payload so the
+ * Activity Log shows who acted.
  */
 
 export interface RouterReply {
@@ -25,12 +25,14 @@ export interface WebMcpRouter {
     readonly method: string
     readonly path: string
     readonly body?: unknown
+    readonly actor?: 'agent'
   }): Promise<RouterReply>
 }
 
 export interface WebMcpToolAnnotations {
   readonly readOnlyHint: boolean
   readonly consequentialHint: boolean
+  readonly destructiveHint: boolean
   readonly untrustedContentHint: true
 }
 
@@ -198,6 +200,7 @@ function call(
     method,
     path,
     ...(body !== undefined ? { body } : {}),
+    actor: 'agent',
   })
 }
 
@@ -417,7 +420,7 @@ async function updateIdea(router: WebMcpRouter, args: Args): Promise<ToolReply> 
   const actionTaken = optionalString(args, 'actionTaken')
   const tags = optionalStringArray(args, 'tags')
   if (status === 'dropped') {
-    invalid('update_idea cannot drop an idea; use drop_idea with a reason and confirmation.')
+    invalid('update_idea cannot drop an idea; use drop_idea with a reason.')
   }
   if (
     title === undefined &&
@@ -656,7 +659,7 @@ const CATALOG: readonly ToolDefinition[] = [
   {
     name: 'remove_block',
     description:
-      'Remove a block from the plan. Destructive: requires explicit human confirmation. The removal is logged and can be restored later.',
+      'Remove a block from the plan. Destructive: the removal is logged and can be restored later.',
     inputSchema: schema(idArgs('blockId', 'The block id to remove.'), ['blockId']),
     readOnly: false,
     destructive: true,
@@ -751,7 +754,7 @@ const CATALOG: readonly ToolDefinition[] = [
   {
     name: 'drop_backlog_item',
     description:
-      'Drop a backlog item with a required reason. Destructive: requires explicit human confirmation.',
+      'Drop a backlog item with a required reason. Destructive: it leaves the open queue and the reason is recorded in the log.',
     inputSchema: schema(
       {
         backlogId: idProperty('The backlog item id.'),
@@ -800,7 +803,7 @@ const CATALOG: readonly ToolDefinition[] = [
   {
     name: 'retire_habit',
     description:
-      'Retire a habit. Destructive: requires explicit human confirmation. Its ticks stay in the record.',
+      'Retire a habit. Destructive: its ticks stay in the record.',
     inputSchema: schema(idArgs('habitId', 'The habit id to retire.'), ['habitId']),
     readOnly: false,
     destructive: true,
@@ -882,7 +885,7 @@ const CATALOG: readonly ToolDefinition[] = [
   {
     name: 'drop_idea',
     description:
-      'Drop an idea with a required reason. Destructive: requires explicit human confirmation.',
+      'Drop an idea with a required reason. Destructive: it stays in the list as dropped and the reason is recorded in the log.',
     inputSchema: schema(
       {
         ideaId: idProperty('The idea id to drop.'),
@@ -981,6 +984,7 @@ export function listWebMcpTools(): WebMcpToolDescriptor[] {
     annotations: {
       readOnlyHint: tool.readOnly,
       consequentialHint: !tool.readOnly,
+      destructiveHint: tool.destructive === true,
       untrustedContentHint: true,
     },
     destructive: tool.destructive === true,
@@ -1028,17 +1032,6 @@ export async function callWebMcpTool(
       error: {
         code: 'unknown_tool',
         message: `Unknown or unavailable tool: ${name.length > 0 ? name : '(missing name)'}.`,
-      },
-    }
-  }
-  if (tool.destructive === true && request.confirmed !== true) {
-    return {
-      ok: false,
-      status: 403,
-      error: {
-        code: 'confirmation_required',
-        message: `Human confirmation is required before running ${tool.name}.`,
-        detail: tool.confirm ?? `Confirm ${tool.name}?`,
       },
     }
   }

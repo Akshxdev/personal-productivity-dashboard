@@ -411,3 +411,19 @@ describe('LogDrawer', () => {
     ).toBe(false);
   });
 });
+
+describe('LogDrawer agent provenance', () => {
+  it('marks agent-recorded rows quietly and leaves user rows unmarked', () => {
+    mountLog({
+      ...base,
+      entries: [
+        { ...base.entries[0]!, actor: 'agent' },
+        ...base.entries.slice(1),
+      ],
+    });
+    const html = render();
+    expect(html).toContain('class="log-actor mono"');
+    expect(html).toContain('>agent<');
+    expect(html.split('log-actor').length - 1).toBe(1);
+  });
+});

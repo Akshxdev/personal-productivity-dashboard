@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { startDataWorker } from './worker-boot';
-import { installWebMcp } from './webmcp';
+import { restoreWebMcpIfOptedIn } from './webmcp';
 import { installPressModality } from './app/pressModality';
 import { registerServiceWorker } from './sw-register';
 import { Shell } from './app/Shell';
@@ -27,10 +27,11 @@ if (!container) {
 const worker = startDataWorker(window.location.search);
 
 /**
- * WebMCP is a strict no-op unless the browser exposes a model context and the
- * data worker is running; the tool schemas live in the worker's lazy chunk.
+ * WebMCP is opt-in (default off): nothing is loaded, registered or connected
+ * until the person enables the bridge in the Connect AI Agent dialog. When
+ * opted in, the tool schemas stay in the worker's lazy chunk.
  */
-void installWebMcp({ port: worker });
+void restoreWebMcpIfOptedIn({ port: worker });
 
 /**
  * Records the last input modality on <html> so the press scale applies to

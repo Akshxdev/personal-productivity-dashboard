@@ -183,11 +183,9 @@ describe('webmcp tool registry', () => {
       expect(tool.annotations.untrustedContentHint).toBe(true)
       expect(tool.annotations.consequentialHint).toBe(!tool.annotations.readOnlyHint)
       expect(tool.description.length).toBeGreaterThan(10)
+      expect(tool.annotations.destructiveHint).toBe(tool.destructive)
       if (tool.destructive) {
-        expect(typeof tool.confirm).toBe('string')
         expect(tool.annotations.readOnlyHint).toBe(false)
-      } else {
-        expect(tool.confirm).toBeUndefined()
       }
     }
 
@@ -346,7 +344,7 @@ describe('webmcp schedule, sessions and urgent', () => {
     expect(takeover.interruption.resolution).toBe('end')
   })
 
-  it('gates remove_block behind explicit confirmation', async () => {
+  it('runs remove_block autonomously without a confirmation flag', async () => {
     const { router } = await setup()
     const block = expectOk(
       await callTool(router, 'create_block', {
@@ -357,22 +355,14 @@ describe('webmcp schedule, sessions and urgent', () => {
       }),
     )
 
-    const refused = expectError(
-      await callTool(router, 'remove_block', { blockId: block.id }),
-    )
-    expect(refused.status).toBe(403)
-    expect(refused.code).toBe('confirmation_required')
-    const stillThere = expectOk(await callTool(router, 'get_day_plan', { day: DAY }))
-    expect(stillThere.blocks.map((entry: any) => entry.id)).toContain(block.id)
-
-    expectOk(await callTool(router, 'remove_block', { blockId: block.id }, true))
+    expectOk(await callTool(router, 'remove_block', { blockId: block.id }))
     const gone = expectOk(await callTool(router, 'get_day_plan', { day: DAY }))
     expect(gone.blocks.map((entry: any) => entry.id)).not.toContain(block.id)
   })
 })
 
 describe('webmcp backlog', () => {
-  it('reads, notes, reschedules and confirmation-gates dropping', async () => {
+  it('reads, notes, reschedules and drops autonomously', async () => {
     const { router } = await setup()
     const first = expectOk(
       await callTool(router, 'create_block', {
@@ -423,26 +413,11 @@ describe('webmcp backlog', () => {
     const secondItem = expectOk(
       await callTool(router, 'send_block_to_backlog', { blockId: second.id }),
     ).item
-    const blocked = expectError(
+    const dropped = expectOk(
       await callTool(router, 'drop_backlog_item', {
         backlogId: secondItem.id,
         reason: 'No longer relevant',
       }),
-    )
-    expect(blocked.code).toBe('confirmation_required')
-
-    const afterBlocked = expectOk(await callTool(router, 'get_backlog'))
-    expect(
-      afterBlocked.items.find((entry: any) => entry.id === secondItem.id).status,
-    ).toBe('open')
-
-    const dropped = expectOk(
-      await callTool(
-        router,
-        'drop_backlog_item',
-        { backlogId: secondItem.id, reason: 'No longer relevant' },
-        true,
-      ),
     )
     expect(dropped.status).toBe('dropped')
     expect(dropped.dropReason).toBe('No longer relevant')
@@ -450,7 +425,7 @@ describe('webmcp backlog', () => {
 })
 
 describe('webmcp habits', () => {
-  it('creates, ticks, untick and confirmation-gates retiring', async () => {
+  it('creates, ticks, untick and retires autonomously', async () => {
     const { router } = await setup()
     const habit = expectOk(await callTool(router, 'create_habit', { title: 'Read' }))
     expect(habit.title).toBe('Read')
@@ -473,22 +448,15 @@ describe('webmcp habits', () => {
     const surface = expectOk(await callTool(router, 'get_habits', { day: DAY }))
     expect(surface.habits[0].ticks).toEqual([DAY])
 
-    const refused = expectError(
-      await callTool(router, 'retire_habit', { habitId: habit.id }),
-    )
-    expect(refused.code).toBe('confirmation_required')
-    const notRetired = expectOk(await callTool(router, 'get_habits', { day: DAY }))
-    expect(notRetired.habits.find((entry: any) => entry.id === habit.id).retiredAt).toBeNull()
-
     const retired = expectOk(
-      await callTool(router, 'retire_habit', { habitId: habit.id }, true),
+      await callTool(router, 'retire_habit', { habitId: habit.id }),
     )
     expect(retired.retiredAt).toEqual(expect.any(String))
   })
 })
 
 describe('webmcp ideas', () => {
-  it('creates, updates, reorders, picks and confirmation-gates dropping', async () => {
+  it('creates, updates, reorders, picks and drops autonomously', async () => {
     const { router } = await setup()
     const first = expectOk(
       await callTool(router, 'create_idea', {
@@ -535,20 +503,8 @@ describe('webmcp ideas', () => {
     const listed = expectOk(await callTool(router, 'get_ideas'))
     expect(listed.ideas).toHaveLength(2)
 
-    const blocked = expectError(
-      await callTool(router, 'drop_idea', { ideaId: second.id, reason: 'Not doing it' }),
-    )
-    expect(blocked.code).toBe('confirmation_required')
-    const stillOpen = expectOk(await callTool(router, 'get_ideas'))
-    expect(stillOpen.ideas.find((idea: any) => idea.id === second.id).status).toBe('open')
-
     const dropped = expectOk(
-      await callTool(
-        router,
-        'drop_idea',
-        { ideaId: second.id, reason: 'Not doing it' },
-        true,
-      ),
+      await callTool(router, 'drop_idea', { ideaId: second.id, reason: 'Not doing it' }),
     )
     expect(dropped.status).toBe('dropped')
     expect(dropped.dropReason).toBe('Not doing it')
@@ -638,6 +594,7 @@ describe('webmcp notes and log', () => {
     expect(log.date).toBe(DAY)
     expect(log.entries.length).toBeGreaterThanOrEqual(3)
     expect(log.total).toBe(log.entries.length)
+    expect(log.entries.every((entry: any) => entry.actor === 'agent')).toBe(true)
 
     const sessions = expectOk(await callTool(router, 'query_log', { day: DAY, filter: 'sessions' }))
     expect(sessions.matched).toBeGreaterThanOrEqual(2)
@@ -739,32 +696,18 @@ describe('webmcp worker protocol and live notifications', () => {
       ),
     ).toBe(true)
 
-    const refused = (await ask('call-2', {
+    const removed = (await ask('call-2', {
       type: 'webmcp-call',
       name: 'remove_block',
       args: { blockId: created.value.result.id },
-    })) as { value?: any }
-    expect(refused.value).toMatchObject({
-      ok: false,
-      status: 403,
-      error: { code: 'confirmation_required' },
-    })
-    expect(store.bySeq.size).toBe(1)
-
-    const removed = (await ask('call-3', {
-      type: 'webmcp-call',
-      name: 'remove_block',
-      args: { blockId: created.value.result.id },
-      confirmed: true,
     })) as { value?: any }
     expect(removed.value).toMatchObject({ ok: true, status: 200 })
     expect(store.bySeq.size).toBe(2)
 
-    const excluded = (await ask('call-4', {
+    const excluded = (await ask('call-3', {
       type: 'webmcp-call',
       name: 'wipe',
       args: {},
-      confirmed: true,
     })) as { value?: any }
     expect(excluded.value).toMatchObject({
       ok: false,
@@ -772,5 +715,63 @@ describe('webmcp worker protocol and live notifications', () => {
       error: { code: 'unknown_tool' },
     })
     expect(store.bySeq.size).toBe(2)
+  })
+})
+
+
+describe('webmcp actor provenance', () => {
+  it('tags agent writes in the event payload and log, but leaves sweeps as user', async () => {
+    const { router } = await setup()
+    const block = expectOk(
+      await callTool(router, 'create_block', {
+        day: '2026-12-03',
+        startMin: 540,
+        endMin: 600,
+        title: 'Yesterday work',
+      }),
+    )
+
+    // A request whose route is a read still triggers the pre-route sweep: the
+    // day that ended is sealed by the system, not by the agent.
+    const sealedReply = await router.handle({
+      method: 'GET',
+      path: '/api/day/2026-12-03/log',
+      actor: 'agent',
+    })
+    expect(sealedReply.status).toBe(200)
+    const entries = sealedReply.body.entries as any[]
+    const created = entries.find((entry) => entry.type === 'block_created')
+    const sealed = entries.find((entry) => entry.type === 'day_sealed')
+    expect(created.actor).toBe('agent')
+    expect(sealed.actor).toBe('user')
+    expect(created.subject?.label).toBe('Yesterday work')
+    expect(block.id).toEqual(expect.any(String))
+
+    const raw = router
+      .serviceDb()
+      .prepare("SELECT payload FROM events WHERE type = 'block_created'")
+      .get()
+    expect(JSON.parse(String(raw.payload))).toMatchObject({ actor: 'agent' })
+    const sealPayload = router
+      .serviceDb()
+      .prepare("SELECT payload FROM events WHERE type = 'day_sealed'")
+      .get()
+    expect(JSON.parse(String(sealPayload.payload))).not.toHaveProperty('actor')
+
+    // Human-prefixed router requests stay user even for the same write shape.
+    const human = await router.handle({
+      method: 'POST',
+      path: '/api/ideas',
+      body: { title: 'Human idea' },
+    })
+    expect(human.status).toBe(201)
+    const humanLog = await router.handle({
+      method: 'GET',
+      path: '/api/day/2026-12-04/log',
+    })
+    const ideaEntry = (humanLog.body.entries as any[]).find(
+      (entry) => entry.type === 'idea_created',
+    )
+    expect(ideaEntry.actor).toBe('user')
   })
 })

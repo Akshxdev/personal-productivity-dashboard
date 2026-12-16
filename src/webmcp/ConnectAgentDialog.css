@@ -1,0 +1,258 @@
+/*
+ * The Connect AI Agent dialog. Tokens only, no hex literals, and every
+ * transition is gated by prefers-reduced-motion at the bottom of the file.
+ */
+
+.agent-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--ui-scrim);
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.agent-dialog-backdrop[data-starting-style],
+.agent-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.agent-dialog {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  z-index: 61;
+  inline-size: min(36rem, calc(100vw - var(--ui-space-6)));
+  block-size: auto;
+  max-block-size: calc(100dvh - var(--ui-space-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-popover);
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+
+.agent-dialog[data-starting-style],
+.agent-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
+}
+
+.agent-dialog[data-ending-style] {
+  transition-duration: var(--ui-motion-fast);
+}
+
+.agent-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.agent-dialog-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.agent-dialog-close {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+  font: inherit;
+  font-size: var(--ui-text-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.agent-dialog-desc {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.agent-dialog-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+}
+
+.agent-dialog-label {
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+}
+
+.agent-dialog-status {
+  color: var(--ui-ink-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-meta);
+}
+
+.agent-dialog-status[data-status='native'] {
+  color: var(--ui-action);
+}
+
+.agent-dialog-status[data-status='relay'] {
+  color: var(--ui-accent);
+}
+
+.agent-dialog-status[data-status='blocked'] {
+  color: var(--ui-warn);
+}
+
+.agent-dialog-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  cursor: pointer;
+}
+
+.agent-dialog-toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.agent-dialog-toggle-label {
+  color: var(--ui-ink);
+  font-size: var(--ui-type-body);
+  font-weight: 500;
+}
+
+.agent-dialog-toggle-hint {
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.agent-dialog-toggle [data-slot='switch'] {
+  flex: 0 0 auto;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.agent-dialog-toggle [data-slot='switch-thumb'] {
+  transition: transform var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.agent-dialog-error {
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-warn);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-warn-soft);
+  color: var(--ui-ink);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.agent-dialog-prompt-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.agent-dialog-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 30px;
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dialog-copy:hover {
+    background-color: color-mix(in srgb, var(--ui-accent) 86%, var(--ui-ink));
+  }
+}
+
+.agent-dialog-prompt {
+  margin: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-dialog-copy-note {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-dialog-backdrop,
+  .agent-dialog,
+  .agent-dialog-close,
+  .agent-dialog-copy,
+  .agent-dialog-toggle [data-slot='switch'],
+  .agent-dialog-toggle [data-slot='switch-thumb'] {
+    transition: none;
+  }
+
+  .agent-dialog-copy {
+    transform: none;
+  }
+}

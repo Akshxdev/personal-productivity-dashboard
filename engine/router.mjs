@@ -62,6 +62,7 @@ import { readQueuedUrgent, rebuildUrgentQueue } from '../service/urgent-queue.mj
 import { copyDayPlan, moveBlockToDay, readWeekProjection } from '../service/week.mjs'
 import { monthKeyFrom, readMonthProjection } from '../service/month.mjs'
 import { SqlJsStatements } from '../service/sqljs-statements.mjs'
+import { withEventActor } from '../service/events.mjs'
 
 /**
  * The router: the v1 request surface, answered from the engine's view.
@@ -1829,7 +1830,13 @@ export async function createRouter(options) {
     await sweep(now)
     replayView()
 
-    const result = await route(request, now)
+    // Only the request's own route carries the agent actor: the sweep above
+    // stays system origin, so a missed-block backlog entry never reads as an
+    // agent write.
+    const result = await withEventActor(
+      request.actor === 'agent' ? 'agent' : null,
+      () => route(request, now),
+    )
     return commitAndBody(result, undefined, request.method === 'GET')
   }
 
@@ -1859,7 +1866,10 @@ export async function createRouter(options) {
       await ensureOpen()
       replayView()
       await sweep(now, commit)
-      const result = await route(request, now)
+      const result = await withEventActor(
+        request.actor === 'agent' ? 'agent' : null,
+        () => route(request, now),
+      )
       return commitAndBody(result, commit)
     })
   }

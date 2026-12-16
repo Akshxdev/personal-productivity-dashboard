@@ -2330,6 +2330,19 @@ body {
   color: var(--accent);
 }
 
+.log-actor {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+
 .log-sentence {
   color: var(--ink);
   overflow-wrap: anywhere;
