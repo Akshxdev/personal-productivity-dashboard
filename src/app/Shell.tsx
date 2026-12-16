@@ -31,7 +31,8 @@ import {
 } from './keyboard';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import { useWorkspace, type Workspace } from './useWorkspace';
-import { computeScrollThumb, isNowOutOfView } from './nowScroll';
+import { isNowOutOfView } from './nowScroll';
+import { ScrollRail, useScrollIndicator } from './ScrollIndicator';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
 import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
@@ -373,9 +374,6 @@ function DaySurface({
   const [urgentDuration, setUrgentDuration] = useState<number>(60);
   const wasUrgentBusy = useRef(false);
   const [nowOutOfView, setNowOutOfView] = useState(false);
-  const [scrollThumb, setScrollThumb] = useState({ visible: false, top: 0, ratio: 1 });
-  const [scrolling, setScrolling] = useState(false);
-  const scrollEndTimer = useRef<number | null>(null);
 
   useEffect(() => {
     if (ws.interrupt !== null) {
@@ -392,68 +390,28 @@ function DaySurface({
     }
   }, [ws.interrupt, ws.quickBusy, ws.quickError, ws.quickTitle]);
 
-  useEffect(() => {
-    return () => {
-      if (scrollEndTimer.current !== null) {
-        window.clearTimeout(scrollEndTimer.current);
-        scrollEndTimer.current = null;
-      }
-    };
-  }, []);
-
   // Passive scroll/resize tracking for the Now jump pill and the custom
-  // timeline scrollbar. The measurements are rAF-throttled; the scrolling flag
+  // timeline scrollbar share one rAF-throttled helper. The scrolling flag
   // clears shortly after the last scroll so the thumb settles quietly.
-  useEffect(() => {
-    const container = ws.scrollRef.current;
-    if (!container) return;
-    let frame = 0;
-
-    const measure = () => {
-      frame = 0;
-      const { scrollTop, scrollHeight, clientHeight } = container;
-      setScrollThumb(computeScrollThumb({ scrollTop, scrollHeight, clientHeight }));
-      const line = container.querySelector<HTMLElement>('.now-line');
-      if (!line || clientHeight <= 0) {
-        setNowOutOfView(false);
-        return;
-      }
-      const lineTop =
-        line.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop;
-      setNowOutOfView(isNowOutOfView({ lineTop, scrollTop, clientHeight }));
-    };
-    const scheduleMeasure = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(measure);
-    };
-    const onScroll = () => {
-      scheduleMeasure();
-      setScrolling(true);
-      if (scrollEndTimer.current !== null) window.clearTimeout(scrollEndTimer.current);
-      scrollEndTimer.current = window.setTimeout(() => {
-        scrollEndTimer.current = null;
-        setScrolling(false);
-      }, 500);
-    };
-
-    measure();
-    container.addEventListener('scroll', onScroll, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(scheduleMeasure);
-      observer.observe(container);
-    } else {
-      window.addEventListener('resize', scheduleMeasure);
-    }
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      container.removeEventListener('scroll', onScroll);
-      observer?.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
-    };
-  }, [ws.scrollRef, ws.isToday, ws.displayedDay, ws.nowMinutes]);
+  const { thumb: scrollThumb, scrolling } = useScrollIndicator<HTMLDivElement>(
+    ws.scrollRef,
+    {
+      deps: [ws.isToday, ws.displayedDay, ws.nowMinutes],
+      onMeasure: (container) => {
+        const line = container.querySelector<HTMLElement>('.now-line');
+        const { scrollTop, clientHeight } = container;
+        if (!line || clientHeight <= 0) {
+          setNowOutOfView(false);
+          return;
+        }
+        const lineTop =
+          line.getBoundingClientRect().top -
+          container.getBoundingClientRect().top +
+          container.scrollTop;
+        setNowOutOfView(isNowOutOfView({ lineTop, scrollTop, clientHeight }));
+      },
+    },
+  );
 
   return (
     <div className="shell-day">
@@ -557,18 +515,7 @@ function DaySurface({
             {ws.isToday ? <NowLine minutes={ws.nowMinutes} /> : null}
             </DayGrid>
         </div>
-        <div
-          className="shell-scroll-rail"
-          aria-hidden="true"
-          data-visible={scrollThumb.visible ? 'true' : 'false'}
-        >
-          <div
-            className="shell-scroll-thumb"
-            style={{
-              transform: `translateY(${scrollThumb.top}px) scaleY(${scrollThumb.ratio})`,
-            }}
-          />
-        </div>
+        <ScrollRail thumb={scrollThumb} />
       </div>
     </div>
   );

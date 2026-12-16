@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FieldHint } from './app/FieldHint';
 import { leaveEditableTarget } from './app/keyboard';
+import { ScrollRail, useScrollIndicator } from './app/ScrollIndicator';
 import type {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -275,6 +276,11 @@ export function BacklogPanel({
         ? '0 · clear'
         : summary;
   const openItems = items ? items.filter((item) => item.status === 'open') : null;
+  const hasCompactList = compact && open && openItems !== null && openItems.length > 0;
+  const { thumb: backlogThumb, scrolling: backlogScrolling } = useScrollIndicator<HTMLUListElement>(
+    listRef,
+    { enabled: hasCompactList, deps: [open, items] },
+  );
 
   const mark =
     suppressOffline || status === 'ok' || (status === 'loading' && items === null)
@@ -420,29 +426,35 @@ export function BacklogPanel({
                       <p className="backlog-empty-sub">Drag any timeline block here to park it for later.</p>
                     </div>
                   ) : (
-                    <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
-                      {allItems.map((item) => (
-                        <li key={item.id}>
-                          <BacklogRow
-                            item={item}
-                            now={now}
-                            today={today}
-                            onNote={onNote}
-                            onReschedule={onReschedule}
-                            onDrop={onDrop}
-                            onDragPreview={onDragPreview}
-                            onSettled={settled}
-                            focusNote={focusNoteId === item.id}
-                            onNoteFocused={onNoteFocused}
-                            compact
-                            expanded={false}
-                            onToggleExpand={() => {
-                              setDetailId(item.id);
-                            }}
-                          />
-                        </li>
-                      ))}
-                    </ul>
+                    <div
+                      className="backlog-scroll-wrap"
+                      data-scrolling={backlogScrolling ? 'true' : undefined}
+                    >
+                      <ul className="backlog-list" ref={listRef} onKeyDown={onListKeyDown}>
+                        {allItems.map((item) => (
+                          <li key={item.id}>
+                            <BacklogRow
+                              item={item}
+                              now={now}
+                              today={today}
+                              onNote={onNote}
+                              onReschedule={onReschedule}
+                              onDrop={onDrop}
+                              onDragPreview={onDragPreview}
+                              onSettled={settled}
+                              focusNote={focusNoteId === item.id}
+                              onNoteFocused={onNoteFocused}
+                              compact
+                              expanded={false}
+                              onToggleExpand={() => {
+                                setDetailId(item.id);
+                              }}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                      <ScrollRail variant="subtle" thumb={backlogThumb} />
+                    </div>
                   )}
 
                   <Dialog

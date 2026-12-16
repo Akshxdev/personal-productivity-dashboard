@@ -464,10 +464,19 @@ describe('the compact right-rail backlog card and modal overflow', () => {
     );
     const html = renderCompact(six);
 
+    expect(html).toContain('class="backlog-scroll-wrap"');
+    expect(html.indexOf('class="backlog-scroll-wrap"')).toBeLessThan(
+      html.indexOf('class="backlog-list"'),
+    );
     expect(html).toContain('class="backlog-list"');
     expect(html).toContain('data-backlog-row="b-0"');
     expect(html).toContain('Task 1');
     expect(html).toContain('Task 6');
+    expect(html).toContain('class="backlog-scroll-rail"');
+    expect(html).toContain('class="backlog-scroll-thumb"');
+    expect(html).toMatch(/class="backlog-scroll-rail"[^>]*aria-hidden="true"/);
+    expect(html).toContain('data-visible="false"');
+    expect(html).not.toContain('data-scrolling="true"');
     expect(html).not.toContain('backlog-note-input');
     expect(text(html)).not.toContain('View all');
   });
