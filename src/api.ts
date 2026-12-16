@@ -10,12 +10,15 @@ import { buildArchive, readArchive } from './storage/archive';
 export const SERVICE_BASE = 'http://127.0.0.1:4317';
 export const REQUEST_TIMEOUT_MS = 800;
 /**
- * Day-log reads over the Web Worker can carry 2,000+ rows and wait behind
- * initial boot replay/sweep in the worker's serial queue; a 800 ms deadline
- * would abort a healthy worker mid-replay. Dead workers still reject at once
- * via `deadPorts`, and HTTP fallbacks keep `REQUEST_TIMEOUT_MS`.
+ * Read deadline over a live data worker. A new tab's cold start (WASM + SQLite
+ * init + IndexedDB replay) or a wait behind another tab's lock can exceed
+ * `REQUEST_TIMEOUT_MS`; an 800 ms deadline would abort a healthy worker and
+ * trip the offline banner. Dead workers still reject at once via `deadPorts`,
+ * and HTTP fallbacks keep `REQUEST_TIMEOUT_MS`.
  */
 export const LOG_WORKER_TIMEOUT_MS = 10_000;
+/** Alias: every worker read, not only the day log, shares this deadline. */
+export const WORKER_READ_TIMEOUT_MS = LOG_WORKER_TIMEOUT_MS;
 
 /**
  * The data worker, when the page has one. `main.tsx` sets it before the first
@@ -55,6 +58,16 @@ function workerPort(): EngineWorkerPort | null {
   const port = window.__ppdWorker;
   if (!port || typeof port.postMessage !== 'function') return null;
   return port;
+}
+
+/**
+ * The deadline for a read. A live worker gets the cold-start headroom of
+ * `LOG_WORKER_TIMEOUT_MS`; the HTTP fallback keeps `REQUEST_TIMEOUT_MS`. An
+ * explicit caller timeout always wins (tests and custom deadlines).
+ */
+export function readTimeoutMs(explicit?: number): number {
+  if (explicit !== undefined) return explicit;
+  return workerPort() ? LOG_WORKER_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
 }
 
 interface PendingCall {
@@ -1168,7 +1181,7 @@ export async function fetchDay(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<DayPayload> {
-  const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const timeoutMs = readTimeoutMs(options.timeoutMs);
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
@@ -1243,8 +1256,9 @@ async function readErrorBody(
 /**
  * The deadline for one call.
  *
- * A read gives up after `REQUEST_TIMEOUT_MS`: it changes nothing, and asking
- * again is free. A write does not, unless the caller names `timeoutMs`.
+ * A read gives up after `readTimeoutMs`: worker cold-start headroom over the
+ * worker, the shorter `REQUEST_TIMEOUT_MS` over HTTP. It changes nothing, and
+ * asking again is free. A write does not, unless the caller names `timeoutMs`.
  * Abandoning the promise does not cancel the request in the worker, so a write
  * that "timed out" may still commit — and the page, believing it failed,
  * invites the retry that writes it twice. The caller's own signal still aborts
@@ -1254,7 +1268,8 @@ function signalFor(
   options: FetchDayOptions,
   kind: 'read' | 'write' = 'read',
 ): AbortSignal | null {
-  const timeoutMs = options.timeoutMs ?? (kind === 'write' ? null : REQUEST_TIMEOUT_MS);
+  const timeoutMs =
+    kind === 'write' ? (options.timeoutMs ?? null) : readTimeoutMs(options.timeoutMs);
   const timeout = timeoutMs === null ? null : AbortSignal.timeout(timeoutMs);
   if (timeout === null) return options.signal ?? null;
   return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -2582,8 +2597,7 @@ export async function fetchDayLog(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<DayLogPayload> {
-  const timeoutMs =
-    options.timeoutMs ?? (workerPort() ? LOG_WORKER_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+  const timeoutMs = readTimeoutMs(options.timeoutMs);
   const response = await call(
     `${SERVICE_BASE}/api/day/${encodeURIComponent(date)}/log`,
     {

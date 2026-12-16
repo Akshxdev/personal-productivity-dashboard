@@ -1183,8 +1183,10 @@ export function Shell() {
                                 window.location.reload();
                                 return;
                               }
+                              ws.retryDay();
                               ws.retryBacklog();
                               ws.retryHabits();
+                              ws.retryIdeas();
                               ws.setMonthReload((count) => count + 1);
                             }}
                           >

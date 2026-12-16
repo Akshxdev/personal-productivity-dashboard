@@ -19,7 +19,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DayRequestError,
   isRefused,
-  REQUEST_TIMEOUT_MS,
   copyDayPlan as copyDayPlanRequest,
   createBlock,
   duplicateBlock as duplicateBlockRequest,
@@ -217,6 +216,7 @@ export function useWorkspace() {
   const [ideasSnapshot] = useState<IdeasSnapshot | null>(() => readIdeasSnapshot());
   const [plan, setPlan] = useState<DayPayload | null>(null);
   const [status, setStatus] = useState<DayStatus>('ok');
+  const [dayReload, setDayReload] = useState(0);
   // Blocks whose last write was refused. Each keeps the change on screen and
   // carries a mark until a later write for that block succeeds.
   const [unsavedIds, setUnsavedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -623,7 +623,6 @@ export function useWorkspace() {
 
     fetchDay(displayedDay, {
       signal: controller.signal,
-      timeoutMs: REQUEST_TIMEOUT_MS,
     })
       .then((payload) => {
         if (!active) return;
@@ -642,7 +641,7 @@ export function useWorkspace() {
       active = false;
       controller.abort();
     };
-  }, [displayedDay]);
+  }, [displayedDay, dayReload]);
 
   // Persist every confirmed plan (read or write) so the next cold start paints
   // the real blocks. An offline plan holds optimistic rows; never store those.
@@ -667,7 +666,6 @@ export function useWorkspace() {
 
     fetchHabits(displayedDay, {
       signal: controller.signal,
-      timeoutMs: REQUEST_TIMEOUT_MS,
     })
       .then((payload) => {
         if (!active) return;
@@ -702,7 +700,7 @@ export function useWorkspace() {
     let active = true;
     const controller = new AbortController();
 
-    fetchIdeas({ signal: controller.signal, timeoutMs: REQUEST_TIMEOUT_MS })
+    fetchIdeas({ signal: controller.signal })
       .then((payload) => {
         if (!active) return;
         ideasRead.current = true;
@@ -749,7 +747,6 @@ export function useWorkspace() {
 
     sweepBacklog(displayedDay, {
       signal: controller.signal,
-      timeoutMs: REQUEST_TIMEOUT_MS,
     })
       .then((payload) => {
         if (!active) return;
@@ -792,7 +789,6 @@ export function useWorkspace() {
 
     fetchWeek(weekStartKey, {
       signal: controller.signal,
-      timeoutMs: REQUEST_TIMEOUT_MS,
     })
       .then((payload) => {
         if (!active) return;
@@ -838,7 +834,6 @@ export function useWorkspace() {
 
     fetchMonth(monthKey, {
       signal: controller.signal,
-      timeoutMs: REQUEST_TIMEOUT_MS,
     })
       .then((payload) => {
         if (!active) return;
@@ -900,7 +895,7 @@ export function useWorkspace() {
     reloadRef.current = controller;
     const seq = writeSeq.current;
 
-    fetchDay(displayedDay, { signal: controller.signal, timeoutMs: REQUEST_TIMEOUT_MS })
+    fetchDay(displayedDay, { signal: controller.signal })
       .then((payload) => {
         if (seq !== writeSeq.current) return;
         setPlan(payload);
@@ -914,6 +909,12 @@ export function useWorkspace() {
         if (reloadRef.current === controller) reloadRef.current = null;
       });
   }, [displayedDay]);
+
+  // The header's Retry re-reads the day through its own effect, just as it
+  // re-reads the other standing surfaces. A rejected reload is not a retry.
+  const retryDay = useCallback(() => {
+    setDayReload((count) => count + 1);
+  }, []);
 
   // A reload must not outlive the day it was asking about, or the page.
   useEffect(() => {
@@ -1348,7 +1349,7 @@ export function useWorkspace() {
       const tracked = backlog === null || backlog.some((item) => item.blockId === blockId);
       if (!tracked) return;
       const seq = ++backlogSeq.current;
-      fetchBacklog({ timeoutMs: REQUEST_TIMEOUT_MS })
+      fetchBacklog()
         .then((payload) => {
           if (seq !== backlogSeq.current) return;
           backlogRead.current = true;
@@ -2143,6 +2144,8 @@ export function useWorkspace() {
     setPlan,
     status,
     setStatus,
+    dayReload,
+    setDayReload,
     unsavedIds,
     setUnsavedIds,
     pendingBlockPatches,
@@ -2297,6 +2300,7 @@ export function useWorkspace() {
     handleHabitTick,
     handleCreateHabit,
     handleRetireHabit,
+    retryDay,
     retryHabits,
     retryIdeas,
     ensureIdeasRead,

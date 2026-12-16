@@ -64,6 +64,13 @@ describe('a write in another tab', () => {
     expect(workspaceSource).toContain('progress');
   });
 
+  it('gives initial reads worker cold-start headroom and exposes a day retry', () => {
+    expect(workspaceSource).toContain('const [dayReload, setDayReload] = useState(0)');
+    expect(workspaceSource).toContain('const retryDay = useCallback');
+    expect(workspaceSource).toContain('retryDay,');
+    expect(workspaceSource).not.toContain('REQUEST_TIMEOUT_MS');
+  });
+
   it('derives the rail progress summary from existing day/week payloads', () => {
     const start = workspaceSource.indexOf('const progress = useMemo');
     expect(start).toBeGreaterThanOrEqual(0);
