@@ -199,8 +199,8 @@ describe('the week board, with a read', () => {
         startMin: 540,
         endMin: 600,
         title: 'Newer slip',
-        enteredAt: '2026-12-02T09:00:00.000Z',
-        updatedAt: '2026-12-02T09:00:00.000Z',
+        enteredAt: new Date(2026, 11, 2, 9, 0, 0).toISOString(),
+        updatedAt: new Date(2026, 11, 2, 9, 0, 0).toISOString(),
         resolvedAt: null,
         rescheduledBlockId: null,
         rescheduledDay: null,
@@ -217,8 +217,8 @@ describe('the week board, with a read', () => {
         startMin: 660,
         endMin: 720,
         title: 'Older slip',
-        enteredAt: '2026-11-30T09:00:00.000Z',
-        updatedAt: '2026-11-30T09:00:00.000Z',
+        enteredAt: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
+        updatedAt: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
         resolvedAt: null,
         rescheduledBlockId: null,
         rescheduledDay: null,
@@ -235,8 +235,9 @@ describe('the week board, with a read', () => {
     expect(html.indexOf('Older slip')).toBeLessThan(html.indexOf('Newer slip'));
     expect(html).toContain('interrupted');
     expect(html).toContain('missed');
-    // The age is derived from enteredAt, so the older row reads older. The
-    // clock is noon on the 2nd, so the 30th is one whole day of waiting.
+    // The age is derived from enteredAt against the board's local clock. Both
+    // fixtures use local times so the delta is 27 hours (1d) for the older
+    // row and 3 hours (today) for the newer one in every timezone.
     expect(html).toContain('1d');
     expect(html).toContain('today');
   });
