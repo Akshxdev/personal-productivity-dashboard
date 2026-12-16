@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test:rules": "vitest run src/ui/tokens.test.ts src/motion.test.ts src/app/Shell.test.tsx",
     "test": "vitest run",

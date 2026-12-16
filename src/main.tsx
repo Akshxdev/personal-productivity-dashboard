@@ -5,11 +5,23 @@ import { startDataWorker } from './worker-boot';
 import { restoreWebMcpIfOptedIn } from './webmcp';
 import { installPressModality } from './app/pressModality';
 import { registerServiceWorker } from './sw-register';
+import { RETURNING_KEY } from './routes';
 import { Shell } from './app/Shell';
 
 const container = document.getElementById('root');
 if (!container) {
   throw new Error('Missing #root element');
+}
+
+/**
+ * Remember that this browser has reached the workspace, so a later visit to
+ * `/` can go straight to `/dashboard` before paint (public/route-gate.js). It
+ * is one localStorage flag, never a cookie, and a refused write is harmless.
+ */
+try {
+  window.localStorage.setItem(RETURNING_KEY, '1');
+} catch {
+  // Private mode or blocked storage still opens the dashboard normally.
 }
 
 /**
@@ -46,8 +58,7 @@ installPressModality();
 registerServiceWorker();
 
 /**
- * The shell is the app. It renders the real surfaces in its slots, and the
- * manual opens on the first visit.
+ * The shell is the app. It renders the real surfaces in its slots.
  */
 createRoot(container).render(
   <StrictMode>

@@ -46,14 +46,6 @@ interface EventRow {
 
 async function installGates(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  // The manual is a first-run overlay; the gate is about the backlog.
-  await context.addInitScript(() => {
-    try {
-      localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app.
-    }
-  });
 }
 
 async function waitReady(page: Page): Promise<void> {
@@ -217,7 +209,7 @@ test('the keyboard path: click opens detail modal, Enter/Cancel handle note and 
   browserName,
 }) => {
   await installGates(context);
-  await page.goto('/');
+  await page.goto('/dashboard');
   await waitReady(page);
 
   const today = await dayKey(page, 0);
@@ -316,7 +308,7 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
   browserName,
 }) => {
   await installGates(context);
-  await page.goto('/');
+  await page.goto('/dashboard');
   await waitReady(page);
 
   const today = await dayKey(page, 0);

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Personal Productivity</title>
+    <style>
+      /* Paint the ground before the bundle arrives: no white flash. The values
+         are the same tokens as src/ui/tokens.css, declared here so a page with
+         scripting off still has its colours and its words. */
+      :root {
+        --ui-ground: #121412;
+        --ui-panel: #1a1c1a;
+        --ui-hairline: #424842;
+        --ui-ink: #e3e3de;
+        --ui-muted: #9aa09a;
+        --ui-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+          sans-serif;
+      }
+      html {
+        background: var(--ui-ground);
+        overflow-x: clip;
+      }
+      body {
+        margin: 0;
+        overflow-x: clip;
+        background: var(--ui-ground);
+        color: var(--ui-ink);
+        font-family: var(--ui-sans);
+      }
+      .noscript-manual {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 32px 16px 64px;
+      }
+      .noscript-manual h1 {
+        font-size: 28px;
+        line-height: 1.2;
+      }
+      .noscript-manual p,
+      .noscript-manual li {
+        font-size: 16px;
+        line-height: 1.65;
+        color: var(--ui-muted);
+      }
+      .noscript-manual strong {
+        color: var(--ui-ink);
+      }
+      .noscript-manual a {
+        color: var(--ui-accent, #e09f3e);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <main class="noscript-manual">
+        <h1>Your day, on one timeline.</h1>
+        <p>
+          A plan, a backlog, notes and a log of what happened, all in this browser.
+        </p>
+        <p>
+          Everything here lives in this browser, on this device. There is no account,
+          no server and no sync. An export is the only copy that survives a cleared
+          browser.
+        </p>
+        <p><a href="./index.html">Home</a> · <a href="./manual.html">Manual</a></p>
+        <p>This dashboard needs scripting to open. Enable JavaScript and reload it.</p>
+      </main>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

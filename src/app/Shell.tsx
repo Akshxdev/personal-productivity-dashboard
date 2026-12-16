@@ -35,7 +35,6 @@ import { isNowOutOfView } from './nowScroll';
 import { ScrollRail, useScrollIndicator } from './ScrollIndicator';
 import { DisclosurePanel } from './DisclosurePanel';
 import { useViewport } from './useViewport';
-import { Manual, ManualButton, hasSeenManual } from '../manual/Manual';
 import { DayGrid } from '../DayGrid';
 import { NowLine } from '../NowLine';
 import { CurrentStrip } from '../CurrentStrip';
@@ -64,6 +63,7 @@ import { addDays } from '../../service/day.mjs';
 import { shiftWeek } from '../week';
 import type { BacklogItem } from '../api';
 import { Icon, type IconName } from '../ui/Icon';
+import { homeHref, manualHref } from '../routes';
 import '../ui/tokens.css';
 import '../ui/icon.css';
 import '../ui/motion.css';
@@ -80,19 +80,18 @@ import './Shell.css';
  * is one column, and both rails become bottom sheets with a trigger each in a
  * bar that stays at the bottom of the screen.
  *
- * The data lives in `useWorkspace`: this file is the layout and the two things
- * a layout owns — which view is open and whether the manual is showing. The
- * tab list and the drawers are the UI SDK's, so the roving tab index, the focus
- * trap, Escape, the backdrop and the return of focus are its behaviour, not a
- * second implementation. The manual is a page, not a drawer: it is the landing
- * page on first run and it fills the screen.
+ * The data lives in `useWorkspace`: this file is the layout and the one thing
+ * a layout owns — which view is open. The tab list and the drawers are the UI
+ * SDK's, so the roving tab index, the focus trap, Escape, the backdrop and the
+ * return of focus are its behaviour, not a second implementation. The manual
+ * is its own standalone route, linked from the header.
  *
  * Every slot is labelled, and every surface writes its own empty, loading,
  * error and full states. A rail that cannot be wide enough scrolls inside
  * itself; the document never gains a horizontal scrollbar.
  *
- * The header carries the things that exist outside a surface: the AI Agent,
- * alerts, guide and storage controls. The calendar snapshot lives inside
+ * The header carries the things that exist outside a surface: Home, the AI
+ * Agent, alerts, the Guide link and storage controls. The calendar snapshot lives inside
  * Storage, beside the verified backup export. The banner sits above the views,
  * because an alert is about the day's blocks, not about the tab a person
  * happens to be looking at.
@@ -783,30 +782,8 @@ export function Shell() {
     session: ws.visiblePlan?.openSession ?? null,
     sealed: ws.sealed,
   });
-  // The manual is the landing page until the person skips or closes it once.
-  const [manualOpen, setManualOpen] = useState(() => !hasSeenManual());
-  const [manualReopened, setManualReopened] = useState(false);
-  // Closing the manual returns focus to the button that opened it. Without
-  // that, the `?` press leaves focus on a node the close just unmounted — and
-  // the focus call has to wait a frame, because the shell is `inert` until
-  // this render commits, and an inert subtree refuses focus.
-  const manualButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [manualArriving, setManualArriving] = useState(false);
-  const wasManualOpenRef = useRef(manualOpen);
-  useEffect(() => {
-    const wasOpen = wasManualOpenRef.current;
-    wasManualOpenRef.current = manualOpen;
-    if (wasOpen && !manualOpen) {
-      setManualArriving(true);
-      const timer = window.setTimeout(() => setManualArriving(false), 400);
-      return () => window.clearTimeout(timer);
-    }
-    return undefined;
-  }, [manualOpen]);
-  const closeManual = () => {
-    setManualOpen(false);
-    requestAnimationFrame(() => manualButtonRef.current?.focus());
-  };
+  const homeLink = homeHref();
+  const manualLink = manualHref();
   // The log rows stagger in only on the genuine first arrival: the first
   // opening in this page session flips this ref after that mount commits,
   // so its stagger still plays, and every re-open mounts the LogDrawer
@@ -838,12 +815,11 @@ export function Shell() {
   // owner never looks at Storage pays nothing for it.
   const storage = useStorage({ open: storageOpen, sealedToday: ws.sealed });
 
-  // `?` is the manual; the workspace binds the rest of the global keys,
-  // because they act on its state. The when guard keeps `?` out of fields
-  // and from behind an open dialog, like every other global key.
+  // `?` opens the standalone manual page; the workspace binds the rest of the
+  // global keys, because they act on its state. The when guard keeps `?` out
+  // of fields and from behind an open dialog, like every other global key.
   useShortcut(GLOBAL_SHORTCUT_KEYS.manual, () => {
-    setManualReopened(true);
-    setManualOpen(true);
+    window.location.assign(manualLink);
   }, {
     when: () => pageShortcutsAllowed(),
     description: shortcutDescription('manual'),
@@ -903,12 +879,7 @@ export function Shell() {
   // themselves and pause this page shortcut while open, so they are never
   // double-closed.
   useShortcut('escape', (event) => {
-    if (
-      placingBacklog !== null &&
-      ws.noteDay === null &&
-      !ws.logOpen &&
-      !manualOpen
-    ) {
+    if (placingBacklog !== null && ws.noteDay === null && !ws.logOpen) {
       setPlacingBacklog(null);
       return;
     }
@@ -916,7 +887,6 @@ export function Shell() {
     executeShellEscape({
       target,
       narrow,
-      manualOpen,
       noteOpen: ws.noteDay !== null,
       logOpen: ws.logOpen,
       habitsOpen: ws.habitsOpen,
@@ -926,7 +896,6 @@ export function Shell() {
       onBlurredPanel: (panel) => {
         blurredPanelRef.current = panel;
       },
-      closeManual,
       closeNote: () => ws.setNoteDay(null),
       closeLog: ws.closeLog,
       closeHabits: ws.closeHabits,
@@ -1060,17 +1029,7 @@ export function Shell() {
   );
 
   return (
-    <>
-      {/* The manual is a dialog over the page, so the page behind it is inert:
-          nothing under the overlay can be reached by Tab, a pointer or an
-          accessibility tree reader while it is open. */}
-      <div
-        className="shell"
-        data-viewport={viewport}
-        data-view={ws.view}
-        inert={manualOpen ? true : undefined}
-        data-arriving={manualArriving ? 'true' : undefined}
-      >
+    <div className="shell" data-viewport={viewport} data-view={ws.view}>
         <Tabs
           className="shell-frame"
           inert={ws.noteDay || ws.logOpen ? true : undefined}
@@ -1147,6 +1106,14 @@ export function Shell() {
                 );
               })()}
               <div className="shell-head-controls">
+                <a
+                  className="shell-tool shell-home-trigger motion-press"
+                  href={homeLink}
+                  aria-label="Home"
+                  title="Home"
+                >
+                  <Icon name="home" size={16} />
+                </a>
                 <ConnectAgentDialog />
                 <AlertsControl
                   enabled={pageAlerts.enabled}
@@ -1157,14 +1124,17 @@ export function Shell() {
                   onRequestNotifications={pageAlerts.requestNotifications}
                   onTestAlert={pageAlerts.sendTestAlert}
                 />
-                <ManualButton
-                  buttonRef={manualButtonRef}
-                  label="Guide"
-                  onOpen={() => {
-                    setManualReopened(true);
-                    setManualOpen(true);
-                  }}
-                />
+                <a
+                  className="shell-tool shell-guide-trigger motion-press"
+                  href={manualLink}
+                  aria-label="Guide"
+                  title="Open the interactive manual"
+                >
+                  <span className="manual-open-mark" aria-hidden="true">
+                    ?
+                  </span>
+                  <span className="shell-tool-label">Guide</span>
+                </a>
                 <RailDrawer
                   side="end"
                   title="Storage"
@@ -1335,11 +1305,6 @@ export function Shell() {
             onCancel={ws.cancelInterruption}
           />
         ) : null}
-      </div>
-
-      {manualOpen ? (
-        <Manual onDone={closeManual} reopened={manualReopened} />
-      ) : null}
-    </>
+    </div>
   );
 }

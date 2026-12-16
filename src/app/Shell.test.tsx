@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HeaderDate, NowJumpButton, Shell } from './Shell';
 import { PanelSlot } from './PanelSlot';
 import { readViewport, MEDIUM_QUERY, WIDE_QUERY } from './useViewport';
-import { MANUAL_SEEN_KEY } from '../manual/Manual';
 import { executeShellEscape } from './keyboard';
 
 /**
@@ -15,7 +14,7 @@ import { executeShellEscape } from './keyboard';
  * shell must be right before any effect fires. `useViewport` reads
  * `matchMedia` in its state initializer, so stubbing it is enough to render at
  * 1280, 900 and 375 without a DOM. `localStorage` is stubbed too, because the
- * manual's first-run key and the cached reads are read during the first render.
+ * cached reads are read during the first render.
  */
 
 interface StubQuery {
@@ -75,8 +74,8 @@ function occurrences(html: string, needle: string): number {
   return html.split(needle).length - 1;
 }
 
-/** A visited person: the manual has already been skipped. */
-const SEEN = { [MANUAL_SEEN_KEY]: '2026-12-04T09:00:00.000Z' };
+/** An empty local store for first-paint reads. */
+const SEEN: Record<string, string> = {};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -173,18 +172,27 @@ describe('Shell at the three widths', () => {
     expect(html).not.toContain('shell-tab-key');
     expect(html).toContain('class="shell-add-block motion-press"');
     expect(html).toContain('aria-label="Schedule task"');
-    expect(html).toContain('aria-label="Open the manual"');
+    expect(html).toContain('aria-label="Home"');
+    expect(html).toContain('href="/?landing=1"');
+    expect(html).toContain('aria-label="Guide"');
+    expect(html).toContain('href="/manual"');
+    expect(html).not.toContain('aria-label="Open the manual"');
   });
 
   it('carries the expanded AI Agent, Alerts, Guide and Storage controls in the header', () => {
     const html = renderShell(1280, SEEN);
 
+    expect(html).toContain('aria-label="Home"');
     expect(html).toContain('aria-label="Connect AI Agent"');
     expect(html).toContain('aria-label="Alert settings"');
     expect(html).toContain('>AI Agent<');
     expect(html).toContain('>Alerts<');
     expect(html).toContain('>Guide<');
     expect(html).toContain('>Storage<');
+    // Home sits directly to the left of the AI Agent trigger.
+    expect(html.indexOf('aria-label="Home"')).toBeLessThan(
+      html.indexOf('aria-label="Connect AI Agent"'),
+    );
     // The calendar snapshot moved into Storage, so the header stays four
     // controls and no longer carries a second export button.
     expect(html).not.toContain('>Export .ics<');
@@ -285,21 +293,25 @@ describe('Shell at the three widths', () => {
   });
 });
 
-describe('the manual is the landing page', () => {
-  it('opens on the first run, full screen, with a Skip', () => {
+describe('the header links to the standalone routes', () => {
+  it('carries a Home icon link to the landing page and a Guide link to the manual', () => {
     const html = renderShell(1280);
-    expect(html).toContain('class="manual"');
-    expect(html).toContain('Your day, on one timeline.');
-    expect(html).toContain('>Go to dashboard<');
-    expect(html).toContain('manual-skip');
-    expect(html).toContain('>Skip<');
+    expect(html).toContain('class="shell-tool shell-home-trigger motion-press"');
+    expect(html).toContain('aria-label="Home"');
+    expect(html).toContain('title="Home"');
+    expect(html).toContain('href="/?landing=1"');
+    expect(html).toContain('data-icon="home"');
+    expect(html).toContain('class="shell-tool shell-guide-trigger motion-press"');
+    expect(html).toContain('aria-label="Guide"');
+    expect(html).toContain('href="/manual"');
   });
 
-  it('does not open once the key is stored', () => {
-    const html = renderShell(1280, SEEN);
+  it('never embeds the full-screen manual modal in the dashboard shell', () => {
+    const html = renderShell(1280);
     expect(html).not.toContain('class="manual"');
-    // The `?` button is still there to reopen it later.
-    expect(html).toContain('aria-label="Open the manual"');
+    expect(html).not.toContain('Your day, on one timeline.');
+    expect(html).not.toMatch(/class="shell"[^>]*inert/);
+    expect(html).not.toContain('inert=""');
   });
 });
 
@@ -769,31 +781,23 @@ describe('the token file is the only place a colour is written', () => {
 });
 
 /**
- * The manual over the shell: while it is open the page behind it is `inert`, so
- * nothing under the overlay can be reached by Tab, by a pointer or by a screen
- * reader. The dialog is rendered as a sibling of the shell for exactly that
- * reason — inside it, `inert` would swallow the manual too.
+ * The manual is a standalone route now, not an overlay. The shell source must
+ * not import or render the embedded modal or its first-run key, while the
+ * header keeps the two plain links.
  */
-describe('the manual puts the shell out of reach', () => {
-  it('marks the page behind the manual inert on the first run', () => {
-    const html = renderShell(1280);
-
-    expect(html).toContain('class="manual"');
-    expect(html).toMatch(/class="shell"[^>]*inert/);
-  });
-
-  it('renders the dialog outside the inert shell', () => {
-    const html = renderShell(1280);
-
-    expect(html).toMatch(/inert[^>]*>[\s\S]*<\/div>\s*<section class="manual"/);
-  });
-
-  it('leaves the shell live once the manual has been seen', () => {
-    const html = renderShell(1280, SEEN);
-
-    expect(html).not.toContain('inert');
-    expect(html).not.toContain('class="manual"');
-    expect(html).toContain('aria-label="Open the manual"');
+describe('the shell keeps the manual out of the dashboard bundle', () => {
+  it('does not import or render the manual modal in Shell.tsx', () => {
+    const shell =
+      Object.entries(shellSources).find(
+        ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+      )?.[1] ?? '';
+    expect(shell).not.toContain("from '../manual/Manual'");
+    expect(shell).not.toContain('<Manual');
+    expect(shell).not.toContain('ManualButton');
+    expect(shell).not.toContain('hasSeenManual');
+    expect(shell).not.toContain('manualOpen');
+    expect(shell).toContain('shell-home-trigger');
+    expect(shell).toContain('shell-guide-trigger');
   });
 });
 

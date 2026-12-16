@@ -30,12 +30,6 @@ interface AppWindow {
 async function installApp(context: BrowserContext): Promise<void> {
   await freezeClock(context);
   await context.addInitScript(() => {
-    try {
-      localStorage.setItem('ppd.seenManual', '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app; the manual opens.
-    }
-
     const page = window as unknown as AppWindow;
     page.__ppdRequests = [];
     let worker = page.__ppdWorker;
@@ -65,7 +59,7 @@ async function installApp(context: BrowserContext): Promise<void> {
 }
 
 async function openApp(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/dashboard');
   await page.locator('.day-grid').waitFor({ state: 'visible' });
 }
 

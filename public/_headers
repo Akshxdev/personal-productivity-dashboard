@@ -12,12 +12,27 @@
 /index.html
   Cache-Control: no-cache
 
+/dashboard
+  Cache-Control: no-cache
+
+/dashboard.html
+  Cache-Control: no-cache
+
+/manual
+  Cache-Control: no-cache
+
+/manual.html
+  Cache-Control: no-cache
+
 /sw.js
   Cache-Control: no-cache
 
 /llms.txt
   Cache-Control: no-cache
   Content-Type: text/plain; charset=utf-8
+
+/route-gate.js
+  Cache-Control: no-cache
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable

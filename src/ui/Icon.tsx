@@ -33,6 +33,7 @@ export type IconName =
   | 'undo'
   | 'chevron'
   | 'alerts'
+  | 'home'
   | 'more'
   | 'urgent'
   | 'flame'
@@ -182,6 +183,14 @@ function paths(name: IconName) {
         <>
           <path d="M4.5 9.75V6.75a3.5 3.5 0 0 1 7 0v3l1.25 1.5H3.25L4.5 9.75Z" />
           <path d="M6.75 12.75a1.25 1.25 0 0 0 2.5 0" />
+        </>
+      );
+    case 'home':
+      return (
+        <>
+          <path d="M2.75 7.5 8 3l5.25 4.5" />
+          <path d="M4.25 6.75v6h7.5v-6" />
+          <path d="M6.75 12.75V9.5h2.5v3.25" />
         </>
       );
     case 'more':

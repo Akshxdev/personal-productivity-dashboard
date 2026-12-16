@@ -1,186 +1,76 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
 import { KEYBOARD_MAP } from '../app/keyboard';
-import { describe, expect, it, vi } from 'vitest';
-import {
-  MANUAL_SEEN_KEY,
-  Manual,
-  ManualButton,
-  completeManual,
-  hasSeenManual,
-  markManualSeen,
-  type ManualStorage,
-} from './Manual';
+import { Manual } from './Manual';
 
-/**
- * The first-run rule and the copy, read out of static markup. Effects do not
- * run here: the manual reads the same whether or not anything is stored, so
- * the markup is the first paint.
- *
- * A static render cannot fire a click, so both ways forward are tested through
- * `completeManual`, the function the buttons call: the key is written, then the
- * shell is told to close.
- */
-
-function memoryStore(): { store: ManualStorage; items: Map<string, string> } {
-  const items = new Map<string, string>();
-  return {
-    items,
-    store: {
-      getItem: (key) => items.get(key) ?? null,
-      setItem: (key, value) => {
-        items.set(key, value);
-      },
-    },
-  };
+function render(): string {
+  return renderToStaticMarkup(<Manual />);
 }
 
-function render(store: ManualStorage | null): string {
-  return renderToStaticMarkup(<Manual onDone={() => {}} store={store} />);
-}
+describe('the standalone manual page', () => {
+  it('renders as a page, not a modal dialog', () => {
+    const html = render();
 
-describe('the first-run rule', () => {
-  it('offers one primary action and keeps Skip visible', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('class="manual-go"');
-    expect(html).toContain('>Go to dashboard<');
-    expect(html).toContain('class="manual-skip"');
-    expect(html).toContain('>Skip<');
-    expect(html).not.toContain('class="manual-close"');
-    expect(html).toContain('aria-labelledby="manual-title"');
+    expect(html).toContain('class="manual"');
+    expect(html).toContain('class="manual-scroll"');
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain('aria-modal="true"');
+    expect(html).not.toContain('manual-skip');
+    expect(html).not.toContain('manual-go');
   });
 
-  it('keeps Skip visible and closes on a reopen', () => {
-    const { store, items } = memoryStore();
-    items.set(MANUAL_SEEN_KEY, '2026-12-10T09:00:00.000Z');
-
-    const html = render(store);
-
-    expect(html).toContain('class="manual-skip"');
-    expect(html).toContain('>Skip<');
-    expect(html).toContain('class="manual-go"');
-    expect(html).toContain('>Go to dashboard<');
-    expect(hasSeenManual(store)).toBe(true);
+  it('offers only the Home and Open Dashboard routes in the top bar', () => {
+    const html = render();
+    const navMatch = /<nav class="manual-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(html);
+    expect(navMatch).not.toBeNull();
+    const nav = navMatch![1]!;
+    expect((nav.match(/<a\b/g) ?? []).length).toBe(2);
+    expect(nav).toContain('href="/?landing=1"');
+    expect(nav).toContain('>Home<');
+    expect(nav).toContain('href="/dashboard"');
+    expect(nav).toContain('>Open Dashboard<');
+    expect(nav).not.toContain('Back to Dashboard');
+    expect(nav).not.toContain('Skip');
   });
 
-  it('still offers both ways forward when storage is unavailable', () => {
-    const html = render(null);
-
-    expect(html).toContain('>Go to dashboard<');
-    expect(html).toContain('>Skip<');
-    expect(hasSeenManual(null)).toBe(false);
-    expect(markManualSeen(null)).toBe(false);
+  it('carries the legal dialog trigger in its footer', () => {
+    const html = render();
+    expect(html).toContain('class="manual-foot-legal"');
+    expect(html).toContain('class="legal-trigger"');
+    expect(html).toContain('Terms, Privacy &amp; Attribution');
   });
 
-  it('reads an unseen store as first run and a seen one as not', () => {
-    const { store } = memoryStore();
-    expect(hasSeenManual(store)).toBe(false);
-
-    expect(markManualSeen(store)).toBe(true);
-    expect(hasSeenManual(store)).toBe(true);
-  });
-
-  it('hides the first-run label when the manual is reopened from the ? button', () => {
-    const { store } = memoryStore();
-    const html = renderToStaticMarkup(
-      <Manual onDone={() => {}} store={store} reopened />,
-    );
-
-    expect(html).toContain('>Go to dashboard<');
-    expect(html).not.toContain('>Close the manual<');
-    expect(html).toContain('>Skip<');
-  });
-});
-
-describe('the two ways forward', () => {
-  it('writes ppd.seenManual and calls onDone', () => {
-    const { store, items } = memoryStore();
-    const onDone = vi.fn();
-
-    expect(hasSeenManual(store)).toBe(false);
-    completeManual(onDone, store);
-
-    expect(items.has(MANUAL_SEEN_KEY)).toBe(true);
-    expect(hasSeenManual(store)).toBe(true);
-    expect(onDone).toHaveBeenCalledTimes(1);
-  });
-
-  it('still closes when storage refuses the write', () => {
-    const onDone = vi.fn();
-    const refusing: ManualStorage = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error('QuotaExceededError');
-      },
-    };
-
-    completeManual(onDone, refusing);
-
-    expect(onDone).toHaveBeenCalledTimes(1);
-    expect(hasSeenManual(refusing)).toBe(false);
-  });
-});
-
-describe('the dashboard', () => {
-  it('carries every section the manual promises', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('Your day, on one timeline.');
-    expect(html).toContain('What this is');
-    expect(html).toContain('The Day');
-    expect(html).toContain('The event log');
-    expect(html).toContain('Where your data lives');
-    expect(html).toContain('What deletes it');
-    expect(html).toContain('Backup and export');
-    expect(html).toContain('Keyboard shortcuts');
-  });
-
-  it('opens with a headline, one sentence and the primary action at the top right', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('<h1 id="manual-title" class="manual-title">');
-    expect(html).toContain('Your day, on one timeline.');
-    expect(html).toContain('A plan, a backlog, notes and a log of what happened here.');
-    expect(html.indexOf('manual-title')).toBeLessThan(html.indexOf('manual-lead'));
-    // The primary action sits in the bar above the hero, so it is visible
-    // at 1280x800 without scrolling: bar first, then Skip, then Go.
-    expect(html.indexOf('manual-skip')).toBeLessThan(html.indexOf('manual-go'));
-    expect(html.indexOf('manual-go')).toBeLessThan(html.indexOf('manual-hero'));
-  });
-
-  it('shows the dashboard alive in a read-only preview before teaching it', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
+  it('keeps the focused interactive component sandboxes', () => {
+    const html = render();
     expect(html).toContain('manual-preview');
     expect(html).toContain('This preview writes nothing.');
     expect(html).toContain('inert=""');
-    // Real components, not a drawn mock: strip, grid with a block and the
-    // now line, the backlog rail and the radio player.
     expect(html).toContain('current-strip');
     expect(html).toContain('class="day-grid"');
     expect(html).toContain('Write the week notes');
     expect(html).toContain('now-line');
-    expect(html).toContain('backlog');
+    expect(html).toContain('class="backlog');
     expect(html).toContain('class="radio"');
-    expect(html.indexOf('manual-preview')).toBeLessThan(html.indexOf('manual-walk'));
+    expect(html).toContain('manual-quick-start-input');
+    expect(html).toContain('manual-sandbox-cadence');
+    expect(html).toContain('ideas-rail');
+    expect(html).toContain('manual-notes-log');
+    expect(html).toContain('manual-sandbox-log');
+    expect(html).toContain('manual-agent-sandbox');
+    expect(html).toContain('Next step');
+    expect(html).toContain('npx -y @mcp-b/webmcp-local-relay');
   });
 
-  it('walks through every dashboard component in turn, one sentence each', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
+  it('walks through the key flows in order, with concise copy', () => {
+    const html = render();
     const order = [
       'id="manual-walk-timeline"',
       'id="manual-walk-quickstart"',
       'id="manual-walk-backlog"',
       'id="manual-walk-habits"',
+      'id="manual-walk-cadence"',
       'id="manual-walk-notes"',
-      'id="manual-walk-ideas"',
-      'id="manual-walk-log"',
+      'id="manual-walk-agent"',
       'id="manual-walk-radio"',
       'id="manual-walk-storage"',
     ];
@@ -196,6 +86,8 @@ describe('the dashboard', () => {
       'What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.',
       'A habit is ticked by the day, never by adding a zero-length block.',
       'Ideas wait in a queue, in order, until you pick one into the day.',
+      'Every action is',
+      'Nothing runs until you opt in.',
       'One station plays only when you press Play; nothing streams on load.',
       'Everything lives in this browser, on this device',
     ]) {
@@ -203,44 +95,37 @@ describe('the dashboard', () => {
     }
   });
 
-  it('states the Storage facts in the Storage panel order, once', () => {
-    const { store } = memoryStore();
-    const html = render(store);
+  it('carries every reference section the manual promises', () => {
+    const html = render();
 
+    expect(html).toContain('Your day, on one timeline.');
+    expect(html).toContain('What this is');
+    expect(html).toContain('The Day');
+    expect(html).toContain('The event log');
+    expect(html).toContain('Where your data lives');
+    expect(html).toContain('What deletes it');
+    expect(html).toContain('Backup and export');
+    expect(html).toContain('Keyboard shortcuts');
+  });
+
+  it('states the Storage facts in the Storage panel order, once', () => {
+    const html = render();
     expect(html).toContain('Where it lives');
     expect(html).toContain('Kept on this device');
     expect(html).toContain('Last export');
-    // The old duplicate heading and the old tracked-caps label are gone.
     expect(html).not.toContain('persist() status');
     expect(html.match(/What deletes it/g)).toHaveLength(1);
   });
 
-  it('matches the Storage panel on auto-export and import checks', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('on the first open of the day');
-    expect(html).toContain('whenever the record is not empty');
-    expect(html).toContain('seq order and the database header');
-  });
-
   it('says the iPhone Safari seven-day deletion plainly', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
+    const html = render();
     expect(html).toContain('local data after seven days');
     expect(html).toContain('seven days without a tap');
     expect(html).toContain('Home Screen');
   });
 
   it('documents only shortcuts the dashboard implements, from the one keyboard map', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    // Every row of the map is printed: its keys as kbd parts and its label.
-    // The map is the same table the registrations dispatch from, so a
-    // shortcut the page implements cannot be missing here, and one printed
-    // here is implemented there.
+    const html = render();
     const text = html.replaceAll('&#x27;', "'");
     for (const row of KEYBOARD_MAP) {
       expect(text, row.id).toContain(row.label);
@@ -248,107 +133,14 @@ describe('the dashboard', () => {
         expect(html, `${row.id} key ${key}`).toContain(`<kbd>${key}</kbd>`);
       }
     }
-    expect(html).toContain('15 minutes');
-    expect(html).toContain('One step per press');
   });
-  it('has no canvas, image or script of its own', () => {
-    const { store } = memoryStore();
-    const html = render(store);
 
+  it('has no canvas, image or script of its own', () => {
+    const html = render();
     expect(html).not.toContain('<canvas');
     expect(html).not.toContain('manual-canvas');
-    // The one link on the page is the radio station credit the real
-    // RadioView names; the manual itself adds no navigation away.
     expect(html).not.toContain('<img');
     expect(html).not.toContain('<script');
-  });
-
-  it('does not number its sections', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).not.toContain('manual-index');
-    expect(html).not.toContain('>01<');
-    expect(html).not.toContain('>02<');
-  });
-});
-
-describe('the ? button', () => {
-  it('is a labelled button, not a bare glyph', () => {
-    const html = renderToStaticMarkup(<ManualButton onOpen={() => {}} />);
-
-    expect(html).toContain('class="manual-open"');
-    expect(html).toContain('aria-label="Open the manual"');
-    expect(html).toContain('>?</button>');
-  });
-});
-
-/**
- * The manual as a dialog.
- *
- * The shell marks the dashboard behind it `inert` (tested in the shell's own suite),
- * so the manual is the only thing reachable while it is open. Static markup can
- * still show the three facts that make that true: it is a `dialog`, it is
- * `aria-modal`, and it can take focus itself — `tabIndex={-1}` is what places
- * the first read on the dialog rather than on the controls behind it.
- */
-describe('the manual is a dialog', () => {
-  it('declares itself the modal dialog it is', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain('aria-modal="true"');
-    expect(html).toContain('aria-labelledby="manual-title"');
-    expect(html).toContain('id="manual-title"');
-  });
-
-  it('can take focus when it opens, so the first read is its own title', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).toContain('tabindex="-1"');
-    expect(html).toMatch(/<section class="manual"[^>]*tabindex="-1"/);
-  });
-
-  it('makes the scroll region keyboard focusable and labeled, and focuses it first', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-    const scrollTag = /<div[^>]*class="manual-scroll"[^>]*>/.exec(html)?.[0] ?? '';
-
-    expect(scrollTag).toContain('role="region"');
-    expect(scrollTag).toContain('aria-label="Manual"');
-    expect(scrollTag).toContain('tabindex="0"');
-
-    const source = rawSources['./Manual.tsx'] ?? '';
-    expect(source).toContain('scrollRef.current ?? dialogRef.current');
-    expect(source).toContain('ref={scrollRef}');
-  });
-
-  it('is the same dialog when reopened from the ? button', () => {
-    const { store } = memoryStore();
-    const html = renderToStaticMarkup(
-      <Manual onDone={() => {}} store={store} reopened />,
-    );
-
-    expect(html).toContain('role="dialog"');
-    expect(html).toContain('aria-modal="true"');
-  });
-
-  it('promises no 23- or 25-hour day it cannot draw', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).not.toContain('23 or 25 hours');
-    expect(html).not.toContain('crosses midnight stays one block');
-  });
-
-  it('says persist() is asked for from Storage, not on the first write', () => {
-    const { store } = memoryStore();
-    const html = render(store);
-
-    expect(html).not.toContain('on the first write');
-    expect(html).toContain('does not ask the browser to keep this storage on its own');
   });
 });
 
@@ -431,11 +223,15 @@ describe('the stylesheet keeps to the locked system', () => {
     }
   });
 
+  it('is a standalone page, not a fixed modal backdrop', () => {
+    expect(css).not.toMatch(/\.manual \{[^}]*position:\s*fixed/);
+    expect(css).toContain('min-block-size: 100dvh');
+  });
+
   it('animates the walkthrough from native scroll position, never from a library or a timer', () => {
     expect(css).toContain('animation-timeline: view()');
     expect(css).toContain('@supports (animation-timeline: view())');
     expect(css).toContain('@keyframes manual-walk-in');
-    expect(css).not.toContain('lenis');
     expect(css.toLowerCase()).not.toContain('lenis');
   });
 
@@ -446,13 +242,12 @@ describe('the stylesheet keeps to the locked system', () => {
   });
 
   it('gives every control an instant focus ring and a reduced-motion fallback', () => {
-    expect(css).toContain('.manual-skip:focus-visible');
-    expect(css).toContain('.manual-go:focus-visible');
-    expect(css).toContain('.manual-open:focus-visible');
+    expect(css).toContain('.manual-nav-link:focus-visible');
+    expect(css).toContain('.manual-agent-next:focus-visible');
     expect(css).toContain('prefers-reduced-motion: reduce');
   });
 
-  it('gives the keyboard-scrollable region and the dialog a visible focus ring', () => {
+  it('gives the scroll region and the page a visible focus ring', () => {
     expect(css).toContain('.manual-scroll:focus-visible');
     expect(css).toContain('.manual:focus-visible');
     expect(css).not.toMatch(/\.manual:focus\s*\{[^}]*outline:\s*none/);

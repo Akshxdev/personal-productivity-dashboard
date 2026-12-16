@@ -17,7 +17,11 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const indexHtml = join(root, 'dist', 'index.html');
+const ENTRY_FILES = {
+  'index.html': join(root, 'dist', 'index.html'),
+  'manual.html': join(root, 'dist', 'manual.html'),
+  'dashboard.html': join(root, 'dist', 'dashboard.html'),
+};
 const braveBinary = process.env.BRAVE_BIN ?? 'brave-browser-stable';
 const ATTACH_TIMEOUT_MS = 20_000;
 
@@ -199,8 +203,31 @@ async function main() {
   });
 
   // `node scripts/measure-page.mjs 20` runs twenty pages and prints the p95.
-  const runs = Math.max(1, Number(process.argv[2] ?? 1) || 1);
-  const pageUrl = pathToFileURL(indexHtml).href;
+  // `--entry index.html|manual.html|dashboard.html` picks which built page
+  // to measure; the Dashboard workspace is the default.
+  const args = process.argv.slice(2);
+  let entry = 'dashboard.html';
+  let runsArg = null;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--entry') {
+      entry = args[index + 1] ?? '';
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--entry=')) {
+      entry = arg.slice('--entry='.length);
+      continue;
+    }
+    if (runsArg === null && /^\d+$/.test(arg)) runsArg = arg;
+  }
+  if (!(entry in ENTRY_FILES)) {
+    console.error(`[measure-page] unknown entry ${entry}; use index.html, manual.html or dashboard.html`);
+    process.exit(1);
+  }
+  const runs = Math.max(1, Number(runsArg ?? 1) || 1);
+  const pageUrl = pathToFileURL(ENTRY_FILES[entry]).href;
+  console.log(JSON.stringify({ entry }));
   const results = [];
 
   for (let run = 0; run < runs; run += 1) {

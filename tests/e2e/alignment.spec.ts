@@ -12,17 +12,8 @@ import { freezeClock } from './support';
  *   views and sheets, and mini-calendar cells inside Plan sheet do not clip.
  */
 
-const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript((key: string) => {
-    try {
-      localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app.
-    }
-  }, MANUAL_SEEN_KEY);
 }
 
 test.describe('ticket #53 alignment and overflow proof', () => {
@@ -32,7 +23,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await expect(page.locator('.day-grid')).toBeVisible();
 
     const desktop = await page.evaluate(() => {
@@ -44,7 +35,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const headRight = document.querySelector('.shell-head-right')!.getBoundingClientRect();
       const tabs = document.querySelector('.shell-tabs')!.getBoundingClientRect();
       const alertsBtn = document.querySelector('.alerts-control-trigger')!.getBoundingClientRect();
-      const manualBtn = document.querySelector('.shell-head .manual-open')!.getBoundingClientRect();
+      const manualBtn = document.querySelector('.shell-head .shell-guide-trigger')!.getBoundingClientRect();
       const storageBtn = document.querySelector('.shell-storage-trigger')!.getBoundingClientRect();
 
       const leftRail = document.querySelector('.shell-rail-left')!;
@@ -244,7 +235,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
   }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
     await expect(page.locator('.day-grid')).toBeVisible();
 
     const mobile = await page.evaluate(() => {
@@ -321,7 +312,7 @@ test.describe('ticket #53 alignment and overflow proof', () => {
     await context.addInitScript(() => {
       (window as unknown as { Worker: undefined }).Worker = undefined;
     });
-    await page.goto('/');
+    await page.goto('/dashboard');
     await expect(page.locator('.day-grid')).toBeVisible();
 
     // Open Plan sheet and select the 1st of the month (a past sealed day when today > 1st)
@@ -330,7 +321,9 @@ test.describe('ticket #53 alignment and overflow proof', () => {
       const docEl = document.documentElement;
       const head = document.querySelector('.shell-head')!.getBoundingClientRect();
       const dateBox = document.querySelector('.shell-head-date')!.getBoundingClientRect();
-      const controls = Array.from(document.querySelectorAll('.shell-head-controls button'))
+      const controls = Array.from(
+        document.querySelectorAll('.shell-head-controls button, .shell-head-controls a'),
+      )
         .filter((el) => !el.closest('[hidden]'))
         .map((el) => {
           const r = el.getBoundingClientRect();

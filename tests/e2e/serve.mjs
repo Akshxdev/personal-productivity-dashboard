@@ -55,7 +55,18 @@ export function serveDist() {
       response.writeHead(400, { 'Content-Type': 'text/plain' }).end('bad path');
       return;
     }
-    const target = normalize(join(dist, decoded === '/' ? 'index.html' : decoded));
+    // Cloudflare Pages clean URLs: `/dashboard` and `/manual` serve their
+    // `.html` files while `file://` keeps the explicit `.html` links.
+    const clean = decoded.length > 1 ? decoded.replace(/\/+$/, '') : decoded;
+    const mapped =
+      clean === '/' || clean === ''
+        ? 'index.html'
+        : clean === '/dashboard'
+          ? 'dashboard.html'
+          : clean === '/manual'
+            ? 'manual.html'
+            : decoded;
+    const target = normalize(join(dist, mapped));
     const inside = target === dist || target.startsWith(`${dist}${sep}`);
     if (!inside) {
       response.writeHead(403, { 'Content-Type': 'text/plain' }).end('forbidden');

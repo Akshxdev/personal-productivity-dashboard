@@ -17,8 +17,7 @@
  * All body text clears 4.5:1; control edges clear 3:1.
  */
 
-.manual,
-.manual-open {
+.manual {
   color-scheme: dark;
 }
 
@@ -27,22 +26,15 @@
 .manual,
 .manual *,
 .manual *::before,
-.manual *::after,
-.manual-open,
-.manual-open * {
+.manual *::after {
   box-sizing: border-box;
 }
 
-/* A full page, not a drawer: it owns the screen while it is open and scrolls
-   inside itself, so the shell behind it never moves. */
+/* A standalone document: the page itself scrolls, with no modal backdrop or
+   fixed shell behind it. */
 .manual {
+  min-block-size: 100dvh;
   overflow-x: clip;
-  transition:
-    opacity calc(var(--ui-motion-slow) * 2) var(--ui-ease-out),
-    transform calc(var(--ui-motion-slow) * 2) var(--ui-ease-out);
-  position: fixed;
-  inset: 0;
-  z-index: 60;
   display: flex;
   flex-direction: column;
   background: var(--ui-ground);
@@ -50,9 +42,6 @@
   font-family: var(--ui-sans);
 }
 
-/* The scroll region takes focus on open so PageDown, ArrowDown and Space
-   scroll immediately; its ring sits inside the edge like the dialog's own
-   focus-visible ring. */
 .manual:focus-visible,
 .manual-scroll:focus-visible {
   outline: 1px solid var(--ui-accent);
@@ -64,14 +53,14 @@
   color: var(--ui-ground);
 }
 
-/* The bar never scrolls: Skip stays visible from the first line to the last.
-   Its height comes from the 44px control, not from a fixed vh measurement. */
+/* The bar stays at the top of the page; navigation is the two routes only. */
 .manual-bar {
   display: flex;
   flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-4);
+  gap: var(--ui-space-2) var(--ui-space-4);
   padding: var(--ui-space-2) var(--ui-space-5);
   border-bottom: 1px solid var(--ui-hairline);
   background: var(--ui-ground);
@@ -87,9 +76,14 @@
   color: var(--ui-ink);
 }
 
-.manual-skip,
-.manual-go,
-.manual-open {
+.manual-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.manual-nav-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -103,6 +97,7 @@
   font-family: var(--ui-sans);
   font-size: var(--ui-text-base);
   line-height: 1;
+  text-decoration: none;
   cursor: pointer;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
@@ -110,39 +105,34 @@
     transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-/* One primary style: it commits the first run and closes the manual. */
-.manual-go {
+.manual-nav-primary {
   border-color: var(--ui-action);
   background: var(--ui-action);
-  color: var(--ui-ground);
+  color: var(--ui-on-action);
   font-weight: 600;
   padding-inline: var(--ui-space-5);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .manual-skip:hover,
-  .manual-open:hover {
+  .manual-nav-link:hover {
     border-color: var(--ui-ink);
     background: var(--ui-panel);
   }
+
+  .manual-nav-primary:hover {
+    border-color: var(--ui-action);
+    background: var(--ui-action);
+    color: var(--ui-on-action);
+    filter: brightness(1.06);
+  }
 }
 
-.manual-go:hover {
-  background: var(--ui-ink);
-  border-color: var(--ui-ink);
-  color: var(--ui-ground);
-}
-
-.manual-skip:active,
-.manual-go:active,
-.manual-open:active {
+.manual-nav-link:active {
   transform: scale(0.97);
 }
 
 /* Focus is instant: no transition touches outline or outline-color. */
-.manual-skip:focus-visible,
-.manual-go:focus-visible,
-.manual-open:focus-visible {
+.manual-nav-link:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
@@ -150,29 +140,8 @@
 .manual-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   scrollbar-color: var(--ui-line-strong) transparent;
   scrollbar-width: thin;
-}
-
-@supports not (scrollbar-color: auto) {
-  .manual-scroll {
-    scrollbar-width: auto;
-  }
-
-  .manual-scroll::-webkit-scrollbar {
-    width: var(--ui-space-2);
-  }
-
-  .manual-scroll::-webkit-scrollbar-thumb {
-    background: var(--ui-line-strong);
-    border-radius: var(--ui-radius-sm);
-  }
-
-  .manual-scroll::-webkit-scrollbar-track {
-    background: transparent;
-  }
 }
 
 /* One column for the hero and for the body — no wide banner over a narrow
@@ -391,13 +360,6 @@
   margin-top: var(--ui-space-2);
 }
 
-/* The `?` lives in the shell's header, outside `.manual`, so it carries the
-   same tokens on its own root. Its label is its accessible name, not its paint. */
-.manual-open {
-  padding: 0;
-  font-size: var(--ui-type-label);
-}
-
 /* At 375 px the facts and the key rows stack and the gutter stays at 16px.
    The reading leading and the 16px body are unchanged: the narrow screen does
    not get tighter type. */
@@ -434,16 +396,15 @@
 /* Motion is a hover colour and a press on controls the person reaches for.
    Reduced motion removes it; every word is already visible with no script. */
 @media (prefers-reduced-motion: reduce) {
-  .manual-skip,
-  .manual-go,
-  .manual-open {
+  .manual-nav-link,
+  .manual-agent-next {
     transition: none;
   }
 }
 
 /* The landing hero and walkthrough. Colours, fonts, sizes and durations come
    from tokens.css; the only literals are layout measures already used in
-   this file (the page cap above, the 360ms leave matching Manual.tsx). */
+   this file. */
 
 .manual-bar-actions {
   display: flex;
@@ -451,17 +412,6 @@
   align-items: center;
   gap: var(--ui-space-3);
   min-width: 0;
-}
-
-@keyframes manual-leave {
-  to {
-    opacity: 0;
-    transform: translateY(6px) scale(0.99);
-  }
-}
-
-.manual[data-leaving='true'] {
-  animation: manual-leave calc(var(--ui-motion-slow) * 2) var(--ui-ease-out) both;
 }
 
 .manual-hero {
@@ -643,14 +593,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .manual {
-    transition: none;
-  }
-
-  .manual[data-leaving='true'] {
-    animation: none;
-  }
-
   .manual-walk-item {
     animation: none;
   }
@@ -714,4 +656,195 @@
   padding: 0 var(--ui-space-1);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
+}
+/* The focused sandboxes: Cadence ideas queue, Notes + Log, and the local agent
+   flow. All read from tokens.css; nothing here writes to the record. */
+.manual-walk-preview .ideas-rail,
+.manual-sandbox-cadence .ideas-rail {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 100%;
+  max-height: calc(var(--ui-space-7) * 9);
+  padding: var(--ui-edge-panel);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
+}
+
+.manual-notes-log {
+  min-width: 0;
+}
+
+.manual-notes-log-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.manual-sandbox-card {
+  min-width: 0;
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-ground);
+}
+
+.manual-sandbox-label {
+  margin: 0 0 var(--ui-space-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+}
+
+.manual-sandbox-log {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.manual-sandbox-log li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.manual-sandbox-time {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-sandbox-actor {
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+}
+
+.manual-sandbox-agent {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+.manual-agent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0 0 var(--ui-space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.manual-agent-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+  font-size: var(--ui-type-label);
+  line-height: var(--ui-leading-body);
+}
+
+.manual-agent-steps li[data-active='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-ink);
+}
+
+.manual-agent-step-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: var(--ui-space-5);
+  block-size: var(--ui-space-5);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 50%;
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+}
+
+.manual-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.manual-agent-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 36px;
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-fast) var(--ui-ease-out),
+    background-color var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .manual-agent-next:hover {
+    border-color: var(--ui-accent);
+    background: var(--ui-panel);
+  }
+}
+
+.manual-agent-next:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.manual-agent-next:active {
+  transform: scale(0.97);
+}
+
+.manual-agent-command {
+  display: inline-block;
+  min-inline-size: 0;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-ink-2);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.manual-agent-foot {
+  margin: var(--ui-space-3) 0 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+@media (max-width: 760px) {
+  .manual-notes-log-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

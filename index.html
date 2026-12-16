@@ -4,17 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>Personal Productivity</title>
+    <title>Personal Productivity Dashboard — Your quiet desk</title>
+    <script src="./route-gate.js"></script>
     <style>
       /* Paint the ground before the bundle arrives: no white flash. The values
-         are the same tokens as src/ui/tokens.css, declared here so a page with
-         scripting off still has its colours and its words. */
+         are the same tokens as src/ui/tokens.css. */
       :root {
         --ui-ground: #121412;
         --ui-panel: #1a1c1a;
-        --ui-hairline: #424842;
         --ui-ink: #e3e3de;
         --ui-muted: #9aa09a;
+        --ui-accent: #e09f3e;
         --ui-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
           sans-serif;
       }
@@ -29,54 +29,44 @@
         color: var(--ui-ink);
         font-family: var(--ui-sans);
       }
-      .noscript-manual {
+      .noscript-landing {
         max-width: 720px;
         margin: 0 auto;
         padding: 32px 16px 64px;
       }
-      .noscript-manual h1 {
-        font-size: 28px;
-        line-height: 1.2;
+      .noscript-landing h1 {
+        font-size: 32px;
+        line-height: 1.15;
       }
-      .noscript-manual p,
-      .noscript-manual li {
+      .noscript-landing p,
+      .noscript-landing li {
         font-size: 16px;
         line-height: 1.65;
         color: var(--ui-muted);
       }
-      .noscript-manual strong {
-        color: var(--ui-ink);
+      .noscript-landing a {
+        color: var(--ui-accent);
       }
     </style>
   </head>
   <body>
     <div id="root"></div>
     <noscript>
-      <main class="noscript-manual">
-        <h1>Your day, on one timeline.</h1>
+      <main class="noscript-landing">
+        <h1>Your quiet desk.</h1>
         <p>
-          A plan, a backlog, notes and a log of what happened, all in this browser.
+          A time-blocked schedule, backlog, notes and an honest event log — all in this browser,
+          on this device.
         </p>
         <p>
-          Everything here lives in this browser, on this device. There is no account,
-          no server and no sync. An export is the only copy that survives a cleared
-          browser.
+          Local-first, zero-cookie and offline-capable. No account, no cloud and no tracking.
         </p>
-        <h2>A tour of the dashboard</h2>
-        <ul>
-          <li><strong>Timeline.</strong> A day runs from 00:00 to 24:00, and the line marks where now sits in it.</li>
-          <li><strong>Quick start.</strong> Type a task and press Enter to start it now.</li>
-          <li><strong>Backlog.</strong> What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.</li>
-          <li><strong>Habits.</strong> A habit is ticked by the day, never by adding a zero-length block.</li>
-          <li><strong>Notes.</strong> Each day has one note, so the day&rsquo;s words stay with the day.</li>
-          <li><strong>Ideas.</strong> Ideas wait in a queue, in order, until you pick one into the day.</li>
-          <li><strong>Log.</strong> Every action is written down as it happens, in order, and nothing is edited after.</li>
-          <li><strong>Radio.</strong> One station plays only when you press Play; nothing streams on load.</li>
-          <li><strong>Storage.</strong> Everything lives in this browser, on this device, with no account, no server and no sync.</li>
-        </ul>
-        <p>This dashboard needs scripting to open. Enable JavaScript and reload it.</p>
+        <p>
+          <a href="./dashboard.html">Open Dashboard</a> ·
+          <a href="./manual.html">Interactive Manual</a>
+        </p>
       </main>
     </noscript>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/landing/main.tsx"></script>
   </body>
 </html>

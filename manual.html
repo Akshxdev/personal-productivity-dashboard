@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Interactive Manual — Personal Productivity Dashboard</title>
+    <style>
+      /* Paint the ground before the bundle arrives: no white flash. The values
+         are the same tokens as src/ui/tokens.css. */
+      :root {
+        --ui-ground: #121412;
+        --ui-panel: #1a1c1a;
+        --ui-ink: #e3e3de;
+        --ui-muted: #9aa09a;
+        --ui-accent: #e09f3e;
+        --ui-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial,
+          sans-serif;
+      }
+      html {
+        background: var(--ui-ground);
+        overflow-x: clip;
+      }
+      body {
+        margin: 0;
+        overflow-x: clip;
+        background: var(--ui-ground);
+        color: var(--ui-ink);
+        font-family: var(--ui-sans);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <main style="max-width: 720px; margin: 0 auto; padding: 32px 16px 64px">
+        <h1>Interactive Manual</h1>
+        <p>
+          The manual needs scripting to show its interactive previews. You can still open the
+          dashboard directly.
+        </p>
+        <p><a href="./index.html">Home</a> · <a href="./dashboard.html">Open Dashboard</a></p>
+      </main>
+    </noscript>
+    <script type="module" src="/src/manual/main.tsx"></script>
+  </body>
+</html>

@@ -19,17 +19,8 @@ import { MAX_QUICK_TITLE_LENGTH } from '../../src/QuickStart';
  * HTTP fallback is a real failure.
  */
 
-const MANUAL_SEEN_KEY = 'ppd.seenManual';
-
 async function prepare(context: BrowserContext): Promise<void> {
   await freezeClock(context);
-  await context.addInitScript((key: string) => {
-    try {
-      localStorage.setItem(key, '2026-01-01T00:00:00.000Z');
-    } catch {
-      // A context without localStorage still opens the app.
-    }
-  }, MANUAL_SEEN_KEY);
 }
 
 test.describe('the frame at 923x836', () => {
@@ -40,7 +31,7 @@ test.describe('the frame at 923x836', () => {
     context,
   }) => {
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     const rail = page.locator('.shell-rail-left');
     await expect(rail).toBeVisible();
@@ -96,7 +87,7 @@ test.describe('the frame at 923x836', () => {
     context,
   }) => {
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     await page.locator('.shell-urgent-btn').click();
     const quick = page.locator('.urgent-dialog .quick-start-input');
@@ -136,7 +127,7 @@ test.describe('the frame at 923x836', () => {
     context,
   }) => {
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     await page.locator('.shell-urgent-btn').click();
     const quick = page.locator('.urgent-dialog .quick-start-input');
@@ -160,7 +151,7 @@ test.describe('the frame at 923x836', () => {
     context,
   }) => {
     await prepare(context);
-    await page.goto('/');
+    await page.goto('/dashboard');
 
     await page.locator('.shell-urgent-btn').click();
     const quick = page.locator('.urgent-dialog .quick-start-input');

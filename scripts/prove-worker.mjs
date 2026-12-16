@@ -61,7 +61,16 @@ function freePort() {
 function serve() {
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
-    const target = normalize(join(dist, path === '/' ? 'index.html' : decodeURIComponent(path)));
+    const clean = path.length > 1 ? path.replace(/\/+$/, '') : path;
+    const mapped =
+      clean === '/' || clean === ''
+        ? 'index.html'
+        : clean === '/dashboard'
+          ? 'dashboard.html'
+          : clean === '/manual'
+            ? 'manual.html'
+            : decodeURIComponent(path);
+    const target = normalize(join(dist, mapped));
     if (!target.startsWith(dist)) {
       response.writeHead(403).end();
       return;
@@ -181,8 +190,6 @@ async function waitFor(cdp, expression, what, timeoutMs = 15_000) {
   throw new Error(`Timed out waiting for ${what}`);
 }
 
-const manualSeen = `try { localStorage.setItem('ppd.seenManual', '${new Date().toISOString()}') } catch {}`;
-
 async function main() {
   execFileSync('npm', ['run', 'build'], {
     cwd: root,
@@ -190,7 +197,7 @@ async function main() {
   });
 
   const { server, port: pagePort } = await serve();
-  const pageUrl = `http://127.0.0.1:${pagePort}/`;
+  const pageUrl = `http://127.0.0.1:${pagePort}/dashboard`;
   const debugPort = await freePort();
   const profile = await mkdtemp(join(tmpdir(), 'ppd-worker-proof-'));
   let braveStderr = '';
@@ -239,7 +246,6 @@ async function main() {
       consoleErrors.push(params.exceptionDetails?.text ?? 'exception'),
     );
 
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: manualSeen });
     await cdp.send('Page.navigate', { url: pageUrl });
 
     await waitFor(cdp, 'Boolean(document.querySelector(".day-grid"))', 'the day grid');
