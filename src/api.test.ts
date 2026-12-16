@@ -12,7 +12,9 @@ import {
   exportEvents,
   fetchDay,
   fetchDayLog,
+  fetchBacklog,
   fetchIdeas,
+  fetchMonth,
   fetchNote,
   fetchHabits,
   parseDayLogPayload,
@@ -1137,6 +1139,216 @@ describe('fetchDayLog', () => {
   });
 });
 
+describe('worker cold-start read deadlines', () => {
+  function stubAbortTimeouts() {
+    return vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      const controller = new AbortController();
+      setTimeout(
+        () => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')),
+        ms,
+      );
+      return controller.signal;
+    });
+  }
+
+  it('lets a live worker answer after REQUEST_TIMEOUT_MS without tripping offline', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeoutSpy = stubAbortTimeouts();
+      const habitsPayload = {
+        today: '2026-12-04',
+        window: { from: '2026-12-04', to: '2026-12-04' },
+        habits: [],
+        days: [],
+        streak: { current: 0, best: 0 },
+        lastJudgedDay: null,
+        generatedAt: '2026-12-04T12:00:00.000Z',
+      };
+      const backlogPayload = {
+        items: [],
+        openCount: 0,
+        oldestOpenAgeDays: null,
+        generatedAt: '2026-12-04T12:00:00.000Z',
+      };
+      const monthPayload = {
+        month: '2026-12',
+        days: Array.from({ length: 7 }, (_, index) => ({
+          day: `2026-12-0${index + 1}`,
+          sealed: false,
+          hasNote: false,
+          slips: 0,
+          stats: { plannedMinutes: 0, workedMinutes: 0 },
+        })),
+        stats: { plannedMinutes: 0, workedMinutes: 0, slips: 0, plannedDays: 0 },
+        firstRecordedDay: null,
+        generatedAt: '2026-12-04T12:00:00.000Z',
+      };
+      const expectedMonth = {
+        ...monthPayload,
+        days: monthPayload.days.map((day) => ({ ...day, known: true })),
+        known: true,
+      };
+
+      const listeners = new Map<string, Array<(event: unknown) => void>>();
+      const port = {
+        postMessage(message: unknown) {
+          const request = message as { requestId: string; path: string };
+          const body = request.path.startsWith('/api/day/')
+            ? payload
+            : request.path.startsWith('/api/habits')
+              ? habitsPayload
+              : request.path === '/api/backlog'
+                ? backlogPayload
+                : request.path.startsWith('/api/month/')
+                  ? monthPayload
+                  : null;
+          setTimeout(() => {
+            for (const listener of listeners.get('message') ?? []) {
+              listener({
+                data: {
+                  type: 'result',
+                  requestId: request.requestId,
+                  status: 200,
+                  body,
+                },
+              });
+            }
+          }, REQUEST_TIMEOUT_MS + 100);
+        },
+        addEventListener(type: string, listener: (event: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(listener);
+          listeners.set(type, list);
+        },
+      };
+      vi.stubGlobal('window', { __ppdWorker: port });
+      vi.stubGlobal('fetch', vi.fn());
+
+      const reads = Promise.all([
+        fetchDay('2026-12-04'),
+        fetchHabits('2026-12-04'),
+        fetchBacklog(),
+        fetchMonth('2026-12-04'),
+      ]);
+      // A cold start slower than the old 800 ms deadline but well inside the
+      // worker's read deadline must still answer, not fail as offline.
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 100);
+      await expect(reads).resolves.toEqual([
+        payload,
+        habitsPayload,
+        backlogPayload,
+        expectedMonth,
+      ]);
+      expect(timeoutSpy).toHaveBeenCalledWith(LOG_WORKER_TIMEOUT_MS);
+      expect(timeoutSpy).not.toHaveBeenCalledWith(REQUEST_TIMEOUT_MS);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it('still honors an explicit timeoutMs on a worker read', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeoutSpy = stubAbortTimeouts();
+      const silentPort = {
+        postMessage: vi.fn(),
+        addEventListener: vi.fn(),
+      };
+      vi.stubGlobal('window', { __ppdWorker: silentPort });
+      vi.stubGlobal('fetch', vi.fn());
+
+      const pending = fetchDay('2026-12-04', { timeoutMs: 25 });
+      const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+      await vi.advanceTimersByTimeAsync(25);
+      await rejection;
+      expect(timeoutSpy).toHaveBeenCalledWith(25);
+      expect(timeoutSpy).not.toHaveBeenCalledWith(LOG_WORKER_TIMEOUT_MS);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects a dead worker at once instead of waiting the worker deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      stubAbortTimeouts();
+      const listeners = new Map<string, Array<(event: unknown) => void>>();
+      const posted: unknown[] = [];
+      const port = {
+        postMessage(message: unknown) {
+          posted.push(message);
+          for (const listener of listeners.get('error') ?? []) {
+            listener({ type: 'error' });
+          }
+        },
+        addEventListener(type: string, listener: (event: unknown) => void) {
+          const list = listeners.get(type) ?? [];
+          list.push(listener);
+          listeners.set(type, list);
+        },
+      };
+      vi.stubGlobal('window', { __ppdWorker: port });
+      vi.stubGlobal('fetch', vi.fn());
+
+      await expect(fetchDay('2026-12-04')).rejects.toMatchObject({
+        name: 'DayRequestError',
+        detail: 'The data worker could not be loaded.',
+      });
+      await expect(fetchBacklog()).rejects.toMatchObject({
+        name: 'DayRequestError',
+        detail: 'The data worker could not be loaded.',
+      });
+      // The dead port is recorded per worker, so the second read never even
+      // posts into the void, and neither waited for a timer to fire.
+      expect(posted).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps REQUEST_TIMEOUT_MS on the HTTP fallback', async () => {
+    vi.useFakeTimers();
+    try {
+      const timeoutSpy = stubAbortTimeouts();
+      vi.stubGlobal('window', {});
+      const fetchMock = vi.fn((_input: unknown, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) {
+            reject(new Error('fetchDay did not pass a signal'));
+            return;
+          }
+          if (signal.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      let settled = false;
+      const pending = fetchDay('2026-12-04');
+      pending.catch(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      const rejection = expect(pending).rejects.toMatchObject({ name: 'TimeoutError' });
+      await vi.advanceTimersByTimeAsync(1);
+      await rejection;
+      expect(timeoutSpy).toHaveBeenCalledWith(REQUEST_TIMEOUT_MS);
+      expect(timeoutSpy).not.toHaveBeenCalledWith(LOG_WORKER_TIMEOUT_MS);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('annotateEvent', () => {
   it('posts one line and adopts the whole log the service answers with', async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(logPayload, 201));
@@ -1556,7 +1768,7 @@ describe('the worker transport', () => {
       expect(timeout).not.toHaveBeenCalled();
 
       await fetchDay('2026-12-04');
-      expect(timeout).toHaveBeenCalledWith(800);
+      expect(timeout).toHaveBeenCalledWith(LOG_WORKER_TIMEOUT_MS);
     } finally {
       timeout.mockRestore();
     }
