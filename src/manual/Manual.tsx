@@ -460,7 +460,14 @@ function previewIdeas(today: string): Idea[] {
       createdAt: stamp,
       updatedAt: stamp,
       droppedAt: null,
-      picks: [],
+      picks: [
+        {
+          blockId: 'manual-preview-pick-1',
+          day: today,
+          startMin: 540,
+          endMin: 570,
+        },
+      ],
     },
     {
       id: 'manual-preview-idea-2',
@@ -498,6 +505,8 @@ function CadenceSandbox() {
         today={today}
         onOpenDay={() => undefined}
         onCreateIdea={refuseIdea}
+        onPickIdea={refuseIdea}
+        onPatchIdea={refuseIdea}
         onRetryIdeas={() => undefined}
         onReloadNotes={() => undefined}
       />

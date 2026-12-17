@@ -5472,7 +5472,7 @@ body {
 
 .cadence-capture {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--ui-space-2);
   padding: 0;
@@ -5496,7 +5496,8 @@ body {
 }
 
 .cadence-capture-input {
-  flex: 1 1 160px;
+  flex: 1 1 0%;
+  min-inline-size: 120px;
 }
 
 .cadence-capture-tag {
@@ -5591,9 +5592,14 @@ body {
     border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
-.cadence-pane-action:hover {
+.cadence-pane-action:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.cadence-pane-action:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* ---------- reading, empty, error ---------- */
@@ -5744,6 +5750,15 @@ body {
   white-space: pre-wrap;
 }
 
+.cadence-note-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-2);
+  border-block-start: 1px solid var(--hairline);
+}
+
 .cadence-note-open {
   align-self: flex-start;
   min-block-size: 24px;
@@ -5767,6 +5782,23 @@ body {
 }
 
 /* ---------- ideas ---------- */
+
+.cadence-idea-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.cadence-cleared-toggle {
+  border-radius: 999px;
+}
+
+.cadence-cleared-toggle[aria-pressed='true'] {
+  border-color: var(--ui-action);
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+}
 
 .cadence-tags {
   display: flex;
@@ -5809,7 +5841,7 @@ body {
 .cadence-idea-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1);
+  gap: var(--ui-space-2);
   min-inline-size: 0;
   padding: var(--ui-space-3) var(--ui-edge-panel);
   border: 1px solid var(--hairline);
@@ -5845,11 +5877,21 @@ body {
   overflow-wrap: anywhere;
 }
 
+.cadence-idea-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+  padding-block-start: var(--ui-space-2);
+  border-block-start: 1px solid var(--hairline);
+}
+
 .cadence-idea-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--ui-space-1) var(--ui-gap-inner);
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  min-inline-size: 0;
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   color: var(--muted);
@@ -5865,6 +5907,15 @@ body {
   border: 1px solid var(--hairline);
   border-radius: 999px;
   text-transform: lowercase;
+}
+
+.cadence-idea-scheduled {
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--ui-action) 40%, transparent);
+  border-radius: 999px;
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+  white-space: nowrap;
 }
 
 .cadence-idea-tags {
@@ -5889,6 +5940,52 @@ body {
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   color: var(--warning);
+}
+
+.cadence-idea-drop-reason {
+  margin: 0;
+  font-size: var(--ui-type-meta);
+  line-height: 1.5;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.cadence-idea-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.cadence-idea-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.cadence-idea-drop-input {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-idea-drop-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.cadence-idea-drop-input:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
 }
 
 /* ---------- focus ---------- */
@@ -5946,12 +6043,25 @@ body {
     flex: 1 1 auto;
   }
 
+  .cadence-capture {
+    flex-wrap: wrap;
+  }
+
   .cadence-capture-input {
     flex: 1 1 100%;
   }
 
+  .cadence-capture-tag {
+    flex: 1 1 90px;
+  }
+
   .cadence-capture-date {
     flex: 1 1 auto;
+  }
+
+  .cadence-idea-actions,
+  .cadence-idea-drop {
+    inline-size: 100%;
   }
 }
 

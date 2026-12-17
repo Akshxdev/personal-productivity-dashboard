@@ -19,6 +19,7 @@ import {
   ideaExcerpt,
   noteEntries,
   noteExcerpt,
+  noteLines,
   noteTitle,
   plainNoteText,
   queryWords,
@@ -120,6 +121,27 @@ describe('ideaEntries', () => {
     expect(entries.find((entry) => entry.id === 'first')?.queue).toBe(1);
     expect(entries.find((entry) => entry.id === 'second')?.queue).toBe(2);
     expect(entries.find((entry) => entry.id === 'first')?.tags).toEqual(['tooling', 'infra']);
+  });
+
+  it('keeps the picks count and drop reason on the entry', () => {
+    const entries = ideaEntries([
+      idea({
+        id: 'picked',
+        picks: [
+          { blockId: 'b1', day: '2026-06-14', startMin: 540, endMin: 570 },
+          { blockId: 'b2', day: '2026-06-15', startMin: 600, endMin: 630 },
+        ],
+      }),
+      idea({ id: 'dropped', status: 'dropped', dropReason: 'No longer relevant' }),
+      idea({ id: 'plain' }),
+    ]);
+
+    expect(entries.find((entry) => entry.id === 'picked')?.picksCount).toBe(2);
+    expect(entries.find((entry) => entry.id === 'dropped')?.dropReason).toBe(
+      'No longer relevant',
+    );
+    expect(entries.find((entry) => entry.id === 'plain')?.picksCount).toBe(0);
+    expect(entries.find((entry) => entry.id === 'plain')?.dropReason).toBeNull();
   });
 
   it('keeps a one-line idea body whole, because it has no title line to skip', () => {
@@ -334,6 +356,31 @@ describe('reading a note as words', () => {
   it('says there is no title rather than showing nothing', () => {
     expect(noteTitle('   \n\n')).toBe('Untitled note');
     expect(noteExcerpt('')).toBe('');
+  });
+
+  it('keeps structured note lines for headings, checkboxes and bullets', () => {
+    const markdown = [
+      '## Plan',
+      '',
+      '- [x] ship it',
+      '- [ ] review it',
+      '- a bullet',
+      '',
+      '**bold** and `code`',
+    ].join('\n');
+
+    expect(noteLines(markdown)).toEqual([
+      'Plan',
+      '[x] ship it',
+      '[ ] review it',
+      '• a bullet',
+      'bold and code',
+    ]);
+    expect(noteLines('')).toEqual([]);
+    expect(noteLines('A title\n\nThe appended line is last')).toEqual([
+      'A title',
+      'The appended line is last',
+    ]);
   });
 });
 

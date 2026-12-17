@@ -1141,6 +1141,8 @@ export function Shell() {
           sectionRef={ws.cadenceRef}
           onOpenDay={ws.openNote}
           onCreateIdea={ws.handleCreateIdea}
+          onPickIdea={ws.handlePickIdea}
+          onPatchIdea={ws.handlePatchIdea}
           onRetryIdeas={ws.retryIdeas}
         />
       </TabsPanel>

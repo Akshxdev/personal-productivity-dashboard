@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from 'react';
-import { fetchNote, fetchNotes, saveNote, type Idea } from './api';
+import { fetchNote, fetchNotes, saveNote, type Idea, type IdeaPatch } from './api';
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -31,7 +31,7 @@ import {
   ideaEntries,
   ideaExcerpt,
   noteEntries,
-  noteExcerpt,
+  noteLines,
   sortEntries,
   type CadenceEntry,
   type CadenceFilter,
@@ -81,6 +81,10 @@ export interface CadenceViewProps {
   ideasStatus: IdeasStatus;
   /** Ideas whose last write was refused; each is marked not saved. */
   unsavedIds?: ReadonlySet<string> | undefined;
+  /** Pick an open idea into today's schedule. */
+  onPickIdea?: ((id: string) => Promise<IdeaWriteResult>) | undefined;
+  /** Patch an idea's status (clear, drop, reopen). */
+  onPatchIdea?: ((id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>) | undefined;
   /** Open a note's day in the drawer, from an entry. */
   onOpenDay: (day: string) => void;
   /**
@@ -102,6 +106,8 @@ export interface CadenceViewProps {
   initialNotesRange?: CadenceRange | undefined;
   /** The range the ideas column opens on; the archive opens on all of it. */
   initialIdeasRange?: CadenceRange | undefined;
+  /** Whether cleared ideas open visible; closed by default. */
+  initialShowCleared?: boolean | undefined;
   /**
    * The day-key today and this week are counted from. Defaults to the local
    * today, read again on every render so a page left open across midnight
@@ -274,6 +280,8 @@ export function ideaColumnState(args: {
   tag: string | null;
   /** The column's range; the whole archive when not said. */
   range?: CadenceRange;
+  /** Cleared ideas hidden from the active list, if any. */
+  clearedHidden?: number | undefined;
 }): ColumnRead {
   const query = args.query.trim();
   const searching = query.length > 0;
@@ -297,7 +305,9 @@ export function ideaColumnState(args: {
           ? 'No ideas yet.'
           : range !== 'all'
             ? `No ideas${suffix}.`
-            : 'No ideas yet.';
+            : (args.clearedHidden ?? 0) > 0 && args.held === args.clearedHidden
+              ? 'No open ideas.'
+              : 'No ideas yet.';
   }
   return { reading, message, warning };
 }
@@ -307,6 +317,8 @@ export function CadenceView({
   notesStatus,
   ideasStatus,
   unsavedIds,
+  onPickIdea,
+  onPatchIdea,
   onOpenDay,
   onCreateIdea,
   onRetryIdeas,
@@ -314,6 +326,7 @@ export function CadenceView({
   initialFilter = 'all',
   initialNotesRange = DEFAULT_CADENCE_RANGE,
   initialIdeasRange = DEFAULT_CADENCE_RANGE,
+  initialShowCleared = false,
   today: todayProp,
   searchRef: sharedSearchRef,
   sectionRef,
@@ -340,21 +353,38 @@ export function CadenceView({
   const [ideaTag, setIdeaTag] = useState('');
   const [ideaBusy, setIdeaBusy] = useState(false);
   const [ideaNotice, setIdeaNotice] = useState<Notice | null>(null);
+  const [showCleared, setShowCleared] = useState(initialShowCleared);
+  const [ideaActionId, setIdeaActionId] = useState<string | null>(null);
+  const [clearingScheduled, setClearingScheduled] = useState(false);
+  const [dropForId, setDropForId] = useState<string | null>(null);
+  const [dropReason, setDropReason] = useState('');
 
   const noteDays = useMemo(
     () => cadenceDays(entries, { filter: 'notes', query, range: notesRange, today }),
     [entries, query, notesRange, today],
   );
+  const activeIdeas = useMemo(
+    () => entries.filter((entry) => entry.kind === 'idea' && entry.status === 'Open'),
+    [entries],
+  );
+  const clearedIdeas = useMemo(
+    () => entries.filter((entry) => entry.kind === 'idea' && entry.status !== 'Open'),
+    [entries],
+  );
+  const pickedOpenIdeas = useMemo(
+    () => activeIdeas.filter((entry) => (entry.picksCount ?? 0) > 0),
+    [activeIdeas],
+  );
   const ideaDays = useMemo(
     () =>
-      cadenceDays(entries, {
+      cadenceDays(showCleared ? [...activeIdeas, ...clearedIdeas] : activeIdeas, {
         filter: 'ideas',
         query,
         range: ideasRange,
         today,
         tag,
       }),
-    [entries, query, ideasRange, today, tag],
+    [activeIdeas, clearedIdeas, showCleared, query, ideasRange, today, tag],
   );
   const ideaTags = useMemo(() => entryTags(entries), [entries]);
 
@@ -389,6 +419,7 @@ export function CadenceView({
   const ideasShown = ideaDays.reduce((total, day) => total + day.count, 0);
   const notesTotal = countKind(entries, 'note');
   const ideasTotal = countKind(entries, 'idea');
+  const clearedIdeaCount = clearedIdeas.length;
   const total = entries.length;
   const shown =
     filter === 'notes' ? notesShown : filter === 'ideas' ? ideasShown : notesShown + ideasShown;
@@ -411,6 +442,7 @@ export function CadenceView({
     query,
     tag,
     range: ideasRange,
+    clearedHidden: showCleared ? 0 : clearedIdeaCount,
   });
 
   // A tag filter that outlives its last idea would hide the whole column with
@@ -466,6 +498,104 @@ export function CadenceView({
       setIdeaNotice({ ok: false, text: result.detail });
     }
     setIdeaBusy(false);
+  };
+
+  const writeIdea = async (
+    entry: CadenceEntry,
+    run: () => Promise<IdeaWriteResult>,
+    okText: string,
+  ) => {
+    if (ideaActionId !== null || clearingScheduled) return;
+    setIdeaActionId(entry.id);
+    setIdeaNotice(null);
+    try {
+      const result = await run();
+      setIdeaNotice(
+        result.ok ? { ok: true, text: okText } : { ok: false, text: result.detail },
+      );
+    } finally {
+      setIdeaActionId(null);
+    }
+  };
+
+  const scheduleIdea = (entry: CadenceEntry) => {
+    if (!onPickIdea) return;
+    void writeIdea(
+      entry,
+      () => onPickIdea(entry.id),
+      `Scheduled “${entry.title}” for today.`,
+    );
+  };
+
+  const clearIdea = (entry: CadenceEntry) => {
+    if (!onPatchIdea) return;
+    void writeIdea(
+      entry,
+      () => onPatchIdea(entry.id, { status: 'done' }),
+      `Cleared “${entry.title}”.`,
+    );
+  };
+
+  const reopenIdea = (entry: CadenceEntry) => {
+    if (!onPatchIdea) return;
+    void writeIdea(
+      entry,
+      () => onPatchIdea(entry.id, { status: 'open' }),
+      `Reopened “${entry.title}”.`,
+    );
+  };
+
+  const confirmDrop = async (
+    event: FormEvent<HTMLFormElement>,
+    entry: CadenceEntry,
+  ) => {
+    event.preventDefault();
+    if (!onPatchIdea || ideaActionId !== null) return;
+    const reason = dropReason.trim();
+    if (reason.length === 0) {
+      setIdeaNotice({ ok: false, text: 'A drop reason is required.' });
+      return;
+    }
+    setIdeaActionId(entry.id);
+    setIdeaNotice(null);
+    const result = await onPatchIdea(entry.id, { status: 'dropped', reason });
+    if (result.ok) {
+      setDropForId(null);
+      setDropReason('');
+      setIdeaNotice({ ok: true, text: `Dropped “${entry.title}”.` });
+    } else {
+      setIdeaNotice({ ok: false, text: result.detail });
+    }
+    setIdeaActionId(null);
+  };
+
+  const clearScheduled = async () => {
+    if (!onPatchIdea || clearingScheduled || pickedOpenIdeas.length === 0) return;
+    setClearingScheduled(true);
+    setIdeaNotice(null);
+    let cleared = 0;
+    let failure: string | null = null;
+    for (const entry of pickedOpenIdeas) {
+      const result = await onPatchIdea(entry.id, { status: 'done' });
+      if (result.ok) cleared += 1;
+      else {
+        failure = result.detail;
+        break;
+      }
+    }
+    const word = cleared === 1 ? 'idea' : 'ideas';
+    if (failure !== null) {
+      setIdeaNotice({
+        ok: false,
+        text:
+          cleared > 0
+            ? `Cleared ${cleared} scheduled ${word}; ${failure}`
+            : failure,
+      });
+    } else {
+      setIdeaNotice({ ok: true, text: `Cleared ${cleared} scheduled ${word}.` });
+    }
+    setClearingScheduled(false);
   };
 
   // J/K move between archive cards and E opens a note card, only from a
@@ -703,7 +833,7 @@ export function CadenceView({
                     </div>
                     <ol className="cadence-note-list">
                       {day.entries.map((entry) => {
-                        const excerpt = noteExcerpt(entry.text);
+                        const bodyLines = noteLines(entry.text).slice(1);
                         const at = clock(entry.at);
                         return (
                           <li className="cadence-note" key={entry.id}>
@@ -727,17 +857,19 @@ export function CadenceView({
                                   </time>
                                 ) : null}
                               </div>
-                              {excerpt.length > 0 ? (
-                                <p className="cadence-note-text">{excerpt}</p>
+                              {bodyLines.length > 0 ? (
+                                <p className="cadence-note-text">{bodyLines.join('\n')}</p>
                               ) : null}
-                              <button
-                                type="button"
-                                className="cadence-note-open"
-                                aria-label={`Open the note for ${day.label}`}
-                                onClick={() => onOpenDay(entry.day)}
-                              >
-                                Open note
-                              </button>
+                              <footer className="cadence-note-foot">
+                                <button
+                                  type="button"
+                                  className="cadence-note-open"
+                                  aria-label={`Open the note for ${day.label}`}
+                                  onClick={() => onOpenDay(entry.day)}
+                                >
+                                  Open note
+                                </button>
+                              </footer>
                             </article>
                           </li>
                         );
@@ -770,6 +902,32 @@ export function CadenceView({
                 onChange={setIdeasRange}
               />
             </header>
+
+            {clearedIdeaCount > 0 ||
+            (onPatchIdea !== undefined && pickedOpenIdeas.length > 0) ? (
+              <div className="cadence-idea-tools" role="group" aria-label="Idea actions">
+                {onPatchIdea !== undefined && pickedOpenIdeas.length > 0 ? (
+                  <button
+                    type="button"
+                    className="cadence-pane-action"
+                    onClick={() => void clearScheduled()}
+                    disabled={clearingScheduled}
+                  >
+                    {clearingScheduled ? 'Clearing…' : 'Clear scheduled'}
+                  </button>
+                ) : null}
+                {clearedIdeaCount > 0 ? (
+                  <button
+                    type="button"
+                    className="cadence-pane-action cadence-cleared-toggle"
+                    aria-pressed={showCleared}
+                    onClick={() => setShowCleared((value) => !value)}
+                  >
+                    Show cleared ({clearedIdeaCount})
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {ideaTags.length > 0 ? (
               <div className="cadence-tags" role="group" aria-label="Filter ideas by tag">
@@ -914,6 +1072,10 @@ export function CadenceView({
                         // A refused write keeps its value on the card; the mark is
                         // what stops that value from reading as saved.
                         const unsaved = unsavedIds?.has(entry.id) ?? false;
+                        const isOpen = entry.status === 'Open';
+                        const picks = entry.picksCount ?? 0;
+                        const busy = ideaActionId === entry.id;
+                        const dropOpen = dropForId === entry.id;
                         return (
                           <li className="cadence-idea" key={entry.id}>
                             <article
@@ -923,6 +1085,7 @@ export function CadenceView({
                               data-cadence-kind="idea"
                               tabIndex={tabbableCardKey === `idea:${entry.id}` ? 0 : -1}
                               aria-keyshortcuts="J K"
+                              aria-busy={busy || undefined}
                               ref={(element) => {
                                 if (element) cardRefs.current.set(`idea:${entry.id}`, element);
                                 else cardRefs.current.delete(`idea:${entry.id}`);
@@ -933,28 +1096,131 @@ export function CadenceView({
                               {excerpt.length > 0 ? (
                                 <p className="cadence-idea-text">{excerpt}</p>
                               ) : null}
-                              <footer className="cadence-idea-meta">
-                                {entry.queue ? (
-                                  <span className="cadence-idea-q">Q{entry.queue}</span>
-                                ) : null}
-                                {entry.status && entry.status !== 'Open' ? (
-                                  <span className="cadence-idea-status">{entry.status}</span>
-                                ) : null}
-                                <span className="cadence-idea-tags">
-                                  {(entry.tags ?? []).map((ideaTagName) => (
-                                    <span
-                                      className="cadence-idea-tag"
-                                      data-unsaved={unsaved ? 'true' : undefined}
-                                      key={ideaTagName}
-                                    >
-                                      {ideaTagName}
-                                    </span>
-                                  ))}
-                                  {unsaved ? (
-                                    <span className="cadence-idea-unsaved">not saved</span>
+                              <footer className="cadence-idea-foot">
+                                <div className="cadence-idea-meta">
+                                  {entry.queue ? (
+                                    <span className="cadence-idea-q">Q{entry.queue}</span>
                                   ) : null}
-                                </span>
+                                  {entry.status && entry.status !== 'Open' ? (
+                                    <span className="cadence-idea-status">{entry.status}</span>
+                                  ) : null}
+                                  {picks > 0 ? (
+                                    <span className="cadence-idea-scheduled">
+                                      scheduled ×{picks}
+                                    </span>
+                                  ) : null}
+                                  <span className="cadence-idea-tags">
+                                    {(entry.tags ?? []).map((ideaTagName) => (
+                                      <span
+                                        className="cadence-idea-tag"
+                                        data-unsaved={unsaved ? 'true' : undefined}
+                                        key={ideaTagName}
+                                      >
+                                        {ideaTagName}
+                                      </span>
+                                    ))}
+                                    {unsaved ? (
+                                      <span className="cadence-idea-unsaved">not saved</span>
+                                    ) : null}
+                                  </span>
+                                </div>
+                                {entry.dropReason ? (
+                                  <p className="cadence-idea-drop-reason">
+                                    Dropped: {entry.dropReason}
+                                  </p>
+                                ) : null}
+                                {isOpen ? (
+                                  onPickIdea !== undefined || onPatchIdea !== undefined ? (
+                                    <div className="cadence-idea-actions">
+                                      {onPickIdea !== undefined ? (
+                                        <button
+                                          type="button"
+                                          className="cadence-pane-action"
+                                          onClick={() => scheduleIdea(entry)}
+                                          disabled={busy}
+                                        >
+                                          Schedule today
+                                        </button>
+                                      ) : null}
+                                      {onPatchIdea !== undefined ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            className="cadence-pane-action"
+                                            onClick={() => clearIdea(entry)}
+                                            disabled={busy}
+                                          >
+                                            Clear
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="cadence-pane-action"
+                                            onClick={() => {
+                                              setDropForId(entry.id);
+                                              setDropReason('');
+                                              setIdeaNotice(null);
+                                            }}
+                                            disabled={busy}
+                                          >
+                                            Drop
+                                          </button>
+                                        </>
+                                      ) : null}
+                                    </div>
+                                  ) : null
+                                ) : onPatchIdea !== undefined ? (
+                                  <div className="cadence-idea-actions">
+                                    <button
+                                      type="button"
+                                      className="cadence-pane-action"
+                                      onClick={() => reopenIdea(entry)}
+                                      disabled={busy}
+                                    >
+                                      Reopen
+                                    </button>
+                                  </div>
+                                ) : null}
                               </footer>
+                              {dropOpen && onPatchIdea !== undefined ? (
+                                <form
+                                  className="cadence-idea-drop"
+                                  onSubmit={(event) => void confirmDrop(event, entry)}
+                                >
+                                  <label
+                                    className="visually-hidden"
+                                    htmlFor={`cadence-drop-${entry.id}`}
+                                  >
+                                    Drop reason
+                                  </label>
+                                  <input
+                                    id={`cadence-drop-${entry.id}`}
+                                    className="cadence-idea-drop-input"
+                                    value={dropReason}
+                                    placeholder="Why drop this idea?"
+                                    autoComplete="off"
+                                    disabled={busy}
+                                    onChange={(event) => setDropReason(event.target.value)}
+                                  />
+                                  <button
+                                    type="submit"
+                                    className="cadence-pane-action"
+                                    disabled={busy || dropReason.trim().length === 0}
+                                  >
+                                    Confirm drop
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="cadence-pane-action"
+                                    onClick={() => {
+                                      setDropForId(null);
+                                      setDropReason('');
+                                    }}
+                                    disabled={busy}
+                                  >
+                                    Cancel
+                                  </button>
+                                </form>
+                              ) : null}
                             </article>
                           </li>
                         );
@@ -986,6 +1252,8 @@ export interface CadenceProps {
     body: string;
     tags?: string[];
   }) => Promise<IdeaWriteResult>;
+  onPickIdea?: ((id: string) => Promise<IdeaWriteResult>) | undefined;
+  onPatchIdea?: ((id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>) | undefined;
   onRetryIdeas: () => void;
   /** The search box the `c` shortcut focuses; see `CadenceViewProps`. */
   searchRef?: RefObject<HTMLInputElement | null> | undefined;
@@ -1001,6 +1269,8 @@ export function Cadence({
   revision = 0,
   onOpenDay,
   onCreateIdea,
+  onPickIdea,
+  onPatchIdea,
   onRetryIdeas,
   searchRef,
   sectionRef,
@@ -1049,6 +1319,8 @@ export function Cadence({
       unsavedIds={unsavedIds}
       onOpenDay={onOpenDay}
       onCreateIdea={onCreateIdea}
+      onPickIdea={onPickIdea}
+      onPatchIdea={onPatchIdea}
       onRetryIdeas={onRetryIdeas}
       onReloadNotes={() => setNotesReload((count) => count + 1)}
       searchRef={searchRef}
