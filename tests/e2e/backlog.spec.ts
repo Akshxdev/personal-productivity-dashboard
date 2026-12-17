@@ -484,3 +484,55 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
     `[backlog] verbs gate on ${browserName}: scheduled=${newBlockId} deferred=${String(deferred[0]!.id)} dismissedBlock=${dismissId}`,
   );
 });
+
+test('auto-slotting tomorrow keeps today interactive and marked on the month grid', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  await installGates(context);
+  await page.goto('/dashboard');
+  await waitReady(page);
+
+  const today = await dayKey(page, 0);
+  const tomorrow = await dayKey(page, 1);
+  const blockId = await seedBlock(page, today, 600, 660, 'Month cell regression');
+  await page.reload();
+  await waitReady(page);
+  await expect(page.locator('.block')).toContainText('Month cell regression');
+
+  // Send today's block to the backlog through the block menu, leaving today
+  // with no blocks at all.
+  await page.getByRole('button', { name: 'Actions for Month cell regression' }).click();
+  await page.getByRole('menuitem', { name: /Send to the backlog/ }).click();
+  await expect(page.locator('.block')).toHaveCount(0);
+  await expect(row(page, 'Month cell regression')).toBeVisible();
+
+  // Auto-slot tomorrow creates the first block in the future, so the earliest
+  // recorded day is tomorrow rather than today.
+  const dialog = await openItemDetail(page, 'Month cell regression');
+  await dialog.getByRole('button', { name: 'Auto-slot tomorrow', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row(page, 'Month cell regression')).toHaveCount(0);
+  const tomorrowDay = await call(page, 'GET', `/api/day/${tomorrow}`);
+  expect(
+    (tomorrowDay.body.blocks as Array<Record<string, unknown>>).some(
+      (block) => block.title === 'Month cell regression',
+    ),
+  ).toBe(true);
+
+  const month = page.locator('.shell-panel-month');
+  const todayCell = month.locator(`.month-cell[data-day="${today}"]`);
+  const tomorrowCell = month.locator(`.month-cell[data-day="${tomorrow}"]`);
+  await expect(tomorrowCell).toHaveAttribute('data-has-planned', 'true');
+  await expect(todayCell).toHaveAttribute('data-today', 'true');
+  await expect(todayCell).toHaveAttribute('data-selected', 'true');
+  await expect(todayCell).not.toHaveAttribute('data-before', 'true');
+  await expect(todayCell.locator('.month-cell-button')).toHaveCount(1);
+  await expect(tomorrowCell).not.toHaveAttribute('data-before', 'true');
+  await expect(tomorrowCell.locator('.month-cell-button')).toHaveCount(1);
+
+  console.log(
+    `[backlog] month-grid auto-slot gate on ${browserName}: block=${blockId} today=${today}`,
+  );
+});

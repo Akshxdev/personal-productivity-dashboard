@@ -210,8 +210,11 @@ export function MonthBoard({
   const emptyMonth = hasRead && isMonthEmpty(month);
   const isBeforeRecord = useCallback(
     (day: string) =>
-      month.firstRecordedDay !== null && hasRead && day < month.firstRecordedDay,
-    [hasRead, month.firstRecordedDay],
+      month.firstRecordedDay !== null &&
+      hasRead &&
+      day < month.firstRecordedDay &&
+      day < today,
+    [hasRead, month.firstRecordedDay, today],
   );
   /*
    * The days a keyboard user can land on: in this month and not before the

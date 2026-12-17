@@ -252,6 +252,7 @@ describe('the month grid', () => {
 
   it('draws the days before the first recorded day dimmed and not interactive, not false zeros', () => {
     const html = render({
+      today: '2026-12-15',
       month: month({
         firstRecordedDay: '2026-12-10',
         days: monthCells(DECEMBER).map((day) =>
@@ -272,6 +273,33 @@ describe('the month grid', () => {
     expect(buttonDays(html)[0]).toBe('2026-12-10');
     expect(buttonDays(html)).toHaveLength(22);
     expect(html.match(new RegExp(ENTRY_DOT, 'g'))).toHaveLength(1);
+  });
+
+  it('keeps today interactive and marked when the first recorded day is in the future', () => {
+    const html = render({
+      today: '2026-12-04',
+      selectedDay: '2026-12-04',
+      month: month({
+        firstRecordedDay: '2026-12-05',
+        days: monthCells(DECEMBER).map((day) =>
+          day === '2026-12-05'
+            ? cell({ day, stats: { plannedMinutes: 60, workedMinutes: 0 } })
+            : cell({ day, known: day >= '2026-12-05' }),
+        ),
+      }),
+    });
+    const todayTag = html.match(/<td class="month-cell" data-day="2026-12-04"[^>]*>/)?.[0];
+    expect(todayTag).toBeDefined();
+    expect(todayTag).toContain('data-today="true"');
+    expect(todayTag).toContain('data-selected="true"');
+    expect(todayTag).not.toContain('data-before="true"');
+    // Today stays a full button, and tomorrow is an interactive planned day.
+    expect(buttonDays(html)).toContain('2026-12-04');
+    expect(buttonDays(html)).toContain('2026-12-05');
+    const tomorrowTag = html.match(/<td class="month-cell" data-day="2026-12-05"[^>]*>/)?.[0];
+    expect(tomorrowTag).toBeDefined();
+    expect(tomorrowTag).not.toContain('data-before="true"');
+    expect(tomorrowTag).toContain('data-has-planned="true"');
   });
 });
 
