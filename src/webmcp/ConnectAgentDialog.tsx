@@ -36,7 +36,7 @@ import './ConnectAgentDialog.css';
 
 export function buildAgentSetupPrompt(origin: string): string {
   const base = origin.replace(/\/+$/, '');
-  return `Connect an MCP-capable agent to the Personal Productivity Dashboard at ${base}.
+  return `Connect an MCP-capable agent to PPBoard at ${base}.
 
 1. Add this stdio MCP server to your agent's MCP configuration:
 
@@ -58,7 +58,7 @@ export function buildAgentSetupPrompt(origin: string): string {
 
 export function buildAgentLlmsCommand(origin: string): string {
   const base = origin.replace(/\/+$/, '');
-  return `Set up Personal Productivity Dashboard — ${base}/llms.txt`;
+  return `Set up PPBoard — ${base}/llms.txt`;
 }
 
 export interface ConnectAgentDialogProps {

@@ -180,6 +180,11 @@
   line-height: var(--ui-leading-body);
 }
 
+.legal-section strong {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
 .legal-section ul {
   padding-inline-start: var(--ui-space-4);
 }

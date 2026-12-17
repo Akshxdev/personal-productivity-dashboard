@@ -42,10 +42,15 @@
   font-family: var(--ui-sans);
 }
 
-.manual:focus-visible,
-.manual-scroll:focus-visible {
+.manual:focus-visible {
   outline: 1px solid var(--ui-accent);
   outline-offset: -2px;
+}
+
+/* The scroll region takes focus on mount so the keyboard can scroll it, but it
+   is not a control: focus must not paint a frame around the whole page. */
+.manual-scroll:focus {
+  outline: none;
 }
 
 .manual ::selection {
@@ -538,6 +543,150 @@
   color: var(--ui-muted);
 }
 
+.manual-walk-copy p + p {
+  margin-top: var(--ui-space-2);
+}
+
+.manual-plan-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+  margin-bottom: var(--ui-space-3);
+}
+
+.manual-plan-view {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--ui-space-5);
+  padding: 0 var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: 1;
+}
+
+.manual-plan-view[data-active='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-ink);
+}
+
+.manual-plan-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--ui-space-1);
+  margin: 0 0 var(--ui-space-3);
+  padding: 0;
+  list-style: none;
+}
+
+.manual-plan-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-width: 0;
+  padding: var(--ui-space-2) var(--ui-space-1);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-tight);
+}
+
+.manual-plan-day[data-off='true'] {
+  border-style: dashed;
+}
+
+.manual-plan-weekday {
+  color: var(--ui-ink-2);
+  font-weight: 600;
+}
+
+.manual-plan-mark {
+  display: block;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+.manual-plan-day[data-state='worked'] .manual-plan-mark {
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-4);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-action);
+}
+
+.manual-plan-day[data-state='today'] .manual-plan-mark {
+  background: transparent;
+  border: 2px solid var(--ui-accent);
+}
+
+.manual-plan-day[data-state='off'] .manual-plan-mark {
+  inline-size: var(--ui-space-4);
+  block-size: 1px;
+  border-radius: var(--ui-space-1);
+  background: var(--ui-muted);
+}
+
+.manual-plan-day[data-state='open'] .manual-plan-mark {
+  background: transparent;
+  border: 1px dashed var(--ui-line-strong);
+}
+
+.manual-plan-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0 0 var(--ui-space-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+}
+
+.manual-plan-legend-key {
+  display: inline-block;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+
+.manual-plan-legend-key[data-mark='dash'] {
+  inline-size: var(--ui-space-4);
+  block-size: var(--ui-space-1);
+  border-radius: var(--ui-space-1);
+  background: var(--ui-muted);
+}
+
+.manual-plan-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+}
+
+.manual-plan-keys kbd {
+  display: inline-block;
+  padding: 0 var(--ui-space-1);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-xs);
+  font-weight: 600;
+  line-height: var(--ui-leading-tight);
+  white-space: nowrap;
+}
+
 .manual-walk-timeline-clip {
   block-size: calc(var(--ui-space-7) * 5);
   padding: var(--ui-space-3) var(--ui-space-3) 0 0;
@@ -600,7 +749,8 @@
 /* Showcase containment: in the dashboard the backlog is pinned and the
    ideas rail is a fixed-width column. Inside the preview both sit in flow
    in the rail column instead, at the column's own width. */
-.manual-preview .backlog {
+.manual-preview .backlog,
+.manual-walk-preview .backlog {
   position: relative;
   inset: auto;
   z-index: auto;
@@ -608,7 +758,8 @@
   max-width: none;
 }
 
-.manual-preview .backlog-panel {
+.manual-preview .backlog-panel,
+.manual-walk-preview .backlog-panel {
   width: 100%;
   max-height: calc(var(--ui-space-7) * 6);
 }

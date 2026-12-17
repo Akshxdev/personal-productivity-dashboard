@@ -237,6 +237,67 @@ function WalkQuickStart() {
   );
 }
 
+const PLAN_PREVIEW_DAYS: ReadonlyArray<{
+  readonly day: string;
+  readonly state: 'planned' | 'worked' | 'today' | 'off' | 'open';
+}> = [
+  { day: 'Mon', state: 'planned' },
+  { day: 'Tue', state: 'worked' },
+  { day: 'Wed', state: 'today' },
+  { day: 'Thu', state: 'off' },
+  { day: 'Fri', state: 'planned' },
+  { day: 'Sat', state: 'open' },
+  { day: 'Sun', state: 'open' },
+];
+
+function PlanSandbox() {
+  return (
+    <div className="manual-preview manual-plan-sandbox" aria-label="Example week and month plan. Nothing in this preview writes to your record.">
+      <div className="manual-preview-head">
+        <p className="manual-preview-title">Week &amp; Month</p>
+        <p className="manual-preview-note">Example only — writes nothing.</p>
+      </div>
+      <div className="manual-plan-views" aria-hidden="true">
+        <span className="manual-plan-view" data-active="true">
+          Week
+        </span>
+        <span className="manual-plan-view">Month</span>
+      </div>
+      <ol className="manual-plan-week" aria-label="Example week">
+        {PLAN_PREVIEW_DAYS.map((entry) => (
+          <li
+            key={entry.day}
+            className="manual-plan-day"
+            data-state={entry.state}
+            data-off={entry.state === 'off' ? 'true' : undefined}
+          >
+            <span className="manual-plan-weekday">{entry.day}</span>
+            <span className="manual-plan-mark" aria-hidden="true" />
+            <span className="manual-plan-day-state">
+              {entry.state === 'off'
+                ? 'off'
+                : entry.state === 'today'
+                  ? 'today'
+                  : entry.state === 'open'
+                    ? 'open'
+                    : entry.state}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="manual-plan-legend">
+        <span className="manual-plan-legend-key" data-mark="dot" aria-hidden="true" />
+        day dot or stripe
+        <span className="manual-plan-legend-key" data-mark="dash" aria-hidden="true" />
+        neutral off-day dash
+      </p>
+      <p className="manual-plan-keys">
+        <kbd>W</kbd> Week <kbd>D</kbd> Day
+      </p>
+    </div>
+  );
+}
+
 function BacklogSandbox() {
   const today = useMemo(() => dayKeyOf(new Date()), []);
   const now = useMemo(() => new Date(), []);
@@ -385,15 +446,15 @@ function NotesAndLogSandbox({ today }: { today: string }) {
 function AgentFlowSandbox() {
   const [step, setStep] = useState(0);
   const steps = [
-    'Turn on Allow AI agent access in the dashboard’s AI Agent dialog.',
-    'A local relay on this device bridges your agent over loopback.',
-    'Agent writes commit through the same worker router and log with actor: “agent”.',
+    'Turn on Allow AI agent access in the dashboard’s AI Agent dialog — one toggle for both external MCP tools and browser-native AI.',
+    'Copy the setup prompt from the dialog or point your agent at /llms.txt.',
+    'Keep a dashboard tab open: a background tab keeps working until closed. Agent writes show an agent badge in the Activity Log, and wipe, import and seal stay human-only.',
   ];
   return (
     <div className="manual-preview manual-agent-sandbox">
       <div className="manual-preview-head">
-        <p className="manual-preview-title">Local agent flow</p>
-        <p className="manual-preview-note">Opt-in · loopback only · preview writes nothing.</p>
+        <p className="manual-preview-title">AI Agent setup</p>
+        <p className="manual-preview-note">Opt-in · one toggle · preview writes nothing.</p>
       </div>
       <ol className="manual-agent-steps">
         {steps.map((text, index) => (
@@ -417,7 +478,7 @@ function AgentFlowSandbox() {
       </div>
       <p className="manual-agent-foot" role="status">
         {step === 2
-          ? 'The Activity log shows the agent badge beside every agent-committed fact.'
+          ? 'The Activity Log shows the agent badge beside every agent-committed fact; wipe, import and seal stay human-only.'
           : 'Wipe, import and seal stay human-only.'}
       </p>
     </div>
@@ -442,7 +503,7 @@ export function Manual() {
   return (
     <div className="manual">
       <header className="manual-bar">
-        <p className="manual-mark">Manual</p>
+        <p className="manual-mark">PPBoard · Manual</p>
         <nav className="manual-nav" aria-label="Manual navigation">
           <a className="manual-nav-link" href={homeLink}>
             Home
@@ -481,7 +542,10 @@ export function Manual() {
                 <h2 id="manual-walk-timeline">Day timeline</h2>
                 <p>
                   A day runs from 00:00 to 24:00, and the line marks where now sits in it. Click or
-                  drag to plan a block.
+                  drag to plan a block. On load the timeline scrolls to Now, and the Now jump pill
+                  brings you back whenever you scroll away. Mark off day keeps a streak intact and
+                  offers to sweep planned blocks back to the Backlog; Resume day opens the day for
+                  planning again.
                 </p>
               </div>
               <div className="manual-walk-preview" inert>
@@ -504,6 +568,18 @@ export function Manual() {
                   </div>
                 </div>
               </div>
+            </section>
+
+            <section className="manual-walk-item" aria-labelledby="manual-walk-plan">
+              <div className="manual-walk-copy">
+                <h2 id="manual-walk-plan">Week &amp; Month (Plan)</h2>
+                <p>
+                  The Week and Month views live under Plan, with a clean day dot or stripe for what
+                  is planned and worked and a neutral off-day dash after you Mark off day. Press W
+                  for Week and D for Day.
+                </p>
+              </div>
+              <PlanSandbox />
             </section>
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-quickstart">
@@ -572,8 +648,11 @@ export function Manual() {
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-agent">AI Agent (WebMCP)</h2>
                 <p>
-                  An optional local browser agent can read and schedule through the same log,
-                  tagged as agent. Nothing runs until you opt in.
+                  Optional WebMCP tools let an external agent or browser-native AI read and schedule
+                  through the same log. One Allow AI agent access toggle enables both; copy the setup
+                  prompt from the dialog or point your agent at /llms.txt. A background tab keeps
+                  working until closed, agent writes show an agent badge in the Activity Log, and
+                  wipe, import and seal stay human-only. Nothing runs until you opt in.
                 </p>
               </div>
               <AgentFlowSandbox />
@@ -582,7 +661,12 @@ export function Manual() {
             <section className="manual-walk-item" aria-labelledby="manual-walk-radio">
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-radio">Radio</h2>
-                <p>One station plays only when you press Play; nothing streams on load.</p>
+                <p>
+                  Focus synth offers five offline procedural soundscapes — brown noise, pink noise,
+                  rain, warm pad and pulse — with zero network. Optional Nightride FM live streams
+                  load only when you press Play, nothing streams on load, and the volume slider has
+                  its own dedicated row.
+                </p>
               </div>
               <div className="manual-walk-preview" inert>
                 <RadioView
@@ -607,10 +691,12 @@ export function Manual() {
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-storage">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-storage">Storage</h2>
+                <h2 id="manual-walk-storage">Storage &amp; Alerts</h2>
                 <p>
                   Everything lives in this browser, on this device, with no account, no server and
-                  no sync.
+                  no sync. The Storage drawer holds archive .zip export and restore, Export Day /
+                  Week .ics, the browser storage protection check (Persist), and the auto-export
+                  folder for daily backups.
                 </p>
               </div>
               <div className="manual-walk-preview">
@@ -620,10 +706,22 @@ export function Manual() {
                     <dd>IndexedDB in this browser, on this device. The events are the record.</dd>
                   </div>
                   <div className="manual-fact">
-                    <dt>Last export</dt>
+                    <dt>In Storage</dt>
                     <dd>
-                      Shown in the app shell and in the Storage panel, with the time since it
-                      happened.
+                      Archive .zip export and restore, Export Day / Week .ics, the browser storage
+                      protection check (Persist), and the auto-export folder.
+                    </dd>
+                  </div>
+                  <div className="manual-fact">
+                    <dt>Last export</dt>
+                    <dd>Shown in the Storage drawer, with the time since it happened.</dd>
+                  </div>
+                  <div className="manual-fact">
+                    <dt>Alerts &amp; Home</dt>
+                    <dd>
+                      In-page reminders appear at the top of the dashboard with Dismiss, and Dismiss
+                      all when several stack up. The header carries Home beside AI Agent, Alerts,
+                      Guide and Storage.
                     </dd>
                   </div>
                 </dl>
@@ -654,6 +752,12 @@ export function Manual() {
                 midnight. 24:00 is the end of the day, not the start of the next one.
               </p>
               <p>
+                On load the Day timeline scrolls to the Now line; if you scroll away, the
+                Now jump pill in the timeline bar jumps back to it. The Week and Month
+                views under Plan show the same days with a clean dot or stripe for
+                activity and a neutral dash for an off day; W opens Week and D opens Day.
+              </p>
+              <p>
                 A block is one scheduled thing, with a start and an end. Create one on
                 empty timeline space, or focus the grid and press Enter.
               </p>
@@ -669,9 +773,11 @@ export function Manual() {
                 cause: missed, or interrupted.
               </p>
               <p>
-                A day with no blocks is an off day. It is neutral and does not break a
-                streak. A clean day is one whose blocks all reached at least 90% coverage,
-                with no misses.
+                A day with no blocks is not automatically an off day. Use Mark off day to
+                mark it off deliberately; it stays neutral, keeps the streak intact, and
+                offers to sweep planned blocks back to the Backlog. Press Resume day to make
+                the day active again. A clean day is one whose blocks all reached at least
+                90% coverage, with no misses.
               </p>
               <p>A past day is sealed the next time the dashboard opens. A sealed day cannot be changed.</p>
             </section>
@@ -707,19 +813,24 @@ export function Manual() {
                   <dt>Kept on this device</dt>
                   <dd>
                     The dashboard does not ask the browser to keep this storage on its own.
-                    The Storage panel has a button that asks, and the panel says whether
-                    the request was granted. Until it is, the browser may delete the data
-                    if the disk fills.
+                    The Storage drawer has the browser storage protection check (Persist) and
+                    a button that asks, and says whether the request was granted. Until it
+                    is, the browser may delete the data if the disk fills.
                   </dd>
                 </div>
                 <div className="manual-fact">
                   <dt>Last export</dt>
                   <dd>
-                    Shown in the app shell and in the Storage panel, with the time since it
-                    happened.
+                    Shown in the Storage drawer, with the time since it happened.
                   </dd>
                 </div>
               </dl>
+              <p>
+                The header carries Home back to the landing page beside AI Agent, Alerts,
+                Guide and Storage. Alerts can show in-page reminders at the top of the
+                dashboard; press Dismiss for one reminder, or Dismiss all when several
+                reminders are stacked.
+              </p>
               <p>
                 The events are what the dashboard keeps. On open, they are replayed into a local
                 SQL view, and a checkpoint makes that next open fast. If the checkpoint
@@ -786,23 +897,26 @@ export function Manual() {
             <section aria-labelledby="manual-backup">
               <h2 id="manual-backup">Backup and export</h2>
               <p>
-                Export now sits in the app shell, with the time since the last export beside
-                it. One export is one .zip file: <code>events.jsonl</code>,{' '}
+                Export now lives in the Storage drawer, with the time since the last export
+                beside it. The same drawer holds Export Day / Week <code>.ics</code>{' '}
+                snapshots for the open view, archive <code>.zip</code> export and restore, the
+                browser storage protection check (<code>Persist</code>), and the auto-export
+                folder. One archive export is one .zip file: <code>events.jsonl</code>,{' '}
                 <code>state.sqlite</code>, and <code>manifest.json</code> with the format
                 version, the app version, the export time, the event count, the last
                 sequence number, and a SHA-256 of both data files.
               </p>
               <p>
-                Import checks the hashes, the counts, the seq order and the database
-                header, replays the events into a scratch database, and shows the current
-                and incoming counts and date ranges before it replaces anything. The swap
-                is one write, so it never half-imports.
+                Restore from the Storage drawer checks the hashes, the counts, the seq order
+                and the database header, replays the events into a scratch database, and
+                shows the current and incoming counts and date ranges before it replaces
+                anything. The swap is one write, so it never half-imports.
               </p>
               <p>
-                On Chromium desktop you can choose a backup folder. Auto-export writes{' '}
-                <code>backup-YYYY-MM-DD.zip</code> once a day, on the first open of the day,
-                whenever the record is not empty, and keeps the last 14. If the folder loses
-                permission, a banner offers to re-authorize it.
+                On Chromium desktop you can choose a backup folder in Storage. Auto-export
+                writes <code>backup-YYYY-MM-DD.zip</code> once a day, on the first open of
+                the day, whenever the record is not empty, and keeps the last 14. If the
+                folder loses permission, a banner offers to re-authorize it.
               </p>
               <p>
                 Elsewhere a nudge appears 14 days after the last export. It can be dismissed

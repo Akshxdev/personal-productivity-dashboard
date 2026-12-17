@@ -33,6 +33,11 @@ describe('the standalone manual page', () => {
     expect(nav).not.toContain('Skip');
   });
 
+  it('brands the manual top bar as PPBoard · Manual', () => {
+    const html = render();
+    expect(html).toContain('<p class="manual-mark">PPBoard · Manual</p>');
+  });
+
   it('carries the legal dialog trigger in its footer', () => {
     const html = render();
     expect(html).toContain('class="manual-foot-legal"');
@@ -59,12 +64,20 @@ describe('the standalone manual page', () => {
     expect(html).toContain('manual-agent-sandbox');
     expect(html).toContain('Next step');
     expect(html).toContain('npx -y @mcp-b/webmcp-local-relay');
+    expect(html).toContain('manual-plan-sandbox');
+    expect(html).toContain('manual-plan-view');
+    expect(html).toContain('manual-plan-day');
+    expect(html).toContain('>Week<');
+    expect(html).toContain('>Month<');
+    expect(html).toContain('<kbd>W</kbd>');
+    expect(html).toContain('<kbd>D</kbd>');
   });
 
   it('walks through the key flows in order, with concise copy', () => {
     const html = render();
     const order = [
       'id="manual-walk-timeline"',
+      'id="manual-walk-plan"',
       'id="manual-walk-quickstart"',
       'id="manual-walk-backlog"',
       'id="manual-walk-habits"',
@@ -82,13 +95,14 @@ describe('the standalone manual page', () => {
     }
     for (const sentence of [
       'A day runs from 00:00 to 24:00, and the line marks where now sits in it.',
+      'The Week and Month views live under Plan, with a clean day dot or stripe for what is planned and worked and a neutral off-day dash after you Mark off day.',
       'Type a task and press Enter to start it now.',
       'What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.',
       'A habit is ticked by the day, never by adding a zero-length block.',
       'Ideas wait in a queue, in order, until you pick one into the day.',
       'Every action is',
       'Nothing runs until you opt in.',
-      'One station plays only when you press Play; nothing streams on load.',
+      'Focus synth offers five offline procedural soundscapes — brown noise, pink noise, rain, warm pad and pulse — with zero network.',
       'Everything lives in this browser, on this device',
     ]) {
       expect(html, sentence).toContain(sentence);
@@ -115,6 +129,55 @@ describe('the standalone manual page', () => {
     expect(html).toContain('Last export');
     expect(html).not.toContain('persist() status');
     expect(html.match(/What deletes it/g)).toHaveLength(1);
+  });
+
+  it('documents Now jump, explicit off days, Plan, AI Agent, Radio and Storage drawer features', () => {
+    const html = render();
+
+    // Timeline: Now auto-scroll / pill and explicit off day.
+    expect(html).toContain('timeline scrolls to Now');
+    expect(html).toContain('Now jump pill');
+    expect(html).toContain('Mark off day');
+    expect(html).toContain('Resume day');
+    expect(html).toContain('sweep planned blocks back to the Backlog');
+    expect(html).not.toContain('A day with no blocks is an off day.');
+
+    // Plan: Week & Month, off-day dash, W / D.
+    expect(html).toContain('manual-plan-sandbox');
+    expect(html).toContain('neutral off-day dash');
+    expect(html).toContain('data-state="off"');
+
+    // AI Agent: no old local-agent jargon; one toggle, llms.txt, background tab, badge, human-only.
+    expect(html).not.toContain('Local agent flow');
+    expect(html).not.toContain('local browser agent');
+    expect(html).toContain('Allow AI agent access');
+    expect(html).toContain('/llms.txt');
+    expect(html).toContain('background tab keeps');
+    expect(html).toContain('working until closed');
+    expect(html).toContain('agent badge');
+    expect(html).toContain('wipe, import and seal stay human-only');
+
+    // Radio: offline Focus synth five soundscapes + opt-in Nightride FM + volume row.
+    expect(html).toContain('Focus synth');
+    expect(html).toContain('brown noise');
+    expect(html).toContain('pink noise');
+    expect(html).toContain('rain, warm pad and pulse');
+    expect(html).toContain('zero network');
+    expect(html).toContain('Nightride FM');
+    expect(html).toContain('dedicated row');
+
+    // Storage drawer now owns .ics, .zip, Persist and auto-export; Alerts + Home named.
+    expect(html).toContain('Storage drawer');
+    expect(html).toContain('Export Day / Week .ics');
+    expect(html).toContain('archive .zip export and restore');
+    expect(html).toContain('browser storage protection check (Persist)');
+    expect(html).toContain('auto-export');
+    expect(html).toContain('auto-export folder');
+    expect(html).not.toContain('Export now sits in the app shell');
+    expect(html).not.toContain('Shown in the app shell and in the Storage panel');
+    expect(html).toContain('Dismiss');
+    expect(html).toContain('Dismiss all');
+    expect(html).toContain('Home back to the landing page');
   });
 
   it('says the iPhone Safari seven-day deletion plainly', () => {
@@ -247,8 +310,9 @@ describe('the stylesheet keeps to the locked system', () => {
     expect(css).toContain('prefers-reduced-motion: reduce');
   });
 
-  it('gives the scroll region and the page a visible focus ring', () => {
-    expect(css).toContain('.manual-scroll:focus-visible');
+  it('keeps the scroll region focusable without painting an amber viewport frame', () => {
+    expect(css).toMatch(/\.manual-scroll:focus\s*\{\s*outline:\s*none;/);
+    expect(css).not.toContain('.manual-scroll:focus-visible');
     expect(css).toContain('.manual:focus-visible');
     expect(css).not.toMatch(/\.manual:focus\s*\{[^}]*outline:\s*none/);
   });
