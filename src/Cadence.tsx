@@ -748,7 +748,7 @@ export function CadenceView({
                 id="cadence-note-text"
                 className="cadence-capture-input"
                 value={noteText}
-                placeholder="Attach a note to a day…"
+                placeholder="Note for a day…"
                 autoComplete="off"
                 aria-describedby="cadence-note-keys"
                 onChange={(event) => setNoteText(event.target.value)}

@@ -208,6 +208,7 @@ describe('motion primitives and reduced motion', () => {
     expect(hoverAt).toBeGreaterThanOrEqual(0);
     const hoverBlock = motionCode.slice(hoverAt, motionCode.indexOf('\n}', hoverAt));
     expect(hoverBlock).toMatch(/\.motion-press[^\s]*:hover/);
+    expect(hoverBlock).not.toContain('background');
     expect(motionCode.slice(0, hoverAt)).not.toContain('.motion-press:hover');
     expect(motionCode.slice(0, hoverAt)).not.toContain('.motion-press:not(:disabled):hover');
   });

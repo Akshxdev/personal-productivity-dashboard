@@ -126,6 +126,7 @@
 }
 
 .landing-nav-cta {
+  padding: 0 var(--ui-space-4);
   border-color: var(--ui-accent);
   border-radius: var(--ui-radius-md);
   background: var(--ui-accent);
