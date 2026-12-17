@@ -6,7 +6,7 @@ const RIBBON_HOURS = ['08', '09', '10', '11', '12', '13', '14', '15', '16', '17'
 
 const SWEEP_ROWS = [
   { title: 'Write release notes', state: 'Deferred' },
-  { title: 'Review PR 64', state: 'Scheduled 13:00' },
+  { title: 'Review weekly notes', state: 'Scheduled 13:00' },
   { title: 'Plan tomorrow', state: 'Backlog' },
 ];
 
@@ -215,7 +215,8 @@ export function RhythmBand() {
             <span className="session-progress-fill" />
           </div>
           <p className="rhythm-card-body">
-            One press starts the timer and marks the block in progress; the event log records it.
+            One press starts the timer and marks the block in progress, and every minute stays
+            saved on this device.
           </p>
         </article>
 
@@ -373,8 +374,8 @@ export function PrivacyBand() {
             <li className="proof-node">
               <span className="proof-node-index">01</span>
               <span className="proof-node-copy">
-                <strong>Event Journal</strong>
-                <span>IndexedDB · append-only source of truth</span>
+                <strong>Saved Instantly</strong>
+                <span>Stored right inside this browser</span>
               </span>
             </li>
             <li className="proof-wire" aria-hidden="true">
@@ -383,8 +384,8 @@ export function PrivacyBand() {
             <li className="proof-node">
               <span className="proof-node-index">02</span>
               <span className="proof-node-copy">
-                <strong>Worker SQLite Replay</strong>
-                <span>View rebuilt from the log, never the source</span>
+                <strong>Complete Day History</strong>
+                <span>Every change kept in order, works offline</span>
               </span>
             </li>
             <li className="proof-wire" aria-hidden="true">
@@ -393,8 +394,8 @@ export function PrivacyBand() {
             <li className="proof-node">
               <span className="proof-node-index">03</span>
               <span className="proof-node-copy">
-                <strong>Verified .zip Backup</strong>
-                <span>Created only when you ask; verified before download</span>
+                <strong>One-Click Backups</strong>
+                <span>.zip snapshots saved only when you download</span>
               </span>
             </li>
           </ol>
@@ -403,9 +404,8 @@ export function PrivacyBand() {
               <Icon name="radio" size={16} />
             </span>
             <span>
-              <strong>Nightride FM is opt-in.</strong> The stream loads only when you choose a
-              station and press Play (<code>preload=&quot;none&quot;</code>). Built-in Focus Synth
-              soundscapes are generated on-device.
+              <strong>Optional Focus Radio.</strong> Built-in soundscapes work completely offline;
+              live Nightride FM stations only load when you press Play.
             </span>
           </p>
         </article>

@@ -29,14 +29,26 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
     content: (
       <>
         <p>
-          Personal Productivity Dashboard is a local productivity tool provided
-          &ldquo;as is&rdquo;, without warranty of any kind, express or implied.
+          PPBoard is a local productivity tool provided &ldquo;as is&rdquo; and
+          &ldquo;as available&rdquo;, without warranty of any kind, express or
+          implied. To the fullest extent permitted by law, PPBoard and its
+          contributors are not liable for any lost or corrupted data, missed
+          reminders, or other damages arising from your use of the tool,
+          including browser profile resets, low-disk eviction, private-mode
+          eviction, or corrupted backups.
         </p>
         <p>
           You remain responsible for your schedule data and for keeping your own{' '}
           <code>.zip</code> exports or backups. Clearing this browser, changing
           devices, or losing the local browser profile can remove the data stored
           here.
+        </p>
+        <p>
+          Optional AI Agent / WebMCP tools run only inside an open dashboard tab
+          and only when you turn access on. They are not a hosted service; any
+          third-party AI app or agent you connect follows its own terms and
+          privacy policy, and you are responsible for the instructions you give
+          it.
         </p>
       </>
     ),
@@ -47,24 +59,33 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
     content: (
       <>
         <p>
-          Zero accounts. Zero telemetry or analytics. Zero server or cloud
-          storage. All events, blocks, habits, ideas, and notes stay locally in
-          your browser&rsquo;s IndexedDB and in-browser SQLite WASM worker.
-          Exports are created only when you ask for them and are saved only where
-          you choose.
+          Zero accounts. Zero telemetry or analytics. Zero tracking scripts. Zero
+          cookies. Zero remote fonts. Zero server or cloud storage of your data.
+          All events, blocks, habits, ideas, and notes stay locally in your
+          browser&rsquo;s IndexedDB and in-browser SQLite WASM worker. Exports are
+          created only when you ask for them and are saved only where you
+          choose.
+        </p>
+        <p>
+          <strong>Cloudflare Pages edge delivery.</strong> The static files for
+          PPBoard are served by Cloudflare Pages. Cloudflare may process standard
+          transient network metadata such as your IP address and user-agent to
+          deliver the files, under Cloudflare&rsquo;s privacy policy. PPBoard never
+          receives, logs, or stores that data, and there is no account, backend,
+          or analytics on top of it.
         </p>
         <p>
           Optional WebMCP integration activates only when you opt in and connects
           solely to a local relay on your device (<code>127.0.0.1</code>) while a
-          dashboard tab is open. Nothing is sent to a remote service, and the
-          page has no account, tracking script, or remote font.
+          dashboard tab is open. Nothing is sent to a remote service.
         </p>
         <p>
           Built-in Focus Synth soundscapes are generated on-device with the Web
           Audio API and make zero network requests. Audio is the only optional
           network feature: choosing Nightride FM and pressing Play requests that
-          public stream directly from Nightride FM. Your events, blocks, habits,
-          notes and ideas are never sent anywhere.
+          public stream directly from Nightride FM (
+          <code>preload=&quot;none&quot;</code>). Your events, blocks, habits, notes
+          and ideas are never sent anywhere.
         </p>
       </>
     ),
@@ -74,7 +95,10 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
     title: 'Copyright & Open-Source Attribution',
     content: (
       <>
-        <p>&copy; 2026 Personal Productivity Dashboard.</p>
+        <p>
+          &copy; 2026 PPBoard. Released under the MIT License; see the{' '}
+          <code>LICENSE</code> file.
+        </p>
         <ul>
           <li>
             <code>React</code> — MIT License
@@ -87,10 +111,23 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
             <code>sql.js</code> — MIT License
           </li>
           <li>
+            <code>animejs</code> — MIT License
+          </li>
+          <li>
+            <code>@gsap/react</code> — MIT License
+          </li>
+          <li>
+            <code>GSAP</code> — Standard No-Charge License by Webflow (static
+            site use with no competing visual animation builder)
+          </li>
+          <li>
             <code>@w3c/webmcp-polyfill</code> — Apache-2.0 License
           </li>
           <li>
             <code>@mcp-b/webmcp-local-relay</code> — MIT License
+          </li>
+          <li>
+            <code>Vite</code> — MIT License
           </li>
         </ul>
         <p>
@@ -122,10 +159,9 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
           (contact{' '}
           <a href="mailto:info@nightride.fm">info@nightride.fm</a>). Nightride FM
           streams never load until you switch to Nightride FM and press Play (
-          <code>preload=&quot;none&quot;</code>). Individual music tracks remain
-          the copyright of their respective artists and platform operators;
-          built-in streams are intended for personal, non-commercial listening
-          unless otherwise licensed.
+          <code>preload=&quot;none&quot;</code>). Individual music tracks belong
+          to their respective artists and platform operators and are intended
+          for personal, non-commercial listening unless otherwise licensed.
         </p>
       </>
     ),
@@ -164,7 +200,7 @@ export function LegalDialog({
         </div>
         <DialogDescription className="legal-dialog-desc">
           The plain-language terms, local-first privacy promise, open-source
-          credits, and radio stream notice for this dashboard.
+          credits, and radio stream notice for PPBoard.
         </DialogDescription>
         <div className="legal-dialog-body">
           {LEGAL_SECTIONS.map((section) => (

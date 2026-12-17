@@ -1,10 +1,14 @@
-# Personal Productivity Dashboard
+# PPBoard
 
 A local-first personal productivity app that runs entirely in your browser: a
 time-blocked schedule with a backlog, notes and ideas, habits, and an event log
 that records what actually happened. There is no account, no cloud and no
 backend. Every event lives in IndexedDB on this machine, and the page works
 offline after the first load.
+
+Canonical site: https://ppboard.pages.dev. The paths and commands below are
+written relative to whichever origin serves this copy — use
+`https://ppboard.pages.dev` or your local origin as appropriate.
 
 ## Connect an MCP-capable agent
 
@@ -33,7 +37,7 @@ Any other MCP client that launches stdio servers can use the JSON above.
 
 ### 2. Keep a dashboard tab open
 
-Open the dashboard at `/dashboard` in your browser and keep that tab open. The
+Open the dashboard at `/dashboard` in your browser (canonical: `https://ppboard.pages.dev/dashboard`) and keep that tab open. The
 relay listens on WebSocket port 9333 (`ws://127.0.0.1:9333`) and bridges to the
 dashboard tab. A background tab works; a closed tab cannot be reached. With no
 dashboard tab open, the tools are unavailable until one is.

@@ -14,11 +14,11 @@ export function LandingPage() {
     <div className="landing">
       <header className="landing-top">
         <div className="landing-top-inner">
-          <a className="landing-brand" href={homeHref()} aria-label="Personal Productivity Home">
+          <a className="landing-brand" href={homeHref()} aria-label="PPBoard Home">
             <span className="landing-brand-mark" aria-hidden="true">
               <Icon name="home" size={16} />
             </span>
-            <span>Personal Productivity</span>
+            <span>PPBoard</span>
           </a>
           <nav className="landing-nav" aria-label="Primary">
             <a className="landing-nav-link" href={manualHref()}>
@@ -58,7 +58,7 @@ export function LandingPage() {
           </div>
           <div className="landing-foot-meta">
             <p className="landing-foot-note">
-              © 2026 Personal Productivity Dashboard. Local-first by design.
+              © 2026 PPBoard · ppboard.pages.dev · Local-first by design.
             </p>
             <div className="landing-foot-legal">
               <LegalDialog />

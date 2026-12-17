@@ -5,9 +5,19 @@ import { LEGAL_SECTIONS, LegalDialog } from './LegalDialog';
 /**
  * The launch legal surface, read from static markup: the trigger is a real
  * button, every section is plain-English and present, the local-first promise
- * names zero telemetry and zero servers, the Nightride FM link is safe, and
- * the open-source credits name their licenses.
+ * names zero telemetry and zero servers and discloses edge delivery, the
+ * Nightride FM link is safe, and the open-source credits name their licenses.
  */
+
+const rawSources = import.meta.glob('./LegalDialog.css', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+function stripComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+}
 
 function renderOpen(): string {
   return renderToStaticMarkup(<LegalDialog defaultOpen />);
@@ -62,42 +72,73 @@ describe('the legal dialog content', () => {
     }
   });
 
-  it('covers the Terms of Use as-is warranty and backup responsibility', () => {
+  it('covers the Terms of Use warranty, liability, backup and agent responsibilities', () => {
     const html = renderOpen();
     expect(html).toContain('as is');
+    expect(html).toContain('as available');
     expect(html).toContain('without warranty');
+    expect(html).toContain('browser profile resets');
+    expect(html).toContain('low-disk eviction');
+    expect(html).toContain('private-mode eviction');
+    expect(html).toContain('corrupted backups');
     expect(html).toContain('.zip</code> exports or backups');
     expect(html).toContain('schedule data');
+    expect(html).toContain('AI Agent');
+    expect(html).toContain('WebMCP');
+    expect(html).toContain('open dashboard tab');
+    expect(html).toContain('turn access on');
+    expect(html).toContain('third-party AI app');
+    expect(html).toContain('follows its own terms');
   });
 
-  it('states the local-first privacy promise, opt-in local relay and local focus synth', () => {
+  it('states the local-first privacy promise, edge delivery, opt-in local relay and local focus synth', () => {
     const html = renderOpen();
     expect(html).toContain('Zero accounts');
     expect(html).toContain('Zero telemetry or analytics');
+    expect(html).toContain('Zero tracking scripts');
+    expect(html).toContain('Zero cookies');
+    expect(html).toContain('Zero remote fonts');
     expect(html).toContain('Zero server or cloud');
     expect(html).toContain('IndexedDB');
     expect(html).toContain('SQLite');
+    expect(html).toContain('Cloudflare Pages');
+    expect(html).toContain('transient network metadata');
+    expect(html).toContain('IP address');
+    expect(html).toContain('user-agent');
+    expect(html).toContain('privacy policy');
+    expect(html).toContain('PPBoard never receives');
     expect(html).toContain('127.0.0.1');
     expect(html).toContain('opt in');
     expect(html).toContain('local relay');
+    expect(html).toContain('while a dashboard tab is open');
     expect(html).toContain('Focus Synth soundscapes');
     expect(html).toContain('Web Audio API');
     expect(html).toContain('zero network requests');
+    expect(html).toContain('preload=&quot;none&quot;');
+    expect(html).toContain('Nightride FM');
     expect(html).toContain('Your events, blocks, habits, notes and ideas are never sent');
   });
 
-  it('names the copyright and open-source components with their licenses', () => {
+  it('names the copyright, MIT license and open-source components with their licenses', () => {
     const html = renderOpen();
-    expect(html).toContain('2026 Personal Productivity Dashboard');
+    expect(html).toContain('2026 PPBoard');
+    expect(html).toContain('Released under the MIT License');
+    expect(html).toContain('LICENSE</code>');
     for (const credit of [
       'React',
       '@ui-sdk/core',
       '@ui-sdk/react',
       'sql.js',
+      'animejs',
+      '@gsap/react',
+      'GSAP',
+      'Standard No-Charge License by Webflow',
+      'static site use with no competing visual animation builder',
       '@w3c/webmcp-polyfill',
       'Apache-2.0',
       '@mcp-b/webmcp-local-relay',
       'MIT',
+      'Vite',
     ]) {
       expect(html, credit).toContain(credit);
     }
@@ -123,8 +164,19 @@ describe('the legal dialog content', () => {
     expect(html).toContain('target="_blank"');
     expect(html).toContain('preload=&quot;none&quot;');
     expect(html).toContain('switch to Nightride FM and press Play');
-    expect(html).toContain('copyright of their respective artists');
-    expect(html).toContain('platform operators');
+    expect(html).toContain('belong to their respective artists and platform operators');
     expect(html).toContain('non-commercial listening');
+  });
+});
+
+describe('the legal stylesheet keeps to the locked system', () => {
+  const css = stripComments(rawSources['./LegalDialog.css'] ?? '');
+
+  it('declares no raw colour of its own', () => {
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('carries no literal CSS duration', () => {
+    expect(css).not.toMatch(/(?:^|[^\w-])(?:\d+(?:\.\d+)?|\.\d+)(?:ms|s)\b/);
   });
 });

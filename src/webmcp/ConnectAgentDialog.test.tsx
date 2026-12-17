@@ -34,6 +34,8 @@ describe('buildAgentSetupPrompt', () => {
     const prompt = buildAgentSetupPrompt('https://ppd.example/');
     expect(prompt).toContain('https://ppd.example');
     expect(prompt).not.toContain('https://ppd.example//');
+    expect(prompt).toContain('Connect an MCP-capable agent to PPBoard');
+    expect(prompt).not.toContain('Personal Productivity Dashboard');
     expect(prompt).toContain('mcpServers');
     expect(prompt).toContain('"productivity-dashboard"');
     expect(prompt).toContain('npx');
@@ -53,10 +55,10 @@ describe('buildAgentSetupPrompt', () => {
 describe('buildAgentLlmsCommand', () => {
   it('points at the static llms.txt without a double slash', () => {
     expect(buildAgentLlmsCommand('https://ppd.example/')).toBe(
-      'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
+      'Set up PPBoard — https://ppd.example/llms.txt',
     );
     expect(buildAgentLlmsCommand('http://127.0.0.1:5173')).toBe(
-      'Set up Personal Productivity Dashboard — http://127.0.0.1:5173/llms.txt',
+      'Set up PPBoard — http://127.0.0.1:5173/llms.txt',
     );
   });
 });
@@ -100,7 +102,7 @@ describe('ConnectAgentDialog', () => {
     expect(html).toContain('agent-dialog-command-box');
     expect(html).toContain('agent-dialog-command-text');
     expect(html).toContain(
-      'Set up Personal Productivity Dashboard — https://ppd.example/llms.txt',
+      'Set up PPBoard — https://ppd.example/llms.txt',
     );
     expect(html).toContain('class="agent-dialog-copy"');
     expect(html).toContain('aria-label="Copy the command for your agent"');

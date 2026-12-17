@@ -11,8 +11,8 @@ function clamp(value: number, min: number, max: number): number {
 
 const TRUST_PILLS = [
   { label: '0 Cookies', tone: 'accent' },
-  { label: 'Local IndexedDB + SQLite', tone: 'action' },
-  { label: 'Offline Ready', tone: 'ink' },
+  { label: 'Saved in Browser', tone: 'action' },
+  { label: 'Works Offline', tone: 'ink' },
 ] as const;
 
 export function DraftingHero() {
@@ -215,7 +215,7 @@ export function DraftingHero() {
         <div className="hero-glow" ref={glowRef} />
         <div className="hero-frame">
           <span className="hero-frame-tag hero-frame-tag-left">Sheet 01 · Day grid · 24h</span>
-          <span className="hero-frame-tag hero-frame-tag-right">Local · 127.0.0.1</span>
+          <span className="hero-frame-tag hero-frame-tag-right">ppboard.pages.dev · Zero cloud</span>
         </div>
         <div className="hero-crosshair" ref={crosshairRef}>
           <span className="crosshair-line crosshair-line-h" />
@@ -248,7 +248,7 @@ export function DraftingHero() {
 
       <div className="hero-content">
         <div className="hero-reveal hero-eyebrow-row">
-          <p className="landing-eyebrow">Local-first · zero-cookie · offline-capable</p>
+          <p className="landing-eyebrow">Local-first · Zero cookies · Works offline</p>
           <span className="hero-sheet-code">Local-first daily desk · 00:00–24:00</span>
         </div>
         <h1 id="landing-title" className="landing-title" ref={titleRef} aria-label="Your quiet desk.">
