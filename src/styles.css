@@ -5474,7 +5474,7 @@ body {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-1);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -5498,6 +5498,7 @@ body {
 .cadence-capture-input {
   flex: 1 1 0%;
   min-inline-size: 120px;
+  padding: 6px;
 }
 
 .cadence-capture-tag {
@@ -5509,6 +5510,7 @@ body {
 
 .cadence-capture-date {
   flex: 0 0 auto;
+  padding: 6px 6px;
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
 }
@@ -5527,7 +5529,7 @@ body {
 
 .cadence-capture-go {
   flex: 0 0 auto;
-  padding: 6px 12px;
+  padding: 6px 8px;
   border: 1px solid var(--ui-accent);
   border-radius: 4px;
   background: var(--ui-accent);

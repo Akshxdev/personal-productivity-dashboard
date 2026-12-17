@@ -116,10 +116,12 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .landing-nav-link:hover {
+  .landing-nav-link:not(.landing-nav-cta):hover,
+  .landing-nav-link:not(.landing-nav-cta).motion-press:not(:disabled):hover {
     border-color: var(--ui-line-strong);
-    background: var(--ui-surface-elevated);
+    background-color: var(--ui-surface-elevated);
     color: var(--ui-ink);
+    transform: none;
   }
 }
 
@@ -133,11 +135,13 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .landing-nav-link.landing-nav-cta:hover {
+  .landing-nav-link.landing-nav-cta:hover,
+  .landing-nav-link.landing-nav-cta.motion-press:not(:disabled):hover {
+    background-color: var(--ui-accent);
     border-color: var(--ui-accent);
-    background: var(--ui-accent);
     color: var(--ui-on-accent);
     filter: brightness(1.08);
+    transform: none;
   }
 }
 
@@ -515,11 +519,14 @@
 
 @media (hover: hover) and (pointer: fine) {
   .landing-cta:hover,
-  .landing-foot-cta:hover {
-    background: var(--ui-accent);
+  .landing-cta.motion-press:not(:disabled):hover,
+  .landing-foot-cta:hover,
+  .landing-foot-cta.motion-press:not(:disabled):hover {
+    background-color: var(--ui-accent);
     border-color: var(--ui-accent);
     color: var(--ui-on-accent);
     filter: brightness(1.08);
+    transform: none;
   }
 }
 
@@ -545,10 +552,12 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .landing-secondary:hover {
+  .landing-secondary:hover,
+  .landing-secondary.motion-press:not(:disabled):hover {
     border-color: var(--ui-line-strong);
-    background: var(--ui-surface-elevated);
+    background-color: var(--ui-surface-elevated);
     color: var(--ui-ink);
+    transform: none;
   }
 }
 
