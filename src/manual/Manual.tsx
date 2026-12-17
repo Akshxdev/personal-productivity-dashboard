@@ -7,15 +7,17 @@ import { QuickStart } from '../QuickStart';
 import { BacklogPanel } from '../BacklogPanel';
 import { HabitsPanel } from '../HabitsPanel';
 import { IdeasPanel } from '../IdeasPanel';
+import { MonthBoard } from '../MonthBoard';
 import { NoteMarkdown } from '../NoteMarkdown';
 import { RadioView } from '../radio/RadioPlayer';
 import { DEFAULT_SYNTH, STATIONS } from '../radio/radio';
 import { LegalDialog } from '../legal/LegalDialog';
-import type { BacklogItem, DayBlock, HabitsPayload, Idea } from '../api';
+import type { BacklogItem, DayBlock, HabitsPayload, Idea, MonthDay, MonthPayload } from '../api';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
 import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
 import { addDays } from '../../service/day.mjs';
+import { monthCells } from '../month';
 import { dashboardHref, homeHref } from '../routes';
 import {
   KEYBOARD_MAP,
@@ -237,63 +239,81 @@ function WalkQuickStart() {
   );
 }
 
-const PLAN_PREVIEW_DAYS: ReadonlyArray<{
-  readonly day: string;
-  readonly state: 'planned' | 'worked' | 'today' | 'off' | 'open';
-}> = [
-  { day: 'Mon', state: 'planned' },
-  { day: 'Tue', state: 'worked' },
-  { day: 'Wed', state: 'today' },
-  { day: 'Thu', state: 'off' },
-  { day: 'Fri', state: 'planned' },
-  { day: 'Sat', state: 'open' },
-  { day: 'Sun', state: 'open' },
-];
+function previewMonthPayload(today: string): MonthPayload {
+  const month = today.slice(0, 7);
+  const todayNumber = Number(today.slice(8, 10));
+  const offDayNumber = todayNumber === 10 ? 11 : 10;
+  const cells = monthCells(month);
+  const days: MonthDay[] = cells.map((day) => {
+    const inMonth = day.slice(0, 7) === month;
+    const date = Number(day.slice(8, 10));
+    const isToday = day === today;
+    const markedOff = inMonth && date === offDayNumber;
+    const sealed = inMonth && day < today;
+    let plannedMinutes = 0;
+    let workedMinutes = 0;
+    let slips = 0;
+    let hasNote = false;
+    if (inMonth && !markedOff) {
+      if (isToday) {
+        plannedMinutes = 180;
+        workedMinutes = 72;
+        hasNote = true;
+      } else if (date < todayNumber) {
+        plannedMinutes = 120 + (date % 4) * 30;
+        workedMinutes = plannedMinutes - (date % 3) * 15;
+        slips = date % 5 === 0 ? 1 : 0;
+        hasNote = date % 4 === 0;
+      } else if (date <= todayNumber + 3) {
+        plannedMinutes = 90 + (date % 3) * 30;
+        hasNote = date % 4 === 0;
+      }
+    }
+    return {
+      day,
+      known: inMonth,
+      sealed,
+      markedOff,
+      hasNote,
+      slips,
+      stats: { plannedMinutes, workedMinutes },
+    };
+  });
+  const inMonthDays = days.filter((entry) => entry.known);
+  return {
+    month,
+    days,
+    stats: {
+      plannedMinutes: inMonthDays.reduce((total, entry) => total + entry.stats.plannedMinutes, 0),
+      workedMinutes: inMonthDays.reduce((total, entry) => total + entry.stats.workedMinutes, 0),
+      slips: inMonthDays.reduce((total, entry) => total + entry.slips, 0),
+      plannedDays: inMonthDays.filter((entry) => entry.stats.plannedMinutes > 0).length,
+    },
+    firstRecordedDay: `${month}-01`,
+    generatedAt: new Date().toISOString(),
+    known: true,
+  };
+}
 
-function PlanSandbox() {
+function MonthSandbox() {
+  const today = useMemo(() => dayKeyOf(new Date()), []);
+  const month = useMemo(() => previewMonthPayload(today), [today]);
   return (
-    <div className="manual-preview manual-plan-sandbox" aria-label="Example week and month plan. Nothing in this preview writes to your record.">
-      <div className="manual-preview-head">
-        <p className="manual-preview-title">Week &amp; Month</p>
-        <p className="manual-preview-note">Example only — writes nothing.</p>
-      </div>
-      <div className="manual-plan-views" aria-hidden="true">
-        <span className="manual-plan-view" data-active="true">
-          Week
-        </span>
-        <span className="manual-plan-view">Month</span>
-      </div>
-      <ol className="manual-plan-week" aria-label="Example week">
-        {PLAN_PREVIEW_DAYS.map((entry) => (
-          <li
-            key={entry.day}
-            className="manual-plan-day"
-            data-state={entry.state}
-            data-off={entry.state === 'off' ? 'true' : undefined}
-          >
-            <span className="manual-plan-weekday">{entry.day}</span>
-            <span className="manual-plan-mark" aria-hidden="true" />
-            <span className="manual-plan-day-state">
-              {entry.state === 'off'
-                ? 'off'
-                : entry.state === 'today'
-                  ? 'today'
-                  : entry.state === 'open'
-                    ? 'open'
-                    : entry.state}
-            </span>
-          </li>
-        ))}
-      </ol>
-      <p className="manual-plan-legend">
-        <span className="manual-plan-legend-key" data-mark="dot" aria-hidden="true" />
-        day dot or stripe
-        <span className="manual-plan-legend-key" data-mark="dash" aria-hidden="true" />
-        neutral off-day dash
-      </p>
-      <p className="manual-plan-keys">
-        <kbd>W</kbd> Week <kbd>D</kbd> Day
-      </p>
+    <div className="manual-walk-preview" inert>
+      <MonthBoard
+        month={month}
+        hasRead={true}
+        status="ok"
+        today={today}
+        selectedDay={today}
+        onPrevMonth={() => undefined}
+        onNextMonth={() => undefined}
+        onThisMonth={() => undefined}
+        onBackToDay={() => undefined}
+        onRetry={() => undefined}
+        onOpenDay={() => undefined}
+        compact
+      />
     </div>
   );
 }
@@ -572,20 +592,24 @@ export function Manual() {
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-plan">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-plan">Week &amp; Month (Plan)</h2>
+                <h2 id="manual-walk-plan">Month &amp; Week</h2>
                 <p>
-                  The Week and Month views live under Plan, with a clean day dot or stripe for what
-                  is planned and worked and a neutral off-day dash after you Mark off day. Press W
-                  for Week and D for Day.
+                  Month sits in the left rail: click any day to open its Day timeline and schedule.
+                  Week (<kbd>W</kbd>) in the top tabs opens a 7-day planning board showing daily
+                  totals, off days, blocks you can move between days, Backlog and Ideas. The top
+                  tabs are Day (<kbd>D</kbd>), Week (<kbd>W</kbd>) and Cadence (<kbd>C</kbd>).
                 </p>
               </div>
-              <PlanSandbox />
+              <MonthSandbox />
             </section>
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-quickstart">
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-quickstart">Quick start</h2>
-                <p>Type a task and press Enter to start it now.</p>
+                <p>
+                  In the Dashboard, click Urgent in the Day toolbar to start an immediate block
+                  right now. You can also type a task and press Enter to start it now.
+                </p>
               </div>
               <div className="manual-walk-preview">
                 <WalkQuickStart />
@@ -635,10 +659,14 @@ export function Manual() {
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-notes">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-notes">Notes + Log</h2>
+                <h2 id="manual-walk-notes">Notes, Cadence &amp; Log</h2>
                 <p>
-                  Each day has one note, so the day’s words stay with the day. Every action is
-                  written to the log as it happens, in order, and nothing is edited after.
+                  Every day still has a Markdown Note drawer — press <kbd>/</kbd> from any day, or
+                  click a day entry in Cadence (<kbd>C</kbd>), where you can also append directly
+                  with Add to note (type in Attach a note to a day…, then press Add). Activity log
+                  (<kbd>L</kbd>) sits in the right rail and opens a chronological read-only drawer
+                  tagged with you or agent. Every action is written as it happens, in order, and
+                  nothing is edited after.
                 </p>
               </div>
               <NotesAndLogSandbox today={today} />
@@ -753,9 +781,10 @@ export function Manual() {
               </p>
               <p>
                 On load the Day timeline scrolls to the Now line; if you scroll away, the
-                Now jump pill in the timeline bar jumps back to it. The Week and Month
-                views under Plan show the same days with a clean dot or stripe for
-                activity and a neutral dash for an off day; W opens Week and D opens Day.
+                Now jump pill in the timeline bar jumps back to it. The Month rail and
+                the Week board (<kbd>W</kbd>) show the same days with daily totals, planned
+                and worked marks, and explicit off days; <kbd>D</kbd> opens Day and{' '}
+                <kbd>C</kbd> opens Cadence.
               </p>
               <p>
                 A block is one scheduled thing, with a start and an end. Create one on

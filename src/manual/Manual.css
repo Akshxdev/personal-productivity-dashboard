@@ -547,144 +547,92 @@
   margin-top: var(--ui-space-2);
 }
 
-.manual-plan-views {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-space-1);
-  margin-bottom: var(--ui-space-3);
+/* The real compact MonthBoard from the Dashboard, contained in the walkthrough
+   preview. The Dashboard draws it inside its rail panel; here the wrapper is
+   the panel, so only the compact header and legend need their rail rules. */
+.manual-walk-preview .month-board {
+  min-inline-size: 0;
 }
 
-.manual-plan-view {
+.manual-walk-preview .month-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  inline-size: 100%;
+}
+
+.manual-walk-preview .month-compact-head .month-range {
+  margin: 0;
+  font-size: var(--ui-text-base);
+  font-weight: 500;
+  color: var(--ui-ink);
+}
+
+.manual-walk-preview .month-compact-nav {
   display: inline-flex;
   align-items: center;
-  min-block-size: var(--ui-space-5);
-  padding: 0 var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
-  line-height: 1;
-}
-
-.manual-plan-view[data-active='true'] {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent-soft);
-  color: var(--ui-ink);
-}
-
-.manual-plan-week {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: var(--ui-space-1);
-  margin: 0 0 var(--ui-space-3);
+}
+
+.manual-walk-preview .month-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--ui-space-6);
+  block-size: var(--ui-space-6);
   padding: 0;
-  list-style: none;
-}
-
-.manual-plan-day {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--ui-space-1);
-  min-width: 0;
-  padding: var(--ui-space-2) var(--ui-space-1);
   border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-ground);
-  color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
-  line-height: var(--ui-leading-tight);
-}
-
-.manual-plan-day[data-off='true'] {
-  border-style: dashed;
-}
-
-.manual-plan-weekday {
-  color: var(--ui-ink-2);
-  font-weight: 600;
-}
-
-.manual-plan-mark {
-  display: block;
-  inline-size: var(--ui-space-2);
-  block-size: var(--ui-space-2);
-  border-radius: 50%;
-  background: var(--ui-accent);
-}
-
-.manual-plan-day[data-state='worked'] .manual-plan-mark {
-  inline-size: var(--ui-space-2);
-  block-size: var(--ui-space-4);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-action);
-}
-
-.manual-plan-day[data-state='today'] .manual-plan-mark {
-  background: transparent;
-  border: 2px solid var(--ui-accent);
-}
-
-.manual-plan-day[data-state='off'] .manual-plan-mark {
-  inline-size: var(--ui-space-4);
-  block-size: 1px;
-  border-radius: var(--ui-space-1);
-  background: var(--ui-muted);
-}
-
-.manual-plan-day[data-state='open'] .manual-plan-mark {
-  background: transparent;
-  border: 1px dashed var(--ui-line-strong);
-}
-
-.manual-plan-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-  margin: 0 0 var(--ui-space-2);
-  color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
-  line-height: var(--ui-leading-body);
-}
-
-.manual-plan-legend-key {
-  display: inline-block;
-  inline-size: var(--ui-space-2);
-  block-size: var(--ui-space-2);
-  border-radius: 50%;
-  background: var(--ui-accent);
-}
-
-.manual-plan-legend-key[data-mark='dash'] {
-  inline-size: var(--ui-space-4);
-  block-size: var(--ui-space-1);
-  border-radius: var(--ui-space-1);
-  background: var(--ui-muted);
-}
-
-.manual-plan-keys {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-2);
-  margin: 0;
-  color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
-  line-height: var(--ui-leading-body);
-}
-
-.manual-plan-keys kbd {
-  display: inline-block;
-  padding: 0 var(--ui-space-1);
-  border: 1px solid var(--ui-line-strong);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
-  color: var(--ui-ink);
+  color: var(--ui-ink-2);
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.manual-walk-preview .month-today-pill {
+  padding: 2px var(--ui-space-2);
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-accent);
+  font: inherit;
   font-size: var(--ui-text-xs);
-  font-weight: 600;
-  line-height: var(--ui-leading-tight);
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.manual-walk-preview .month-compact-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-2);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  line-height: var(--ui-leading-body);
+}
+
+.manual-walk-preview .month-compact-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.manual-walk-preview .month-compact-swatch-day,
+.manual-walk-preview .month-compact-swatch-week {
+  display: inline-block;
+  inline-size: var(--ui-space-2);
+  block-size: var(--ui-space-2);
+  border: 1px solid var(--ui-accent);
+  border-radius: 2px;
+  background: var(--ui-accent-soft);
+}
+
+.manual-walk-preview .month-compact-swatch-week {
+  inline-size: var(--ui-space-4);
 }
 
 .manual-walk-timeline-clip {
