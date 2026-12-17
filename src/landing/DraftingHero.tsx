@@ -10,7 +10,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 const TRUST_PILLS = [
-  { label: '0 Cookies', tone: 'accent' },
+  { label: '0 Cookies', tone: 'action' },
   { label: 'Saved in Browser', tone: 'action' },
   { label: 'Works Offline', tone: 'action' },
 ] as const;
@@ -272,10 +272,7 @@ export function DraftingHero() {
       <div className="hero-canvas" ref={canvasRef} aria-hidden="true">
         <div className="hero-grid" />
         <div className="hero-glow" ref={glowRef} />
-        <div className="hero-frame">
-          <span className="hero-frame-tag hero-frame-tag-left">Sheet 01 · Day grid · 24h</span>
-          <span className="hero-frame-tag hero-frame-tag-right">Local-first · Zero cloud</span>
-        </div>
+        <div className="hero-frame" />
         <div className="hero-crosshair" ref={crosshairRef}>
           <span className="crosshair-line crosshair-line-h" />
           <span className="crosshair-line crosshair-line-v" />
@@ -306,10 +303,7 @@ export function DraftingHero() {
       </div>
 
       <div className="hero-content">
-        <div className="hero-reveal hero-eyebrow-row">
-          <p className="landing-eyebrow">PPBoard · Local-first · Zero cookies · Works offline</p>
-          <span className="hero-sheet-code">Daily desk · 00:00–24:00</span>
-        </div>
+        <p className="landing-eyebrow hero-reveal">Local-first · Zero cookies · Works offline</p>
         <h1
           id="landing-title"
           className="landing-title"
