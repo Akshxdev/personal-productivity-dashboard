@@ -79,6 +79,7 @@
   /* Surfaces that are not a flat colour. The sheet components animate the
      backdrop's opacity from 0 to 1, so the scrim carries its own alpha. */
   --ui-surface-header: rgb(18 20 18 / 86%);
+  --ui-surface-elevated: color-mix(in srgb, var(--ui-raised) 86%, var(--ui-ink));
   --ui-border-subtle: rgb(194 200 191 / 11%);
   --ui-border-hover: rgb(194 200 191 / 24%);
   --ui-action-soft: rgb(172 207 174 / 14%);
