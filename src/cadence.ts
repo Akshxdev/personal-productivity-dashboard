@@ -106,6 +106,10 @@ export interface CadenceEntry {
   tags?: readonly string[];
   /** An idea's queue position, one-based (Q1 first); a note has none. */
   queue?: number | null;
+  /** How many blocks this idea has been picked into, one per pick. */
+  picksCount?: number;
+  /** Why an idea was dropped; null on every other status. */
+  dropReason?: string | null;
 }
 
 export interface CadenceDay {
@@ -180,6 +184,32 @@ export function noteExcerpt(markdown: string): string {
 }
 
 /**
+ * A note's blocks as structured lines, in reading order: one line per heading,
+ * paragraph, bullet or checkbox, with checkbox state kept as `[x]` / `[ ]`.
+ * The archive card renders these unclamped so a growing note keeps its shape.
+ */
+export function noteLines(markdown: string): string[] {
+  const lines: string[] = [];
+  for (const node of parseNote(markdown)) {
+    if (node.type === 'list') {
+      for (const item of node.items) {
+        const text = plainText(item).replace(/\s+/g, ' ').trim();
+        if (text.length > 0) lines.push(`• ${text}`);
+      }
+      continue;
+    }
+    if (node.type === 'checkbox') {
+      const text = plainText(node.spans).replace(/\s+/g, ' ').trim();
+      if (text.length > 0) lines.push(`${node.checkedInText ? '[x]' : '[ ]'} ${text}`);
+      continue;
+    }
+    const text = plainText(node.spans).replace(/\s+/g, ' ').trim();
+    if (text.length > 0) lines.push(text);
+  }
+  return lines;
+}
+
+/**
  * An idea's body as words. An idea is not a note: it has its own title beside
  * its body, so the first line is body text and is never treated as a heading to
  * skip. Single-line bodies are the common case and must still show.
@@ -214,6 +244,8 @@ export function ideaEntries(ideas: readonly Idea[]): CadenceEntry[] {
     status: STATUS_LABEL[idea.status],
     tags: idea.tags,
     queue: queue.get(idea.id) ?? null,
+    picksCount: idea.picks.length,
+    dropReason: idea.dropReason,
   }));
 }
 

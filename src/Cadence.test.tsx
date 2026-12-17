@@ -96,6 +96,26 @@ function render(
   );
 }
 
+function renderWithActions(
+  entries: readonly CadenceEntry[],
+  options: { showCleared?: boolean } = {},
+): string {
+  return renderToStaticMarkup(
+    <CadenceView
+      entries={entries}
+      notesStatus="ready"
+      ideasStatus="ok"
+      onOpenDay={() => undefined}
+      onCreateIdea={noWrite}
+      onPickIdea={noWrite}
+      onPatchIdea={noWrite}
+      onRetryIdeas={() => undefined}
+      onReloadNotes={() => undefined}
+      initialShowCleared={options.showCleared}
+    />,
+  );
+}
+
 /** The archive's own stylesheet, read as text: the card must not hide its tail. */
 const styles =
   (import.meta.glob('./styles.css', {
@@ -568,6 +588,120 @@ describe('a note that keeps growing', () => {
     expect(rule).not.toBe('');
     expect(rule).not.toContain('-webkit-line-clamp');
     expect(rule).not.toContain('overflow: hidden');
+  });
+});
+
+describe('structured note lines and idea actions', () => {
+  it('renders a note card body line by line without clamping', () => {
+    const note: CadenceEntry = {
+      kind: 'note',
+      id: '2026-06-06',
+      day: '2026-06-06',
+      at: '2026-06-06T09:00:00.000Z',
+      title: 'Plan',
+      text: '## Plan\n\n- [x] Read and plan\n- [ ] Write the week notes',
+      status: null,
+    };
+    const html = render([note]);
+    expect(html).toContain('cadence-note-foot');
+    expect(html).toContain('[x] Read and plan');
+    expect(html).toContain('[ ] Write the week notes');
+    // The two checkbox lines stay on separate lines inside the pre-wrap body.
+    expect(html).toContain('[x] Read and plan\n[ ] Write the week notes');
+  });
+
+  it('keeps the desktop capture row on one line and wraps only on mobile', () => {
+    const capture = /\.cadence-capture \{[^}]*\}/.exec(styles)?.[0] ?? '';
+    const input = /\.cadence-capture-input \{[^}]*\}/.exec(styles)?.[0] ?? '';
+    expect(capture).toContain('flex-wrap: nowrap');
+    expect(input).toContain('flex: 1 1 0%');
+    expect(input).toContain('min-inline-size: 120px');
+    const mobileAt = styles.indexOf('@media (max-width: 520px)');
+    expect(mobileAt).toBeGreaterThan(-1);
+    expect(styles.slice(mobileAt)).toContain('flex-wrap: wrap');
+  });
+
+  it('renders real schedule, clear and drop controls when callbacks are wired', () => {
+    const active: CadenceEntry = {
+      kind: 'idea',
+      id: 'idea-picked',
+      day: '2026-06-03',
+      at: '2026-06-03T10:00:00.000Z',
+      title: 'A scheduled idea',
+      text: 'Body',
+      status: 'Open',
+      tags: ['research'],
+      queue: 1,
+      picksCount: 1,
+      dropReason: null,
+    };
+    const html = renderWithActions([active]);
+    expect(html).toContain('>Schedule today<');
+    expect(html).toContain('>Clear<');
+    expect(html).toContain('>Drop<');
+    expect(html).toContain('scheduled ×1');
+    expect(html).toContain('>Clear scheduled<');
+    expect(html).toContain('aria-keyshortcuts="J K"');
+    // The idea action pills never add a third radiogroup.
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(2);
+  });
+
+  it('hides cleared ideas by default behind a Show cleared toggle', () => {
+    const entries: CadenceEntry[] = [
+      {
+        kind: 'idea',
+        id: 'idea-open',
+        day: '2026-06-03',
+        at: '2026-06-03T10:00:00.000Z',
+        title: 'Open idea',
+        text: '',
+        status: 'Open',
+        tags: [],
+        queue: 1,
+        picksCount: 1,
+        dropReason: null,
+      },
+      {
+        kind: 'idea',
+        id: 'idea-done',
+        day: '2026-06-02',
+        at: '2026-06-02T10:00:00.000Z',
+        title: 'Done idea',
+        text: '',
+        status: 'Done',
+        tags: [],
+        queue: 2,
+        picksCount: 0,
+        dropReason: null,
+      },
+      {
+        kind: 'idea',
+        id: 'idea-dropped',
+        day: '2026-06-01',
+        at: '2026-06-01T10:00:00.000Z',
+        title: 'Dropped idea',
+        text: '',
+        status: 'Dropped',
+        tags: [],
+        queue: 3,
+        picksCount: 0,
+        dropReason: 'Not now',
+      },
+    ];
+    const hidden = renderWithActions(entries);
+    expect(hidden).toContain('Show cleared (2)');
+    expect(hidden).not.toContain('Done idea');
+    expect(hidden).not.toContain('Dropped idea');
+    expect(hidden).toContain('Open idea');
+
+    const shown = renderWithActions(entries, { showCleared: true });
+    expect(shown).toContain('Done idea');
+    expect(shown).toContain('Dropped idea');
+    expect(shown).toContain('>Reopen<');
+    expect(shown).toContain('Dropped: Not now');
+    expect(shown).toContain('>Done<');
+    expect(shown).toContain('>Dropped<');
+    expect(shown.match(/role="radiogroup"/g)).toHaveLength(2);
   });
 });
 
