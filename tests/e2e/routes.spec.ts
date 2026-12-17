@@ -16,7 +16,8 @@ test.describe('landing, manual and dashboard routes', () => {
     await page.goto('/');
 
     await expect(page.locator('.landing')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your quiet desk.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Personal Productivity Board.' })).toBeVisible();
+    await expect(page.getByText('Your quiet desk.')).toBeVisible();
     await expect(page.locator('.landing-cta')).toHaveText(/Open Dashboard/);
     await expect(page.locator('.landing a', { hasText: 'Interactive Manual' }).first()).toBeVisible();
     await expect(page.locator('.landing-foot-legal .legal-trigger')).toBeVisible();
@@ -92,7 +93,8 @@ test.describe('landing, manual and dashboard routes', () => {
     await page.locator('[aria-label="Home"]').click();
     await expect(page).toHaveURL(/\/\?landing=1$/);
     await expect(page.locator('.landing')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your quiet desk.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Personal Productivity Board.' })).toBeVisible();
+    await expect(page.getByText('Your quiet desk.')).toBeVisible();
   });
 
   test('/manual is a standalone manual with only Home and Open Dashboard nav and Legal footer', async ({

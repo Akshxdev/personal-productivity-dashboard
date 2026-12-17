@@ -64,13 +64,16 @@ describe('the standalone manual page', () => {
     expect(html).toContain('manual-agent-sandbox');
     expect(html).toContain('Next step');
     expect(html).toContain('npx -y @mcp-b/webmcp-local-relay');
-    expect(html).toContain('manual-plan-sandbox');
-    expect(html).toContain('manual-plan-view');
-    expect(html).toContain('manual-plan-day');
-    expect(html).toContain('>Week<');
-    expect(html).toContain('>Month<');
+    expect(html).toContain('month-board');
+    expect(html).toContain('month-board-compact');
+    expect(html).toContain('month-cell-button');
+    expect(html).toContain('month-compact-legend');
+    expect(html).toContain('data-off="true"');
+    expect(html).toContain('Month sits in the left rail');
+    expect(html).toContain('7-day planning board');
     expect(html).toContain('<kbd>W</kbd>');
     expect(html).toContain('<kbd>D</kbd>');
+    expect(html).toContain('<kbd>C</kbd>');
   });
 
   it('walks through the key flows in order, with concise copy', () => {
@@ -95,8 +98,10 @@ describe('the standalone manual page', () => {
     }
     for (const sentence of [
       'A day runs from 00:00 to 24:00, and the line marks where now sits in it.',
-      'The Week and Month views live under Plan, with a clean day dot or stripe for what is planned and worked and a neutral off-day dash after you Mark off day.',
-      'Type a task and press Enter to start it now.',
+      'Month sits in the left rail: click any day to open its Day timeline and schedule.',
+      'Week (<kbd>W</kbd>) in the top tabs opens a 7-day planning board showing daily totals, off days, blocks you can move between days, Backlog and Ideas.',
+      'In the Dashboard, click Urgent in the Day toolbar to start an immediate block right now.',
+      'Every day still has a Markdown Note drawer',
       'What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.',
       'A habit is ticked by the day, never by adding a zero-length block.',
       'Ideas wait in a queue, in order, until you pick one into the day.',
@@ -131,7 +136,7 @@ describe('the standalone manual page', () => {
     expect(html.match(/What deletes it/g)).toHaveLength(1);
   });
 
-  it('documents Now jump, explicit off days, Plan, AI Agent, Radio and Storage drawer features', () => {
+  it('documents Now jump, explicit off days, Month & Week, AI Agent, Radio and Storage drawer features', () => {
     const html = render();
 
     // Timeline: Now auto-scroll / pill and explicit off day.
@@ -142,10 +147,12 @@ describe('the standalone manual page', () => {
     expect(html).toContain('sweep planned blocks back to the Backlog');
     expect(html).not.toContain('A day with no blocks is an off day.');
 
-    // Plan: Week & Month, off-day dash, W / D.
-    expect(html).toContain('manual-plan-sandbox');
-    expect(html).toContain('neutral off-day dash');
-    expect(html).toContain('data-state="off"');
+    // Month & Week: real compact MonthBoard, explicit off day, W / D / C tabs.
+    expect(html).toContain('month-board-compact');
+    expect(html).toContain('data-off="true"');
+    expect(html).toContain('Month sits in the left rail');
+    expect(html).toContain('7-day planning board');
+    expect(html).toContain('Day (<kbd>D</kbd>), Week (<kbd>W</kbd>) and Cadence (<kbd>C</kbd>)');
 
     // AI Agent: no old local-agent jargon; one toggle, llms.txt, background tab, badge, human-only.
     expect(html).not.toContain('Local agent flow');

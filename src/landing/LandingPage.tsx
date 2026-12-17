@@ -58,7 +58,7 @@ export function LandingPage() {
           </div>
           <div className="landing-foot-meta">
             <p className="landing-foot-note">
-              © 2026 PPBoard · ppboard.pages.dev · Local-first by design.
+              © 2026 PPBoard · Local-first by design.
             </p>
             <div className="landing-foot-legal">
               <LegalDialog />
