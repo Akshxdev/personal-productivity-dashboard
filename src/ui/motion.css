@@ -164,7 +164,6 @@ html[data-input-modality='pointer'] .motion-press:active:not(:disabled) {
 @media (hover: hover) and (pointer: fine) {
   .motion-press:not(:disabled):hover {
     transform: translateY(-1px);
-    background-color: var(--ui-raised);
   }
 }
 

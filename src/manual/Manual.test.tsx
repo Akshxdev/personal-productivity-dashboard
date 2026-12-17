@@ -342,4 +342,9 @@ describe('the stylesheet keeps to the locked system', () => {
     expect(css).toContain('.manual:focus-visible');
     expect(css).not.toMatch(/\.manual:focus\s*\{[^}]*outline:\s*none/);
   });
+
+  it('uses warm amber accent for the primary Open Dashboard header CTA', () => {
+    expect(css).toMatch(/\.manual-nav-primary\s*\{[^}]*background:\s*var\(--ui-accent\)/);
+    expect(css).toMatch(/\.manual-nav-primary\s*\{[^}]*color:\s*var\(--ui-on-accent\)/);
+  });
 });
