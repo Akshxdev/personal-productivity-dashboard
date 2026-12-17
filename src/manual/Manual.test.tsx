@@ -126,6 +126,13 @@ describe('the standalone manual page', () => {
     }
   });
 
+  it('names the Cadence section and note-append copy to match the Dashboard', () => {
+    const html = render();
+    expect(html).toContain('<h2 id="manual-walk-cadence">Cadence</h2>');
+    expect(html).not.toContain('Habits + Cadence');
+    expect(html).not.toContain('Add to note');
+  });
+
   it('carries every reference section the manual promises', () => {
     const html = render();
 

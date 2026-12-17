@@ -738,7 +738,7 @@ export function Manual() {
 
             <section className="manual-walk-item" aria-labelledby="manual-walk-cadence">
               <div className="manual-walk-copy">
-                <h2 id="manual-walk-cadence">Habits + Cadence</h2>
+                <h2 id="manual-walk-cadence">Cadence</h2>
                 <p>
                   Ideas wait in a queue, in order, until you pick one into the day. Every note and
                   idea stays searchable in Cadence.
@@ -752,8 +752,8 @@ export function Manual() {
                 <h2 id="manual-walk-notes">Notes, Cadence &amp; Log</h2>
                 <p>
                   Every day still has a Markdown Note drawer — press <kbd>/</kbd> from any day, or
-                  click a day entry in Cadence (<kbd>C</kbd>), where you can also append directly
-                  with Add to note (type in Attach a note to a day…, then press Add). Activity log
+                  click a day entry in Cadence (<kbd>C</kbd>), where you can also attach a note
+                  directly using Attach a note to a day… and Add. Activity log
                   (<kbd>L</kbd>) sits in the right rail and opens a chronological read-only drawer
                   tagged with you or agent. Every action is written as it happens, in order, and
                   nothing is edited after.
