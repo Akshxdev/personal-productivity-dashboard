@@ -547,94 +547,9 @@
   margin-top: var(--ui-space-2);
 }
 
-/* The real compact MonthBoard from the Dashboard, contained in the walkthrough
-   preview. The Dashboard draws it inside its rail panel; here the wrapper is
-   the panel, so only the compact header and legend need their rail rules. */
-.manual-walk-preview .month-board {
-  min-inline-size: 0;
-}
-
-.manual-walk-preview .month-compact-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  inline-size: 100%;
-}
-
-.manual-walk-preview .month-compact-head .month-range {
-  margin: 0;
-  font-size: var(--ui-text-base);
-  font-weight: 500;
-  color: var(--ui-ink);
-}
-
-.manual-walk-preview .month-compact-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-space-1);
-}
-
-.manual-walk-preview .month-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--ui-space-6);
-  block-size: var(--ui-space-6);
-  padding: 0;
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-panel);
-  color: var(--ui-ink-2);
-  font: inherit;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.manual-walk-preview .month-today-pill {
-  padding: 2px var(--ui-space-2);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-accent);
-  font: inherit;
-  font-size: var(--ui-text-xs);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.manual-walk-preview .month-compact-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2);
-  padding-block-start: var(--ui-space-2);
-  color: var(--ui-muted);
-  font-size: var(--ui-text-xs);
-  line-height: var(--ui-leading-body);
-}
-
-.manual-walk-preview .month-compact-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-space-1);
-}
-
-.manual-walk-preview .month-compact-swatch-day,
-.manual-walk-preview .month-compact-swatch-week {
-  display: inline-block;
-  inline-size: var(--ui-space-2);
-  block-size: var(--ui-space-2);
-  border: 1px solid var(--ui-accent);
-  border-radius: 2px;
-  background: var(--ui-accent-soft);
-}
-
-.manual-walk-preview .month-compact-swatch-week {
-  inline-size: var(--ui-space-4);
-}
-
+/* The real compact MonthBoard from the Dashboard sits inside its own
+   `.shell-panel-month` wrapper and takes the Dashboard's rail rules from
+   Shell.css; nothing extra is restyled here. */
 .manual-walk-timeline-clip {
   block-size: calc(var(--ui-space-7) * 5);
   padding: var(--ui-space-3) var(--ui-space-3) 0 0;
@@ -694,9 +609,9 @@
     animation: none;
   }
 }
-/* Showcase containment: in the dashboard the backlog is pinned and the
-   ideas rail is a fixed-width column. Inside the preview both sit in flow
-   in the rail column instead, at the column's own width. */
+/* Showcase containment: in the dashboard the backlog is pinned in the right
+   rail. Inside the preview it sits in flow in the rail column instead, at
+   the column's own width. */
 .manual-preview .backlog,
 .manual-walk-preview .backlog {
   position: relative;
@@ -712,24 +627,19 @@
   max-height: calc(var(--ui-space-7) * 6);
 }
 
-.manual-preview .ideas-rail {
+/* The real Urgent dialog rendered in flow inside the walkthrough preview,
+   with the Dashboard's exact dialog typography and duration pills. */
+.manual-walk-preview .habits-dialog.manual-urgent-preview {
   position: relative;
   inset: auto;
-  flex: none;
-  width: 100%;
-  max-height: calc(var(--ui-space-7) * 9);
-  padding: var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-md);
-}
-.manual-preview .idea-action,
-.manual-preview .idea-card-foot,
-.manual-preview .idea-keys {
-  display: none;
-}
-.manual-preview .current-strip {
-  flex-wrap: wrap;
-  margin: 0 0 var(--ui-space-3);
+  z-index: auto;
+  transform: none;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: auto;
+  max-block-size: none;
+  overflow: visible;
+  box-shadow: none;
 }
 
 /* Keep the preview's now-line behind the running block card so it never
@@ -756,19 +666,19 @@
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
 }
-/* The focused sandboxes: Cadence ideas queue, Notes + Log, and the local agent
-   flow. All read from tokens.css; nothing here writes to the record. */
-.manual-walk-preview .ideas-rail,
-.manual-sandbox-cadence .ideas-rail {
-  position: relative;
-  inset: auto;
-  flex: none;
-  width: 100%;
-  max-height: calc(var(--ui-space-7) * 9);
-  padding: var(--ui-edge-panel);
-  border: 1px solid var(--ui-hairline);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-ground);
+/* The focused sandboxes: the real Dashboard Cadence archive, Notes + Log,
+   and the AI agent flow. All read from tokens.css; nothing here writes to
+   the record. */
+.manual-sandbox-cadence {
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+.manual-sandbox-cadence .cadence {
+  max-block-size: calc(var(--ui-space-7) * 10);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 .manual-notes-log {

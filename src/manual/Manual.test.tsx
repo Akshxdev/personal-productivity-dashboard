@@ -58,7 +58,19 @@ describe('the standalone manual page', () => {
     expect(html).toContain('class="radio"');
     expect(html).toContain('manual-quick-start-input');
     expect(html).toContain('manual-sandbox-cadence');
-    expect(html).toContain('ideas-rail');
+    expect(html).not.toContain('ideas-rail');
+    // Real Dashboard parity: Focus Timer card, compact Backlog, compact Habits,
+    // compact Month rail panel, real Cadence archive and Urgent dialog.
+    expect(html).toContain('shell-focus-timer');
+    expect(html).toContain('focus-timer-card');
+    expect(html).toContain('backlog-compact');
+    expect(html).toContain('habits-rail-compact');
+    expect(html).toContain('habits-card');
+    expect(html).toContain('shell-panel-month');
+    expect(html).toContain('class="cadence"');
+    expect(html).toContain('urgent-dialog');
+    expect(html).toContain('Start urgent task');
+    expect(html).toContain('quick-start-dur-btn');
     expect(html).toContain('manual-notes-log');
     expect(html).toContain('manual-sandbox-log');
     expect(html).toContain('manual-agent-sandbox');
