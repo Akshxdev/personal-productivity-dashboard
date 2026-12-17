@@ -6,16 +6,26 @@ import { CurrentStrip } from '../CurrentStrip';
 import { QuickStart } from '../QuickStart';
 import { BacklogPanel } from '../BacklogPanel';
 import { HabitsPanel } from '../HabitsPanel';
-import { IdeasPanel } from '../IdeasPanel';
 import { MonthBoard } from '../MonthBoard';
+import { CadenceView } from '../Cadence';
+import { ideaEntries, noteEntries, sortEntries } from '../cadence';
+import { Icon } from '../ui/Icon';
 import { NoteMarkdown } from '../NoteMarkdown';
 import { RadioView } from '../radio/RadioPlayer';
 import { DEFAULT_SYNTH, STATIONS } from '../radio/radio';
 import { LegalDialog } from '../legal/LegalDialog';
-import type { BacklogItem, DayBlock, HabitsPayload, Idea, MonthDay, MonthPayload } from '../api';
+import type {
+  BacklogItem,
+  DayBlock,
+  HabitsPayload,
+  Idea,
+  ListedNote,
+  MonthDay,
+  MonthPayload,
+} from '../api';
 import type { BacklogWriteResult } from '../backlog';
 import type { HabitWriteResult } from '../habits';
-import type { IdeaListWriteResult, IdeaWriteResult } from '../ideas';
+import type { IdeaWriteResult } from '../ideas';
 import { addDays } from '../../service/day.mjs';
 import { monthCells } from '../month';
 import { dashboardHref, homeHref } from '../routes';
@@ -151,20 +161,6 @@ function LandingPreview() {
         <p className="manual-preview-note">This preview writes nothing.</p>
       </div>
       <div inert>
-        <CurrentStrip
-          state="current"
-          loading={false}
-          title="Write the week notes"
-          windowLabel="10:00 – 11:00"
-          note={null}
-          queued={null}
-          elapsed={elapsed}
-          busy={null}
-          error={null}
-          canStart={true}
-          onStart={() => undefined}
-          onStop={() => undefined}
-        />
         <div className="manual-preview-grid">
           <div className="manual-preview-timeline-clip">
             <div className="manual-preview-timeline-offset" style={{ marginTop: offsetTop }}>
@@ -175,8 +171,7 @@ function LandingPreview() {
                 unsavedIds={new Set<string>()}
                 runningId="manual-preview-current"
                 elapsed={elapsed}
-                sealed={true}
-                sealedNoteId="manual-preview-sealed"
+                sealed={false}
                 onToggleSession={() => undefined}
                 onCreate={() => Promise.resolve(null)}
                 onPatch={() => Promise.resolve(false)}
@@ -186,12 +181,39 @@ function LandingPreview() {
             </div>
           </div>
           <div className="manual-preview-rails">
+            <section
+              className="shell-panel shell-focus-timer"
+              data-slot="focus-timer"
+              aria-label="Focus timer"
+            >
+              <div className="shell-panel-head">
+                <h2 className="shell-panel-title shell-kicker">Focus timer</h2>
+              </div>
+              <div className="focus-timer-card" data-state="current">
+                <CurrentStrip
+                  state="current"
+                  loading={false}
+                  title="Write the week notes"
+                  windowLabel="10:00 – 11:00"
+                  note={null}
+                  queued={null}
+                  elapsed={elapsed}
+                  busy={null}
+                  error={null}
+                  canStart={true}
+                  onStart={() => undefined}
+                  onStop={() => undefined}
+                />
+              </div>
+            </section>
             <BacklogPanel
               items={backlogItems}
               status="ok"
               now={now}
               today={today}
               open={true}
+              compact
+              hideOfflineMark
               onToggle={() => undefined}
               onNote={refuseBacklog}
               onReschedule={refuseBacklog}
@@ -224,18 +246,46 @@ function LandingPreview() {
 
 function WalkQuickStart() {
   const [title, setTitle] = useState('');
+  const [duration, setDuration] = useState(60);
+  const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   return (
-    <QuickStart
-      title={title}
-      busy={false}
-      error={null}
-      running={{ title: 'Write the week notes' }}
-      inputRef={inputRef}
-      inputId="manual-quick-start-input"
-      onTitleChange={setTitle}
-      onStart={() => undefined}
-    />
+    <div className="habits-dialog urgent-dialog manual-urgent-preview">
+      <div className="habits-dialog-head">
+        <div className="urgent-dialog-title-row">
+          <Icon name="urgent" size={16} className="urgent-dialog-icon" />
+          <h2 className="habits-dialog-title">Start urgent task</h2>
+        </div>
+      </div>
+      <p className="habits-dialog-desc">
+        Starts right now at the current quarter hour. If a session is running, you can park or
+        reschedule it next.
+      </p>
+      <QuickStart
+        title={title}
+        busy={false}
+        error={error}
+        running={{ title: 'Write the week notes' }}
+        inputRef={inputRef}
+        inputId="manual-quick-start-input"
+        placeholder="What needs attention right now?"
+        submitLabel="Start now"
+        durationMinutes={duration}
+        onDurationChange={(value) => {
+          setDuration(value);
+          setError(null);
+        }}
+        onCancel={() => {
+          setTitle('');
+          setError(null);
+        }}
+        onTitleChange={(value) => {
+          setTitle(value);
+          if (error) setError(null);
+        }}
+        onStart={() => setError('This preview writes nothing.')}
+      />
+    </div>
   );
 }
 
@@ -300,20 +350,23 @@ function MonthSandbox() {
   const month = useMemo(() => previewMonthPayload(today), [today]);
   return (
     <div className="manual-walk-preview" inert>
-      <MonthBoard
-        month={month}
-        hasRead={true}
-        status="ok"
-        today={today}
-        selectedDay={today}
-        onPrevMonth={() => undefined}
-        onNextMonth={() => undefined}
-        onThisMonth={() => undefined}
-        onBackToDay={() => undefined}
-        onRetry={() => undefined}
-        onOpenDay={() => undefined}
-        compact
-      />
+      <section className="shell-panel shell-panel-month" aria-label="Month">
+        <MonthBoard
+          month={month}
+          hasRead={true}
+          status="ok"
+          today={today}
+          selectedDay={today}
+          onPrevMonth={() => undefined}
+          onNextMonth={() => undefined}
+          onThisMonth={() => undefined}
+          onBackToDay={() => undefined}
+          onRetry={() => undefined}
+          onOpenDay={() => undefined}
+          compact
+          hideOfflineMark
+        />
+      </section>
     </div>
   );
 }
@@ -324,13 +377,15 @@ function BacklogSandbox() {
   const items = useMemo(() => previewBacklogItems(today, 'manual-walk'), [today]);
   const refuseBacklog = async (): Promise<BacklogWriteResult> => previewRefused();
   return (
-    <div className="manual-walk-preview" inert>
+    <div className="manual-walk-preview">
       <BacklogPanel
         items={items}
         status="ok"
         now={now}
         today={today}
         open={true}
+        compact
+        hideOfflineMark
         onToggle={() => undefined}
         onNote={refuseBacklog}
         onReschedule={refuseBacklog}
@@ -366,6 +421,28 @@ function previewHabitsPayload(today: string): HabitsPayload {
     lastJudgedDay: days[5]!.day,
     generatedAt: new Date().toISOString(),
   };
+}
+
+function previewNotes(today: string): ListedNote[] {
+  const stamp = today + 'T09:00:00.000Z';
+  const previous = addDays(today, -1);
+  return [
+    {
+      date: today,
+      markdown: [
+        '## Notes for the day',
+        '',
+        '- [x] Read and plan',
+        '- [ ] Write the week notes',
+      ].join('\n'),
+      updatedAt: stamp,
+    },
+    {
+      date: previous,
+      markdown: 'Keep the afternoon open for a walk and a reset.',
+      updatedAt: previous + 'T17:10:00.000Z',
+    },
+  ];
 }
 
 function previewIdeas(today: string): Idea[] {
@@ -404,23 +481,25 @@ function previewIdeas(today: string): Idea[] {
 
 function CadenceSandbox() {
   const today = useMemo(() => dayKeyOf(new Date()), []);
+  const notes = useMemo(() => previewNotes(today), [today]);
   const ideas = useMemo(() => previewIdeas(today), [today]);
+  const entries = useMemo(
+    () => sortEntries([...noteEntries(notes), ...ideaEntries(ideas)]),
+    [notes, ideas],
+  );
   const refuseIdea = async (): Promise<IdeaWriteResult> => previewRefused();
-  const refuseList = async (): Promise<IdeaListWriteResult> => previewRefused();
   return (
     <div className="manual-walk-preview manual-sandbox-cadence" inert>
-      <IdeasPanel
-        day={today}
-        sealed={false}
-        ideas={ideas}
-        status="ok"
+      <CadenceView
+        entries={entries}
+        notesStatus="ready"
+        ideasStatus="ok"
         unsavedIds={new Set<string>()}
-        onCreate={refuseIdea}
-        onPatch={refuseIdea}
-        onPick={refuseIdea}
-        onReorder={refuseList}
-        onRetry={() => undefined}
-        onClose={() => undefined}
+        today={today}
+        onOpenDay={() => undefined}
+        onCreateIdea={refuseIdea}
+        onRetryIdeas={() => undefined}
+        onReloadNotes={() => undefined}
       />
     </div>
   );
@@ -633,16 +712,27 @@ export function Manual() {
                 <p>A habit is ticked by the day, never by adding a zero-length block.</p>
               </div>
               <div className="manual-walk-preview" inert>
-                <HabitsPanel
-                  payload={previewHabitsPayload(today)}
-                  status="ok"
-                  unsavedDays={new Set<string>()}
-                  busy={false}
-                  onTick={() => undefined}
-                  onCreate={refuseHabit}
-                  onRetire={refuseHabit}
-                  onRetry={() => undefined}
-                />
+                <section
+                  className="shell-panel shell-panel-habits"
+                  aria-label="Habits"
+                >
+                  <div className="shell-panel-head">
+                    <h2 className="shell-panel-title shell-kicker">Habits</h2>
+                  </div>
+                  <HabitsPanel
+                    payload={previewHabitsPayload(today)}
+                    status="ok"
+                    unsavedDays={new Set<string>()}
+                    busy={false}
+                    onTick={() => undefined}
+                    onCreate={refuseHabit}
+                    onRetire={refuseHabit}
+                    onRetry={() => undefined}
+                    compact
+                    hideHeading
+                    hideOfflineMark
+                  />
+                </section>
               </div>
             </section>
 
