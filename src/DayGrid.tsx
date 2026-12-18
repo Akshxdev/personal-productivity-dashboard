@@ -320,9 +320,17 @@ export function DayGrid({
     setDrag(next);
   }, []);
 
-  const orderedBlocks = useMemo(
-    () => [...blocks].sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id)),
+  // Blocks displaced by interruption stay in the day projection so worked
+  // minutes remain attributed, but they are not active slots: the timeline
+  // never draws, lays out, focuses or overlaps them again.
+  const activeBlocks = useMemo(
+    () => blocks.filter((block) => !block.interrupted),
     [blocks],
+  );
+
+  const orderedBlocks = useMemo(
+    () => [...activeBlocks].sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id)),
+    [activeBlocks],
   );
 
   // A new day is a new plan: nobody's selection or half-typed title carries over.
@@ -402,10 +410,10 @@ export function DayGrid({
    */
   const freshOverlaps = useCallback(
     (block: DayBlock, range: MinuteRange): DayBlock[] => {
-      const existing = new Set(overlapsOf(block, blocks, block.id).map((other) => other.id));
-      return overlapsOf(range, blocks, block.id).filter((other) => !existing.has(other.id));
+      const existing = new Set(overlapsOf(block, activeBlocks, block.id).map((other) => other.id));
+      return overlapsOf(range, activeBlocks, block.id).filter((other) => !existing.has(other.id));
     },
-    [blocks],
+    [activeBlocks],
   );
 
   /** Why a resize cannot land, in the words the notice will show. */
@@ -551,7 +559,7 @@ export function DayGrid({
    */
   const saveEditing = useCallback(async () => {
     const id = editingId;
-    const block = blocks.find((candidate) => candidate.id === id);
+    const block = activeBlocks.find((candidate) => candidate.id === id);
     if (!id || !block || editBusy) return;
 
     const title = editTitle.trim();
@@ -583,7 +591,7 @@ export function DayGrid({
       setEditBusy(false);
       setEditError('Not saved. The service did not confirm this change. Try again.');
     }
-  }, [blocks, closeEditing, editBusy, editEndMin, editStartMin, editTitle, editingId, locked, onPatch]);
+  }, [activeBlocks, closeEditing, editBusy, editEndMin, editStartMin, editTitle, editingId, locked, onPatch]);
 
   const cancelEditing = useCallback(() => {
     if (editBusy) return;
@@ -776,7 +784,7 @@ export function DayGrid({
     (block: DayBlock) => {
       if (locked) return;
       const duration = block.endMin - block.startMin;
-      const next = nextFreeRange(blocks, duration, block.endMin, block.id);
+      const next = nextFreeRange(activeBlocks, duration, block.endMin, block.id);
       if (!next) {
         setNotice({ kind: 'error', text: 'No free slot is left on this day.' });
         return;
@@ -785,7 +793,7 @@ export function DayGrid({
         { block, from: { startMin: block.startMin, endMin: block.endMin }, to: next },
       ]);
     },
-    [blocks, commitChanges, locked],
+    [activeBlocks, commitChanges, locked],
   );
 
   const handleMenuAction = useCallback(
@@ -1001,7 +1009,7 @@ export function DayGrid({
           backlogTargetChange.current?.(dropTarget !== null);
 
           if (mode === 'move') {
-            const push = planPush(roundRangeToGrid(range), blocks, block.id);
+            const push = planPush(roundRangeToGrid(range), activeBlocks, block.id);
             showDrag({
               id: block.id,
               mode,
@@ -1060,7 +1068,7 @@ export function DayGrid({
             }
             const pushed = preview.push.shifts
               .map((shift) => {
-                const other = blocks.find((candidate) => candidate.id === shift.id);
+                const other = activeBlocks.find((candidate) => candidate.id === shift.id);
                 return other
                   ? { block: other, from: shift.from, to: shift.to }
                   : null;
@@ -1091,7 +1099,7 @@ export function DayGrid({
         },
       });
     },
-    [blocks, commitChanges, editingId, locked, moveBusy, resizeRefusal, sendToBacklog, showDrag],
+    [activeBlocks, commitChanges, editingId, locked, moveBusy, resizeRefusal, sendToBacklog, showDrag],
   );
 
   // ---------------- creation ----------------
@@ -1128,7 +1136,7 @@ export function DayGrid({
       // how a burst is planned, and the day already marks the overlap. The
       // refusal rule belongs to resizing and moving, which change a block that
       // was somewhere else. The new overlap is named, never silent.
-      const overlaps = overlapsOf(target, blocks);
+      const overlaps = overlapsOf(target, activeBlocks);
 
       const saving: DraftBlock = { ...current, ...target, status: 'saving', error: null };
       draftRef.current = saving;
@@ -1164,7 +1172,7 @@ export function DayGrid({
       draftRef.current = failed;
       setDraft(failed);
     },
-    [blocks, focusBlock, locked, onCreate],
+    [activeBlocks, focusBlock, locked, onCreate],
   );
 
   // Escape on a new block's title throws the draft away. The input unmounts
@@ -1180,7 +1188,7 @@ export function DayGrid({
     setHoverMin(null);
     // An unsaved draft stays until the person deliberately starts another.
     // That keeps a failed write from deadlocking creation for the session.
-    const range = fitCreateRange(minute, blocks);
+    const range = fitCreateRange(minute, activeBlocks);
     const next: DraftBlock = {
       id: `draft-${crypto.randomUUID()}`,
       startMin: range.startMin,
@@ -1191,7 +1199,7 @@ export function DayGrid({
     };
     draftRef.current = next;
     setDraft(next);
-  }, [blocks, locked]);
+  }, [activeBlocks, locked]);
 
   /**
    * The title field is a field, not a keyboard trap: typing keys stay typing,
@@ -1386,14 +1394,14 @@ export function DayGrid({
         return;
       }
 
-      const occupied = blockAtMinute(blocks, minute);
+      const occupied = blockAtMinute(activeBlocks, minute);
       if (occupied) {
         select(occupied.id);
         return;
       }
       startDraft(minute);
     },
-    [blocks, locked, onPlaceItem, placeBusy, placingItem, select, startDraft],
+    [activeBlocks, locked, onPlaceItem, placeBusy, placingItem, select, startDraft],
   );
 
   // ---------------- render ----------------
@@ -1402,8 +1410,8 @@ export function DayGrid({
   // service answers. The drag preview is a ghost on top, never the block
   // itself: the block stays at the range the record holds until the answer.
   const displayedBlocks = useMemo(
-    () => withPendingPatches(blocks, pending),
-    [blocks, pending],
+    () => withPendingPatches(activeBlocks, pending),
+    [activeBlocks, pending],
   );
 
   const conflicts = useMemo(() => {
@@ -1452,16 +1460,16 @@ export function DayGrid({
     [layout],
   );
 
-  const isEmpty = blocks.length === 0 && !draft;
+  const isEmpty = activeBlocks.length === 0 && !draft;
 
   const draftRange = draft
     ? { startMin: draft.startMin, endMin: draft.endMin }
     : null;
 
-  const draggedBlock = drag ? blocks.find((block) => block.id === drag.id) ?? null : null;
+  const draggedBlock = drag ? activeBlocks.find((block) => block.id === drag.id) ?? null : null;
   const ghostTitle = draggedBlock?.title ?? 'Block';
   const ghostBelow = drag ? drag.range.startMin < 60 : false;
-  const titleOfBlock = (id: string) => blocks.find((block) => block.id === id)?.title ?? 'the next block';
+  const titleOfBlock = (id: string) => activeBlocks.find((block) => block.id === id)?.title ?? 'the next block';
 
   const onBlockLayerPointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {

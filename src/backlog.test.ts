@@ -14,6 +14,7 @@ import {
   backlogSummaryLabel,
   compareBacklog,
   countOpenBacklog,
+  defaultBacklogStart,
   formatAge,
   oldestOpenItem,
   replaceBacklogItem,
@@ -261,6 +262,114 @@ describe('the write caps', () => {
   it('match the short-note intent', () => {
     expect(MAX_BACKLOG_NOTE_LENGTH).toBe(200);
     expect([...BACKLOG_CAUSES]).toEqual(['missed', 'interrupted']);
+  });
+});
+
+describe('defaultBacklogStart', () => {
+  const DAY = '2026-12-16';
+  const NOW = new Date(2026, 11, 16, 9, 30, 0);
+
+  function backlog(overrides: Partial<BacklogItem> = {}): BacklogItem {
+    return item({ day: DAY, startMin: 9 * 60, endMin: 10 * 60, ...overrides });
+  }
+
+  it('keeps a future non-overlapping start for a missed item on today', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'missed', startMin: 600, endMin: 660 }),
+        targetDay: DAY,
+        today: DAY,
+        now: NOW,
+        blocks: [],
+      }),
+    ).toBe(600);
+  });
+
+  it('moves an interrupted item to the first free slot at or after now', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'interrupted' }),
+        targetDay: DAY,
+        today: DAY,
+        now: NOW,
+        blocks: [
+          { startMin: 570, endMin: 630 },
+          { startMin: 570, endMin: 630, interrupted: true },
+        ],
+      }),
+    ).toBe(630);
+  });
+
+  it('moves a start in the past on today to the next free slot', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'missed', startMin: 480, endMin: 540 }),
+        targetDay: DAY,
+        today: DAY,
+        now: NOW,
+        blocks: [{ startMin: 600, endMin: 660 }],
+      }),
+    ).toBe(660);
+  });
+
+  it('moves a future start that overlaps an active block', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'missed', startMin: 600, endMin: 660 }),
+        targetDay: DAY,
+        today: DAY,
+        now: NOW,
+        blocks: [{ startMin: 600, endMin: 660 }],
+      }),
+    ).toBe(660);
+  });
+
+  it('rounds up to the quarter hour when now is off grid', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'interrupted' }),
+        targetDay: DAY,
+        today: DAY,
+        now: new Date(2026, 11, 16, 9, 31, 0),
+        blocks: [],
+      }),
+    ).toBe(585);
+  });
+
+  it('finds the first free slot on the target day when another day is chosen', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'interrupted', startMin: 540, endMin: 600 }),
+        targetDay: '2026-12-17',
+        today: DAY,
+        now: NOW,
+        blocks: [{ startMin: 540, endMin: 600 }],
+      }),
+    ).toBe(0);
+  });
+
+  it('falls back to the original start when the day has no free slot', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'interrupted' }),
+        targetDay: DAY,
+        today: DAY,
+        now: NOW,
+        blocks: [{ startMin: 0, endMin: 1440 }],
+      }),
+    ).toBe(540);
+  });
+
+  it('keeps the original start on a future day when nothing overlaps it', () => {
+    expect(
+      defaultBacklogStart({
+        item: backlog({ cause: 'missed', startMin: 540, endMin: 600 }),
+        targetDay: '2026-12-17',
+        today: DAY,
+        now: NOW,
+        blocks: [],
+      }),
+    ).toBe(540);
   });
 });
 

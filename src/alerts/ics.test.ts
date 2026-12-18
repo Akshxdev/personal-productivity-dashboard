@@ -72,6 +72,22 @@ describe('the .ics snapshot', () => {
     expect(count(day.text, 'TRIGGER:PT0M')).toBe(2);
   });
 
+  it('leaves an interrupted block out of the snapshot', () => {
+    const displaced = {
+      ...report,
+      id: 'block-displaced',
+      title: 'Displaced work',
+      interrupted: true,
+    } as IcsBlock;
+    const snapshot = daySnapshot(
+      { day: '2026-12-07', blocks: [report, displaced] },
+      { sequence: 1, zone: ZONE, now: NOW },
+    );
+
+    expect(snapshot.text).not.toContain('Displaced work');
+    expect(count(snapshot.text, 'BEGIN:VEVENT')).toBe(1);
+  });
+
   it('writes the window in the browser zone, with a TZID', () => {
     expect(day.text).toContain('DTSTART;TZID=Europe/London:20261207T100000');
     expect(day.text).toContain('DTEND;TZID=Europe/London:20261207T110000');

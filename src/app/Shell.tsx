@@ -127,6 +127,11 @@ function dateForDayKey(key: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/** Active day rows: interrupted history rows keep worked minutes but no slot. */
+function activeBlocksOf<T extends { interrupted?: boolean }>(blocks: readonly T[]): T[] {
+  return blocks.filter((block) => !block.interrupted);
+}
+
 /** The header's date for a day key, in the person's own locale; the key itself when it is not a date. */
 export function headerDateLabel(dayKey: string): string {
   const date = dateForDayKey(dayKey);
@@ -231,7 +236,7 @@ function TimelineBar({
   onOpenUrgent: () => void;
   nowOutOfView: boolean;
 }) {
-  const blockCount = ws.visiblePlan?.blocks.length ?? null;
+  const blockCount = ws.visiblePlan ? activeBlocksOf(ws.visiblePlan.blocks).length : null;
   const blockCountLabel =
     blockCount === null
       ? '—'
@@ -777,6 +782,7 @@ function RightRail({
         status={ws.backlogStatus}
         now={ws.now}
         today={ws.displayedDay}
+        blocks={activeBlocksOf(ws.visiblePlan?.blocks ?? [])}
         open={true}
         compact
         hideOfflineMark
@@ -896,7 +902,7 @@ export function Shell() {
   // reads the same payload the day surface draws, so it never disagrees with
   // what is on screen.
   const pageAlerts = usePageAlerts({
-    blocks: ws.visiblePlan?.blocks,
+    blocks: ws.visiblePlan ? activeBlocksOf(ws.visiblePlan.blocks) : undefined,
     dayStart: ws.visiblePlan?.dayStart ?? null,
     session: ws.visiblePlan?.openSession ?? null,
     sealed: ws.sealed || ws.markedOff,
@@ -1057,7 +1063,7 @@ export function Shell() {
       const plan = ws.visiblePlan;
       if (!plan) return;
       const snapshot = daySnapshot(
-        { day: plan.date, blocks: plan.blocks },
+        { day: plan.date, blocks: activeBlocksOf(plan.blocks) },
         { sequence: nextSequence() },
       );
       downloadSnapshot(snapshot.text, snapshot.filename);
