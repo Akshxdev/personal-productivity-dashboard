@@ -1,4 +1,6 @@
 import type { Idea, IdeaPatch, IdeaStatus } from './api';
+import { minutesSinceDayStart } from '../service/day.mjs';
+import { CANDIDATE_FIRST_START_MIN, firstFreeCandidateStart } from '../service/ideas.mjs';
 
 /**
  * Pure list rules for the ideas surface. The service already sorts, but the
@@ -31,14 +33,17 @@ export interface IdeaFilter {
 
 export const DEFAULT_IDEA_FILTER: IdeaFilter = { status: 'open', tag: null };
 
+/** The fields the queue order reads; an Idea and a Cadence entry both carry them. */
+export type QueueIdea = Pick<Idea, 'id' | 'qOrder' | 'createdAt'>;
+
 /** Queue order, Q1 first; ties fall back to newest first, then id. */
-export function compareIdeas(a: Idea, b: Idea): number {
+export function compareIdeas(a: QueueIdea, b: QueueIdea): number {
   if (a.qOrder !== b.qOrder) return a.qOrder - b.qOrder;
   if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? 1 : -1;
   return a.id.localeCompare(b.id);
 }
 
-export function sortIdeas(ideas: readonly Idea[]): Idea[] {
+export function sortIdeas<T extends QueueIdea>(ideas: readonly T[]): T[] {
   return [...ideas].sort(compareIdeas);
 }
 
@@ -146,7 +151,7 @@ export function filterIdeas(
  * Returns null at either end.
  */
 export function moveInQueue(
-  ideas: readonly Idea[],
+  ideas: readonly QueueIdea[],
   id: string,
   delta: -1 | 1,
   visibleIds?: readonly string[],
@@ -162,8 +167,32 @@ export function moveInQueue(
   if (a < 0 || b < 0) return null;
 
   const next = [...full];
-  const held = next[a] as Idea;
-  next[a] = next[b] as Idea;
+  const held = next[a] as QueueIdea;
+  next[a] = next[b] as QueueIdea;
   next[b] = held;
   return next.map((idea) => idea.id);
+}
+
+/** The next quarter-hour boundary at or after `now`, in minutes since midnight. */
+export function currentQuarterMinute(now: Date): number {
+  return Math.ceil(minutesSinceDayStart(now) / 15) * 15;
+}
+
+/**
+ * The first free 30-minute slot still ahead today, or null when none remains.
+ * A day other than today lets the service choose its usual first slot from
+ * 09:00; only today needs the current time as its floor.
+ */
+export function pickSlotForToday(args: {
+  day: string;
+  today: string;
+  now: Date;
+  blocks: readonly { startMin: number; endMin: number }[];
+}): number | null {
+  if (args.day !== args.today) return null;
+  const fromMin = Math.max(
+    CANDIDATE_FIRST_START_MIN,
+    currentQuarterMinute(args.now),
+  );
+  return firstFreeCandidateStart(args.blocks, fromMin);
 }
