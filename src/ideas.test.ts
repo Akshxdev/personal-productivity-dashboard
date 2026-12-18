@@ -5,9 +5,11 @@ import {
   applyIdeaPatch,
   compareIdeas,
   countOpen,
+  currentQuarterMinute,
   filterIdeas,
   firstOpenInQueue,
   moveInQueue,
+  pickSlotForToday,
   queueNumber,
   queueNumbers,
   replaceIdea,
@@ -272,5 +274,65 @@ describe('moveInQueue', () => {
     // b is hidden by the filter; moving a down should land it after c.
     const order = moveInQueue(ideas, 'a', 1, ['a', 'c']);
     expect(order).toEqual(['c', 'b', 'a']);
+  });
+
+  it('accepts minimal queue entries, as the Cadence cards carry them', () => {
+    const refs = [
+      { id: 'old', qOrder: 0, createdAt: '2026-12-01T09:00:00.000Z' },
+      { id: 'new', qOrder: 1, createdAt: '2026-12-02T09:00:00.000Z' },
+    ];
+    expect(moveInQueue(refs, 'new', -1)).toEqual(['new', 'old']);
+  });
+});
+
+describe('scheduling an idea for today', () => {
+  const today = '2026-12-18';
+
+  it('rounds the current time up to the next quarter hour', () => {
+    expect(currentQuarterMinute(new Date(2026, 11, 18, 18, 34))).toBe(18 * 60 + 45);
+    expect(currentQuarterMinute(new Date(2026, 11, 18, 9, 30))).toBe(9 * 60 + 30);
+  });
+
+  it('picks the first free 30-minute slot at or after max(09:00, now)', () => {
+    const evening = new Date(2026, 11, 18, 18, 34);
+    expect(
+      pickSlotForToday({ day: today, today, now: evening, blocks: [] }),
+    ).toBe(18 * 60 + 45);
+    expect(
+      pickSlotForToday({
+        day: today,
+        today,
+        now: evening,
+        blocks: [{ startMin: 18 * 60 + 45, endMin: 19 * 60 }],
+      }),
+    ).toBe(19 * 60);
+    // Before 09:00 the first candidate is still 09:00.
+    expect(
+      pickSlotForToday({
+        day: today,
+        today,
+        now: new Date(2026, 11, 18, 7, 50),
+        blocks: [],
+      }),
+    ).toBe(9 * 60);
+  });
+
+  it('answers null when no slot is left today, and leaves other days to the service', () => {
+    expect(
+      pickSlotForToday({
+        day: today,
+        today,
+        now: new Date(2026, 11, 18, 18, 34),
+        blocks: [{ startMin: 0, endMin: 1440 }],
+      }),
+    ).toBeNull();
+    expect(
+      pickSlotForToday({
+        day: '2026-12-19',
+        today,
+        now: new Date(2026, 11, 18, 18, 34),
+        blocks: [],
+      }),
+    ).toBeNull();
   });
 });
