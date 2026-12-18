@@ -142,8 +142,8 @@ describe('webmcp tool registry', () => {
   it('lists the full dashboard surface with accurate annotations', () => {
     const tools = listWebMcpTools()
     const names = tools.map((tool) => tool.name)
-    expect(names).toHaveLength(31)
-    expect(new Set(names).size).toBe(31)
+    expect(names).toHaveLength(34)
+    expect(new Set(names).size).toBe(34)
     expect(names).toEqual(
       expect.arrayContaining([
         'get_day_plan',
@@ -172,9 +172,12 @@ describe('webmcp tool registry', () => {
         'pick_idea_to_day',
         'reorder_ideas',
         'drop_idea',
+        'list_notes',
         'get_note',
+        'create_note',
         'set_note',
         'append_note',
+        'delete_note',
         'query_log',
         'annotate_log_entry',
       ]),
@@ -184,7 +187,7 @@ describe('webmcp tool registry', () => {
 
     const destructive = tools.filter((tool) => tool.destructive).map((tool) => tool.name)
     expect(destructive.sort()).toEqual(
-      ['drop_backlog_item', 'drop_idea', 'remove_block', 'retire_habit'].sort(),
+      ['delete_note', 'drop_backlog_item', 'drop_idea', 'remove_block', 'retire_habit'].sort(),
     )
 
     for (const tool of tools) {
@@ -205,6 +208,7 @@ describe('webmcp tool registry', () => {
       'get_backlog',
       'get_habits',
       'get_ideas',
+      'list_notes',
       'get_note',
       'query_log',
     ])
@@ -697,6 +701,61 @@ describe('webmcp notes and log', () => {
     expect(finalNote.markdown).toBe('changed elsewhere')
   })
 
+  it('lists, creates, edits and deletes independent notes per day', async () => {
+    const { router } = await setup()
+    const created = expectOk(
+      await callTool(router, 'create_note', {
+        day: DAY,
+        title: 'Train of thought',
+        markdown: '- [ ] first line',
+      }),
+    )
+    expect(created.note).toMatchObject({
+      date: DAY,
+      title: 'Train of thought',
+      markdown: '- [ ] first line',
+      saved: true,
+    })
+    const noteId = created.note.id as string
+
+    const second = expectOk(
+      await callTool(router, 'create_note', { day: DAY, markdown: 'another note' }),
+    )
+    expect(second.note.id).not.toBe(noteId)
+
+    const listed = expectOk(await callTool(router, 'list_notes', { day: DAY }))
+    expect(listed.notes.map((note: { id: string }) => note.id)).toEqual([
+      second.note.id,
+      noteId,
+    ])
+
+    const read = expectOk(await callTool(router, 'get_note', { noteId }))
+    expect(read).toMatchObject({ id: noteId, title: 'Train of thought' })
+
+    const saved = expectOk(
+      await callTool(router, 'set_note', {
+        noteId,
+        markdown: 'replaced',
+        title: 'Renamed',
+        baseUpdatedAt: created.note.updatedAt,
+      }),
+    )
+    expect(saved).toMatchObject({ id: noteId, title: 'Renamed', markdown: 'replaced' })
+
+    const appended = expectOk(
+      await callTool(router, 'append_note', { noteId, text: ' and more' }),
+    )
+    expect(appended).toMatchObject({ id: noteId, markdown: 'replaced\n and more' })
+
+    const deleted = expectOk(await callTool(router, 'delete_note', { noteId: second.note.id }))
+    expect(deleted).toEqual({ deleted: true, id: second.note.id })
+    const missing = expectError(await callTool(router, 'get_note', { noteId: second.note.id }))
+    expect(missing.status).toBe(404)
+
+    const remaining = expectOk(await callTool(router, 'list_notes', {}))
+    expect(remaining.notes.map((note: { id: string }) => note.id)).toEqual([noteId])
+  })
+
   it('queries, filters, windows and annotates the day log', async () => {
     const { router } = await setup()
     const block = expectOk(
@@ -794,7 +853,7 @@ describe('webmcp worker protocol and live notifications', () => {
       value?: { tools?: { name: string }[] }
     }
     expect(listed.type).toBe('result')
-    expect(listed.value?.tools).toHaveLength(31)
+    expect(listed.value?.tools).toHaveLength(34)
 
     const created = (await ask('call-1', {
       type: 'webmcp-call',
@@ -960,7 +1019,7 @@ describe('webmcp mode detection regressions', () => {
     expect(detectWebMcpMode()).toBe('polyfill')
     await enableWebMcpBridge({ port: bridgeToolPort() })
     expect(getWebMcpBridgeMode()).toBe('polyfill')
-    expect(polyfill.registerTool).toHaveBeenCalledTimes(31)
+    expect(polyfill.registerTool).toHaveBeenCalledTimes(34)
 
     disableWebMcpBridge()
     expect(getWebMcpBridgeMode()).toBeNull()

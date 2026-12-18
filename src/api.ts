@@ -488,9 +488,10 @@ export interface CopyDayResult {
   copied: number;
 }
 
-/** One date's note (ADR 0003): a single markdown field plus the tick state that
- * markdown cannot hold. `saved: false` means nobody has written that date yet;
- * it is not an error, and the drawer says so.
+/** One date's latest note, in the legacy day-keyed shape (ADR 0003): a single
+ * markdown field plus the tick state that markdown cannot hold. `saved: false`
+ * means nobody has written that date yet; it is not an error, and the drawer
+ * says so.
  */
 export interface DayNote {
   date: string;
@@ -500,6 +501,39 @@ export interface DayNote {
   /** When the note was last written, or null for a date never written. */
   updatedAt: string | null;
   saved: boolean;
+}
+
+/**
+ * One independent note (ADR 0009): the id-keyed item shape returned by the
+ * item routes. It carries the same tick state and version as the legacy day
+ * shape plus its stable `id`, optional `title` and `createdAt`.
+ */
+export interface NoteItem extends DayNote {
+  id: string;
+  title: string;
+  createdAt: string;
+}
+
+export interface NewNoteInput {
+  day: string;
+  title?: string;
+  markdown: string;
+}
+
+export interface NoteItemInput {
+  title?: string;
+  markdown?: string;
+  baseUpdatedAt?: string | null;
+}
+
+export interface SaveNoteByIdOptions extends FetchDayOptions {
+  title?: string;
+  baseUpdatedAt?: string | null;
+}
+
+export interface DeleteNoteResult {
+  deleted: true;
+  id: string;
 }
 
 export interface FetchDayOptions {
@@ -1194,6 +1228,37 @@ export function parseNotePayload(value: unknown): DayNote | null {
   }
 
   return { date, markdown, checks: parsedChecks, updatedAt, saved };
+}
+
+/**
+ * Validate one id-keyed note item read from the service. It is the legacy note
+ * shape plus the stable id, title and creation time ADR 0009 adds.
+ */
+export function parseNoteItemPayload(value: unknown): NoteItem | null {
+  const base = parseNotePayload(value);
+  if (!base || !isRecord(value)) return null;
+  const { id, title, createdAt } = value;
+  if (typeof id !== 'string' || typeof title !== 'string' || typeof createdAt !== 'string') {
+    return null;
+  }
+  return { ...base, id, title, createdAt };
+}
+
+/** Validate one row of the notes list (`GET /api/notes`). */
+export function parseListedNotePayload(value: unknown): ListedNote | null {
+  if (!isRecord(value)) return null;
+  const { id, date, title, markdown, createdAt, updatedAt } = value;
+  if (
+    typeof id !== 'string' ||
+    typeof date !== 'string' ||
+    typeof title !== 'string' ||
+    typeof markdown !== 'string' ||
+    typeof createdAt !== 'string' ||
+    typeof updatedAt !== 'string'
+  ) {
+    return null;
+  }
+  return { id, date, title, markdown, createdAt, updatedAt };
 }
 
 export async function fetchDay(
@@ -2225,6 +2290,167 @@ export function setNoteCheck(
 }
 
 /**
+ * One id-keyed note request. Every item route answers the whole note item,
+ * so the caller renders the service's state rather than reconstructing it.
+ */
+async function requestNoteItem(
+  path: string,
+  init: { method: 'GET' | 'PUT' | 'PATCH' | 'POST'; body?: unknown },
+  options: FetchDayOptions,
+): Promise<NoteItem> {
+  const response = await call(`${SERVICE_BASE}${path}`, {
+    method: init.method,
+    headers:
+      init.body === undefined
+        ? { Accept: 'application/json' }
+        : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    cache: 'no-store',
+    signal: signalFor(options, init.method === 'GET' ? 'read' : 'write'),
+  });
+
+  if (!response.ok) {
+    const failure = await readErrorBody(response);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      failure.detail,
+      failure.prompt,
+      failure.blockCount,
+      failure.code,
+    );
+  }
+
+  const note = parseNoteItemPayload(await response.json());
+  if (!note) {
+    throw new DayRequestError('Service answered with a malformed note');
+  }
+  return note;
+}
+
+/** Read one note by its id. */
+export function fetchNoteById(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<NoteItem> {
+  return requestNoteItem(`/api/notes/items/${encodeURIComponent(id)}`, { method: 'GET' }, options);
+}
+
+/** Create a new independent note on a day. */
+export async function createNote(
+  input: NewNoteInput,
+  options: FetchDayOptions = {},
+): Promise<NoteItem> {
+  const body: Record<string, unknown> = { day: input.day, markdown: input.markdown };
+  if (input.title !== undefined) body.title = input.title;
+  const response = await call(`${SERVICE_BASE}/api/notes`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: signalFor(options, 'write'),
+  });
+
+  if (!response.ok) {
+    const failure = await readErrorBody(response);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      failure.detail,
+      failure.prompt,
+      failure.blockCount,
+      failure.code,
+    );
+  }
+
+  const raw = await readServiceJson(response, 'note');
+  const candidate = isRecord(raw) && isRecord(raw.note) ? raw.note : raw;
+  const note = parseNoteItemPayload(candidate);
+  if (!note) {
+    throw new DayRequestError('Service answered with a malformed note');
+  }
+  return note;
+}
+
+/**
+ * Edit one note by id. Accepts either `(id, markdown, options)` matching the
+ * legacy `saveNote`, or `(id, { title?, markdown?, baseUpdatedAt? }, options)`.
+ */
+export function saveNoteById(
+  id: string,
+  markdownOrInput: string | NoteItemInput,
+  options: SaveNoteByIdOptions = {},
+): Promise<NoteItem> {
+  let body: Record<string, unknown>;
+  let fetchOptions: FetchDayOptions;
+  if (typeof markdownOrInput === 'string') {
+    const { title, baseUpdatedAt, ...rest } = options;
+    body = { markdown: markdownOrInput };
+    if (title !== undefined) body.title = title;
+    if (baseUpdatedAt !== undefined) body.baseUpdatedAt = baseUpdatedAt;
+    fetchOptions = rest;
+  } else {
+    body = {};
+    if (markdownOrInput.title !== undefined) body.title = markdownOrInput.title;
+    if (markdownOrInput.markdown !== undefined) body.markdown = markdownOrInput.markdown;
+    if (markdownOrInput.baseUpdatedAt !== undefined) {
+      body.baseUpdatedAt = markdownOrInput.baseUpdatedAt;
+    }
+    fetchOptions = options;
+  }
+  return requestNoteItem(
+    `/api/notes/items/${encodeURIComponent(id)}`,
+    { method: 'PUT', body },
+    fetchOptions,
+  );
+}
+
+/** Delete one note and its checkbox state. The log keeps a note_deleted fact. */
+export async function deleteNoteById(
+  id: string,
+  options: FetchDayOptions = {},
+): Promise<DeleteNoteResult> {
+  const response = await call(`${SERVICE_BASE}/api/notes/items/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    signal: signalFor(options, 'write'),
+  });
+
+  if (!response.ok) {
+    const failure = await readErrorBody(response);
+    throw new DayRequestError(
+      `Service answered ${response.status}`,
+      response.status,
+      failure.detail,
+      failure.prompt,
+      failure.blockCount,
+      failure.code,
+    );
+  }
+
+  const body = await readServiceJson(response, 'note deletion');
+  if (!isRecord(body) || body.deleted !== true || typeof body.id !== 'string') {
+    throw new DayRequestError('Service answered with a malformed note deletion');
+  }
+  return { deleted: true, id: body.id };
+}
+
+/** Store or clear one checkbox line's tick on one note, by note id. */
+export function toggleNoteCheck(
+  noteId: string,
+  key: string,
+  checked: boolean,
+  options: FetchDayOptions = {},
+): Promise<NoteItem> {
+  return requestNoteItem(
+    `/api/notes/items/${encodeURIComponent(noteId)}/checks`,
+    { method: 'POST', body: { key, checked } },
+    options,
+  );
+}
+
+/**
  * A backlog item read from the service or from the snapshot. An unknown cause
  * or status makes the whole item unusable: the page would otherwise draw a
  * fourth state it has no words for.
@@ -3074,26 +3300,36 @@ export async function importState(
 
 /** One row of the notes projection, as `GET /api/notes` answers it. */
 export interface ListedNote {
+  id: string;
   date: string;
+  title: string;
   markdown: string;
+  createdAt: string;
   updatedAt: string;
+}
+
+export interface FetchNotesOptions extends FetchDayOptions {
+  /** Restrict the list to one local calendar day. */
+  day?: string;
 }
 
 /**
  * Every non-blank note, from the projection the record maintains — the same
- * table `fetchNote` reads one day from — so the archive and the drawer can
- * never disagree about which note a day holds. A malformed row fails the
- * whole read rather than silently dropping a day.
+ * table `fetchNoteById` reads one note from — so the archive and the Notes list
+ * can never disagree about which notes a day holds. A malformed row fails the
+ * whole read rather than silently dropping a note.
  */
-export async function fetchNotes(options: FetchDayOptions = {}): Promise<ListedNote[]> {
+export async function fetchNotes(options: FetchNotesOptions = {}): Promise<ListedNote[]> {
+  const { day, ...fetchOptions } = options;
+  const path = day === undefined ? '/api/notes' : `/api/notes?day=${encodeURIComponent(day)}`;
   const port = workerPort();
   const response = port
-    ? await askWorker(port, '/api/notes', { method: 'GET', signal: signalFor(options) })
-    : await httpFallback(`${SERVICE_BASE}/api/notes`, {
+    ? await askWorker(port, path, { method: 'GET', signal: signalFor(fetchOptions) })
+    : await httpFallback(`${SERVICE_BASE}${path}`, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         cache: 'no-store',
-        signal: signalFor(options),
+        signal: signalFor(fetchOptions),
       });
 
   if (!response.ok) {
@@ -3111,16 +3347,21 @@ export async function fetchNotes(options: FetchDayOptions = {}): Promise<ListedN
 
   const notes: ListedNote[] = [];
   for (const entry of body.notes) {
-    if (!isRecord(entry)) {
+    const note = parseListedNotePayload(entry);
+    if (!note) {
       throw new DayRequestError('Service answered with a malformed notes list');
     }
-    const { date, markdown, updatedAt } = entry;
-    if (typeof date !== 'string' || typeof markdown !== 'string' || typeof updatedAt !== 'string') {
-      throw new DayRequestError('Service answered with a malformed notes list');
-    }
-    notes.push({ date, markdown, updatedAt });
+    notes.push(note);
   }
   return notes;
+}
+
+/** List one day's non-blank notes, newest createdAt first. */
+export function fetchDayNotes(
+  day: string,
+  options: FetchDayOptions = {},
+): Promise<ListedNote[]> {
+  return fetchNotes({ ...options, day });
 }
 
 /**
