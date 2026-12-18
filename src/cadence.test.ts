@@ -39,7 +39,14 @@ import { checkboxKey } from './markdown';
 
 /** One projection row, as `GET /api/notes` answers it. */
 function listed(date: string, markdown: string, updatedAt = `${date}T09:00:00.000Z`): ListedNote {
-  return { date, markdown, updatedAt };
+  return {
+    id: date,
+    date,
+    title: '',
+    markdown,
+    createdAt: updatedAt,
+    updatedAt,
+  };
 }
 
 function idea(overrides: Partial<Idea> = {}): Idea {

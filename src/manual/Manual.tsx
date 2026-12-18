@@ -428,18 +428,24 @@ function previewNotes(today: string): ListedNote[] {
   const previous = addDays(today, -1);
   return [
     {
+      id: `manual-note-${today}`,
       date: today,
+      title: 'Notes for the day',
       markdown: [
         '## Notes for the day',
         '',
         '- [x] Read and plan',
         '- [ ] Write the week notes',
       ].join('\n'),
+      createdAt: stamp,
       updatedAt: stamp,
     },
     {
+      id: `manual-note-${previous}`,
       date: previous,
+      title: '',
       markdown: 'Keep the afternoon open for a walk and a reset.',
+      createdAt: previous + 'T17:10:00.000Z',
       updatedAt: previous + 'T17:10:00.000Z',
     },
   ];

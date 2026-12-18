@@ -31,7 +31,17 @@ import {
   reorderIdeas,
   updateIdea,
 } from './ideas.mjs';
-import { listNotes, readNote, writeCheck, writeNote } from './notes.mjs';
+import {
+  createNote,
+  deleteNote,
+  listNotes,
+  readNote,
+  readNoteById,
+  updateNote,
+  writeCheck,
+  writeCheckById,
+  writeNote,
+} from './notes.mjs';
 import {
   completeBacklogItemLate,
   dropBacklogItem,
@@ -87,6 +97,8 @@ const IDEAS_REBUILD_PATH = '/api/ideas/rebuild';
 const IDEAS_REORDER_PATH = '/api/ideas/reorder';
 const NOTE_PATH = /^\/api\/notes\/([^/]+)$/;
 const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/;
+const NOTE_ITEM_CHECKS_PATH = /^\/api\/notes\/items?\/([^/]+)\/checks$/;
+const NOTE_ITEM_PATH = /^\/api\/notes\/items?\/([^/]+)$/;
 const BACKLOG_PATH = '/api/backlog';
 const BACKLOG_REBUILD_PATH = '/api/backlog/rebuild';
 const BACKLOG_ITEM_PATH = /^\/api\/backlog\/([^/]+)$/;
@@ -732,13 +744,144 @@ async function handleAnnotateEvent(req, res, db, id, now) {
 
 /**
  * Answer GET /api/notes. Every non-blank note in the projection, newest day
- * first: the Cadence archive reads this rather than replaying the log.
+ * first and newest createdAt first within a day, optionally filtered to one
+ * day. The Cadence archive reads this rather than replaying the log.
  *
  * @param {import('node:http').ServerResponse} res
  * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string | null} [day]
  */
-function sendNotes(res, db) {
-  sendJson(res, 200, { notes: listNotes(db) });
+function sendNotes(res, db, day = null) {
+  if (day !== null && !isDayKey(day)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+  sendJson(res, 200, { notes: day === null ? listNotes(db) : listNotes(db, { day }) });
+}
+
+/**
+ * Answer POST /api/notes. A new independent note on a day; appends
+ * note_created and returns 201 with `{ note }`.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {Date} now
+ */
+async function handleCreateNote(req, res, db, now = new Date()) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+  const input = body.value;
+  const day =
+    typeof input === 'object' && input !== null && !Array.isArray(input)
+      ? /** @type {Record<string, unknown>} */ (input).day
+      : undefined;
+  if (typeof day !== 'string' || !isDayKey(day)) {
+    sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
+    return;
+  }
+  const created = createNote(db, day, input, now);
+  if (!created.ok) {
+    sendFailure(res, req, created);
+    return;
+  }
+  sendJson(res, 201, { note: created.note });
+}
+
+/**
+ * Answer GET /api/notes/items/:id. One note by id with its tick state.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+function sendNoteById(res, db, id) {
+  const note = readNoteById(db, id);
+  if (!note) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No note with that id.' });
+    return;
+  }
+  sendJson(res, 200, note);
+}
+
+/**
+ * Answer PUT/PATCH /api/notes/items/:id. Edits one note with the optimistic
+ * baseUpdatedAt guard; a stale version is refused with 409 note_conflict.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+async function handleUpdateNote(req, res, db, id, now = new Date()) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+  const updated = updateNote(db, id, body.value, now);
+  if (updated === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No note with that id.' });
+    return;
+  }
+  if (!updated.ok) {
+    sendFailure(res, req, updated);
+    return;
+  }
+  sendJson(res, 200, updated.note);
+}
+
+/**
+ * Answer DELETE /api/notes/items/:id. Removes one note and its ticks and
+ * appends note_deleted; the append-only log keeps the fact.
+ *
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ * @param {Date} now
+ */
+function handleDeleteNote(res, db, id, now = new Date()) {
+  const deleted = deleteNote(db, id, now);
+  if (deleted === null) {
+    sendJson(res, 404, { error: 'not_found', detail: 'No note with that id.' });
+    return;
+  }
+  if (!deleted.ok) {
+    sendFailure(res, null, deleted);
+    return;
+  }
+  sendJson(res, 200, { deleted: true, id });
+}
+
+/**
+ * Answer POST /api/notes/items/:id/checks. Tick state for one checkbox line
+ * on one note; the answer is the whole note item.
+ *
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} id
+ */
+async function handleWriteNoteCheck(req, res, db, id) {
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    sendFailure(res, req, body);
+    return;
+  }
+  const written = writeCheckById(db, id, body.value);
+  if (!written.ok) {
+    if (written.error === 'not_found') {
+      sendJson(res, 404, { error: written.error, detail: written.detail });
+      return;
+    }
+    sendFailure(res, req, written);
+    return;
+  }
+  sendJson(res, 200, written.note);
 }
 
 /**
@@ -1715,6 +1858,50 @@ async function handleRequest(req, res, db, context) {
     return;
   }
 
+  const noteItemChecksMatch = NOTE_ITEM_CHECKS_PATH.exec(pathname);
+  if (noteItemChecksMatch) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST, OPTIONS');
+      sendJson(res, 405, { error: 'method_not_allowed' });
+      return;
+    }
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (noteItemChecksMatch[1]));
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The note id is not valid URL encoding.' });
+      return;
+    }
+    await handleWriteNoteCheck(req, res, db, id);
+    return;
+  }
+
+  const noteItemMatch = NOTE_ITEM_PATH.exec(pathname);
+  if (noteItemMatch) {
+    let id;
+    try {
+      id = decodeURIComponent(/** @type {string} */ (noteItemMatch[1]));
+    } catch {
+      sendJson(res, 400, { error: 'bad_id', detail: 'The note id is not valid URL encoding.' });
+      return;
+    }
+    if (req.method === 'GET') {
+      sendNoteById(res, db, id);
+      return;
+    }
+    if (req.method === 'PUT' || req.method === 'PATCH') {
+      await handleUpdateNote(req, res, db, id, context.now());
+      return;
+    }
+    if (req.method === 'DELETE') {
+      handleDeleteNote(res, db, id, context.now());
+      return;
+    }
+    res.setHeader('Allow', 'GET, PUT, PATCH, DELETE, OPTIONS');
+    sendJson(res, 405, { error: 'method_not_allowed' });
+    return;
+  }
+
   const noteChecksMatch = NOTE_CHECKS_PATH.exec(pathname);
   if (noteChecksMatch) {
     if (req.method !== 'POST') {
@@ -1736,10 +1923,14 @@ async function handleRequest(req, res, db, context) {
   const notesMatch = pathname === '/api/notes';
   if (notesMatch) {
     if (req.method === 'GET') {
-      sendNotes(res, db);
+      sendNotes(res, db, url.searchParams.get('day'));
       return;
     }
-    res.setHeader('Allow', 'GET, OPTIONS');
+    if (req.method === 'POST') {
+      await handleCreateNote(req, res, db, context.now());
+      return;
+    }
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
     sendJson(res, 405, { error: 'method_not_allowed' });
     return;
   }

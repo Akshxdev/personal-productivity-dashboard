@@ -1,4 +1,4 @@
--- Personal Productivity schema, version 8.
+-- Personal Productivity schema, version 9.
 -- Applied on every service boot; every statement must be idempotent.
 
 CREATE TABLE IF NOT EXISTS events (
@@ -85,15 +85,23 @@ CREATE TABLE IF NOT EXISTS ideas (
 
 CREATE INDEX IF NOT EXISTS ideas_status_created ON ideas (status, created_at);
 
--- One note per date, stored as markdown text (ADR 0003). This is a mutable
--- record, not a projection: it is authored, updated in place, and is not
--- rebuilt from the event log. Writing a note also appends a `note_written`
--- event, so the fact that it was written stays in the record.
+-- Independent markdown notes per calendar day (ADR 0009, evolving ADR 0003).
+-- A note is a mutable record, not a projection: it is authored, updated in
+-- place, and is not rebuilt from the event log. Creating, writing and deleting
+-- a note append `note_created`, `note_written` and `note_deleted` events so
+-- the facts stay in the record. Older v8 databases have notes keyed by `day`;
+-- service/db.mjs migrates each such row to `id = day` and re-keys note_checks
+-- from `day` to `note_id` on boot, preserving every note and tick.
 CREATE TABLE IF NOT EXISTS notes (
-  day TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
   markdown TEXT NOT NULL,
+  created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS notes_day_created ON notes (day, created_at DESC);
 
 -- Tick state for `- [ ]` lines, stored beside the markdown because markdown
 -- cannot hold it (ADR 0003). A row is keyed by note and by a key derived from
@@ -102,10 +110,10 @@ CREATE TABLE IF NOT EXISTS notes (
 -- is kept, not pruned, so undoing the edit brings the tick back; a tick is
 -- never silently dropped by a text edit.
 CREATE TABLE IF NOT EXISTS note_checks (
-  day TEXT NOT NULL,
+  note_id TEXT NOT NULL,
   check_key TEXT NOT NULL,
   checked INTEGER NOT NULL,
-  PRIMARY KEY (day, check_key)
+  PRIMARY KEY (note_id, check_key)
 );
 
 -- backlog_items is a PROJECTION of the event log, never an authored record.
@@ -212,5 +220,5 @@ CREATE TABLE IF NOT EXISTS habit_ticks (
 
 CREATE INDEX IF NOT EXISTS habit_ticks_day ON habit_ticks (day);
 
-INSERT INTO meta (key, value) VALUES ('schema_version', '8')
+INSERT INTO meta (key, value) VALUES ('schema_version', '9')
   ON CONFLICT (key) DO UPDATE SET value = excluded.value;

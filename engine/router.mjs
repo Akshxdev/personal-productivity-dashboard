@@ -41,7 +41,17 @@ import {
   reorderIdeas,
   updateIdea,
 } from '../service/ideas.mjs'
-import { listNotes, readNote, writeCheck, writeNote } from '../service/notes.mjs'
+import {
+  createNote,
+  deleteNote,
+  listNotes,
+  readNote,
+  readNoteById,
+  updateNote,
+  writeCheck,
+  writeCheckById,
+  writeNote,
+} from '../service/notes.mjs'
 import {
   completeBacklogItemLate,
   dropBacklogItem,
@@ -125,6 +135,8 @@ const IDEAS_REBUILD_PATH = '/api/ideas/rebuild'
 const IDEAS_REORDER_PATH = '/api/ideas/reorder'
 const NOTE_PATH = /^\/api\/notes\/([^/]+)$/
 const NOTE_CHECKS_PATH = /^\/api\/notes\/([^/]+)\/checks$/
+const NOTE_ITEM_CHECKS_PATH = /^\/api\/notes\/items?\/([^/]+)\/checks$/
+const NOTE_ITEM_PATH = /^\/api\/notes\/items?\/([^/]+)$/
 const BACKLOG_PATH = '/api/backlog'
 const BACKLOG_REBUILD_PATH = '/api/backlog/rebuild'
 const BACKLOG_ITEM_PATH = /^\/api\/backlog\/([^/]+)$/
@@ -258,31 +270,71 @@ function daysOf(rows) {
  * invisible until the tab has been open for a while.
  */
 
-/** The notes projection, which v1 has no rebuild for: the text is in the log. */
+/**
+ * The notes projection, which v1 has no rebuild for: the text is in the log.
+ * v8 events (`note_written` without a note id) rebuild as note id = day, title
+ * '', created_at = first write, matching the service migration. v9 events
+ * carry noteId, title, createdAt and updated_at is the event's `at`; deletion
+ * is a `note_deleted` event that drops the row on replay.
+ */
 function rebuildNotes(db) {
   db.prepare('DELETE FROM notes').run()
   const events = db
     .prepare(
-      `SELECT at, day, payload
+      `SELECT at, day, type, payload
          FROM events
-        WHERE type = 'note_written'
+        WHERE type IN ('note_created', 'note_written', 'note_deleted')
         ORDER BY at, rowid`,
     )
     .all()
+  const findCreated = db.prepare('SELECT created_at FROM notes WHERE id = ?')
   const upsert = db.prepare(
-    `INSERT INTO notes (day, markdown, updated_at)
-     VALUES (?, ?, ?)
-     ON CONFLICT (day) DO UPDATE
-       SET markdown = excluded.markdown,
+    `INSERT INTO notes (id, day, title, markdown, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE
+       SET day = excluded.day,
+           title = excluded.title,
+           markdown = excluded.markdown,
+           created_at = excluded.created_at,
            updated_at = excluded.updated_at`,
   )
+  const remove = db.prepare('DELETE FROM notes WHERE id = ?')
   for (const event of events) {
     const payload = parsePayload(event.payload)
-    if (!payload || typeof payload.markdown !== 'string') continue
+    if (!payload) continue
+    if (event.type === 'note_deleted') {
+      const noteId =
+        typeof payload.noteId === 'string'
+          ? payload.noteId
+          : typeof payload.id === 'string'
+            ? payload.id
+            : String(event.day)
+      remove.run(noteId)
+      continue
+    }
+    if (typeof payload.markdown !== 'string') continue
     const day = typeof payload.day === 'string' ? payload.day : String(event.day)
     if (!isDayKey(day)) continue
-    upsert.run(day, payload.markdown, String(event.at))
+    const noteId =
+      typeof payload.noteId === 'string' && payload.noteId.length > 0
+        ? payload.noteId
+        : typeof payload.id === 'string' && payload.id.length > 0
+          ? payload.id
+          : day
+    const title = typeof payload.title === 'string' ? payload.title : ''
+    const existing = findCreated.get(noteId)
+    const createdAt =
+      typeof payload.createdAt === 'string'
+        ? payload.createdAt
+        : existing
+          ? String(existing.created_at)
+          : String(event.at)
+    const updatedAt = String(event.at)
+    upsert.run(noteId, day, title, payload.markdown, createdAt, updatedAt)
   }
+  // Checks are not events and cannot be rebuilt; a note deleted on another
+  // tab leaves no orphan tick rows behind after the mirror catches up.
+  db.prepare('DELETE FROM note_checks WHERE note_id NOT IN (SELECT id FROM notes)').run()
 }
 
 /** One write transaction for a rebuild run: all of it, or none. */
@@ -476,15 +528,15 @@ export async function createRouter(options) {
    */
   async function resetDomain({ keepChecks = true } = {}) {
     const checks = keepChecks && state
-      ? db().prepare('SELECT day, check_key, checked FROM note_checks').all()
+      ? db().prepare('SELECT note_id, check_key, checked FROM note_checks').all()
       : []
     await openDomain()
     for (const check of checks) {
       db()
         .prepare(
-          'INSERT OR REPLACE INTO note_checks (day, check_key, checked) VALUES (?, ?, ?)',
+          'INSERT OR REPLACE INTO note_checks (note_id, check_key, checked) VALUES (?, ?, ?)',
         )
-        .run(check.day, check.check_key, check.checked)
+        .run(check.note_id, check.check_key, check.checked)
     }
     replayView()
   }
@@ -700,8 +752,17 @@ export async function createRouter(options) {
     return answer(200, readDayLog(db(), dayKey, now))
   }
 
-  function sendNotes() {
-    return answer(200, { notes: listNotes(db()) })
+  function sendNotes(requestedDay = null) {
+    if (requestedDay !== null && !isDayKey(requestedDay)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    return answer(
+      200,
+      { notes: requestedDay === null ? listNotes(db()) : listNotes(db(), { day: requestedDay }) },
+    )
   }
 
   function sendNote(dayKey) {
@@ -712,6 +773,12 @@ export async function createRouter(options) {
       })
     }
     return answer(200, readNote(db(), dayKey))
+  }
+
+  function sendNoteById(id) {
+    const note = readNoteById(db(), id)
+    if (!note) return notFound('No note with that id.')
+    return answer(200, note)
   }
 
   function sendIdeas(requested) {
@@ -910,6 +977,47 @@ export async function createRouter(options) {
     const written = writeNote(db(), dayKey, body, now)
     if (!written.ok) return failure(written)
     return projected(200, written.note, () => readNote(db(), dayKey))
+  }
+
+  function handleCreateNote(body, now) {
+    const day = isRecord(body) ? body.day : undefined
+    if (typeof day !== 'string' || !isDayKey(day)) {
+      return answer(400, {
+        error: 'invalid_date',
+        message: 'Expected a YYYY-MM-DD date.',
+      })
+    }
+    const created = createNote(db(), day, body, now)
+    if (!created.ok) return failure(created)
+    const id = created.note.id
+    const note = created.note
+    return projected(201, { note }, () => ({ note: readNoteById(db(), id) ?? note }))
+  }
+
+  function handleUpdateNote(id, body, now) {
+    const updated = updateNote(db(), id, body, now)
+    if (updated === null) return notFound('No note with that id.')
+    if (!updated.ok) return failure(updated)
+    const note = updated.note
+    return projected(200, note, () => readNoteById(db(), id) ?? note)
+  }
+
+  function handleDeleteNote(id, now) {
+    const deleted = deleteNote(db(), id, now)
+    if (deleted === null) return notFound('No note with that id.')
+    if (!deleted.ok) return failure(deleted)
+    const payload = { deleted: true, id }
+    return projected(200, payload, () => payload)
+  }
+
+  function handleWriteNoteCheck(id, body) {
+    const written = writeCheckById(db(), id, body)
+    if (!written.ok) {
+      if (written.error === 'not_found') return notFound(written.detail)
+      return failure(written)
+    }
+    const note = written.note
+    return projected(200, note, () => readNoteById(db(), id) ?? note)
   }
 
   function handleWriteCheck(dayKey, body) {
@@ -1552,6 +1660,34 @@ export async function createRouter(options) {
       })
     }
 
+    match = NOTE_ITEM_CHECKS_PATH.exec(pathname)
+    if (match) {
+      if (method !== 'POST') return methodNotAllowed()
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The note id is not valid URL encoding.',
+        })
+      }
+      return handleWriteNoteCheck(id, body)
+    }
+
+    match = NOTE_ITEM_PATH.exec(pathname)
+    if (match) {
+      const id = decode(match[1])
+      if (id === null) {
+        return answer(400, {
+          error: 'bad_id',
+          detail: 'The note id is not valid URL encoding.',
+        })
+      }
+      if (method === 'GET') return sendNoteById(id)
+      if (method === 'PUT' || method === 'PATCH') return handleUpdateNote(id, body, now)
+      if (method === 'DELETE') return handleDeleteNote(id, now)
+      return methodNotAllowed()
+    }
+
     match = NOTE_CHECKS_PATH.exec(pathname)
     if (match) {
       if (method !== 'POST') return methodNotAllowed()
@@ -1566,8 +1702,9 @@ export async function createRouter(options) {
     }
 
     if (pathname === '/api/notes') {
-      if (method !== 'GET') return methodNotAllowed()
-      return sendNotes()
+      if (method === 'GET') return sendNotes(url.searchParams.get('day'))
+      if (method === 'POST') return handleCreateNote(body, now)
+      return methodNotAllowed()
     }
 
     match = NOTE_PATH.exec(pathname)
