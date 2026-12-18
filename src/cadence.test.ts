@@ -23,12 +23,15 @@ import {
   noteExcerpt,
   noteLines,
   noteTitle,
+  openQueueNumbers,
   plainNoteText,
   queryWords,
+  relativeDayTag,
   searchEntries,
   shortDayLabel,
   sortEntries,
   sortIdeaEntries,
+  sortNoteDays,
   widenRange,
   type CadenceEntry,
   type NoteVersion,
@@ -251,6 +254,52 @@ describe('the ideas queue order and its days', () => {
 
     const all = cadenceIdeaQueue(entries, { range: 'all', today: '2026-06-02' });
     expect(all.map((entry) => entry.id)).toEqual(['first', 'second', 'third', 'fourth']);
+  });
+
+  it('orders open ideas sequentially in openQueueNumbers even when done ideas sit ahead in qOrder', () => {
+    const withDoneFirst = ideaEntries([
+      idea({ id: 'done-0', qOrder: 0, status: 'done' }),
+      idea({ id: 'open-a', qOrder: 1, status: 'open' }),
+      idea({ id: 'dropped-2', qOrder: 2, status: 'dropped', dropReason: 'skip' }),
+      idea({ id: 'open-b', qOrder: 3, status: 'open' }),
+    ]);
+    const ranks = openQueueNumbers(withDoneFirst);
+    expect(ranks.get('open-a')).toBe(1);
+    expect(ranks.get('open-b')).toBe(2);
+    expect(ranks.has('done-0')).toBe(false);
+    expect(ranks.has('dropped-2')).toBe(false);
+  });
+
+  it('orders notes Today -> Tomorrow -> future ascending -> past descending by default, with Newest and Oldest modes', () => {
+    const noteEntriesForDays = [
+      entry({ id: 'past-old', day: '2026-12-10', at: '2026-12-10T09:00:00.000Z' }),
+      entry({ id: 'yesterday', day: '2026-12-17', at: '2026-12-17T09:00:00.000Z' }),
+      entry({ id: 'today', day: '2026-12-18', at: '2026-12-18T09:00:00.000Z' }),
+      entry({ id: 'tomorrow', day: '2026-12-19', at: '2026-12-19T09:00:00.000Z' }),
+      entry({ id: 'next-week', day: '2026-12-21', at: '2026-12-21T09:00:00.000Z' }),
+    ];
+
+    expect(
+      cadenceDays(noteEntriesForDays, {
+        filter: 'notes',
+        range: 'all',
+        today: '2026-12-18',
+        noteSort: 'today-first',
+      }).map((d) => d.day),
+    ).toEqual(['2026-12-18', '2026-12-19', '2026-12-21', '2026-12-17', '2026-12-10']);
+
+    expect(
+      sortNoteDays(groupByDay(noteEntriesForDays), 'newest', '2026-12-18').map((d) => d.day),
+    ).toEqual(['2026-12-21', '2026-12-19', '2026-12-18', '2026-12-17', '2026-12-10']);
+
+    expect(
+      sortNoteDays(groupByDay(noteEntriesForDays), 'oldest', '2026-12-18').map((d) => d.day),
+    ).toEqual(['2026-12-10', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-21']);
+
+    expect(relativeDayTag('2026-12-18', '2026-12-18')).toBe('Today');
+    expect(relativeDayTag('2026-12-19', '2026-12-18')).toBe('Tomorrow');
+    expect(relativeDayTag('2026-12-17', '2026-12-18')).toBe('Yesterday');
+    expect(relativeDayTag('2026-12-21', '2026-12-18')).toBeNull();
   });
 
   it('labels a scheduled slot day deterministically and leaves bad keys alone', () => {

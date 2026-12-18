@@ -48,6 +48,29 @@ export const CADENCE_RANGES: readonly { value: CadenceRange; label: string }[] =
   { value: 'all', label: 'All' },
 ];
 
+export type NoteSort = 'today-first' | 'newest' | 'oldest';
+
+export const NOTE_SORTS: readonly { value: NoteSort; label: string }[] = [
+  { value: 'today-first', label: 'Today first' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
+];
+
+/**
+ * Relative calendar label for a day key (`Today`, `Tomorrow`, `Yesterday`),
+ * or null for any other day.
+ */
+export function relativeDayTag(
+  day: string,
+  today: string,
+): 'Today' | 'Tomorrow' | 'Yesterday' | null {
+  if (!isDayKey(day) || !isDayKey(today)) return null;
+  if (day === today) return 'Today';
+  if (day === addDays(today, 1)) return 'Tomorrow';
+  if (day === addDays(today, -1)) return 'Yesterday';
+  return null;
+}
+
 export const DEFAULT_CADENCE_RANGE: CadenceRange = 'all';
 
 export interface CadenceRangeWindow {
@@ -293,6 +316,14 @@ export function sortIdeaEntries(entries: readonly CadenceEntry[]): CadenceEntry[
     if (a.day !== b.day) return a.day < b.day ? 1 : -1;
     return a.id.localeCompare(b.id);
   });
+}
+
+/** One-based queue rank among Open ideas (Q1 first), ignoring finished items. */
+export function openQueueNumbers(entries: readonly CadenceEntry[]): Map<string, number> {
+  const open = sortIdeaEntries(
+    entries.filter((entry) => entry.kind === 'idea' && entry.status === 'Open'),
+  );
+  return new Map(open.map((entry, index) => [entry.id, index + 1]));
 }
 
 /** The ideas column's visible queue: range, tag, query, then queue order. */
@@ -578,6 +609,33 @@ export function groupByDay(entries: readonly CadenceEntry[]): CadenceDay[] {
   return days;
 }
 
+/** Bucket for prioritizing Today, then Tomorrow, upcoming dates, and past dates. */
+function noteDayBucket(day: string, today: string, tomorrow: string | null): number {
+  if (day === today) return 0;
+  if (tomorrow !== null && day === tomorrow) return 1;
+  if (day > today) return 2;
+  return 3;
+}
+
+/** Order grouped days according to the active Notes sort mode. */
+export function sortNoteDays(
+  days: readonly CadenceDay[],
+  sort: NoteSort = 'today-first',
+  today: string = dayOf(new Date()),
+): CadenceDay[] {
+  if (sort === 'newest') return [...days];
+  if (sort === 'oldest') return [...days].sort((a, b) => a.day.localeCompare(b.day));
+  if (!isDayKey(today)) return [...days];
+  const tomorrow = addDays(today, 1);
+  return [...days].sort((a, b) => {
+    const ba = noteDayBucket(a.day, today, tomorrow);
+    const bb = noteDayBucket(b.day, today, tomorrow);
+    if (ba !== bb) return ba - bb;
+    // Future days sort ascending (closest upcoming date first); past days descending.
+    return ba === 2 ? a.day.localeCompare(b.day) : b.day.localeCompare(a.day);
+  });
+}
+
 /** The page's one question: which entries, grouped by day, in what order. */
 export function cadenceDays(
   entries: readonly CadenceEntry[],
@@ -589,16 +647,20 @@ export function cadenceDays(
     today?: string;
     /** Ideas only in effect: entries carry tags, so a tag narrows by it. */
     tag?: string | null;
+    /** How grouped days are ordered; defaults to descending (`newest`). */
+    noteSort?: NoteSort;
   } = {},
 ): CadenceDay[] {
+  const today = options.today ?? dayOf(new Date());
   const filtered = filterEntries(entries, options.filter ?? 'all');
   const ranged = filterByRange(
     filtered,
     options.range ?? DEFAULT_CADENCE_RANGE,
-    options.today ?? dayOf(new Date()),
+    today,
   );
   const tagged = filterByTag(ranged, options.tag ?? null);
-  return groupByDay(searchEntries(tagged, options.query ?? ''));
+  const grouped = groupByDay(searchEntries(tagged, options.query ?? ''));
+  return options.noteSort ? sortNoteDays(grouped, options.noteSort, today) : grouped;
 }
 
 /** How many entries the page is showing, for the count line and the filter labels. */

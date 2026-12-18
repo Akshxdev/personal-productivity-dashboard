@@ -5966,40 +5966,56 @@ body {
 .cadence-note-day-head,
 .cadence-idea-day-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--ui-gap-inner);
-  padding-block-end: 5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding-block-end: 6px;
   border-block-end: 1px solid var(--hairline);
 }
 
 .cadence-note-day-label,
 .cadence-idea-day-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
   margin: 0;
-  font-family: var(--mono);
   font-size: var(--ui-type-meta);
-  font-weight: 400;
+  font-weight: 500;
   color: var(--muted);
 }
 
-.cadence-note-day-open {
-  margin-inline-start: auto;
-  padding: 2px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
+.cadence-note-day-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  font-family: var(--mono);
   font-size: var(--ui-type-meta);
-  cursor: pointer;
-  transition:
-    color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--muted);
 }
 
-.cadence-note-day-open:hover {
-  border-color: var(--accent);
+.cadence-note-day-tag[data-rel='today'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
+}
+
+.cadence-note-day-tag[data-rel='tomorrow'] {
+  border-color: color-mix(in srgb, var(--ui-action) 40%, transparent);
+  background: var(--ui-action-soft);
+  color: var(--ui-action);
+}
+
+.cadence-note-day-open {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  white-space: nowrap;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
 }
 
 .cadence-note-list {
@@ -6021,19 +6037,21 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .cadence-note-card:hover {
-    border-color: var(--line-strong);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--hairline));
   }
 }
 
 .cadence-note-card-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--ui-gap-inner);
+  gap: var(--ui-space-2);
 }
 
 .cadence-note-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
   margin: 0;
   font-size: var(--ui-type-label);
   font-weight: 500;
@@ -6043,6 +6061,7 @@ body {
 }
 
 .cadence-note-time {
+  flex: 0 0 auto;
   font-family: var(--mono);
   font-size: var(--ui-type-meta);
   color: var(--muted);
@@ -6069,28 +6088,11 @@ body {
 
 .cadence-note-open {
   align-self: flex-start;
-  min-block-size: 24px;
-  padding: 3px 9px;
-  border: 1px solid var(--hairline);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--ui-type-meta);
-  cursor: pointer;
-  transition:
-    color var(--ui-motion-fast) var(--ui-ease-out),
-    border-color var(--ui-motion-fast) var(--ui-ease-out),
-    transform var(--ui-motion-press) var(--ui-ease-out);
 }
 
-.cadence-note-open:hover {
-  color: var(--ink);
-  border-color: var(--muted);
-}
+/* ---------- ideas & shared tools ---------- */
 
-/* ---------- ideas ---------- */
-
+.cadence-note-tools,
 .cadence-idea-tools {
   display: flex;
   flex-wrap: wrap;
@@ -6098,14 +6100,37 @@ body {
   gap: var(--ui-space-1);
 }
 
+.cadence-tools-label {
+  font-family: var(--mono);
+  font-size: var(--ui-type-meta);
+  color: var(--muted);
+  margin-inline-end: 2px;
+}
+
+.cadence-idea-view {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.cadence-sort-pill,
 .cadence-cleared-toggle {
   border-radius: 999px;
+}
+
+.cadence-sort-pill[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .cadence-cleared-toggle[aria-pressed='true'] {
   border-color: var(--ui-action);
   background: var(--ui-action-soft);
   color: var(--ui-action);
+  font-weight: 600;
 }
 
 .cadence-tags {
@@ -6436,7 +6461,6 @@ button.cadence-idea-pick:hover {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--ui-space-1);
-  margin-inline-start: auto;
 }
 
 .cadence-idea-tag {
