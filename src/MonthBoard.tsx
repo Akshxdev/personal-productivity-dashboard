@@ -411,7 +411,7 @@ export function MonthBoard({
             {monthLabel(month.month)}. Each cell is one day: a filled cell is the
             selected day, a ring around the number is today, one dot means the day
             has entries, and the hollow bar against the solid bar is planned
-            against worked. Select a day to open it and its note.
+            against worked. Select a day to open its schedule.
           </caption>
           <thead>
             <tr>
