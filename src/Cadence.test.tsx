@@ -835,7 +835,7 @@ describe('structured note lines and idea actions', () => {
     const html = renderWithActions(entries, { today: '2026-06-01' });
     expect(html).toContain('aria-label="Sort notes"');
     expect(html).toContain('Today first');
-    expect(html).toContain('Newest');
+    expect(html).not.toContain('>Newest<');
     expect(html).toContain('Oldest');
     expect(html).toContain('data-rel="today"');
     expect(html).toContain('data-rel="tomorrow"');

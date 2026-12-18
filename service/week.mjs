@@ -274,7 +274,9 @@ export function copyDayPlan(db, fromDayKey, toDayKey, now = new Date()) {
   if (isDaySealed(db, to)) return sealedDayFailure(to);
   if (isDayMarkedOff(db, to)) return markedOffDayFailure(to);
 
-  const source = readDayProjection(db, from, now).blocks;
+  const source = readDayProjection(db, from, now).blocks.filter(
+    (block) => !block.interrupted,
+  );
   const at = now.toISOString();
 
   const result = transact(db, () => {

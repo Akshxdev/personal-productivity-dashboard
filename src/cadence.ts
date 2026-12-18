@@ -48,11 +48,10 @@ export const CADENCE_RANGES: readonly { value: CadenceRange; label: string }[] =
   { value: 'all', label: 'All' },
 ];
 
-export type NoteSort = 'today-first' | 'newest' | 'oldest';
+export type NoteSort = 'today-first' | 'oldest';
 
 export const NOTE_SORTS: readonly { value: NoteSort; label: string }[] = [
   { value: 'today-first', label: 'Today first' },
-  { value: 'newest', label: 'Newest' },
   { value: 'oldest', label: 'Oldest' },
 ];
 
@@ -623,7 +622,6 @@ export function sortNoteDays(
   sort: NoteSort = 'today-first',
   today: string = dayOf(new Date()),
 ): CadenceDay[] {
-  if (sort === 'newest') return [...days];
   if (sort === 'oldest') return [...days].sort((a, b) => a.day.localeCompare(b.day));
   if (!isDayKey(today)) return [...days];
   const tomorrow = addDays(today, 1);

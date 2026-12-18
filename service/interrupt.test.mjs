@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findBacklogItemByBlock, rebuildBacklog } from './backlog.mjs';
+import { findBacklogItemByBlock, rebuildBacklog, rescheduleBacklogItem } from './backlog.mjs';
 import { createBlock, findBlock, readDayProjection, rebuildDay } from './blocks.mjs';
 import { closeDb, openDb } from './db.mjs';
 import { dayOf, minutesSinceDayStart } from './day.mjs';
@@ -738,5 +738,96 @@ describe('the day boundary', () => {
     const rebuilt = readDayProjection(db, DAY, new Date(2026, 11, 4, 7, 10, 0));
     expect(rebuilt.blocks.find((block) => block.id === result.block.id)?.urgent).toBe(true);
     expect(rebuilt.blocks.find((block) => block.id === running.id)?.urgent).toBeUndefined();
+  });
+
+  it('keeps an earlier interrupted block off its day even after rescheduling to the same day and interrupting again', () => {
+    const firstBlock = createRunningBlock(db, WORK_WINDOW, 'Multi-hop work', WORK_STARTED);
+    const firstInterrupt = startedDay(
+      db,
+      startUrgent(db, { title: 'Urgent 1', resolution: 'backlog' }, NOON),
+    );
+    expect(firstInterrupt.item).not.toBeNull();
+    expect(stopSession(db, firstInterrupt.block.id, new Date(2026, 11, 4, 7, 10, 0))?.ok).toBe(true);
+
+    // Reschedule the interrupted item back onto the same day (08:00–09:00), then start & interrupt it again.
+    const rescheduled = rescheduleBacklogItem(
+      db,
+      firstInterrupt.item.id,
+      { day: DAY, startMin: 480 },
+      new Date(2026, 11, 4, 7, 15, 0),
+    );
+    expect(rescheduled?.ok).toBe(true);
+    const secondBlockId = rescheduled?.ok ? rescheduled.block.id : '';
+    expect(startSession(db, secondBlockId, new Date(2026, 11, 4, 8, 5, 0)).ok).toBe(true);
+
+    const secondNow = new Date(2026, 11, 4, 8, 15, 0);
+    const secondInterrupt = startedDay(
+      db,
+      startUrgent(db, { title: 'Urgent 2', resolution: 'backlog' }, secondNow),
+    );
+    expect(secondInterrupt.item?.blockId).toBe(secondBlockId);
+
+    // Both the first displaced block AND the second displaced block remain marked interrupted
+    // and never reappear as active or conflicting ghost blocks.
+    const projection = readDayProjection(db, DAY, secondNow);
+    expect(projection.blocks.find((b) => b.id === firstBlock.id)?.interrupted).toBe(true);
+    expect(projection.blocks.find((b) => b.id === secondBlockId)?.interrupted).toBe(true);
+    expect(projection.blocks.find((b) => b.id === firstBlock.id)?.conflict).toBe(false);
+    expect(projection.blocks.find((b) => b.id === secondBlockId)?.conflict).toBe(false);
+    expect(stopSession(db, secondInterrupt.block.id, secondNow)?.ok).toBe(true);
+
+    // Auto-slotting to tomorrow also skips interrupted ghost slots instead of jumping past them.
+    // 05:00 local starts the day (`startMin = 300`); 00:00-05:00 (`startMin = 0..300`) is the end of the day.
+    const tomorrow = '2026-12-05';
+    const tomorrowMorning = new Date(2026, 11, 5, 5, 10, 0);
+    const ghostTomorrow = createBlock(
+      db,
+      {
+        day: tomorrow,
+        startMin: 300,
+        endMin: 360,
+        title: 'Interrupted ghost on tomorrow',
+      },
+      tomorrowMorning,
+    );
+    expect(ghostTomorrow.ok).toBe(true);
+    if (!ghostTomorrow.ok) throw new Error('expected tomorrow block');
+    expect(startSession(db, ghostTomorrow.block.id, tomorrowMorning).ok).toBe(true);
+    const tomorrowUrgent = startedDay(
+      db,
+      startUrgent(db, { title: 'Late urgent', resolution: 'backlog' }, new Date(2026, 11, 5, 5, 15, 0)),
+    );
+    expect(tomorrowUrgent.ok).toBe(true);
+
+    // Stop tomorrowUrgent and place a 0..300 block on tomorrow; tomorrowUrgent sits at 315..375,
+    // leaving 300..315 (15m) covered ONLY by the interrupted ghostTomorrow (300..360).
+    expect(stopSession(db, tomorrowUrgent.block.id, new Date(2026, 11, 5, 5, 20, 0))?.ok).toBe(true);
+    const filler = createBlock(
+      db,
+      { day: tomorrow, startMin: 0, endMin: 300, title: 'Overnight prep' },
+      tomorrowMorning,
+    );
+    expect(filler.ok).toBe(true);
+
+    const shortBlock = createRunningBlock(
+      db,
+      { startMin: 540, endMin: 555 },
+      'Short hop',
+      new Date(2026, 11, 4, 9, 5, 0),
+    );
+    const shortInterrupt = startedDay(
+      db,
+      startUrgent(db, { title: 'Urgent 3', resolution: 'backlog' }, new Date(2026, 11, 4, 9, 15, 0)),
+    );
+    expect(shortBlock.id).toBeTruthy();
+
+    const skippedGhost = rescheduleBacklogItem(
+      db,
+      shortInterrupt.item.id,
+      { day: tomorrow },
+      new Date(2026, 11, 4, 23, 0, 0),
+    );
+    expect(skippedGhost?.ok).toBe(true);
+    expect(skippedGhost?.ok ? skippedGhost.block.startMin : -1).toBe(300);
   });
 });
