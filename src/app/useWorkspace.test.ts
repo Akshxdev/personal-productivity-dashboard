@@ -71,6 +71,17 @@ describe('a write in another tab', () => {
     expect(workspaceSource).not.toContain('REQUEST_TIMEOUT_MS');
   });
 
+  it('parks an interrupted urgent item in the backlog without forcing open its modal', () => {
+    const start = workspaceSource.indexOf('const applyUrgent = useCallback');
+    const end = workspaceSource.indexOf('const runUrgent = useCallback', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = workspaceSource.slice(start, end);
+    expect(body).toContain("if (result.interruption.resolution === 'backlog')");
+    expect(body).toContain('setBacklogOpen(true)');
+    expect(body).not.toContain('setBacklogFocusId');
+  });
+
   it('derives the rail progress summary from existing day/week payloads', () => {
     const start = workspaceSource.indexOf('const progress = useMemo');
     expect(start).toBeGreaterThanOrEqual(0);

@@ -123,6 +123,8 @@ test('sending an interruption to the backlog removes it from the day, alerts and
   await expect(sheet.locator('input[type="radio"][value="backlog"]')).toBeChecked();
   await sheet.locator('.sheet-submit').click();
   await expect(sheet).toHaveCount(0);
+  // Sending to the backlog parks the item in the rail without forcing open its modal.
+  await expect(page.locator('.backlog-detail-dialog')).toHaveCount(0);
 
   await expect(page.locator('.current-strip')).toContainText('hh');
   await expect(page.locator('.day-grid .block-title', { hasText: /^hh$/ })).toHaveCount(1);

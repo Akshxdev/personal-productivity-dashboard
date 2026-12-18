@@ -1110,8 +1110,8 @@ export function useWorkspace() {
 
   /**
    * Adopt an urgent start the service recorded: the day it produced, and the
-   * queue entry an interruption wrote. The note field opens only for the
-   * `backlog` answer, because that is the answer that asks for a reason.
+   * queue entry an interruption wrote. Choosing `backlog` opens the rail panel
+   * so the displaced item is visible without forcing open its reschedule modal.
    */
   const applyUrgent = useCallback(
     (result: UrgentResult) => {
@@ -1130,7 +1130,6 @@ export function useWorkspace() {
         setBacklog((previous) => replaceBacklogItem(previous ?? [], item));
         if (result.interruption.resolution === 'backlog') {
           setBacklogOpen(true);
-          setBacklogFocusId(item.id);
         }
       }
 

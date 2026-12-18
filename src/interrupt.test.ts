@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InterruptionPrompt } from './api';
 import {
+  RESOLUTION_COPY,
   RESOLUTION_ORDER,
   clockValue,
   defaultResolution,
@@ -96,5 +97,12 @@ describe('newInterruptId', () => {
     expect(first.length).toBeGreaterThan(0);
     expect(second.length).toBeGreaterThan(0);
     expect(first).not.toBe(second);
+  });
+});
+
+describe('RESOLUTION_COPY', () => {
+  it('describes parking in the backlog without promising an auto-opened note', () => {
+    expect(RESOLUTION_COPY.backlog.detail).toBe('Park it in the backlog with the cause interrupted.');
+    expect(RESOLUTION_COPY.backlog.detail.toLowerCase()).not.toContain('say why');
   });
 });
