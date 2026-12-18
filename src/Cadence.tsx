@@ -38,6 +38,7 @@ import {
   CADENCE_FILTERS,
   CADENCE_RANGES,
   DEFAULT_CADENCE_RANGE,
+  NOTE_SORTS,
   addIdeaTagDraft,
   cadenceDays,
   cadenceIdeaQueue,
@@ -48,12 +49,15 @@ import {
   ideaExcerpt,
   noteEntries,
   noteLines,
+  openQueueNumbers,
+  relativeDayTag,
   shortDayLabel,
   sortEntries,
   widenRange,
   type CadenceEntry,
   type CadenceFilter,
   type CadenceRange,
+  type NoteSort,
 } from './cadence';
 import { addDays, dayOf, isDayKey } from '../service/day.mjs';
 import { validateRange } from '../service/blocks.mjs';
@@ -395,6 +399,7 @@ export function CadenceView({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CadenceFilter>(initialFilter);
   const [notesRange, setNotesRange] = useState<CadenceRange>(initialNotesRange);
+  const [noteSort, setNoteSort] = useState<NoteSort>('today-first');
   const [ideasRange, setIdeasRange] = useState<CadenceRange>(initialIdeasRange);
   const [tag, setTag] = useState<string | null>(null);
   const ownSearchRef = useRef<HTMLInputElement | null>(null);
@@ -459,19 +464,20 @@ export function CadenceView({
   }, [displayedDay, today, tomorrow]);
 
   const noteDays = useMemo(
-    () => cadenceDays(entries, { filter: 'notes', query, range: notesRange, today }),
-    [entries, query, notesRange, today],
+    () => cadenceDays(entries, { filter: 'notes', query, range: notesRange, today, noteSort }),
+    [entries, query, notesRange, today, noteSort],
   );
   const activeIdeas = useMemo(
     () => entries.filter((entry) => entry.kind === 'idea' && entry.status === 'Open'),
     [entries],
   );
+  const openQueueRanks = useMemo(() => openQueueNumbers(entries), [entries]);
   const clearedIdeas = useMemo(
     () => entries.filter((entry) => entry.kind === 'idea' && entry.status !== 'Open'),
     [entries],
   );
   const visibleIdeaPool = useMemo(
-    () => (showDone ? [...activeIdeas, ...clearedIdeas] : activeIdeas),
+    () => (showDone ? clearedIdeas : activeIdeas),
     [activeIdeas, clearedIdeas, showDone],
   );
   const pickedOpenIdeas = useMemo(
@@ -572,6 +578,11 @@ export function CadenceView({
     range: ideasRange,
     clearedHidden: showDone ? 0 : clearedIdeaCount,
   });
+
+  // Return from the Done archive to Queue if the last cleared item is reopened.
+  useEffect(() => {
+    if (showDone && clearedIdeas.length === 0) setShowDone(false);
+  }, [showDone, clearedIdeas.length]);
 
   // A tag filter that outlives its last visible idea would hide the whole
   // column with no way back. When the tag is gone from the active tags, the
@@ -1019,6 +1030,7 @@ export function CadenceView({
     // that value from reading as saved.
     const unsaved = unsavedIds?.has(entry.id) ?? false;
     const isOpen = entry.status === 'Open';
+    const displayQueue = openQueueRanks.get(entry.id) ?? entry.queue;
     const picks = entry.picks ?? [];
     const busy = ideaActionId === entry.id;
     const dropOpen = dropForId === entry.id;
@@ -1048,8 +1060,8 @@ export function CadenceView({
         >
           <div className="cadence-idea-title-row">
             <div className="cadence-idea-head-main">
-              {isOpen && entry.queue ? (
-                <span className="cadence-idea-q">Q{entry.queue}</span>
+              {isOpen && displayQueue ? (
+                <span className="cadence-idea-q">Q{displayQueue}</span>
               ) : null}
               <p className="cadence-idea-title">{entry.title}</p>
               {!isOpen && entry.status ? (
@@ -1072,9 +1084,9 @@ export function CadenceView({
                 </span>
               ) : null}
             </div>
-            {!editing && (onPatchIdea !== undefined || (isOpen && onReorderIdeas !== undefined)) ? (
+            {!editing && isOpen && (onPatchIdea !== undefined || onReorderIdeas !== undefined) ? (
               <div className="cadence-idea-head-tools">
-                {isOpen && onReorderIdeas !== undefined ? (
+                {onReorderIdeas !== undefined ? (
                   <div
                     className="cadence-idea-move"
                     role="group"
@@ -1116,7 +1128,7 @@ export function CadenceView({
             ) : null}
           </div>
 
-          {editing ? (
+          {editing && isOpen ? (
             <form
               className="cadence-idea-edit"
               data-escape-handles="true"
@@ -1487,6 +1499,21 @@ export function CadenceView({
               />
             </header>
 
+            <div className="cadence-note-tools" role="group" aria-label="Sort notes">
+              <span className="cadence-tools-label">Order</span>
+              {NOTE_SORTS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="cadence-pane-action cadence-sort-pill"
+                  aria-pressed={noteSort === option.value}
+                  onClick={() => setNoteSort(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
             <form className="cadence-capture" onSubmit={addNote}>
               <label className="visually-hidden" htmlFor="cadence-note-title">
                 Note title
@@ -1606,17 +1633,27 @@ export function CadenceView({
               </div>
             ) : (
               <ol className="cadence-note-days">
-                {noteDays.map((day) => (
+                {noteDays.map((day) => {
+                  const relTag = relativeDayTag(day.day, today);
+                  return (
                   <li className="cadence-note-day" key={day.day}>
                     <div className="cadence-note-day-head">
                       <h4 className="cadence-note-day-label">
+                        {relTag ? (
+                          <span
+                            className="cadence-note-day-tag"
+                            data-rel={relTag.toLowerCase()}
+                          >
+                            {relTag}
+                          </span>
+                        ) : null}
                         <time dateTime={day.day}>{day.label}</time>
                       </h4>
                       {/* No «N notes» beside the day: the cards directly
                           below are exactly that count, listed. */}
                       <button
                         type="button"
-                        className="cadence-note-day-open"
+                        className="cadence-pane-action cadence-note-day-open"
                         onClick={() => (onOpenDayNotes ?? onOpenDay)?.(day.day)}
                       >
                         Open notes
@@ -1663,7 +1700,7 @@ export function CadenceView({
                               <footer className="cadence-note-foot">
                                 <button
                                   type="button"
-                                  className="cadence-note-open"
+                                  className="cadence-pane-action cadence-idea-schedule-open cadence-note-open"
                                   title={`Open note: ${entry.title}`}
                                   onClick={(event) => {
                                     event.stopPropagation();
@@ -1679,7 +1716,8 @@ export function CadenceView({
                       })}
                     </ol>
                   </li>
-                ))}
+                  );
+                })}
               </ol>
             )}
           </section>
@@ -1709,7 +1747,27 @@ export function CadenceView({
             {clearedIdeaCount > 0 ||
             (onPatchIdea !== undefined && pickedOpenIdeas.length > 0) ? (
               <div className="cadence-idea-tools" role="group" aria-label="Idea actions">
-                {onPatchIdea !== undefined && pickedOpenIdeas.length > 0 ? (
+                {clearedIdeaCount > 0 ? (
+                  <div className="cadence-idea-view" role="group" aria-label="Ideas view">
+                    <button
+                      type="button"
+                      className="cadence-pane-action cadence-sort-pill"
+                      aria-pressed={!showDone}
+                      onClick={() => setShowDone(false)}
+                    >
+                      Queue ({activeIdeas.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="cadence-pane-action cadence-cleared-toggle"
+                      aria-pressed={showDone}
+                      onClick={() => setShowDone(true)}
+                    >
+                      Done ({clearedIdeaCount})
+                    </button>
+                  </div>
+                ) : null}
+                {!showDone && onPatchIdea !== undefined && pickedOpenIdeas.length > 0 ? (
                   <button
                     type="button"
                     className="cadence-pane-action"
@@ -1718,16 +1776,6 @@ export function CadenceView({
                     title="Marks every open idea that has a scheduled block done. The blocks stay on your schedule."
                   >
                     {markingScheduled ? 'Marking…' : 'Mark scheduled done'}
-                  </button>
-                ) : null}
-                {clearedIdeaCount > 0 ? (
-                  <button
-                    type="button"
-                    className="cadence-pane-action cadence-cleared-toggle"
-                    aria-pressed={showDone}
-                    onClick={() => setShowDone((value) => !value)}
-                  >
-                    Show done ({clearedIdeaCount})
                   </button>
                 ) : null}
               </div>
@@ -1763,49 +1811,51 @@ export function CadenceView({
               </div>
             ) : null}
 
-            <form className="cadence-capture" onSubmit={queueIdea}>
-              <label className="visually-hidden" htmlFor="cadence-idea-text">
-                Idea text
-              </label>
-              <input
-                id="cadence-idea-text"
-                className="cadence-capture-input"
-                value={ideaText}
-                placeholder="Capture an idea…"
-                autoComplete="off"
-                aria-describedby="cadence-idea-keys"
-                onChange={(event) => setIdeaText(event.target.value)}
-              />
-              <label className="visually-hidden" htmlFor="cadence-idea-tag">
-                Idea tag
-              </label>
-              <input
-                id="cadence-idea-tag"
-                className="cadence-capture-tag"
-                value={ideaTag}
-                placeholder="tag"
-                list="cadence-tag-options"
-                autoComplete="off"
-                maxLength={MAX_TAG_LENGTH}
-                aria-describedby="cadence-idea-keys"
-                onChange={(event) => setIdeaTag(event.target.value)}
-              />
-              <datalist id="cadence-tag-options">
-                {ideaTags.map((ideaTagName) => (
-                  <option key={ideaTagName} value={ideaTagName} />
-                ))}
-              </datalist>
-              <button
-                type="submit"
-                className="cadence-capture-go"
-                disabled={ideaBusy || ideaText.trim().length === 0}
-              >
-                {ideaBusy ? 'Queueing…' : 'Queue'}
-              </button>
-              <FieldHint id="cadence-idea-keys">
-                Enter queues the idea. Letters type here; Esc leaves the line.
-              </FieldHint>
-            </form>
+            {showDone ? null : (
+              <form className="cadence-capture" onSubmit={queueIdea}>
+                <label className="visually-hidden" htmlFor="cadence-idea-text">
+                  Idea text
+                </label>
+                <input
+                  id="cadence-idea-text"
+                  className="cadence-capture-input"
+                  value={ideaText}
+                  placeholder="Capture an idea…"
+                  autoComplete="off"
+                  aria-describedby="cadence-idea-keys"
+                  onChange={(event) => setIdeaText(event.target.value)}
+                />
+                <label className="visually-hidden" htmlFor="cadence-idea-tag">
+                  Idea tag
+                </label>
+                <input
+                  id="cadence-idea-tag"
+                  className="cadence-capture-tag"
+                  value={ideaTag}
+                  placeholder="tag"
+                  list="cadence-tag-options"
+                  autoComplete="off"
+                  maxLength={MAX_TAG_LENGTH}
+                  aria-describedby="cadence-idea-keys"
+                  onChange={(event) => setIdeaTag(event.target.value)}
+                />
+                <datalist id="cadence-tag-options">
+                  {ideaTags.map((ideaTagName) => (
+                    <option key={ideaTagName} value={ideaTagName} />
+                  ))}
+                </datalist>
+                <button
+                  type="submit"
+                  className="cadence-capture-go"
+                  disabled={ideaBusy || ideaText.trim().length === 0}
+                >
+                  {ideaBusy ? 'Queueing…' : 'Queue'}
+                </button>
+                <FieldHint id="cadence-idea-keys">
+                  Enter queues the idea. Letters type here; Esc leaves the line.
+                </FieldHint>
+              </form>
+            )}
 
             {ideaNotice ? (
               <p className="cadence-notice" data-tone={ideaNotice.ok ? 'ok' : 'bad'} role="status">
@@ -1861,13 +1911,7 @@ export function CadenceView({
               </div>
             ) : (
               <ol className="cadence-idea-list">
-                {openIdeaQueue.map(renderIdeaCard)}
-                {openIdeaQueue.length > 0 && closedIdeaQueue.length > 0 ? (
-                  <li className="cadence-idea-separator" role="presentation">
-                    Done &amp; dropped
-                  </li>
-                ) : null}
-                {closedIdeaQueue.map(renderIdeaCard)}
+                {(showDone ? closedIdeaQueue : openIdeaQueue).map(renderIdeaCard)}
               </ol>
             )}
           </section>

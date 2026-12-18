@@ -209,10 +209,11 @@ test('notes group by day across Today, Week and All, and open in the sidebar and
 }) => {
   await installApp(context);
   await openApp(page);
-  // Seed two notes today, one earlier this week and one last week.
+  // Seed two notes today, one tomorrow, one earlier this week and one last week.
   for (const note of [
     { day: '2026-12-16', title: 'Today note', markdown: 'today body' },
     { day: '2026-12-16', title: 'Today second', markdown: 'second today body' },
+    { day: '2026-12-17', title: 'Tomorrow note', markdown: 'tomorrow body' },
     { day: '2026-12-14', title: 'Monday note', markdown: 'monday body' },
     { day: '2026-12-08', title: 'Last week note', markdown: 'last week body' },
   ]) {
@@ -223,23 +224,45 @@ test('notes group by day across Today, Week and All, and open in the sidebar and
   await page.getByRole('tab', { name: 'Cadence' }).click();
   await page.locator('.cadence').waitFor({ state: 'visible' });
   const notes = page.locator('.cadence-notes');
-  await expect(notes.locator('.cadence-note-card')).toHaveCount(4);
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(5);
+
+  // Default "Today first" puts Today ahead of Tomorrow even when All shows newer dates.
+  const dayLabels = await notes.locator('.cadence-note-day-label time').allTextContents();
+  expect(dayLabels.slice(0, 2)).toEqual([
+    'Wednesday, 16 December 2026',
+    'Thursday, 17 December 2026',
+  ]);
+  await expect(notes.locator('.cadence-note-day-tag[data-rel="today"]')).toHaveText('Today');
+  await expect(notes.locator('.cadence-note-day-tag[data-rel="tomorrow"]')).toHaveText('Tomorrow');
+
+  await notes.getByRole('button', { name: 'Newest' }).click();
+  expect((await notes.locator('.cadence-note-day-label time').allTextContents()).slice(0, 2)).toEqual([
+    'Thursday, 17 December 2026',
+    'Wednesday, 16 December 2026',
+  ]);
+  await notes.getByRole('button', { name: 'Oldest' }).click();
+  expect((await notes.locator('.cadence-note-day-label time').allTextContents())[0]).toBe(
+    'Tuesday, 8 December 2026',
+  );
+  await notes.getByRole('button', { name: 'Today first' }).click();
 
   const range = (name: string) => notes.locator('.cadence-range').getByRole('radio', { name });
   await range('Today').click();
   await expect(notes.locator('.cadence-note-card')).toHaveCount(2);
   await expect(notes.locator('.cadence-note-day')).toHaveCount(1);
   await expect(notes).toContainText('Today note');
+  await expect(notes).not.toContainText('Tomorrow note');
   await expect(notes).not.toContainText('Monday note');
   await expect(notes).not.toContainText('Last week note');
 
   await range('Week').click();
-  await expect(notes.locator('.cadence-note-card')).toHaveCount(3);
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(4);
+  await expect(notes).toContainText('Tomorrow note');
   await expect(notes).toContainText('Monday note');
   await expect(notes).not.toContainText('Last week note');
 
   await range('All').click();
-  await expect(notes.locator('.cadence-note-card')).toHaveCount(4);
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(5);
   await expect(notes).toContainText('Last week note');
 
   // Open notes for today in the right sidebar, then a tile in the centered modal.
@@ -460,20 +483,30 @@ test('done counts and tag pills stay honest while done ideas are hidden', async 
 
   await finishing.getByRole('button', { name: 'Mark done' }).click();
   await expect(page.locator('.cadence-notice')).toContainText('Marked “Finish ux” done.');
-  await expect(page.getByRole('button', { name: 'Show done (1)' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Queue (1)' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Done (1)' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.cadence-idea-card', { hasText: 'Finish ux' })).toHaveCount(0);
-  await expect(page.locator('.cadence-idea-card', { hasText: 'Keep api' })).toBeVisible();
+  const keptCard = page.locator('.cadence-idea-card', { hasText: 'Keep api' });
+  await expect(keptCard).toBeVisible();
+  // Active open queue always starts at Q1 regardless of finished earlier items.
+  await expect(keptCard.locator('.cadence-idea-q')).toHaveText('Q1');
   // No ghost tag pill from the hidden done idea, and only the open idea is counted.
   await expect(page.locator('.cadence-tags')).toContainText('api');
   await expect(page.locator('.cadence-tags')).not.toContainText('ux');
   await expect(page.locator('.cadence-count')).toHaveText('1 of 1 entry');
   await expect(page.locator('[data-filter="ideas"] .cadence-filter-count')).toHaveText('1');
 
-  await page.getByRole('button', { name: 'Show done (1)' }).click();
+  // Switching to Done (1) shows only finished/dropped cards (no open ideas mixed above, no Edit).
+  await page.getByRole('button', { name: 'Done (1)' }).click();
+  await expect(page.locator('.cadence-idea-card', { hasText: 'Keep api' })).toHaveCount(0);
   const doneCard = page.locator('.cadence-idea-card', { hasText: 'Finish ux' });
   await expect(doneCard).toBeVisible();
   await expect(doneCard.locator('.cadence-idea-status')).toHaveText('Done');
-  await expect(page.locator('.cadence-idea-separator')).toContainText('Done & dropped');
+  await expect(doneCard.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+  await expect(doneCard.getByRole('button', { name: 'Reopen' })).toBeVisible();
   await expect(page.locator('.cadence-tags')).toContainText('ux');
-  await expect(page.locator('.cadence-count')).toHaveText('2 of 2 entries');
+  await expect(page.locator('.cadence-count')).toHaveText('1 of 1 entry');
+
+  await page.getByRole('button', { name: 'Queue (1)' }).click();
+  await expect(keptCard).toBeVisible();
 });

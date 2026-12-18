@@ -750,10 +750,13 @@ describe('structured note lines and idea actions', () => {
       },
     ];
     const hidden = renderWithActions(entries);
-    expect(hidden).toContain('Show done (2)');
+    expect(hidden).toContain('Queue (1)');
+    expect(hidden).toContain('Done (2)');
     expect(hidden).not.toContain('Done idea');
     expect(hidden).not.toContain('Dropped idea');
     expect(hidden).toContain('Open idea');
+    expect(hidden).toContain('>Edit<');
+    expect(hidden).toContain('>Q1<');
     // Hidden done/dropped ideas add no count and no ghost tag pill.
     expect(hidden).toContain('1 of 1 entry');
     expect(hidden).toContain('aria-label="Filter ideas by tag"');
@@ -761,22 +764,85 @@ describe('structured note lines and idea actions', () => {
     expect(hidden).not.toContain('>ux<');
     expect(hidden.match(/data-filter="ideas"[^>]*>Ideas<span[^>]*>1<\/span>/)).not.toBeNull();
 
+    // Switching to Done separates finished ideas from the active queue and keeps them read-only (Reopen only).
     const shown = renderWithActions(entries, { showCleared: true });
+    expect(shown).not.toContain('Open idea');
     expect(shown).toContain('Done idea');
     expect(shown).toContain('Dropped idea');
     expect(shown).toContain('>Reopen<');
     expect(shown).toContain('Dropped: Not now');
     expect(shown).toContain('>Done<');
     expect(shown).toContain('>Dropped<');
-    expect(shown).toContain('Done &amp; dropped');
-    // Done and dropped items are outside the active queue, so they omit Q2/Q3 badges.
-    expect(shown).toContain('>Q1<');
+    expect(shown).not.toContain('>Edit<');
+    expect(shown).not.toContain('>Q1<');
     expect(shown).not.toContain('>Q2<');
     expect(shown).not.toContain('>Q3<');
+    expect(shown).not.toContain('cadence-idea-text');
     expect(shown).toContain('>ux<');
-    expect(shown).toContain('3 of 3 entries');
-    expect(shown.indexOf('Open idea')).toBeLessThan(shown.indexOf('Done idea'));
+    expect(shown).toContain('2 of 2 entries');
     expect(shown.match(/role="radiogroup"/g)).toHaveLength(2);
+  });
+
+  it('orders Today before Tomorrow in Notes with relative badges and numbers open ideas from Q1 even after a done item', () => {
+    const entries: CadenceEntry[] = [
+      {
+        kind: 'note',
+        id: 'note-tmrw',
+        day: '2026-06-02',
+        at: '2026-06-02T09:00:00.000Z',
+        title: 'Tomorrow note',
+        text: 'Tomorrow plan',
+        status: null,
+        hasTitle: true,
+      },
+      {
+        kind: 'note',
+        id: 'note-today',
+        day: '2026-06-01',
+        at: '2026-06-01T09:00:00.000Z',
+        title: 'Today note',
+        text: 'Today focus',
+        status: null,
+        hasTitle: true,
+      },
+      {
+        kind: 'idea',
+        id: 'done-early',
+        day: '2026-06-01',
+        at: '2026-06-01T08:00:00.000Z',
+        title: 'Earlier finished',
+        text: '',
+        status: 'Done',
+        tags: [],
+        queue: 1,
+        picksCount: 0,
+        dropReason: null,
+      },
+      {
+        kind: 'idea',
+        id: 'open-first',
+        day: '2026-06-01',
+        at: '2026-06-01T09:00:00.000Z',
+        title: 'Active first',
+        text: '',
+        status: 'Open',
+        tags: [],
+        queue: 2,
+        picksCount: 0,
+        dropReason: null,
+      },
+    ];
+    const html = renderWithActions(entries, { today: '2026-06-01' });
+    expect(html).toContain('aria-label="Sort notes"');
+    expect(html).toContain('Today first');
+    expect(html).toContain('Newest');
+    expect(html).toContain('Oldest');
+    expect(html).toContain('data-rel="today"');
+    expect(html).toContain('data-rel="tomorrow"');
+    expect(html.indexOf('Today note')).toBeLessThan(html.indexOf('Tomorrow note'));
+    // First open idea starts at Q1 despite a done item sitting at queue 1.
+    expect(html).toContain('>Q1<');
+    expect(html).not.toContain('>Q2<');
   });
 });
 
