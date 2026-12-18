@@ -21,7 +21,7 @@ export const RESOLUTION_COPY: Record<InterruptResolution, ResolutionCopy> = {
   },
   backlog: {
     label: 'Send it to the backlog',
-    detail: 'Record the cause interrupted, and let you say why.',
+    detail: 'Park it in the backlog with the cause interrupted.',
   },
   end: {
     label: 'Mark it interrupted and end it',

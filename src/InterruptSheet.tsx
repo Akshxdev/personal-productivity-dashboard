@@ -178,8 +178,8 @@ export function InterruptSheet({
 
           {choice === 'backlog' ? (
             <p className="sheet-hint">
-              The item enters the queue with the cause interrupted. Its note opens
-              so you can say why.
+              The item moves to the backlog with the cause interrupted. Open it
+              there anytime to add a note, reschedule, or dismiss it.
             </p>
           ) : null}
 
