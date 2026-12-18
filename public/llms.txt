@@ -50,7 +50,7 @@ relay.
 
 ## Tools and safety
 
-The agent can autonomously use 31 domain tools covering:
+The agent can autonomously use 34 domain tools covering:
 
 - the schedule and time blocks
 - focus sessions and urgent tasks
@@ -69,5 +69,6 @@ Safety rules:
 - Wiping or importing the whole record (`wipe`, `import`) and sealing a day
   (`seal`) are human-only and are not available to the agent.
 - Destructive per-item tools (`remove_block`, `drop_backlog_item`,
-  `retire_habit`, `drop_idea`) execute without a confirmation prompt.
+  `retire_habit`, `drop_idea`, `delete_note`) execute without a confirmation
+  prompt.
 - The record is local to this machine. Nothing leaves it.

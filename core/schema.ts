@@ -15,7 +15,7 @@
  * place. A checkpoint whose `PRAGMA quick_check` fails is deleted and the view
  * is replayed from seq 0.
  */
-export const VIEW_SCHEMA_VERSION = 3
+export const VIEW_SCHEMA_VERSION = 4
 
 export const VIEW_SCHEMA_SQL = `
 -- The event log, mirrored into the view. This is the one table the engine
@@ -81,20 +81,25 @@ CREATE TABLE IF NOT EXISTS ideas (
 CREATE INDEX IF NOT EXISTS ideas_status_created ON ideas (status, created_at);
 CREATE INDEX IF NOT EXISTS ideas_queue ON ideas (q_order, id);
 
--- One note per date, stored as markdown (ADR 0003).
+-- Independent markdown notes per day (ADR 0009, evolving ADR 0003).
 CREATE TABLE IF NOT EXISTS notes (
-  day TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
   markdown TEXT NOT NULL,
+  created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 
--- Tick state for '- [ ]' lines, keyed by note and by the line's label, never
+CREATE INDEX IF NOT EXISTS notes_day_created ON notes (day, created_at DESC);
+
+-- Tick state for '- [ ]' lines, keyed per note and by the line's label, never
 -- by its line number.
 CREATE TABLE IF NOT EXISTS note_checks (
-  day TEXT NOT NULL,
+  note_id TEXT NOT NULL,
   check_key TEXT NOT NULL,
   checked INTEGER NOT NULL,
-  PRIMARY KEY (day, check_key)
+  PRIMARY KEY (note_id, check_key)
 );
 
 -- backlog_items is a PROJECTION of the event log. One block never enters the
@@ -207,8 +212,8 @@ export const REQUIRED_VIEW_SHAPE: Readonly<Record<string, readonly string[]>> = 
     'updated_at',
     'dropped_at',
   ],
-  notes: ['day', 'markdown', 'updated_at'],
-  note_checks: ['day', 'check_key', 'checked'],
+  notes: ['id', 'day', 'title', 'markdown', 'created_at', 'updated_at'],
+  note_checks: ['note_id', 'check_key', 'checked'],
   backlog_items: [
     'id',
     'block_id',

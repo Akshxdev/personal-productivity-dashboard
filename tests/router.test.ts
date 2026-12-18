@@ -236,7 +236,8 @@ describe('the router: a command is in the journal before the answer', () => {
     ])
     expect(listed.body.notes[0]).toMatchObject({ markdown: 'still here' })
     const wrong = await request(second, 'POST', '/api/notes', { markdown: 'x' })
-    expect(wrong.status).toBe(405)
+    expect(wrong.status).toBe(400)
+    expect(wrong.body.error).toBe('invalid_date')
   })
 
   it('keeps an idea queue, its tags, its drop reason and a pick across a reload', async () => {
@@ -1265,5 +1266,120 @@ describe('the router: the mirror keeps a fixed number of statements', () => {
     // The same SQL text must not allocate a new WASM statement every time: a
     // leaked statement per request is invisible here until the tab is old.
     expect(router.serviceDb().statementCount).toBe(warm)
+  })
+})
+
+describe('the router: multiple notes per day', () => {
+  it('creates, lists, reads, edits with conflicts, ticks, deletes and reloads note events', async () => {
+    const store = createStore()
+    const engine = await bootEngine(store)
+    const router = await createRouter({ engine, now: NOW })
+
+    const first = await request(router, 'POST', '/api/notes', {
+      day: DAY,
+      title: 'Morning',
+      markdown: '- [ ] one',
+    })
+    expect(first.status).toBe(201)
+    expect(first.body.note).toMatchObject({
+      date: DAY,
+      title: 'Morning',
+      markdown: '- [ ] one',
+      checks: {},
+      saved: true,
+    })
+    const firstId = first.body.note.id as string
+    expect(typeof firstId).toBe('string')
+
+    const second = await request(router, 'POST', '/api/notes', {
+      day: DAY,
+      markdown: 'second',
+    })
+    expect(second.status).toBe(201)
+    const secondId = second.body.note.id as string
+    expect(secondId).not.toBe(firstId)
+
+    const listed = await request(router, 'GET', `/api/notes?day=${DAY}`)
+    expect(listed.status).toBe(200)
+    expect(listed.body.notes.map((note: { id: string }) => note.id)).toEqual([
+      secondId,
+      firstId,
+    ])
+    expect(listed.body.notes[0]).toMatchObject({ date: DAY, title: '', markdown: 'second' })
+
+    const read = await request(router, 'GET', `/api/notes/items/${firstId}`)
+    expect(read.status).toBe(200)
+    expect(read.body).toMatchObject({ id: firstId, title: 'Morning', markdown: '- [ ] one' })
+
+    const updated = await request(router, 'PUT', `/api/notes/items/${firstId}`, {
+      title: 'Morning v2',
+      markdown: 'changed',
+      baseUpdatedAt: first.body.note.updatedAt,
+    })
+    expect(updated.status).toBe(200)
+    expect(updated.body).toMatchObject({ id: firstId, title: 'Morning v2', markdown: 'changed' })
+    expect(updated.body.createdAt).toBe(first.body.note.createdAt)
+
+    const stale = await request(router, 'PUT', `/api/notes/items/${firstId}`, {
+      markdown: 'stale',
+      baseUpdatedAt: first.body.note.updatedAt,
+    })
+    expect(stale.status).toBe(409)
+    expect(stale.body.error).toBe('note_conflict')
+
+    const tick = await request(router, 'POST', `/api/notes/items/${firstId}/checks`, {
+      key: 'aaa-0',
+      checked: true,
+    })
+    expect(tick.status).toBe(200)
+    expect(tick.body).toMatchObject({ id: firstId, checks: { 'aaa-0': true } })
+    const readSecond = await request(router, 'GET', `/api/notes/items/${secondId}`)
+    expect(readSecond.body.checks).toEqual({})
+
+    const removed = await request(router, 'DELETE', `/api/notes/items/${secondId}`)
+    expect(removed.status).toBe(200)
+    expect(removed.body).toEqual({ deleted: true, id: secondId })
+    expect((await request(router, 'GET', `/api/notes/items/${secondId}`)).status).toBe(404)
+
+    // Legacy day read sees the remaining latest note.
+    const legacy = await request(router, 'GET', `/api/notes/${DAY}`)
+    expect(legacy.status).toBe(200)
+    expect(legacy.body).toMatchObject({ date: DAY, markdown: 'changed', saved: true })
+
+    // Reload: a new engine and router replay note_created / note_written /
+    // note_deleted from the journal into the notes projection.
+    engine.close()
+    const reloaded = await bootEngine(store)
+    const secondRouter = await createRouter({ engine: reloaded, now: NOW })
+    const afterReload = await request(secondRouter, 'GET', '/api/notes')
+    expect(afterReload.status).toBe(200)
+    expect(afterReload.body.notes.map((note: { id: string }) => note.id)).toEqual([firstId])
+    expect(afterReload.body.notes[0]).toMatchObject({
+      id: firstId,
+      date: DAY,
+      title: 'Morning v2',
+      markdown: 'changed',
+    })
+    const reloadedItem = await request(secondRouter, 'GET', `/api/notes/items/${firstId}`)
+    expect(reloadedItem.status).toBe(200)
+    expect(reloadedItem.body).toMatchObject({
+      id: firstId,
+      date: DAY,
+      title: 'Morning v2',
+      markdown: 'changed',
+    })
+    expect(reloadedItem.body.createdAt).toBe(first.body.note.createdAt)
+    expect((await request(secondRouter, 'GET', `/api/notes/items/${secondId}`)).status).toBe(404)
+
+    const events = await request(secondRouter, 'GET', '/api/events')
+    const kinds = (events.body.events as Array<{ kind: string }>)
+      .map((event) => event.kind)
+      .filter((kind) => kind.startsWith('note.'))
+    expect(kinds).toEqual([
+      'note.created',
+      'note.created',
+      'note.written',
+      'note.deleted',
+    ])
   })
 })

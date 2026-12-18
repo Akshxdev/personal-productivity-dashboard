@@ -6,16 +6,21 @@ import {
   annotateEvent,
   createBlock,
   createIdea,
+  createNote,
+  deleteNoteById,
   duplicateBlock,
   exportArchive,
   exportState,
   exportEvents,
   fetchDay,
   fetchDayLog,
+  fetchDayNotes,
   fetchBacklog,
   fetchIdeas,
   fetchMonth,
   fetchNote,
+  fetchNoteById,
+  fetchNotes,
   fetchHabits,
   parseDayLogPayload,
   parseDayPayload,
@@ -33,9 +38,11 @@ import {
   restoreBlock,
   saveBacklogNote,
   saveNote,
+  saveNoteById,
   setDayOff,
   setNoteCheck,
   startSession,
+  toggleNoteCheck,
   stopSession,
   wipeAll,
   type BacklogItem,
@@ -1015,6 +1022,80 @@ describe('note requests', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ date: '2026-12-04' })));
 
     await expect(fetchNote('2026-12-04')).rejects.toThrow('malformed note');
+  });
+});
+
+const listedNote = {
+  id: 'note-1',
+  date: '2026-12-04',
+  title: 'Day note',
+  markdown: '# Day',
+  createdAt: '2026-12-04T19:00:00.000Z',
+  updatedAt: '2026-12-04T20:00:00.000Z',
+};
+
+const noteItem = {
+  ...note,
+  id: 'note-1',
+  title: 'Day note',
+  createdAt: '2026-12-04T19:00:00.000Z',
+};
+
+describe('multi-note requests', () => {
+  it('lists all notes or one day', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ notes: [listedNote] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchNotes()).resolves.toEqual([listedNote]);
+    await expect(fetchDayNotes('2026-12-04')).resolves.toEqual([listedNote]);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://127.0.0.1:4317/api/notes');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      'http://127.0.0.1:4317/api/notes?day=2026-12-04',
+    );
+  });
+
+  it('creates, reads, saves, ticks and deletes by note id', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ note: noteItem }, 201))
+      .mockResolvedValueOnce(response(noteItem))
+      .mockResolvedValueOnce(response(noteItem))
+      .mockResolvedValueOnce(response(noteItem))
+      .mockResolvedValueOnce(response({ deleted: true, id: 'note-1' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      createNote({ day: '2026-12-04', title: 'Day note', markdown: '# Day' }),
+    ).resolves.toEqual(noteItem);
+    await expect(fetchNoteById('note-1')).resolves.toEqual(noteItem);
+    await expect(
+      saveNoteById('note-1', '# Day', {
+        title: 'Day note',
+        baseUpdatedAt: noteItem.updatedAt,
+      }),
+    ).resolves.toEqual(noteItem);
+    await expect(toggleNoteCheck('note-1', 'abc-0', true)).resolves.toEqual(noteItem);
+    await expect(deleteNoteById('note-1')).resolves.toEqual({ deleted: true, id: 'note-1' });
+
+    const calls = fetchMock.mock.calls as Array<[string, RequestInit]>;
+    expect(calls[0]?.[0]).toBe('http://127.0.0.1:4317/api/notes');
+    expect(calls[0]?.[1].method).toBe('POST');
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({
+      day: '2026-12-04',
+      title: 'Day note',
+      markdown: '# Day',
+    });
+    expect(calls[1]?.[0]).toBe('http://127.0.0.1:4317/api/notes/items/note-1');
+    expect(calls[2]?.[1].method).toBe('PUT');
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({
+      markdown: '# Day',
+      title: 'Day note',
+      baseUpdatedAt: noteItem.updatedAt,
+    });
+    expect(calls[3]?.[0]).toBe('http://127.0.0.1:4317/api/notes/items/note-1/checks');
+    expect(calls[3]?.[1].method).toBe('POST');
+    expect(calls[4]?.[1].method).toBe('DELETE');
   });
 });
 

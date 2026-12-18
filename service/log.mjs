@@ -486,9 +486,28 @@ export function describeEvent(type, payload, lookups, eventDay = null) {
 
     case 'note_written': {
       const words = wordCount(facts.markdown);
-      return words === 0
-        ? "Wrote the day's note (empty)"
-        : `Wrote the day's note (${words} ${words === 1 ? 'word' : 'words'})`;
+      const title = str(facts.title);
+      const count = words === 0 ? 'empty' : `${words} ${words === 1 ? 'word' : 'words'}`;
+      if (title === null) {
+        return words === 0
+          ? "Wrote the day's note (empty)"
+          : `Wrote the day's note (${count})`;
+      }
+      return `Wrote the note "${clip(title, 80)}" (${count})`;
+    }
+
+    case 'note_created': {
+      const words = wordCount(facts.markdown);
+      const title = str(facts.title);
+      const count = words === 0 ? 'empty' : `${words} ${words === 1 ? 'word' : 'words'}`;
+      return title === null
+        ? `Added a note (${count})`
+        : `Added the note "${clip(title, 80)}" (${count})`;
+    }
+
+    case 'note_deleted': {
+      const title = str(facts.title);
+      return title === null ? 'Deleted a note' : `Deleted the note "${clip(title, 80)}"`;
     }
 
     case 'day_sealed':
