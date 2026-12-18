@@ -402,14 +402,22 @@ test('ideas reorder, edit in place, and schedule honestly for today', async ({
   await expect(editedCard.locator('.cadence-idea-title')).toHaveText('Edited idea');
   await expect(page.locator('.cadence')).toBeVisible();
 
-  // Today at 09:30 schedules at 09:30, never the past 09:00 slot.
-  const daySelect = editedCard.locator('select.cadence-idea-day');
-  await daySelect.selectOption({ label: 'Tomorrow' });
-  await expect(
-    editedCard.getByRole('button', { name: 'Schedule for Dec 17' }),
-  ).toBeVisible();
-  await daySelect.selectOption({ label: 'Today' });
-  await editedCard.getByRole('button', { name: 'Schedule for Today' }).click();
+  // Clicking Schedule opens a centered modal (matching Backlog) with Today /
+  // Tomorrow presets, quick time chips, and Auto-slot; Today at 09:30 schedules
+  // at 09:30, never the past 09:00 slot.
+  await editedCard.getByRole('button', { name: 'Schedule' }).click();
+  const scheduleDialog = page.locator('.cadence-schedule-dialog');
+  await expect(scheduleDialog).toBeVisible();
+  await scheduleDialog.getByRole('button', { name: 'Tomorrow' }).click();
+  await expect(scheduleDialog.locator('#cadence-schedule-modal-day')).toHaveValue(
+    dayKey(new Date(FIXED_NOW.getTime() + 86_400_000)),
+  );
+  await scheduleDialog.getByRole('button', { name: 'Today' }).click();
+  await expect(scheduleDialog.locator('#cadence-schedule-modal-day')).toHaveValue(
+    dayKey(FIXED_NOW),
+  );
+  await scheduleDialog.getByRole('button', { name: 'Auto-slot' }).click();
+  await expect(scheduleDialog).toHaveCount(0);
   await expect(page.locator('.cadence-notice')).toContainText(
     'Scheduled “Edited idea” for Dec 16 · 09:30.',
   );
@@ -421,7 +429,8 @@ test('ideas reorder, edit in place, and schedule honestly for today', async ({
     startMin: 570,
   });
 
-  // The scheduled slot is a clickable chip that jumps to that day's grid.
+  // The scheduled slot is clearly labeled Scheduled and jumps to that day's grid.
+  await expect(editedCard.locator('.cadence-idea-picks-label')).toHaveText('Scheduled');
   const pickChip = editedCard.getByRole('button', { name: 'Dec 16 · 09:30' });
   await expect(pickChip).toBeVisible();
   await pickChip.click();

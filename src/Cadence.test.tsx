@@ -689,20 +689,19 @@ describe('structured note lines and idea actions', () => {
       displayedDay: '2026-12-20',
       onJumpToDay: () => undefined,
     });
-    expect(html).toContain('>Schedule for Today<');
+    expect(html).toContain('>Schedule<');
+    expect(html).not.toContain('cadence-idea-day');
     expect(html).toContain('>Edit<');
     expect(html).toContain('>Mark done<');
     expect(html).toContain('>Drop<');
     expect(html).toContain('>Mark scheduled done<');
     expect(html).toContain('title="Marks every open idea that has a scheduled block done. The blocks stay on your schedule."');
+    expect(html).toContain('>Scheduled<');
     expect(html).toContain('Dec 18 · 18:45');
     expect(html).toContain('class="cadence-idea-pick"');
     expect(html).toContain('aria-label="Move “A scheduled idea” up the queue"');
     expect(html).toContain('aria-label="Move “A scheduled idea” down the queue"');
     expect(html).toContain('aria-keyshortcuts="J K"');
-    expect(html).toContain('>Today<');
-    expect(html).toContain('>Tomorrow<');
-    expect(html).toContain('>Dec 20<');
     // The idea action pills never add a third radiogroup.
     expect(html.match(/role="radiogroup"/g)).toHaveLength(2);
   });
@@ -770,6 +769,10 @@ describe('structured note lines and idea actions', () => {
     expect(shown).toContain('>Done<');
     expect(shown).toContain('>Dropped<');
     expect(shown).toContain('Done &amp; dropped');
+    // Done and dropped items are outside the active queue, so they omit Q2/Q3 badges.
+    expect(shown).toContain('>Q1<');
+    expect(shown).not.toContain('>Q2<');
+    expect(shown).not.toContain('>Q3<');
     expect(shown).toContain('>ux<');
     expect(shown).toContain('3 of 3 entries');
     expect(shown.indexOf('Open idea')).toBeLessThan(shown.indexOf('Done idea'));
