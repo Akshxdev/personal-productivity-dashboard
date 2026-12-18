@@ -495,6 +495,8 @@ export interface CopyDayResult {
  */
 export interface DayNote {
   date: string;
+  /** Optional plain title, present on id-keyed note items (ADR 0009). */
+  title?: string;
   markdown: string;
   /** Only ticked keys appear; absent means unticked. */
   checks: Record<string, boolean>;

@@ -173,6 +173,8 @@
   --ui-quick-start-input-basis: 160px;
   --ui-menu-min-width: 11rem;
   --ui-note-drawer-width: 380px;
+  --ui-note-modal-width: 680px;
+  --ui-note-modal-max-block-size: 86dvh;
   --ui-log-drawer-width: 400px;
 
   /* Type stacks: system fonts only. No remote font, ever. */

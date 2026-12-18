@@ -79,6 +79,16 @@ export function inRange(day: string, range: CadenceRange, today: string): boolea
   return day >= window.start && day <= window.end;
 }
 
+/**
+ * Widen a notes range just enough that `day` is visible: Today widens to Week
+ * when the day is in this week and to All otherwise; Week widens to All outside
+ * this week. A day already in range leaves the range alone.
+ */
+export function widenRange(range: CadenceRange, day: string, today: string): CadenceRange {
+  if (inRange(day, range, today)) return range;
+  return inRange(day, 'week', today) ? 'week' : 'all';
+}
+
 /** The entries whose day the range keeps, in the order they arrived. */
 export function filterByRange(
   entries: readonly CadenceEntry[],
@@ -113,6 +123,8 @@ export interface CadenceEntry {
   picks?: readonly IdeaPick[];
   /** Why an idea was dropped; null on every other status. */
   dropReason?: string | null;
+  /** True when a note carries its own title instead of one from the markdown. */
+  hasTitle?: boolean;
 }
 
 export interface CadenceDay {
@@ -124,23 +136,26 @@ export interface CadenceDay {
 }
 
 /**
- * The notes the projection holds, as archive entries. One row per day is the
- * record's current word on that day; a row whose day is no real calendar day,
- * or whose text is blank, has nothing to show and is dropped.
+ * The notes the projection holds, as archive entries (ADR 0009). Each note is
+ * its own entry keyed by its id, so a day can hold several; a row whose day is
+ * no real calendar day, or whose title and markdown are both blank, has
+ * nothing to show and is dropped.
  */
 export function noteEntries(notes: readonly ListedNote[]): CadenceEntry[] {
   const entries: CadenceEntry[] = [];
   for (const note of notes) {
     if (!isDayKey(note.date)) continue;
-    if (note.markdown.trim().length === 0) continue;
+    const explicit = note.title.trim();
+    if (explicit.length === 0 && note.markdown.trim().length === 0) continue;
     entries.push({
       kind: 'note',
-      id: note.date,
+      id: note.id,
       day: note.date,
       at: note.updatedAt,
-      title: noteTitle(note.markdown),
+      title: explicit.length > 0 ? explicit : noteTitle(note.markdown),
       text: note.markdown,
       status: null,
+      hasTitle: explicit.length > 0,
     });
   }
   return entries;

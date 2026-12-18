@@ -1,26 +1,8 @@
-import { isEditableTarget } from './app/keyboard';
-import { FieldHint } from './app/FieldHint';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { fetchDayNotes, type ListedNote } from './api';
+import { noteExcerpt, noteTitle, plainNoteText } from './cadence';
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import type {
-  ChangeEvent,
-  KeyboardEvent as ReactKeyboardEvent,
-  FocusEvent as ReactFocusEvent,
-} from 'react';
-import { fetchNote, saveNote } from './api';
-import { NoteMarkdown } from './NoteMarkdown';
-import {
-  NOTE_FORMATS,
-  applyFormat,
-  type NoteFormat,
-} from './markdown';
-import {
-  NoteSession,
   SAVE_DEBOUNCE_MS,
   type NoteSessionView,
   type SaveState,
@@ -30,24 +12,12 @@ import { trapTab } from './app/focusTrap';
 import { Icon } from './ui/Icon';
 
 /**
- * The note drawer: opened beside the schedule, never in place of it (ticket 10).
- * It holds one date's note as markdown text with a small format strip above the
- * editor and the rendered view below it.
- *
- * This file is the view. The write state — the debounce, the queue, the draft
- * in localStorage, the one sentence about what happened — lives in
- * `NoteSession`, which is DOM-free and tested directly. The editor is honest
- * about the words on screen: `Saving…` while a write is in flight, `Saved` only
- * once the record has answered, `Not saved` when the text on screen is not what
- * the record holds. A tick is an edit of the text (the fix #23 owes ADR 0003)
- * and is not drawn as ticked until its own write lands.
+ * The right-hand day notes sidebar: every note for one calendar day, each a
+ * tile that opens in the centered note modal. The drawer is a fixed overlay at
+ * every width (Shell.css), so it traps Tab, closes on one Escape, and returns
+ * focus to its opener.
  */
 
-/**
- * The one line under the editor. It says which of the three things happened,
- * in the three words the ticket asks for, and adds the reason only when there
- * is one: a save that failed must never read as a save.
- */
 export function saveLabel(
   state: SaveState,
   note: { saved: boolean; at: string | null },
@@ -66,7 +36,7 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** The day key as the drawer's header reads it, in local calendar terms. */
+/** The day key as the sidebar's header reads it, in local calendar terms. */
 export function formatNoteDay(day: string): string {
   return formatDayKey(day);
 }
@@ -79,11 +49,6 @@ function clockTime(iso: string | null): string | null {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
-/**
- * What the drawer can promise when the record is out of reach. It promises
- * exactly as much as happened: a browser that refused a draft keeps nothing,
- * and saying "kept on this device" then would be a lie.
- */
 export function unreadCopy(view: NoteSessionView): string | null {
   const offline = view.load === 'unread' || view.save === 'offline';
   if (!offline) return null;
@@ -93,62 +58,53 @@ export function unreadCopy(view: NoteSessionView): string | null {
   return 'The note cannot be reached. What you type is kept as a draft on this device, so a reload finds it.';
 }
 
-// The Tab trap is shared with the log drawer (app/focusTrap): both drawers
-// are fixed overlays, so both trap at every width.
+export type NewNoteResult = { ok: true } | { ok: false; detail: string };
 
 export interface NoteDrawerProps {
-  /** The date whose note is open. A month-grid cell passes its own date here. */
+  /** The day whose notes are listed. */
   day: string;
   onClose: () => void;
-  /**
-   * A counter the page bumps when the record grows, from this tab or another.
-   * The drawer re-reads while it is clean; typing always wins over a refresh.
-   */
+  /** Bumped when the record grows, so the list re-reads. */
   revision?: number;
+  /** Open one note tile in the centered modal. */
+  onOpenNote?: ((id: string, day: string) => void) | undefined;
+  /** Create a note on this day and open it in the centered modal. */
+  onNewNote?: ((day: string) => Promise<NewNoteResult>) | undefined;
+  /** Kept out of reach while a centered note modal is above it. */
+  inert?: boolean | undefined;
 }
 
-function createNoteSession(day: string): NoteSession {
-  return new NoteSession({
-    day,
-    read: () => fetchNote(day),
-    write: (text) => saveNote(day, text),
-  });
+function previewOf(note: ListedNote): string {
+  const text = note.title.trim()
+    ? plainNoteText(note.markdown)
+    : noteExcerpt(note.markdown);
+  return text.length > 140 ? `${text.slice(0, 139).trimEnd()}…` : text;
 }
 
-export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
-  // The shell fixes this drawer over the page at every width (Shell.css), so
-  // it is a modal dialog at every width: Tab is trapped inside it and the
-  // page behind it is unreachable while it is open.
+export function NoteDrawer({
+  day,
+  onClose,
+  revision = 0,
+  onOpenNote,
+  onNewNote,
+  inert,
+}: NoteDrawerProps) {
+  const asideRef = useRef<HTMLElement | null>(null);
+  const [notes, setNotes] = useState<ListedNote[] | null>(null);
+  const notesRef = useRef<ListedNote[] | null>(null);
+  notesRef.current = notes;
+  const [status, setStatus] = useState<'loading' | 'ready' | 'unread'>('loading');
+  const [reload, setReload] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const seqRef = useRef(0);
 
-  const [entry, setEntry] = useState<{ day: string; session: NoteSession }>(() => ({
-    day,
-    session: createNoteSession(day),
-  }));
-  if (entry.day !== day) {
-    setEntry({ day, session: createNoteSession(day) });
-  }
-  const session = entry.session;
-  const closedSessionRef = useRef<NoteSession | null>(null);
-
-  const view = useSyncExternalStore(
-    session.subscribe,
-    session.getSnapshot,
-    session.getSnapshot,
-  );
-
-  // Where the cursor came from, so closing puts it back. Declared before the
-  // editor's own focus effect so the opener is read first.
   const openerRef = useRef<HTMLElement | null>(null);
   const openerHandleRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== document.body) {
       openerRef.current = active;
-      // An opener inside a rail sheet: the sheet closes when this drawer
-      // opens (the sheet is a top-layer popover, the drawer is not), so the
-      // opener is hidden or gone by the time the drawer closes. Its sheet's
-      // trigger, found by the aria-controls link between them, is where
-      // focus belongs then.
       const content = active.closest('[data-slot="drawer-content"]');
       if (content?.id) {
         openerHandleRef.current = document.querySelector<HTMLElement>(
@@ -157,10 +113,6 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
       }
     }
     return () => {
-      // Visible means laid out and not inert: an opener inside a closed
-      // sheet still has boxes (the popover keeps its layout while it
-      // exits) but lives in an inert subtree, where focus() is a no-op
-      // that drops the cursor on the page.
       const focusable = (el: HTMLElement | null): el is HTMLElement =>
         el?.isConnected === true &&
         el.getClientRects().length > 0 &&
@@ -177,252 +129,168 @@ export function NoteDrawer({ day, onClose, revision = 0 }: NoteDrawerProps) {
     };
   }, []);
 
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const asideRef = useRef<HTMLElement | null>(null);
-
   useEffect(() => {
-    if (closedSessionRef.current === session) {
-      // React StrictMode re-invokes effects after cleanup without remounting
-      // state; replace the disposed session so reads, typing, and saves stay live.
-      setEntry({ day, session: createNoteSession(day) });
-      return undefined;
-    }
-    void session.start();
-    // Leaving, or switching dates, writes what is owed before the old note
-    // stops being painted: a date switch must not drop a pending debounce.
-    return () => {
-      closedSessionRef.current = session;
-      session.close();
-    };
-  }, [day, session]);
-
-  // The drawer was opened by a person, so taking focus is expected; the editor
-  // is the thing they came to type in. Taking it must not scroll the page
-  // under the drawer: the drawer scrolls itself, the page stays where it was.
-  useEffect(() => {
-    textareaRef.current?.focus({ preventScroll: true });
+    asideRef.current?.focus({ preventScroll: true });
   }, [day]);
 
   useEffect(() => {
-    if (revision === 0) return;
-    void session.refresh();
-  }, [session, revision]);
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    if (notesRef.current === null) setStatus('loading');
+    let active = true;
+    fetchDayNotes(day)
+      .then((listed) => {
+        if (!active || seqRef.current !== seq) return;
+        setNotes(listed);
+        setStatus('ready');
+      })
+      .catch(() => {
+        if (!active || seqRef.current !== seq) return;
+        setStatus('unread');
+      });
+    return () => {
+      active = false;
+    };
+  }, [day, revision, reload]);
 
   const close = useCallback(() => {
-    session.close();
     onClose();
-  }, [onClose, session]);
+  }, [onClose]);
 
-  const change = useCallback(
-    (event: ChangeEvent<HTMLTextAreaElement>) => {
-      session.adopt(event.target.value);
-    },
-    [session],
-  );
+  const createNew = async () => {
+    if (creating || onNewNote === undefined) return;
+    setCreating(true);
+    setActionError(null);
+    try {
+      const result = await onNewNote(day);
+      if (!result.ok) setActionError(result.detail);
+    } finally {
+      setCreating(false);
+    }
+  };
 
-  const flush = useCallback(() => session.flush(), [session]);
-
-  // The format strip is one toolbar: a single Tab stop, arrows move within
-  // it. The active button is the one the roving index names; focusing any
-  // button restates the index, so mouse and keyboard agree.
-  const [stripIndex, setStripIndex] = useState(0);
-  const stripRef = useRef<HTMLDivElement | null>(null);
-
-  const focusStripButton = useCallback((index: number) => {
-    const buttons = stripRef.current?.querySelectorAll<HTMLButtonElement>('.format-button');
-    const count = buttons?.length ?? 0;
-    if (count === 0) return;
-    const wrapped = ((index % count) + count) % count;
-    setStripIndex(wrapped);
-    buttons?.[wrapped]?.focus({ preventScroll: true });
-  }, []);
-
-  const onStripKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLDivElement>) => {
-      let next: number | null = null;
-      if (event.key === 'ArrowRight') next = stripIndex + 1;
-      else if (event.key === 'ArrowLeft') next = stripIndex - 1;
-      else if (event.key === 'Home') next = 0;
-      else if (event.key === 'End') next = NOTE_FORMATS.length - 1;
-      if (next === null) return;
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
       event.preventDefault();
-      focusStripButton(next);
-    },
-    [focusStripButton, stripIndex],
-  );
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const container = asideRef.current;
+      if (container) trapTab(event, container);
+    }
+  };
 
-  const onStripFocus = useCallback((event: ReactFocusEvent<HTMLDivElement>) => {
-    const buttons = Array.from(
-      stripRef.current?.querySelectorAll<HTMLButtonElement>('.format-button') ?? [],
-    );
-    const index = buttons.indexOf(event.target as unknown as HTMLButtonElement);
-    if (index >= 0) setStripIndex(index);
-  }, []);
-
-  const toggleCheck = useCallback(
-    (key: string, checked: boolean) => session.tick(key, checked),
-    [session],
-  );
-
-  const applyStrip = useCallback(
-    (format: NoteFormat) => {
-      const element = textareaRef.current;
-      if (!element) return;
-
-      const result = applyFormat(
-        { text: element.value, start: element.selectionStart, end: element.selectionEnd },
-        format,
-      );
-      session.adopt(result.text);
-      element.focus({ preventScroll: true });
-      // React writes the new value on the next render; select after that paint.
-      requestAnimationFrame(() => {
-        element.setSelectionRange(result.start, result.end);
-      });
-    },
-    [session],
-  );
-
-  const onKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>) => {
-      if (event.key === 'Escape') {
-        // Typing in the editor leaves it first (the ladder's first step,
-        // taken by the shell); Escape on the drawer itself closes it.
-        if (isEditableTarget(event.target as HTMLElement)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-        return;
-      }
-      if (event.key === 'Tab') {
-        const container = asideRef.current;
-        if (container) trapTab(event, container);
-        return;
-      }
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        flush();
-      }
-    },
-    [close, flush],
-  );
-
-  const statusLabel = saveLabel(view.save, {
-    saved: view.note?.saved ?? false,
-    at: view.note?.updatedAt ?? null,
-  });
-  const unread = unreadCopy(view);
+  const loaded = notes ?? [];
+  const dayLabel = formatNoteDay(day);
 
   return (
     <aside
       id="note-drawer"
       ref={asideRef}
       className="note-drawer motion-panel-slide"
-      aria-label={`Note for ${formatNoteDay(day)}`}
+      aria-label={`Notes for ${dayLabel}`}
       role="dialog"
       aria-modal={true}
       tabIndex={-1}
-      data-load={view.load}
       data-overlay="true"
+      data-escape-handles="true"
+      inert={inert === true ? true : undefined}
       onKeyDown={onKeyDown}
     >
       <header className="note-head">
         <div className="note-head-text">
-          <h2 className="note-title"><Icon name="notes" size={16} /><span>Note</span></h2>
-          <p className="note-day">{formatNoteDay(day)}</p>
+          <h2 className="note-title">
+            <Icon name="notes" size={16} />
+            <span>Notes</span>
+          </h2>
+          <p className="note-day">{dayLabel}</p>
         </div>
         <button
           type="button"
           className="note-close"
           onClick={close}
-          aria-label="Close note"
+          aria-label="Close notes"
           aria-keyshortcuts="Escape"
         >
           ×
         </button>
       </header>
 
-      {view.load === 'loading' ? (
-        <p className="note-status" role="status">
-          Reading the note
-        </p>
-      ) : null}
-      {unread ? (
-        <p className="note-status note-status-warn" role="status">
-          {unread}
-        </p>
-      ) : null}
-
-      <div
-        className="format-strip"
-        role="toolbar"
-        aria-label="Note formatting"
-        ref={stripRef}
-        onKeyDown={onStripKeyDown}
-        onFocus={onStripFocus}
-      >
-        {NOTE_FORMATS.map((action, index) => (
-          <button
-            key={action.format}
-            type="button"
-            className="format-button"
-            data-format={action.format}
-            aria-label={action.label}
-            title={action.label}
-            tabIndex={index === stripIndex ? 0 : -1}
-            onClick={() => applyStrip(action.format)}
-          >
-            {action.glyph}
-          </button>
-        ))}
-      </div>
-
-      <div className="note-editor-field">
-        <textarea
-          ref={textareaRef}
-          className="note-editor"
-          value={view.text}
-          onChange={change}
-          onBlur={flush}
-          aria-label="Note text, in markdown"
-          aria-describedby="note-keys"
-          placeholder="Write the day…"
-          spellCheck
-        />
-        <FieldHint id="note-keys">
-          Ctrl+Enter saves. Esc leaves the editor; Esc again closes the note.
-        </FieldHint>
-      </div>
-
-      <div className="note-foot">
+      <div className="note-sidebar-actions">
         <button
           type="button"
-          className="note-save"
-          onClick={flush}
-          aria-disabled={view.save === 'saving' ? true : undefined}
-          aria-busy={view.save === 'saving' ? true : undefined}
-          aria-keyshortcuts="Control+Enter"
+          className="note-new"
+          onClick={() => void createNew()}
+          disabled={creating || onNewNote === undefined}
+          aria-busy={creating || undefined}
         >
-          {view.save === 'saving' ? 'Saving…' : 'Save'}
+          {creating ? 'Creating…' : '+ New note'}
         </button>
-        <span
-          className="note-save-state"
-          data-save={view.save}
-          data-written={view.note?.saved === true ? 'true' : 'false'}
-          role="status"
-          aria-live="polite"
-        >
-          {statusLabel}
-        </span>
       </div>
 
-      <section className="note-preview" aria-label="Rendered note">
-        <NoteMarkdown
-          markdown={view.text}
-          checks={view.pendingChecks}
-          onToggleCheck={toggleCheck}
-        />
-      </section>
+      {status === 'loading' && notes === null ? (
+        <p className="note-status" role="status">
+          Reading the notes
+        </p>
+      ) : null}
+      {status === 'unread' ? (
+        <div className="note-sidebar-error">
+          <p className="note-status note-status-warn" role="status">
+            {loaded.length > 0
+              ? 'The notes cannot be read here; this is the last read.'
+              : 'The notes for this day cannot be read here.'}
+          </p>
+          <button
+            type="button"
+            className="cadence-pane-action"
+            onClick={() => setReload((count) => count + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+      {actionError ? (
+        <p className="note-status note-status-warn" role="alert">
+          {actionError}
+        </p>
+      ) : null}
+
+      {status === 'ready' && loaded.length === 0 ? (
+        <p className="note-status">No notes for this day yet. Use + New note to start one.</p>
+      ) : null}
+
+      {loaded.length > 0 ? (
+        <ol className="note-sidebar-list" aria-label={`Notes for ${dayLabel}`}>
+          {loaded.map((note) => {
+            const heading = note.title.trim() || noteTitle(note.markdown);
+            const preview = previewOf(note);
+            const time = clockTime(note.updatedAt);
+            return (
+              <li key={note.id}>
+                <button
+                  type="button"
+                  className="note-tile"
+                  onClick={() => onOpenNote?.(note.id, day)}
+                >
+                  <span className="note-tile-head">
+                    <span className="note-tile-title">{heading}</span>
+                    {time ? (
+                      <time className="note-tile-time" dateTime={note.updatedAt}>
+                        {time}
+                      </time>
+                    ) : null}
+                  </span>
+                  {preview.length > 0 ? (
+                    <span className="note-tile-preview">{preview}</span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
     </aside>
   );
 }

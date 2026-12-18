@@ -1692,6 +1692,234 @@ body {
   color: var(--warning);
 }
 
+/* ---------- the day notes sidebar ---------- */
+
+.note-sidebar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 14px 0 10px;
+}
+
+.note-new {
+  padding: 5px 10px;
+  border: 1px solid var(--ui-accent);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    opacity var(--ui-motion-fast) var(--ui-ease-out),
+    transform var(--ui-motion-press) var(--ui-ease-out);
+}
+
+.note-new:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.note-new:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.note-sidebar-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-space-2);
+  margin: 10px 0;
+}
+
+.note-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  inline-size: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .note-tile:hover {
+    border-color: var(--ui-line-strong);
+  }
+}
+
+.note-tile-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+
+.note-tile-title {
+  min-inline-size: 0;
+  font-size: var(--ui-type-label);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+.note-tile-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--ui-type-meta);
+  line-height: 1.5;
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
+}
+
+.note-tile-time {
+  flex: 0 0 auto;
+  font-family: var(--ui-mono);
+  font-size: var(--ui-type-meta);
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the centered note modal ---------- */
+
+.note-modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  background: var(--ui-scrim);
+}
+
+.note-modal {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  z-index: 33;
+  display: flex;
+  flex-direction: column;
+  inline-size: min(var(--ui-note-modal-width), 92vw);
+  max-block-size: var(--ui-note-modal-max-block-size);
+  padding: 18px 20px 20px;
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: translate(-50%, -50%);
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+
+.note-modal-form {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.note-title-field {
+  margin: 12px 0 0;
+}
+
+.note-title-input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-ground);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: var(--ui-type-section);
+}
+
+.note-title-input::placeholder {
+  color: var(--ui-muted);
+  opacity: 1;
+}
+
+.note-title-input:focus-visible,
+.note-new:focus-visible,
+.note-tile:focus-visible,
+.note-delete:focus-visible {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.note-delete-area {
+  margin-inline-start: auto;
+}
+
+.note-delete {
+  padding: 3px 10px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .note-delete:hover:not(:disabled) {
+    border-color: var(--ui-warn);
+    color: var(--ui-warn);
+  }
+}
+
+.note-delete:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.note-delete-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.note-delete-ask {
+  font-size: var(--ui-type-meta);
+  color: var(--ui-warn);
+}
+
+.note-delete-confirm-btn {
+  border-color: var(--ui-warn);
+  color: var(--ui-warn);
+}
+
 /* ---------- the format strip ---------- */
 
 .format-strip {
@@ -5483,6 +5711,7 @@ body {
 
 .cadence-capture-input,
 .cadence-capture-tag,
+.cadence-capture-title,
 .cadence-capture-date {
   min-inline-size: 0;
   padding: 6px 8px;
@@ -5508,6 +5737,32 @@ body {
   font-size: var(--ui-type-meta);
 }
 
+.cadence-capture-title {
+  flex: 0 1 96px;
+  min-inline-size: 72px;
+  padding: 6px;
+}
+
+/* The notes capture has four controls, so it wraps inside its column rather
+   than spilling into the ideas half; the ideas line stays one row. */
+.cadence-notes .cadence-capture {
+  flex-wrap: wrap;
+}
+
+.cadence-notes .cadence-capture-title {
+  flex: 1 1 100%;
+}
+
+.cadence-notes .cadence-capture-input {
+  flex: 1 1 140px;
+}
+
+.cadence-notes .cadence-capture-date {
+  inline-size: 116px;
+  min-inline-size: 0;
+  padding-inline: 4px;
+}
+
 .cadence-capture-date {
   flex: 0 0 auto;
   padding: 6px 6px;
@@ -5516,15 +5771,44 @@ body {
 }
 
 .cadence-capture-input::placeholder,
-.cadence-capture-tag::placeholder {
+.cadence-capture-tag::placeholder,
+.cadence-capture-title::placeholder {
   color: var(--muted);
   opacity: 1;
 }
 
 .cadence-capture-input:hover,
 .cadence-capture-tag:hover,
+.cadence-capture-title:hover,
 .cadence-capture-date:hover {
   border-color: var(--muted);
+}
+
+.cadence-date-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  margin: 0;
+  font-size: var(--ui-type-meta);
+  line-height: 1.5;
+  color: var(--warning);
+}
+
+.cadence-date-today {
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
+}
+
+.cadence-date-today:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .cadence-capture-go {
@@ -5697,6 +5981,26 @@ body {
   color: var(--muted);
 }
 
+.cadence-note-day-open {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--ui-type-meta);
+  cursor: pointer;
+  transition:
+    color var(--ui-motion-fast) var(--ui-ease-out),
+    border-color var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.cadence-note-day-open:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .cadence-note-list {
   gap: var(--ui-gap-inner);
 }
@@ -5710,6 +6014,7 @@ body {
   border: 1px solid var(--hairline);
   border-radius: var(--ui-radius-md);
   background: var(--panel);
+  cursor: pointer;
   transition: border-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
@@ -6213,6 +6518,9 @@ button.cadence-idea-pick:hover {
 .cadence-range-item:focus-visible,
 .cadence-tag:focus-visible,
 .cadence-capture-go:focus-visible,
+.cadence-capture-title:focus-visible,
+.cadence-date-today:focus-visible,
+.cadence-note-day-open:focus-visible,
 .cadence-note-open:focus-visible,
 .cadence-pane-action:focus-visible,
 .cadence-idea-pick:focus-visible,
@@ -6259,8 +6567,15 @@ button.cadence-idea-pick:hover {
     flex: 1 1 90px;
   }
 
-  .cadence-capture-date {
+  .cadence-capture-title {
+    flex: 1 1 100%;
+  }
+
+  .cadence-capture-date,
+  .cadence-notes .cadence-capture-date {
     flex: 1 1 auto;
+    inline-size: auto;
+    min-inline-size: 0;
   }
 
   .cadence-idea-actions,
@@ -6330,6 +6645,12 @@ html[data-input-modality='pointer'] a:active {
   .note-drawer {
     @starting-style {
       transform: none;
+    }
+  }
+
+  .note-modal {
+    @starting-style {
+      transform: translate(-50%, -50%);
     }
   }
 

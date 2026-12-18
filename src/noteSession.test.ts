@@ -642,3 +642,39 @@ describe('two tabs editing the same day', () => {
     expect(notes.getSnapshot().save).toBe('conflict');
   });
 });
+
+describe('a title alongside the markdown body', () => {
+  it('tracks title edits, writes both and reads clean only after the commit', async () => {
+    let markdown = 'body';
+    let title = 'Old title';
+    let updatedAt: string | null = T0;
+    const writes: { markdown: string; title: string | undefined }[] = [];
+    const notes = new NoteSession({
+      day: 'note-1',
+      withTitle: true,
+      tab: 't1',
+      debounceMs: 500,
+      read: async () =>
+        note({ markdown, updatedAt, saved: updatedAt !== null, title }),
+      write: async (nextMarkdown, nextTitle) => {
+        writes.push({ markdown: nextMarkdown, title: nextTitle });
+        markdown = nextMarkdown;
+        title = nextTitle ?? '';
+        updatedAt = '2026-12-04T09:01:00.000Z';
+        return note({ markdown, updatedAt, saved: true, title });
+      },
+    });
+    await notes.start();
+    expect(notes.getSnapshot().title).toBe('Old title');
+    expect(notes.getSnapshot().save).toBe('clean');
+
+    notes.adoptTitle('New title');
+    expect(notes.getSnapshot().save).toBe('dirty');
+    notes.flush();
+    await settle();
+
+    expect(writes).toEqual([{ markdown: 'body', title: 'New title' }]);
+    expect(notes.getSnapshot().title).toBe('New title');
+    expect(notes.getSnapshot().save).toBe('clean');
+  });
+});

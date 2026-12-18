@@ -7,7 +7,13 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from 'react';
-import { fetchNote, fetchNotes, saveNote, type Idea, type IdeaPatch } from './api';
+import {
+  DayRequestError,
+  createNote,
+  fetchNotes,
+  type Idea,
+  type IdeaPatch,
+} from './api';
 import {
   SegmentedControl,
   SegmentedControlItem,
@@ -27,7 +33,6 @@ import {
   cadenceDays,
   cadenceIdeaQueue,
   captureIdea,
-  captureNoteLine,
   countKind,
   entryTags,
   ideaEntries,
@@ -36,6 +41,7 @@ import {
   noteLines,
   shortDayLabel,
   sortEntries,
+  widenRange,
   type CadenceEntry,
   type CadenceFilter,
   type CadenceRange,
@@ -91,8 +97,14 @@ export interface CadenceViewProps {
   onPatchIdea?: ((id: string, patch: IdeaPatch) => Promise<IdeaWriteResult>) | undefined;
   /** Move an idea in the queue; one write carrying the whole order. */
   onReorderIdeas?: ((order: string[]) => Promise<IdeaListWriteResult>) | undefined;
-  /** Open a note's day in the drawer, from an entry. */
-  onOpenDay: (day: string) => void;
+  /** Open one day's notes in the right sidebar. */
+  onOpenDayNotes?: ((day: string) => void) | undefined;
+  /** Open one individual note item in the centered modal. */
+  onOpenNoteItem?: ((id: string) => void) | undefined;
+  /** Legacy day opener used by the standalone manual sandbox. */
+  onOpenDay?: ((day: string) => void) | undefined;
+  /** Bump the shared revision after a committed note mutation. */
+  onNoteMutated?: (() => void) | undefined;
   /** Jump to a day on the Day grid, from a pick chip. */
   onJumpToDay?: ((day: string) => void) | undefined;
   /** The day the Day surface currently shows; offered as a scheduling choice. */
@@ -330,7 +342,10 @@ export function CadenceView({
   onPickIdea,
   onPatchIdea,
   onReorderIdeas,
+  onOpenDayNotes,
+  onOpenNoteItem,
   onOpenDay,
+  onNoteMutated,
   onJumpToDay,
   displayedDay: displayedDayProp,
   onCreateIdea,
@@ -344,12 +359,13 @@ export function CadenceView({
   searchRef: sharedSearchRef,
   sectionRef,
 }: CadenceViewProps) {
+  const today = todayProp ?? todayKey();
+  const displayedDay = displayedDayProp ?? today;
+  const initialNoteDay = isDayKey(today) ? today : todayKey();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CadenceFilter>(initialFilter);
   const [notesRange, setNotesRange] = useState<CadenceRange>(initialNotesRange);
   const [ideasRange, setIdeasRange] = useState<CadenceRange>(initialIdeasRange);
-  const today = todayProp ?? todayKey();
-  const displayedDay = displayedDayProp ?? today;
   const [tag, setTag] = useState<string | null>(null);
   const ownSearchRef = useRef<HTMLInputElement | null>(null);
   const searchRef = sharedSearchRef ?? ownSearchRef;
@@ -358,10 +374,14 @@ export function CadenceView({
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const [activeCardKey, setActiveCardKey] = useState<string | null>(null);
 
-  const [noteDay, setNoteDay] = useState(todayKey);
+  const [noteDay, setNoteDay] = useState(initialNoteDay);
+  const [lastValidNoteDay, setLastValidNoteDay] = useState(initialNoteDay);
+  const [noteTitleDraft, setNoteTitleDraft] = useState('');
   const [noteText, setNoteText] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
   const [noteNotice, setNoteNotice] = useState<Notice | null>(null);
+  const effectiveNoteDay = isDayKey(noteDay) ? noteDay : lastValidNoteDay;
+  const noteDayInvalid = !isDayKey(noteDay);
 
   const [ideaText, setIdeaText] = useState('');
   const [ideaTag, setIdeaTag] = useState('');
@@ -524,29 +544,36 @@ export function CadenceView({
 
   const addNote = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const title = noteTitleDraft.trim();
     const text = noteText.trim();
-    if (text.length === 0 || noteDay.length === 0 || noteBusy) return;
+    if ((text.length === 0 && title.length === 0) || noteBusy) return;
+    const day = effectiveNoteDay;
+    if (!isDayKey(day)) {
+      setNoteNotice({ ok: false, text: 'Choose a valid date for the note.' });
+      return;
+    }
     setNoteBusy(true);
     setNoteNotice(null);
-    const result = await captureNoteLine(text, {
-      read: () => fetchNote(noteDay),
-      write: (markdown, baseUpdatedAt) => saveNote(noteDay, markdown, { baseUpdatedAt }),
-    });
-    if (result.ok) {
+    try {
+      const created = await createNote({ day, title, markdown: text });
+      const widened = widenRange(notesRange, created.date, today);
+      if (widened !== notesRange) setNotesRange(widened);
       setNoteText('');
-      setNoteNotice({
-        ok: true,
-        text: result.merged
-          ? `Added to the note for ${noteDay}, merged with a change made meanwhile.`
-          : `Added to the note for ${noteDay}.`,
-      });
+      setNoteTitleDraft('');
+      setNoteNotice({ ok: true, text: `Added a note for ${day}.` });
       onReloadNotes();
-    } else {
-      // Nothing is overwritten on a refusal, and a conflict keeps the line on
-      // screen so it can be retried against the record as it now stands.
-      setNoteNotice({ ok: false, text: result.detail });
+      onNoteMutated?.();
+    } catch (error) {
+      setNoteNotice({
+        ok: false,
+        text:
+          error instanceof DayRequestError && error.detail
+            ? error.detail
+            : 'The note could not be saved.',
+      });
+    } finally {
+      setNoteBusy(false);
     }
-    setNoteBusy(false);
   };
 
   const queueIdea = async (event: FormEvent<HTMLFormElement>) => {
@@ -818,7 +845,7 @@ export function CadenceView({
       const found = visibleByKey.get(card.dataset.cadenceCard ?? '');
       if (!found) return;
       event.preventDefault();
-      onOpenDay(found.entry.day);
+      onOpenNoteItem?.(found.entry.id);
       return;
     }
 
@@ -1333,6 +1360,18 @@ export function CadenceView({
             </header>
 
             <form className="cadence-capture" onSubmit={addNote}>
+              <label className="visually-hidden" htmlFor="cadence-note-title">
+                Note title
+              </label>
+              <input
+                id="cadence-note-title"
+                className="cadence-capture-title"
+                value={noteTitleDraft}
+                placeholder="Title (optional)"
+                autoComplete="off"
+                aria-describedby="cadence-note-keys"
+                onChange={(event) => setNoteTitleDraft(event.target.value)}
+              />
               <label className="visually-hidden" htmlFor="cadence-note-text">
                 Note text
               </label>
@@ -1353,20 +1392,45 @@ export function CadenceView({
                 className="cadence-capture-date"
                 type="date"
                 value={noteDay}
-                aria-describedby="cadence-note-keys"
-                onChange={(event) => setNoteDay(event.target.value)}
+                aria-describedby={
+                  noteDayInvalid ? 'cadence-note-keys cadence-note-date-hint' : 'cadence-note-keys'
+                }
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setNoteDay(value);
+                  if (isDayKey(value)) setLastValidNoteDay(value);
+                }}
               />
               <button
                 type="submit"
                 className="cadence-capture-go"
-                disabled={noteBusy || noteText.trim().length === 0 || noteDay.length === 0}
+                disabled={
+                  noteBusy ||
+                  (noteText.trim().length === 0 && noteTitleDraft.trim().length === 0)
+                }
               >
                 {noteBusy ? 'Adding…' : 'Add'}
               </button>
               <FieldHint id="cadence-note-keys">
-                Enter adds the note. Letters type here; Esc leaves the line.
+                Enter adds a new note. Letters type here; Esc leaves the line.
               </FieldHint>
             </form>
+
+            {noteDayInvalid ? (
+              <p className="cadence-date-warn" id="cadence-note-date-hint" role="status">
+                Date is incomplete — using {shortDayLabel(effectiveNoteDay)}.
+                <button
+                  type="button"
+                  className="cadence-date-today"
+                  onClick={() => {
+                    setNoteDay(today);
+                    setLastValidNoteDay(today);
+                  }}
+                >
+                  Today
+                </button>
+              </p>
+            ) : null}
 
             {noteNotice ? (
               <p className="cadence-notice" data-tone={noteNotice.ok ? 'ok' : 'bad'} role="status">
@@ -1422,10 +1486,18 @@ export function CadenceView({
                       </h4>
                       {/* No «N notes» beside the day: the cards directly
                           below are exactly that count, listed. */}
+                      <button
+                        type="button"
+                        className="cadence-note-day-open"
+                        onClick={() => (onOpenDayNotes ?? onOpenDay)?.(day.day)}
+                      >
+                        Open notes
+                      </button>
                     </div>
                     <ol className="cadence-note-list">
                       {day.entries.map((entry) => {
-                        const bodyLines = noteLines(entry.text).slice(1);
+                        const lines = noteLines(entry.text);
+                        const bodyLines = entry.hasTitle === true ? lines : lines.slice(1);
                         const at = clock(entry.at);
                         return (
                           <li className="cadence-note" key={entry.id}>
@@ -1440,6 +1512,14 @@ export function CadenceView({
                                 else cardRefs.current.delete(`note:${entry.id}`);
                               }}
                               onFocus={() => setActiveCardKey(`note:${entry.id}`)}
+                              onClick={() => onOpenNoteItem?.(entry.id)}
+                              onKeyDown={(event) => {
+                                if (event.target !== event.currentTarget) return;
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault();
+                                  onOpenNoteItem?.(entry.id);
+                                }
+                              }}
                             >
                               <div className="cadence-note-card-head">
                                 <h5 className="cadence-note-title">{entry.title}</h5>
@@ -1456,8 +1536,11 @@ export function CadenceView({
                                 <button
                                   type="button"
                                   className="cadence-note-open"
-                                  aria-label={`Open the note for ${day.label}`}
-                                  onClick={() => onOpenDay(entry.day)}
+                                  title={`Open note: ${entry.title}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onOpenNoteItem?.(entry.id);
+                                  }}
                                 >
                                   Open note
                                 </button>
@@ -1677,7 +1760,10 @@ export interface CadenceProps {
   revision?: number;
   today?: string | undefined;
   displayedDay?: string | undefined;
-  onOpenDay: (day: string) => void;
+  onOpenDayNotes?: ((day: string) => void) | undefined;
+  onOpenNoteItem?: ((id: string) => void) | undefined;
+  onOpenDay?: ((day: string) => void) | undefined;
+  onNoteMutated?: (() => void) | undefined;
   onJumpToDay?: ((day: string) => void) | undefined;
   onCreateIdea: (input: {
     title: string;
@@ -1704,7 +1790,10 @@ export function Cadence({
   revision = 0,
   today,
   displayedDay,
+  onOpenDayNotes,
+  onOpenNoteItem,
   onOpenDay,
+  onNoteMutated,
   onJumpToDay,
   onCreateIdea,
   onPickIdea,
@@ -1758,7 +1847,10 @@ export function Cadence({
       unsavedIds={unsavedIds}
       today={today}
       displayedDay={displayedDay}
+      onOpenDayNotes={onOpenDayNotes}
+      onOpenNoteItem={onOpenNoteItem}
       onOpenDay={onOpenDay}
+      onNoteMutated={onNoteMutated}
       onJumpToDay={onJumpToDay}
       onCreateIdea={onCreateIdea}
       onPickIdea={onPickIdea}

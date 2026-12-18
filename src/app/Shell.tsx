@@ -56,6 +56,7 @@ import { ConnectAgentDialog } from '../webmcp/ConnectAgentDialog';
 import { useStorage } from '../storage/useStorage';
 import { StorageBanners, StoragePanel } from '../storage/StoragePanel';
 import { NoteDrawer } from '../NoteDrawer';
+import { NoteModal } from '../NoteModal';
 import { Cadence } from '../Cadence';
 import { LogDrawer } from '../LogDrawer';
 import { InterruptSheet } from '../InterruptSheet';
@@ -920,6 +921,7 @@ export function Shell() {
   const [rightRailOpen, setRightRailOpen] = useState(false);
   const [leftRailOpen, setLeftRailOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
+  const frameRef = useRef<HTMLDivElement | null>(null);
 
   // The note and log drawers are fixed panels; the rail sheets are popovers
   // in the top layer. A drawer opened from inside a sheet therefore sits
@@ -928,11 +930,21 @@ export function Shell() {
   // drawer closes the sheets, so the drawer is the topmost surface and
   // closing it returns focus through the drawer's own opener capture.
   useEffect(() => {
-    if (ws.noteDay || ws.logOpen) {
+    if (ws.noteDay || ws.logOpen || ws.noteModal !== null) {
       setRightRailOpen(false);
       setLeftRailOpen(false);
     }
-  }, [ws.noteDay, ws.logOpen]);
+  }, [ws.noteDay, ws.logOpen, ws.noteModal]);
+
+  // The centered note modal is a sibling of the frame, like the drawers. Keep
+  // the frame inert while it is open too; the static `inert` prop below stays
+  // the source of the drawer/log state.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    if (ws.noteModal !== null) frame.setAttribute('inert', '');
+    else if (!(ws.noteDay || ws.logOpen)) frame.removeAttribute('inert');
+  }, [ws.noteDay, ws.logOpen, ws.noteModal]);
 
   // Storage needs the shell for three things a surface inside a drawer cannot
   // do: a banner above the views, a line in the header, and a check on load.
@@ -1009,6 +1021,7 @@ export function Shell() {
       return;
     }
     const target = event.target instanceof HTMLElement ? event.target : null;
+    if (target?.closest('[' + FIELD_ESCAPE_ATTR + ']')) return;
     executeShellEscape({
       target,
       narrow,
@@ -1147,7 +1160,9 @@ export function Shell() {
           displayedDay={ws.displayedDay}
           searchRef={ws.cadenceSearchRef}
           sectionRef={ws.cadenceRef}
-          onOpenDay={ws.openNote}
+          onOpenDayNotes={ws.openNote}
+          onOpenNoteItem={ws.openNoteModal}
+          onNoteMutated={ws.bumpRevision}
           onJumpToDay={ws.openDay}
           onCreateIdea={ws.handleCreateIdea}
           onPickIdea={ws.handlePickIdea}
@@ -1162,6 +1177,7 @@ export function Shell() {
   return (
     <div className="shell" data-viewport={viewport} data-view={ws.view}>
         <Tabs
+          ref={frameRef}
           className="shell-frame"
           inert={ws.noteDay || ws.logOpen ? true : undefined}
           value={ws.view}
@@ -1417,7 +1433,27 @@ export function Shell() {
             day={ws.noteDay}
             revision={ws.logRevision}
             onClose={() => ws.setNoteDay(null)}
+            onOpenNote={ws.openNoteModal}
+            onNewNote={ws.openNewNote}
+            inert={ws.noteModal !== null}
           />
+        ) : null}
+        {ws.noteModal ? (
+          <>
+            <div
+              className="note-modal-scrim"
+              aria-hidden="true"
+              onClick={ws.closeNoteModal}
+            />
+            <NoteModal
+              key={ws.noteModal.id}
+              id={ws.noteModal.id}
+              day={ws.noteModal.day ?? undefined}
+              revision={ws.logRevision}
+              onClose={ws.closeNoteModal}
+              onChanged={ws.bumpRevision}
+            />
+          </>
         ) : null}
         {ws.logOpen ? (
           <LogDrawer
