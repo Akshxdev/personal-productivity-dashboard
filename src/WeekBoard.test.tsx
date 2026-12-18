@@ -189,6 +189,25 @@ describe('the week board, with a read', () => {
     expect(html).toContain(', sealed.');
   });
 
+  it('hides interrupted blocks sent to backlog from the column while keeping worked minutes (#107)', () => {
+    const withInterrupted = week([
+      day({
+        day: WEDNESDAY,
+        blocks: [
+          block({ id: 'ghost', title: 'Interrupted ghost', interrupted: true }),
+          block({ id: 'live', title: 'Active block', startMin: 540, endMin: 600 }),
+        ],
+        stats: { plannedMinutes: 60, workedMinutes: 20 },
+      }),
+    ]);
+    const html = render({ week: withInterrupted, hasRead: true, status: 'ok' });
+
+    expect(html).toContain('Active block');
+    expect(html).not.toContain('Interrupted ghost');
+    expect(html).toContain('1h planned');
+    expect(html).toContain('20m worked');
+  });
+
   it('names the backlog by cause and age, oldest first', () => {
     const backlog = [
       {

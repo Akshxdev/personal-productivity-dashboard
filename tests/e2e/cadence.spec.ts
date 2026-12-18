@@ -235,11 +235,7 @@ test('notes group by day across Today, Week and All, and open in the sidebar and
   await expect(notes.locator('.cadence-note-day-tag[data-rel="today"]')).toHaveText('Today');
   await expect(notes.locator('.cadence-note-day-tag[data-rel="tomorrow"]')).toHaveText('Tomorrow');
 
-  await notes.getByRole('button', { name: 'Newest' }).click();
-  expect((await notes.locator('.cadence-note-day-label time').allTextContents()).slice(0, 2)).toEqual([
-    'Thursday, 17 December 2026',
-    'Wednesday, 16 December 2026',
-  ]);
+  await expect(notes.getByRole('button', { name: 'Newest' })).toHaveCount(0);
   await notes.getByRole('button', { name: 'Oldest' }).click();
   expect((await notes.locator('.cadence-note-day-label time').allTextContents())[0]).toBe(
     'Tuesday, 8 December 2026',

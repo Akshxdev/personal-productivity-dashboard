@@ -190,6 +190,43 @@ function toProjectedBlock(row) {
 }
 
 /**
+ * Every block id on `dayKey` that was displaced by an interruption. Reads both
+ * the live backlog table and the immutable `block_interrupted` event log so
+ * multi-hop reschedules that update `backlog_items.block_id` never resurrect an
+ * earlier interrupted block as a ghost overlap on its original day.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} dayKey
+ * @returns {Set<string>}
+ */
+export function interruptedBlockIds(db, dayKey) {
+  /** @type {Set<string>} */
+  const ids = new Set();
+  const rows = db
+    .prepare("SELECT block_id FROM backlog_items WHERE day = ? AND cause = 'interrupted'")
+    .all(dayKey);
+  for (const row of rows) {
+    ids.add(String(row.block_id));
+  }
+  const eventRows = db
+    .prepare("SELECT payload FROM events WHERE day = ? AND type = 'block_interrupted'")
+    .all(dayKey);
+  for (const row of eventRows) {
+    /** @type {unknown} */
+    let payload;
+    try {
+      payload = JSON.parse(String(row.payload));
+    } catch {
+      continue;
+    }
+    if (isRecord(payload) && typeof payload.blockId === 'string' && payload.blockId.length > 0) {
+      ids.add(payload.blockId);
+    }
+  }
+  return ids;
+}
+
+/**
  * Read one day's projection and mark every block that overlaps another.
  *
  * Coverage and outcome are derived here from the day's closed sessions and
@@ -261,11 +298,7 @@ export function readDayProjection(db, dayKey, now = new Date()) {
 
   // Blocks displaced via interruption and sent to the backlog keep their row
   // and worked minutes on the day, but are no longer active planned slots.
-  const interruptedRows = db
-    .prepare("SELECT block_id FROM backlog_items WHERE day = ? AND cause = 'interrupted'")
-    .all(dayKey);
-  /** @type {Set<string>} */
-  const interruptedIds = new Set(interruptedRows.map((row) => String(row.block_id)));
+  const interruptedIds = interruptedBlockIds(db, dayKey);
 
   // Blocks created through the Urgent / interruption flow carry `interruptId`
   // in their `block_created` payload. Derived here from the immutable log with

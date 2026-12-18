@@ -3,6 +3,7 @@ import {
   DAY_MINUTES,
   GRID_MINUTES,
   findBlock,
+  interruptedBlockIds,
   readDayProjection,
   validateRange,
   validateTitle,
@@ -936,9 +937,11 @@ export function rescheduleBacklogItem(db, id, input, now = new Date()) {
     startMin = range.value.startMin;
   }
 
+  const interruptedIds = interruptedBlockIds(db, day);
   const existing = db
-    .prepare('SELECT start_min, end_min FROM blocks WHERE day = ?')
+    .prepare('SELECT id, start_min, end_min FROM blocks WHERE day = ?')
     .all(day)
+    .filter((row) => !interruptedIds.has(String(row.id)))
     .map((row) => ({ startMin: Number(row.start_min), endMin: Number(row.end_min) }));
 
   if (startMin === null) {

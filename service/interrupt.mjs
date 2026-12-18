@@ -3,6 +3,7 @@ import {
   DAY_MINUTES,
   GRID_MINUTES,
   findBlock,
+  interruptedBlockIds,
   validateRange,
   validateTitle,
 } from './blocks.mjs';
@@ -122,11 +123,13 @@ export function suggestedSlot(db, displaced, urgent, now) {
   const duration = displaced.endMin - displaced.startMin;
   if (duration < GRID_MINUTES) return null;
 
+  const interruptedIds = interruptedBlockIds(db, displaced.day);
   const taken = db
     .prepare(
-      'SELECT start_min, end_min FROM blocks WHERE day = ? AND id <> ?',
+      'SELECT id, start_min, end_min FROM blocks WHERE day = ? AND id <> ?',
     )
     .all(displaced.day, displaced.id)
+    .filter((row) => !interruptedIds.has(String(row.id)))
     .map((row) => ({
       startMin: Number(row.start_min),
       endMin: Number(row.end_min),
@@ -629,9 +632,11 @@ export function startUrgent(db, input, now = new Date()) {
       const range = validateRange(startMin, startMin + duration);
       if (!range.ok) return range;
 
+      const interruptedIds = interruptedBlockIds(db, displaced.day);
       const taken = db
-        .prepare('SELECT start_min, end_min FROM blocks WHERE day = ? AND id <> ?')
+        .prepare('SELECT id, start_min, end_min FROM blocks WHERE day = ? AND id <> ?')
         .all(displaced.day, displaced.id)
+        .filter((row) => !interruptedIds.has(String(row.id)))
         .map((row) => ({
           startMin: Number(row.start_min),
           endMin: Number(row.end_min),

@@ -178,7 +178,7 @@ export function readMonthProjection(db, monthKey, now = new Date()) {
   const days = cells.map((day) => {
     const projection = readDayProjection(db, day, now);
     const slips = projection.blocks.filter(
-      (block) => block.outcome !== null && SLIP_OUTCOMES.has(block.outcome),
+      (block) => !block.interrupted && block.outcome !== null && SLIP_OUTCOMES.has(block.outcome),
     ).length;
     return {
       day,

@@ -5969,7 +5969,7 @@ body {
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-1);
   padding-block-end: 6px;
   border-block-end: 1px solid var(--hairline);
 }
@@ -5979,7 +5979,7 @@ body {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-inline-size: 0;
   margin: 0;
   font-size: var(--ui-type-meta);
@@ -5989,7 +5989,7 @@ body {
 
 .cadence-note-day-tag {
   flex: 0 0 auto;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border: 1px solid var(--hairline);
   border-radius: 999px;
   font-family: var(--mono);

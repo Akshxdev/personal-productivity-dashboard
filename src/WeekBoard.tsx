@@ -33,6 +33,7 @@ import { formatDayMinutes } from './DayGrid';
 import type { IdeasStatus } from './IdeasPanel';
 import type { IdeaWriteResult } from './ideas';
 import {
+  activeWeekBlocks,
   barRatio,
   collisionLabel,
   columnLabel,
@@ -1045,6 +1046,7 @@ function WeekColumn({
   onOpenDay: (day: string) => void;
 }) {
   const bars = barRatio(day.stats, scale);
+  const activeBlocks = activeWeekBlocks(day.blocks);
   const target = drag?.targetDay === day.day && !day.sealed && !day.markedOff;
   const isToday = day.day === today;
 
@@ -1112,7 +1114,7 @@ function WeekColumn({
         </p>
       </div>
 
-      {day.blocks.length === 0 ? (
+      {activeBlocks.length === 0 ? (
         <p className="week-column-empty">
           {!hasRead
             ? 'Nothing read.'
@@ -1124,7 +1126,7 @@ function WeekColumn({
         </p>
       ) : (
         <ul className="week-blocks">
-          {day.blocks.map((block) => (
+          {activeBlocks.map((block) => (
             <li key={block.id}>
               <article
                 className="week-block"

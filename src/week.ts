@@ -145,9 +145,14 @@ export function emptyWeek(dayKey: string): WeekPayload {
   };
 }
 
-/** True when no column has a block. A planned-but-unworked day is not empty. */
+/** Active blocks on a day: exclude interrupted history rows parked in backlog. */
+export function activeWeekBlocks(blocks: readonly DayBlock[]): DayBlock[] {
+  return blocks.filter((block) => !block.interrupted);
+}
+
+/** True when no column has an active block. A planned-but-unworked day is not empty. */
 export function isWeekEmpty(week: WeekPayload): boolean {
-  return week.days.every((day) => day.blocks.length === 0);
+  return week.days.every((day) => activeWeekBlocks(day.blocks).length === 0);
 }
 
 /**
@@ -342,10 +347,11 @@ export function copyPlanPreview(
   const target = days.find((day) => day.day === to) ?? null;
   if (!source || !target) return { from, to, blocks: [], collisions: [] };
 
-  const blocks = source.blocks.slice();
+  const blocks = activeWeekBlocks(source.blocks);
+  const existingBlocks = activeWeekBlocks(target.blocks);
   const collisions: CopyCollision[] = [];
   for (const incoming of blocks) {
-    for (const existing of target.blocks) {
+    for (const existing of existingBlocks) {
       const overlapMinutes = windowOverlap(incoming, existing);
       if (overlapMinutes > 0) collisions.push({ existing, incoming, overlapMinutes });
     }

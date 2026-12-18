@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BacklogItem, DayBlock, WeekDay, WeekPayload } from './api';
 import {
   WEEK_LENGTH,
+  activeWeekBlocks,
   applyBlockMove,
   applyCopiedBlocks,
   barRatio,
@@ -476,5 +477,30 @@ describe('what a copy would do', () => {
     const payload = plan([], [block({ day: MONDAY })]);
     expect(copyPlanPreview(payload.days, '2026-01-01', TUESDAY).blocks).toEqual([]);
     expect(copyPlanPreview(payload.days, MONDAY, '2026-01-01').blocks).toEqual([]);
+  });
+
+  it('excludes interrupted history blocks from activeWeekBlocks, isWeekEmpty, and copy previews', () => {
+    const interrupted = block({
+      id: 'parked',
+      day: MONDAY,
+      startMin: 540,
+      endMin: 600,
+      interrupted: true,
+    });
+    const active = block({ id: 'live', day: MONDAY, startMin: 540, endMin: 600 });
+
+    expect(activeWeekBlocks([interrupted, active]).map((entry) => entry.id)).toEqual(['live']);
+    expect(isWeekEmpty(plan([interrupted], []))).toBe(true);
+
+    const preview = copyPlanPreview(
+      plan(
+        [block({ id: 'target-ghost', day: TUESDAY, startMin: 540, endMin: 600, interrupted: true })],
+        [interrupted, active],
+      ).days,
+      MONDAY,
+      TUESDAY,
+    );
+    expect(preview.blocks.map((entry) => entry.id)).toEqual(['live']);
+    expect(preview.collisions).toEqual([]);
   });
 });

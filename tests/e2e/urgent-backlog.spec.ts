@@ -164,6 +164,15 @@ test('sending an interruption to the backlog removes it from the day, alerts and
   await expect(banner).toContainText('hh');
   await expect(banner).not.toContainText('ii');
 
+  // Week view also hides interrupted blocks sent to backlog (#107).
+  await page.getByRole('tab', { name: 'Week' }).click();
+  await page.locator('.week-board').waitFor({ state: 'visible' });
+  const todayCol = page.locator(`.week-column[data-week-day="${TODAY}"]`);
+  await expect(todayCol.locator('.week-block', { hasText: 'hh' })).toHaveCount(1);
+  await expect(todayCol.locator('.week-block', { hasText: 'ii' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Day' }).click();
+  await page.locator('.day-grid').waitFor({ state: 'visible' });
+
   // The backlog reschedule form suggests the next free slot (10:30), not the
   // 09:30 slot the urgent block now occupies.
   const dialog = await openBacklogDetail(page, 'ii');

@@ -270,7 +270,7 @@ describe('the ideas queue order and its days', () => {
     expect(ranks.has('dropped-2')).toBe(false);
   });
 
-  it('orders notes Today -> Tomorrow -> future ascending -> past descending by default, with Newest and Oldest modes', () => {
+  it('orders notes Today -> Tomorrow -> future ascending -> past descending by default, with Oldest mode', () => {
     const noteEntriesForDays = [
       entry({ id: 'past-old', day: '2026-12-10', at: '2026-12-10T09:00:00.000Z' }),
       entry({ id: 'yesterday', day: '2026-12-17', at: '2026-12-17T09:00:00.000Z' }),
@@ -287,10 +287,6 @@ describe('the ideas queue order and its days', () => {
         noteSort: 'today-first',
       }).map((d) => d.day),
     ).toEqual(['2026-12-18', '2026-12-19', '2026-12-21', '2026-12-17', '2026-12-10']);
-
-    expect(
-      sortNoteDays(groupByDay(noteEntriesForDays), 'newest', '2026-12-18').map((d) => d.day),
-    ).toEqual(['2026-12-21', '2026-12-19', '2026-12-18', '2026-12-17', '2026-12-10']);
 
     expect(
       sortNoteDays(groupByDay(noteEntriesForDays), 'oldest', '2026-12-18').map((d) => d.day),
