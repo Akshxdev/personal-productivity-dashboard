@@ -144,10 +144,15 @@ test('sending an interruption to the backlog removes it from the day, alerts and
   await expect(backlogRow).toHaveCount(1);
   await expect(backlogRow).toHaveAttribute('data-cause', 'interrupted');
 
-  // Clear the alert ledger and reload so the interrupted row is seen fresh:
-  // only hh may fire "Starts now", never the task already sent to backlog.
-  await page.evaluate(() => window.localStorage.removeItem('ppd.alerts.page-ledger'));
-  await page.reload();
+  // Clear the alert ledger and reload atomically so the old page cannot tick in
+  // between and re-claim hh before reload: only hh may fire "Starts now".
+  await Promise.all([
+    page.waitForNavigation(),
+    page.evaluate(() => {
+      window.localStorage.removeItem('ppd.alerts.page-ledger');
+      window.location.reload();
+    }),
+  ]);
   await waitReady(page);
 
   await expect(page.locator('.day-grid .block-title', { hasText: /^hh$/ })).toHaveCount(1);

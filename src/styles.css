@@ -5754,11 +5754,12 @@ body {
 }
 
 .cadence-notes .cadence-capture-input {
-  flex: 1 1 140px;
+  flex: 1 1 90px;
+  min-inline-size: 0;
 }
 
 .cadence-notes .cadence-capture-date {
-  inline-size: 116px;
+  inline-size: 112px;
   min-inline-size: 0;
   padding-inline: 4px;
 }
@@ -6163,12 +6164,32 @@ body {
   }
 }
 
+.cadence-idea-card[data-just-moved='true'] {
+  border-color: var(--accent);
+}
+
 .cadence-idea-title-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--ui-space-2);
   min-inline-size: 0;
+}
+
+.cadence-idea-head-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.cadence-idea-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  flex: 0 0 auto;
 }
 
 .cadence-idea-title {
@@ -6241,7 +6262,14 @@ body {
 .cadence-idea-picks {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--ui-space-1);
+}
+
+.cadence-idea-picks-label {
+  font-family: var(--mono);
+  font-size: var(--ui-type-meta);
+  color: var(--muted);
 }
 
 .cadence-idea-pick {
@@ -6280,25 +6308,20 @@ button.cadence-idea-pick:hover {
   padding-inline: 6px;
 }
 
-.cadence-idea-schedule {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-space-1);
-  min-inline-size: 0;
+.cadence-idea-schedule-open {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+  color: var(--ink);
 }
 
-.cadence-idea-day {
-  min-block-size: 24px;
-  max-inline-size: 130px;
-  padding: 2px 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 4px;
-  background: var(--ground);
-  color: var(--ink);
-  font: inherit;
-  font-family: var(--mono);
+.cadence-idea-schedule-open:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cadence-schedule-error {
+  margin: 0;
   font-size: var(--ui-type-meta);
+  color: var(--warning);
 }
 
 .cadence-idea-edit {

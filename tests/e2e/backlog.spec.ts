@@ -428,9 +428,15 @@ test('the three verbs: schedule commits one create plus one resolution, defer fi
     (block) => block.id === newBlockId,
   );
   expect(scheduledBlock).toMatchObject({ startMin: 600, endMin: 660, title: 'Schedule me' });
-  // The item's own block is still there on today's grid as history; the new
-  // block lives on tomorrow, as the day read above states.
-  await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(1);
+  // The item's own block stays in today's projection as interrupted history
+  // (#56) while staying off today's timeline grid (#101); the new block lives
+  // on tomorrow, as the day read above states.
+  const todayPlan = await call(page, 'GET', `/api/day/${today}`);
+  const historyBlock = (todayPlan.body.blocks as Array<Record<string, unknown>>).find(
+    (block) => block.id === scheduleId,
+  );
+  expect(historyBlock).toMatchObject({ interrupted: true, title: 'Schedule me' });
+  await expect(page.locator('.block-title', { hasText: /^Schedule me$/ })).toHaveCount(0);
 
   // ---- Defer: tomorrow's first free slot, not the item's old start ----------
   const deferDialog = await openItemDetail(page, 'Defer me');
