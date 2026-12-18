@@ -1137,12 +1137,16 @@ export function Shell() {
           unsavedIds={ws.unsavedIdeaIds}
           active={ws.view === 'cadence'}
           revision={ws.logRevision}
+          today={ws.today}
+          displayedDay={ws.displayedDay}
           searchRef={ws.cadenceSearchRef}
           sectionRef={ws.cadenceRef}
           onOpenDay={ws.openNote}
+          onJumpToDay={ws.openDay}
           onCreateIdea={ws.handleCreateIdea}
           onPickIdea={ws.handlePickIdea}
           onPatchIdea={ws.handlePatchIdea}
+          onReorderIdeas={ws.handleReorderIdeas}
           onRetryIdeas={ws.retryIdeas}
         />
       </TabsPanel>

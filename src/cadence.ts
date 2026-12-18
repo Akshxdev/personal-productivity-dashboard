@@ -1,5 +1,6 @@
 import { addDays, dayOf, isDayKey, weekStart } from '../service/day.mjs';
-import type { Idea, ListedNote } from './api';
+import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
+import type { Idea, IdeaPick, ListedNote } from './api';
 import { STATUS_LABEL, sortIdeas, tagsOf } from './ideas';
 import { parseNote, plainText } from './markdown';
 import { formatDayKey } from './time';
@@ -108,6 +109,8 @@ export interface CadenceEntry {
   queue?: number | null;
   /** How many blocks this idea has been picked into, one per pick. */
   picksCount?: number;
+  /** Every scheduled slot this idea was picked into. */
+  picks?: readonly IdeaPick[];
   /** Why an idea was dropped; null on every other status. */
   dropReason?: string | null;
 }
@@ -245,6 +248,7 @@ export function ideaEntries(ideas: readonly Idea[]): CadenceEntry[] {
     tags: idea.tags,
     queue: queue.get(idea.id) ?? null,
     picksCount: idea.picks.length,
+    picks: idea.picks,
     dropReason: idea.dropReason,
   }));
 }
@@ -256,6 +260,98 @@ export function sortEntries(entries: readonly CadenceEntry[]): CadenceEntry[] {
     if (a.at !== b.at) return a.at < b.at ? 1 : -1;
     return a.id.localeCompare(b.id);
   });
+}
+
+/**
+ * Ideas in true queue order: open ideas first, Q1 first, then finished and
+ * dropped ideas by their full-queue number. Day grouping never reorders the
+ * queue; the range only decides which days are eligible.
+ */
+export function sortIdeaEntries(entries: readonly CadenceEntry[]): CadenceEntry[] {
+  return [...entries].sort((a, b) => {
+    const aOpen = a.status === 'Open';
+    const bOpen = b.status === 'Open';
+    if (aOpen !== bOpen) return aOpen ? -1 : 1;
+    const aQueue = a.queue ?? Number.MAX_SAFE_INTEGER;
+    const bQueue = b.queue ?? Number.MAX_SAFE_INTEGER;
+    if (aQueue !== bQueue) return aQueue - bQueue;
+    if (a.day !== b.day) return a.day < b.day ? 1 : -1;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+/** The ideas column's visible queue: range, tag, query, then queue order. */
+export function cadenceIdeaQueue(
+  entries: readonly CadenceEntry[],
+  options: {
+    query?: string;
+    range?: CadenceRange;
+    today?: string;
+    tag?: string | null;
+  } = {},
+): CadenceEntry[] {
+  const ideas = filterEntries(entries, 'ideas');
+  const ranged = filterByRange(
+    ideas,
+    options.range ?? DEFAULT_CADENCE_RANGE,
+    options.today ?? dayOf(new Date()),
+  );
+  const tagged = filterByTag(ranged, options.tag ?? null);
+  return sortIdeaEntries(searchEntries(tagged, options.query ?? ''));
+}
+
+/** `Dec 18`: a day key's short calendar label, built without a timezone shift. */
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+export function shortDayLabel(day: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return day;
+  const month = SHORT_MONTHS[Number(match[2]) - 1];
+  const date = Number(match[3]);
+  return month === undefined ? day : `${month} ${date}`;
+}
+
+/**
+ * Add a comma- or Enter-separated tag draft to an idea's tags, over the same
+ * limits the service enforces. A refusal names the rule and leaves the list
+ * untouched so the words stay for a retry.
+ */
+export function addIdeaTagDraft(
+  tags: readonly string[],
+  draft: string,
+): { ok: true; tags: string[] } | { ok: false; error: string } {
+  const additions = draft
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter((tag) => tag.length > 0);
+  if (additions.length === 0) return { ok: true, tags: [...tags] };
+  const next = [...tags];
+  for (const tag of additions) {
+    if (tag.length > MAX_TAG_LENGTH) {
+      return { ok: false, error: `A tag is at most ${MAX_TAG_LENGTH} characters.` };
+    }
+    if (next.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+      return { ok: false, error: 'That tag is already here.' };
+    }
+    if (next.length >= MAX_TAGS) {
+      return { ok: false, error: `An idea carries at most ${MAX_TAGS} tags.` };
+    }
+    next.push(tag);
+  }
+  return { ok: true, tags: next };
 }
 
 export function filterEntries(

@@ -46,7 +46,7 @@ const ENTRIES: readonly CadenceEntry[] = [
     text: 'The body of the idea',
     status: 'Open',
     tags: ['research'],
-    queue: 2,
+    queue: 1,
   },
   {
     kind: 'idea',
@@ -57,7 +57,7 @@ const ENTRIES: readonly CadenceEntry[] = [
     text: '',
     status: 'Open',
     tags: ['tooling', 'research'],
-    queue: 1,
+    queue: 2,
   },
 ];
 
@@ -98,17 +98,26 @@ function render(
 
 function renderWithActions(
   entries: readonly CadenceEntry[],
-  options: { showCleared?: boolean } = {},
+  options: {
+    showCleared?: boolean;
+    today?: string;
+    displayedDay?: string;
+    onJumpToDay?: (day: string) => void;
+  } = {},
 ): string {
   return renderToStaticMarkup(
     <CadenceView
       entries={entries}
       notesStatus="ready"
       ideasStatus="ok"
+      today={options.today}
+      displayedDay={options.displayedDay}
       onOpenDay={() => undefined}
+      onJumpToDay={options.onJumpToDay}
       onCreateIdea={noWrite}
       onPickIdea={noWrite}
       onPatchIdea={noWrite}
+      onReorderIdeas={async () => ({ ok: true, value: [] })}
       onRetryIdeas={() => undefined}
       onReloadNotes={() => undefined}
       initialShowCleared={options.showCleared}
@@ -173,23 +182,23 @@ describe('the archive page', () => {
     expect(html).toContain('Open the note for Tuesday, 2 June 2026');
   });
 
-  it('numbers ideas by their real queue position while reading newest first', () => {
+  it('sorts ideas in true queue order, Q1 first even when it is the older card', () => {
     const html = render();
-    const newest = html.indexOf('>Q1<');
-    const older = html.indexOf('>Q2<');
+    const first = html.indexOf('A standing idea');
+    const second = html.indexOf('The newest idea');
+    const q1 = html.indexOf('>Q1<');
+    const q2 = html.indexOf('>Q2<');
 
-    expect(newest).toBeGreaterThan(-1);
-    expect(older).toBeGreaterThan(-1);
-    expect(newest).toBeLessThan(older);
-    // Grouped by day like the notes, the day heading carries the date the
-    // card used to repeat: Thursday 4 June before Wednesday 3 June.
-    const june4 = html.indexOf('Thursday, 4 June 2026');
-    const june3 = html.indexOf('Wednesday, 3 June 2026');
-    expect(june4).toBeGreaterThan(-1);
-    expect(june4).toBeLessThan(june3);
-    expect(html).toContain('cadence-idea-day-head');
+    expect(first).toBeGreaterThan(-1);
+    expect(second).toBeGreaterThan(-1);
+    expect(first).toBeLessThan(second);
+    expect(q1).toBeGreaterThan(-1);
+    expect(q1).toBeLessThan(q2);
+    // Ideas are not grouped under day headings: the queue is one order, and
+    // Today/Week/All narrow the eligible days without reordering Q1.
+    expect(html).not.toContain('cadence-idea-day-head');
+    expect(html).not.toContain('Thursday, 4 June 2026');
     expect(html).not.toContain('1 idea');
-    expect(html).not.toContain('cadence-idea-day-count');
     // The tag bar and the cards read from the same tags.
     expect(html).toContain('aria-label="Filter ideas by tag"');
     expect(html).toContain('>research<');
@@ -280,7 +289,7 @@ describe('the range in each column', () => {
     expect(html).toContain('data-checked="">Today<');
   });
 
-  it('week keeps Monday to Sunday, grouped by day, newest first', () => {
+  it('week keeps Monday to Sunday and orders the surviving ideas by queue', () => {
     const html = render(RANGE_ENTRIES, 'ready', 'ok', 'all', undefined, {
       notes: 'week',
       ideas: 'week',
@@ -294,13 +303,10 @@ describe('the range in each column', () => {
     const ideas = ideasHalf(html);
     expect(ideas).toContain('Monday idea one');
     expect(ideas).toContain('Monday idea two');
-    expect(ideas).not.toContain('2 ideas');
-    expect(ideas).not.toContain('cadence-idea-day-count');
-    const tuesday = ideas.indexOf('Tuesday, 2 June 2026');
-    const monday = ideas.indexOf('Monday, 1 June 2026');
-    expect(tuesday).toBeGreaterThan(-1);
-    expect(monday).toBeGreaterThan(tuesday);
-    expect(ideas.indexOf('Today idea')).toBeLessThan(ideas.indexOf('Monday idea'));
+    expect(ideas).not.toContain('cadence-idea-day-head');
+    expect(ideas.indexOf('Today idea')).toBeGreaterThan(-1);
+    expect(ideas.indexOf('Today idea')).toBeLessThan(ideas.indexOf('Monday idea one'));
+    expect(ideas.indexOf('Monday idea one')).toBeLessThan(ideas.indexOf('Monday idea two'));
     expect(html).toContain('data-checked="">Week<');
   });
 
@@ -621,7 +627,7 @@ describe('structured note lines and idea actions', () => {
     expect(styles.slice(mobileAt)).toContain('flex-wrap: wrap');
   });
 
-  it('renders real schedule, clear and drop controls when callbacks are wired', () => {
+  it('renders schedule, edit, move, mark-done and drop controls when callbacks are wired', () => {
     const active: CadenceEntry = {
       kind: 'idea',
       id: 'idea-picked',
@@ -633,20 +639,33 @@ describe('structured note lines and idea actions', () => {
       tags: ['research'],
       queue: 1,
       picksCount: 1,
+      picks: [{ blockId: 'b1', day: '2026-12-18', startMin: 1125, endMin: 1155 }],
       dropReason: null,
     };
-    const html = renderWithActions([active]);
-    expect(html).toContain('>Schedule today<');
-    expect(html).toContain('>Clear<');
+    const html = renderWithActions([active], {
+      today: '2026-12-18',
+      displayedDay: '2026-12-20',
+      onJumpToDay: () => undefined,
+    });
+    expect(html).toContain('>Schedule for Today<');
+    expect(html).toContain('>Edit<');
+    expect(html).toContain('>Mark done<');
     expect(html).toContain('>Drop<');
-    expect(html).toContain('scheduled ×1');
-    expect(html).toContain('>Clear scheduled<');
+    expect(html).toContain('>Mark scheduled done<');
+    expect(html).toContain('title="Marks every open idea that has a scheduled block done. The blocks stay on your schedule."');
+    expect(html).toContain('Dec 18 · 18:45');
+    expect(html).toContain('class="cadence-idea-pick"');
+    expect(html).toContain('aria-label="Move “A scheduled idea” up the queue"');
+    expect(html).toContain('aria-label="Move “A scheduled idea” down the queue"');
     expect(html).toContain('aria-keyshortcuts="J K"');
+    expect(html).toContain('>Today<');
+    expect(html).toContain('>Tomorrow<');
+    expect(html).toContain('>Dec 20<');
     // The idea action pills never add a third radiogroup.
     expect(html.match(/role="radiogroup"/g)).toHaveLength(2);
   });
 
-  it('hides cleared ideas by default behind a Show cleared toggle', () => {
+  it('hides done and dropped ideas by default and keeps counts and tags honest', () => {
     const entries: CadenceEntry[] = [
       {
         kind: 'idea',
@@ -656,9 +675,10 @@ describe('structured note lines and idea actions', () => {
         title: 'Open idea',
         text: '',
         status: 'Open',
-        tags: [],
+        tags: ['api'],
         queue: 1,
         picksCount: 1,
+        picks: [{ blockId: 'b1', day: '2026-12-18', startMin: 1125, endMin: 1155 }],
         dropReason: null,
       },
       {
@@ -669,7 +689,7 @@ describe('structured note lines and idea actions', () => {
         title: 'Done idea',
         text: '',
         status: 'Done',
-        tags: [],
+        tags: ['ux'],
         queue: 2,
         picksCount: 0,
         dropReason: null,
@@ -682,17 +702,23 @@ describe('structured note lines and idea actions', () => {
         title: 'Dropped idea',
         text: '',
         status: 'Dropped',
-        tags: [],
+        tags: ['ux'],
         queue: 3,
         picksCount: 0,
         dropReason: 'Not now',
       },
     ];
     const hidden = renderWithActions(entries);
-    expect(hidden).toContain('Show cleared (2)');
+    expect(hidden).toContain('Show done (2)');
     expect(hidden).not.toContain('Done idea');
     expect(hidden).not.toContain('Dropped idea');
     expect(hidden).toContain('Open idea');
+    // Hidden done/dropped ideas add no count and no ghost tag pill.
+    expect(hidden).toContain('1 of 1 entry');
+    expect(hidden).toContain('aria-label="Filter ideas by tag"');
+    expect(hidden).toContain('>api<');
+    expect(hidden).not.toContain('>ux<');
+    expect(hidden.match(/data-filter="ideas"[^>]*>Ideas<span[^>]*>1<\/span>/)).not.toBeNull();
 
     const shown = renderWithActions(entries, { showCleared: true });
     expect(shown).toContain('Done idea');
@@ -701,6 +727,10 @@ describe('structured note lines and idea actions', () => {
     expect(shown).toContain('Dropped: Not now');
     expect(shown).toContain('>Done<');
     expect(shown).toContain('>Dropped<');
+    expect(shown).toContain('Done &amp; dropped');
+    expect(shown).toContain('>ux<');
+    expect(shown).toContain('3 of 3 entries');
+    expect(shown.indexOf('Open idea')).toBeLessThan(shown.indexOf('Done idea'));
     expect(shown.match(/role="radiogroup"/g)).toHaveLength(2);
   });
 });
