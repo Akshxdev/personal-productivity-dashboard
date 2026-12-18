@@ -2,7 +2,9 @@ import {
   MAX_BACKLOG_NOTE_LENGTH,
   MAX_DROP_REASON_LENGTH,
   ageDays,
+  firstFreeSlot,
 } from '../service/backlog.mjs';
+import { minutesSinceDayStart } from '../service/day.mjs';
 import type { BacklogItem, BacklogPayload } from './api';
 import { DAY_MINUTES, SNAP_MINUTES, minutesAtOffset, snapMinutes } from './blocks';
 
@@ -105,6 +107,53 @@ export function replaceBacklogItem(
     ? items.map((item) => (item.id === updated.id ? updated : item))
     : [...items, updated];
   return sortBacklog(next);
+}
+
+
+/** The block window the default-slot rule reads: active rows only. */
+export interface BacklogSlotBlock {
+  startMin: number;
+  endMin: number;
+  interrupted?: boolean;
+}
+
+export interface DefaultBacklogStartInput {
+  item: Pick<BacklogItem, 'cause' | 'startMin' | 'endMin'>;
+  /** The day the form will schedule onto. */
+  targetDay: string;
+  /** The day the panel treats as today. */
+  today: string;
+  now: Date;
+  /** Blocks on `targetDay`; interrupted rows are ignored. */
+  blocks: readonly BacklogSlotBlock[];
+}
+
+/**
+ * The start time the Schedule form opens on. A missed item keeps its original
+ * start when that is still ahead on today and free. An interrupted item, a
+ * start already past on today, or a slot that overlaps an active block moves
+ * to the first free grid slot at or after now on today (from the start of the
+ * day on another date), using the service's own `firstFreeSlot` rule. If the
+ * day has no room, the original start stays so the person can pick another day.
+ */
+export function defaultBacklogStart(input: DefaultBacklogStartInput): number {
+  const { item, targetDay, today, now, blocks } = input;
+  const duration = item.endMin - item.startMin;
+  if (!Number.isFinite(duration) || duration <= 0) return item.startMin;
+
+  const active = blocks.filter((block) => !block.interrupted);
+  const isToday = targetDay === today;
+  const nowMin = isToday ? minutesSinceDayStart(now) : 0;
+  const candidateEnd = item.startMin + duration;
+  const overlapsActive = active.some(
+    (block) => item.startMin < block.endMin && block.startMin < candidateEnd,
+  );
+  const staleOnToday =
+    isToday && (item.cause === 'interrupted' || item.startMin < nowMin);
+  if (!staleOnToday && !overlapsActive) return item.startMin;
+
+  const slot = firstFreeSlot(active, duration, isToday ? nowMin : 0);
+  return slot ?? item.startMin;
 }
 
 /**

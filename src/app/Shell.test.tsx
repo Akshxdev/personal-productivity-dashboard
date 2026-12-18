@@ -1324,6 +1324,63 @@ describe('the Shell keyboard guard and Escape ladder', () => {
   });
 });
 
+describe('interrupted blocks on the Day surface', () => {
+  it('counts and draws only active blocks, leaving the interrupted row to worked minutes', () => {
+    const today = dayOf(new Date());
+    const base = {
+      taskId: null,
+      ideaId: null,
+      day: today,
+      conflict: false,
+      plannedMinutes: 60,
+      workedMinutes: 0,
+      coverage: null,
+      outcome: null,
+    };
+    const snapshot = {
+      payload: {
+        date: today,
+        dayStart: `${today}T00:00:00.000Z`,
+        dayEnd: `${today}T23:59:59.000Z`,
+        blocks: [
+          {
+            ...base,
+            id: 'urgent',
+            startMin: 570,
+            endMin: 630,
+            title: 'Urgent call',
+            urgent: true,
+          },
+          {
+            ...base,
+            id: 'displaced',
+            startMin: 570,
+            endMin: 630,
+            title: 'Parked work',
+            interrupted: true,
+          },
+        ],
+        sessions: [],
+        openSession: null,
+        sealed: false,
+        markedOff: false,
+        stats: { plannedMinutes: 60, workedMinutes: 0 },
+        generatedAt: new Date().toISOString(),
+      },
+      fetchedAt: new Date().toISOString(),
+    };
+    const html = renderShell(1280, {
+      ...SEEN,
+      'ppd.snapshot': JSON.stringify(snapshot),
+    });
+
+    expect(html).toContain('1 block');
+    expect(html).not.toContain('2 blocks');
+    expect(html).toContain('Urgent call');
+    expect(html).not.toContain('Parked work');
+  });
+});
+
 describe('explicit Off day on the Day surface', () => {
   it('offers a quiet Mark off pill on an unsealed normal day', () => {
     const html = renderShell(1280, SEEN);

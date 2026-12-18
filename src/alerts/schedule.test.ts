@@ -114,6 +114,17 @@ describe('scheduleDay', () => {
   it('does not read a malformed day start as midnight', () => {
     expect(scheduleDay({ blocks: [block], dayStart: 'not-a-day', session: null })).toEqual([]);
   });
+
+  it('omits a block that interruption sent to the backlog', () => {
+    const displaced: AlertBlock = { ...block, id: 'displaced', interrupted: true };
+    const scheduled = scheduleDay({
+      blocks: [block, displaced],
+      dayStart: DAY_START,
+      session: null,
+    });
+
+    expect(scheduled.map((alert) => alert.blockId)).toEqual([block.id, block.id]);
+  });
 });
 
 describe('the ticker', () => {
@@ -253,6 +264,26 @@ describe('the ticker', () => {
         sealed: true,
       }),
     ).toEqual({ fired: [], catchUp: null });
+  });
+
+  it('does not announce an interrupted block as under way on the first tick', () => {
+    const displaced: AlertBlock = {
+      ...block,
+      id: 'displaced',
+      startMin: 9 * 60,
+      endMin: 10 * 60,
+      interrupted: true,
+    };
+    const ticker = createTicker(memoryStore());
+    const result = ticker.tick({
+      blocks: [displaced],
+      dayStart: DAY_START,
+      session: null,
+      now: at(9, 30),
+    });
+
+    expect(result.fired).toEqual([]);
+    expect(result.catchUp).toBeNull();
   });
 
   it('waits for the day to be known before spending the catch-up', () => {

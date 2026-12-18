@@ -157,6 +157,32 @@ describe('the grid a screen reader is given', () => {
   });
 });
 
+describe('interrupted blocks stay off the timeline', () => {
+  it('does not render an interrupted block or share its column with the active block', () => {
+    const html = render({
+      blocks: [
+        block({ id: 'displaced', title: 'Parked work', startMin: 1110, endMin: 1170, interrupted: true }),
+        block({ id: 'urgent', title: 'Urgent call', startMin: 1110, endMin: 1170, urgent: true }),
+      ],
+    });
+
+    expect(html).toContain('Urgent call');
+    expect(html).not.toContain('Parked work');
+    expect(html).not.toContain('block-conflict');
+    expect(html).not.toContain('data-conflict="true"');
+    const article = html.match(/<article[^>]*class="block"[^>]*>/)?.[0] ?? '';
+    expect(article).toContain('left:calc(0% + 1px)');
+    expect(article).toContain('width:calc(100% - 2px)');
+  });
+
+  it('treats a day whose only rows are interrupted as empty', () => {
+    const html = render({ blocks: [block({ id: 'displaced', title: 'Parked work', interrupted: true })] });
+
+    expect(html).toContain('No blocks yet');
+    expect(html).not.toContain('Parked work');
+  });
+});
+
 /** The file's own source, for the wiring that only a browser could exercise. */
 const gridSource =
   (import.meta.glob('./DayGrid.tsx', {
@@ -216,7 +242,7 @@ describe('the timeline editor', () => {
   it('previews a drag as a ghost and never moves the block before the answer', () => {
     // The ghost is a separate layer; the block stays at the record's range.
     expect(gridSource).toContain('block-ghost');
-    expect(gridSource).toContain('withPendingPatches(blocks, pending)');
+    expect(gridSource).toContain('withPendingPatches(activeBlocks, pending)');
     expect(gridSource).not.toContain('drag && drag.id === block.id');
   });
 
@@ -237,7 +263,7 @@ describe('the timeline editor', () => {
   it('names a fresh draft overlap instead of hiding it, and still creates it', () => {
     const body = handlerBody(gridSource, 'commitDraft');
 
-    expect(body).toContain('overlapsOf(target, blocks)');
+    expect(body).toContain('overlapsOf(target, activeBlocks)');
     expect(body).toContain('both are marked');
     expect(body.indexOf('await onCreate')).toBeLessThan(body.indexOf('both are marked'));
   });

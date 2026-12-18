@@ -50,6 +50,9 @@ browser proofs:
   day guard, Activity Log sentence, and month/week marks.
 - `stitch-edge-cases.spec.ts` — drag/resize/Escape on the Day grid, drag to
   backlog, populated rails without scrollbars, habits modal and backlog detail.
+- `urgent-backlog.spec.ts` — urgent interruption sent to the backlog: the
+  interrupted row leaves the timeline, alerts and block count, and the backlog
+  reschedule form defaults to a free non-overlapping slot (#101).
 
 ## Run it
 

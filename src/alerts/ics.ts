@@ -260,7 +260,7 @@ function zoneMidnight(day: string, formatter: Intl.DateTimeFormat): number | nul
 }
 
 /** The part of a block a calendar event needs. */
-export type IcsBlock = Pick<DayBlock, 'id' | 'title' | 'startMin' | 'endMin'>;
+export type IcsBlock = Pick<DayBlock, 'id' | 'title' | 'startMin' | 'endMin' | 'interrupted'>;
 
 export interface IcsDay {
   /** `YYYY-MM-DD`, the day the blocks are projected on. */
@@ -387,6 +387,7 @@ export function buildSnapshot(input: {
   const events: { start: number; lines: string[] }[] = [];
   for (const day of input.days) {
     for (const block of day.blocks) {
+      if (block.interrupted) continue;
       const window = blockWindow(day.day, block, formatter);
       if (window === null) continue;
       events.push({

@@ -44,7 +44,7 @@ export const ALERT_LEDGER_KEY = 'ppd.alerts.page-ledger';
 export const ALERT_SETTINGS_KEY = 'ppd.alerts.page-settings';
 
 /** The part of a block an alert needs. It is the shape the day view draws. */
-export type AlertBlock = Pick<DayBlock, 'id' | 'title' | 'startMin' | 'endMin'>;
+export type AlertBlock = Pick<DayBlock, 'id' | 'title' | 'startMin' | 'endMin' | 'interrupted'>;
 
 export type AlertType = 'block-start' | 'block-end' | 'session-checkin';
 
@@ -112,6 +112,7 @@ export function scheduleDay(input: ScheduleInput): ScheduledAlert[] {
   const scheduled: ScheduledAlert[] = [];
 
   for (const block of input.blocks) {
+    if (block.interrupted) continue;
     const title = block.title;
     scheduled.push({
       type: 'block-start',
@@ -136,7 +137,9 @@ export function scheduleDay(input: ScheduleInput): ScheduledAlert[] {
   const session = input.session;
   if (session) {
     const started = instant(session.startedAt);
-    const block = input.blocks.find((candidate) => candidate.id === session.blockId);
+    const block = input.blocks.find(
+      (candidate) => candidate.id === session.blockId && !candidate.interrupted,
+    );
     if (started !== null && block) {
       const blockStart = minutesAfter(dayStartMs, block.startMin);
       const blockEnd = minutesAfter(dayStartMs, block.endMin);
@@ -282,6 +285,7 @@ function caughtUpBlock(
 ): AlertBlock | null {
   let found: AlertBlock | null = null;
   for (const block of blocks) {
+    if (block.interrupted) continue;
     const start = minutesAfter(dayStartMs, block.startMin);
     const end = minutesAfter(dayStartMs, block.endMin);
     if (start <= now - DUE_WINDOW_MS && end > now) {

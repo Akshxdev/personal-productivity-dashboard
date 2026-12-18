@@ -30,7 +30,9 @@ import type { BacklogItem } from './api';
 import {
   backlogDropSlot,
   backlogSummaryLabel,
+  defaultBacklogStart,
   formatAge,
+  type BacklogSlotBlock,
   type BacklogWriteResult,
 } from './backlog';
 import {
@@ -175,6 +177,8 @@ export interface BacklogPanelProps {
   now: Date;
   /** The day the schedule form starts on. */
   today: string;
+  /** Blocks on `today`, used to pick a free default start slot. */
+  blocks?: readonly BacklogSlotBlock[] | undefined;
   open: boolean;
   /** A block is being dragged over the backlog; the panel is the drop target. */
   dropActive?: boolean;
@@ -214,6 +218,7 @@ export function BacklogPanel({
   status,
   now,
   today,
+  blocks = [],
   open,
   dropActive = false,
   onToggle,
@@ -437,6 +442,7 @@ export function BacklogPanel({
                               item={item}
                               now={now}
                               today={today}
+                              blocks={blocks}
                               onNote={onNote}
                               onReschedule={onReschedule}
                               onDrop={onDrop}
@@ -493,6 +499,7 @@ export function BacklogPanel({
                           item={activeItem}
                           now={now}
                           today={today}
+                          blocks={blocks}
                           onNote={onNote}
                           onReschedule={onReschedule}
                           onDrop={onDrop}
@@ -543,6 +550,7 @@ export function BacklogPanel({
                     item={item}
                     now={now}
                     today={today}
+                    blocks={blocks}
                     onNote={onNote}
                     onReschedule={onReschedule}
                     onDrop={onDrop}
@@ -681,6 +689,7 @@ function BacklogRow({
   item,
   now,
   today,
+  blocks,
   onNote,
   onReschedule,
   onDrop,
@@ -698,6 +707,7 @@ function BacklogRow({
   item: BacklogItem;
   now: Date;
   today: string;
+  blocks: readonly BacklogSlotBlock[];
   onNote: (
     id: string,
     note: string,
@@ -725,13 +735,26 @@ function BacklogRow({
   const [noteConflict, setNoteConflict] = useState<string | null>(null);
   const [noteBusy, setNoteBusy] = useState(false);
   const [day, setDay] = useState(today);
-  const [start, setStart] = useState(formatDayMinutes(item.startMin));
-  const prevStartMin = useRef(item.startMin);
+  const defaultStart = defaultBacklogStart({
+    item,
+    targetDay: day,
+    today,
+    now,
+    blocks: day === today ? blocks : [],
+  });
+  const [start, setStart] = useState(formatDayMinutes(defaultStart));
+  const startEdited = useRef(false);
+  const previousItemKey = useRef(`${item.id}:${item.startMin}`);
   useEffect(() => {
-    if (prevStartMin.current === item.startMin) return;
-    prevStartMin.current = item.startMin;
-    setStart(formatDayMinutes(item.startMin));
-  }, [item.startMin]);
+    const key = `${item.id}:${item.startMin}`;
+    if (previousItemKey.current !== key) {
+      previousItemKey.current = key;
+      startEdited.current = false;
+    } else if (startEdited.current) {
+      return;
+    }
+    setStart(formatDayMinutes(defaultStart));
+  }, [defaultStart, item.id, item.startMin]);
   const [dropOpen, setDropOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<VerbError | null>(null);
@@ -1302,6 +1325,7 @@ function BacklogRow({
                         : `backlog-day-${item.id}-keys`
                     }
                     onChange={(event) => {
+                      startEdited.current = true;
                       setStart(event.target.value);
                       if (error) setError(null);
                     }}
@@ -1317,6 +1341,7 @@ function BacklogRow({
                       className="backlog-time-chip"
                       data-active={start === slot ? 'true' : undefined}
                       onClick={() => {
+                        startEdited.current = true;
                         setStart(slot);
                         if (error) setError(null);
                       }}

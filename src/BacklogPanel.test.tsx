@@ -63,15 +63,26 @@ function render(
     open?: boolean;
     status?: 'ok' | 'loading' | 'offline';
     dropActive?: boolean;
+    today?: string;
+    now?: Date;
+    blocks?: readonly { startMin: number; endMin: number; interrupted?: boolean }[];
   } = {},
 ): string {
-  const { open = false, status = 'ok', dropActive = false } = options;
+  const {
+    open = false,
+    status = 'ok',
+    dropActive = false,
+    today = '2026-12-10',
+    now = NOW,
+    blocks = [],
+  } = options;
   return renderToStaticMarkup(
     <BacklogPanel
       items={items}
       status={status}
-      now={NOW}
-      today="2026-12-10"
+      now={now}
+      today={today}
+      blocks={blocks}
       open={open}
       dropActive={dropActive}
       onToggle={() => undefined}
@@ -226,6 +237,56 @@ describe('an item in the open queue', () => {
     const words = text(render([], { open: true }));
     expect(words).toContain('Queue clear.');
     expect(words).toContain('Nothing is waiting');
+  });
+});
+
+describe('the default reschedule slot', () => {
+  const TODAY = '2026-12-16';
+  const AT_0930 = new Date(2026, 11, 16, 9, 30, 0);
+
+  it('moves an interrupted item off the urgent slot to the next free slot', () => {
+    const html = render(
+      [item({ cause: 'interrupted', day: TODAY, startMin: 570, endMin: 630 })],
+      {
+        open: true,
+        today: TODAY,
+        now: AT_0930,
+        blocks: [
+          { startMin: 570, endMin: 630 },
+          { startMin: 570, endMin: 630, interrupted: true },
+        ],
+      },
+    );
+
+    expect(html).toMatch(/id="backlog-start-backlog-1"[^>]*value="10:30"/);
+  });
+
+  it('keeps a future non-overlapping start for a missed item', () => {
+    const html = render(
+      [item({ cause: 'missed', day: TODAY, startMin: 600, endMin: 660 })],
+      {
+        open: true,
+        today: TODAY,
+        now: AT_0930,
+        blocks: [],
+      },
+    );
+
+    expect(html).toMatch(/id="backlog-start-backlog-1"[^>]*value="10:00"/);
+  });
+
+  it('keeps the original start when the day is full', () => {
+    const html = render(
+      [item({ cause: 'interrupted', day: TODAY, startMin: 570, endMin: 630 })],
+      {
+        open: true,
+        today: TODAY,
+        now: AT_0930,
+        blocks: [{ startMin: 0, endMin: 1440 }],
+      },
+    );
+
+    expect(html).toMatch(/id="backlog-start-backlog-1"[^>]*value="09:30"/);
   });
 });
 
