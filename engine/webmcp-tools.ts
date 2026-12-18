@@ -485,14 +485,35 @@ async function dropIdea(router: WebMcpRouter, args: Args): Promise<ToolReply> {
 /* Notes                                                               */
 /* ------------------------------------------------------------------ */
 
+async function listNotes(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+  const day = optionalDay(args)
+  const path = day === undefined ? '/api/notes' : `/api/notes?day=${encodeURIComponent(day)}`
+  return call(router, 'GET', path)
+}
+
 async function getNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+  if (args.noteId !== undefined) {
+    const noteId = requireId(args, 'noteId')
+    return call(router, 'GET', `/api/notes/items/${encodeURIComponent(noteId)}`)
+  }
   const day = requireDay(args)
   return call(router, 'GET', `/api/notes/${encodeURIComponent(day)}`)
 }
 
-async function setNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+async function createNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
   const day = requireDay(args)
   const markdown = requireString(args, 'markdown')
+  const title = optionalString(args, 'title')
+  return call(router, 'POST', '/api/notes', {
+    day,
+    markdown,
+    ...(title !== undefined ? { title } : {}),
+  })
+}
+
+async function setNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+  const markdown = requireString(args, 'markdown')
+  const title = optionalString(args, 'title')
   if (!Object.prototype.hasOwnProperty.call(args, 'baseUpdatedAt')) {
     invalid(
       'baseUpdatedAt is required so a stale write cannot overwrite a newer note; call get_note and pass its updatedAt, or null for a new note.',
@@ -502,17 +523,29 @@ async function setNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
   if (baseUpdatedAt !== null && typeof baseUpdatedAt !== 'string') {
     invalid('baseUpdatedAt must be a string or null.')
   }
+  if (args.noteId !== undefined) {
+    const noteId = requireId(args, 'noteId')
+    return call(router, 'PUT', `/api/notes/items/${encodeURIComponent(noteId)}`, {
+      markdown,
+      ...(title !== undefined ? { title } : {}),
+      baseUpdatedAt,
+    })
+  }
+  const day = requireDay(args)
   return call(router, 'PUT', `/api/notes/${encodeURIComponent(day)}`, {
     markdown,
+    ...(title !== undefined ? { title } : {}),
     baseUpdatedAt,
   })
 }
 
 async function appendNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
-  const day = requireDay(args)
   const text = requireString(args, 'text')
   if (text.length === 0) invalid('text must be a non-empty string.')
-  const path = `/api/notes/${encodeURIComponent(day)}`
+  const byId = args.noteId !== undefined
+  const path = byId
+    ? `/api/notes/items/${encodeURIComponent(requireId(args, 'noteId'))}`
+    : `/api/notes/${encodeURIComponent(requireDay(args))}`
   const current = await call(router, 'GET', path)
   if (current.status < 200 || current.status >= 300) return current
   if (!isRecord(current.body) || typeof current.body.markdown !== 'string') {
@@ -531,6 +564,30 @@ async function appendNote(router: WebMcpRouter, args: Args): Promise<ToolReply> 
         ? `${markdown}${text}`
         : `${markdown}\n${text}`
   return call(router, 'PUT', path, { markdown: next, baseUpdatedAt })
+}
+
+async function deleteNote(router: WebMcpRouter, args: Args): Promise<ToolReply> {
+  if (args.noteId !== undefined) {
+    const noteId = requireId(args, 'noteId')
+    return call(router, 'DELETE', `/api/notes/items/${encodeURIComponent(noteId)}`)
+  }
+  const day = requireDay(args)
+  const listed = await call(router, 'GET', `/api/notes?day=${encodeURIComponent(day)}`)
+  if (listed.status < 200 || listed.status >= 300) return listed
+  if (!isRecord(listed.body) || !Array.isArray(listed.body.notes)) {
+    return {
+      status: 500,
+      body: { error: 'notes_unreadable', detail: 'The notes for the day could not be read.' },
+    }
+  }
+  const first = listed.body.notes[0]
+  if (!isRecord(first) || typeof first.id !== 'string') {
+    return {
+      status: 404,
+      body: { error: 'not_found', detail: 'No note for that date.' },
+    }
+  }
+  return call(router, 'DELETE', `/api/notes/items/${encodeURIComponent(first.id)}`)
 }
 
 /* ------------------------------------------------------------------ */
@@ -936,27 +993,55 @@ const CATALOG: readonly ToolDefinition[] = [
     run: dropIdea,
   },
   {
+    name: 'list_notes',
+    description:
+      'List notes newest day first and newest createdAt first within a day, with id, date, title, markdown, createdAt and updatedAt. Optionally filter to one day.',
+    inputSchema: schema({ day: dayProperty }),
+    readOnly: true,
+    run: listNotes,
+  },
+  {
     name: 'get_note',
     description:
-      "Read one date's markdown note, including its updatedAt version for CAS-guarded writes.",
-    inputSchema: schema({ day: dayProperty }, ['day']),
+      "Read one note by noteId, or the latest markdown note on a day (legacy day shape), including its updatedAt version for CAS-guarded writes.",
+    inputSchema: schema({
+      day: dayProperty,
+      noteId: idProperty('The note id from list_notes or create_note.'),
+    }),
     readOnly: true,
     run: getNote,
   },
   {
-    name: 'set_note',
+    name: 'create_note',
     description:
-      'Replace one date\'s markdown note. baseUpdatedAt is required: pass the updatedAt from get_note (or null for a never-written note). A stale version returns note_conflict (409).',
+      'Create a new independent markdown note on a day, with an optional title. Returns the new note with its id and updatedAt.',
     inputSchema: schema(
       {
         day: dayProperty,
+        title: { type: 'string', maxLength: 200 },
+        markdown: { type: 'string', maxLength: 20000 },
+      },
+      ['day', 'markdown'],
+    ),
+    readOnly: false,
+    run: createNote,
+  },
+  {
+    name: 'set_note',
+    description:
+      'Replace one note\'s markdown (and optional title) by noteId, or the latest note on a day (passing null baseUpdatedAt creates a day-keyed note). baseUpdatedAt is required: pass the updatedAt from get_note. A stale version returns note_conflict (409).',
+    inputSchema: schema(
+      {
+        noteId: idProperty('The note id from list_notes or create_note.'),
+        day: dayProperty,
+        title: { type: 'string', maxLength: 200 },
         markdown: { type: 'string', maxLength: 20000 },
         baseUpdatedAt: {
           type: ['string', 'null'],
           description: 'The updatedAt you read, or null for a new note.',
         },
       },
-      ['day', 'markdown', 'baseUpdatedAt'],
+      ['markdown', 'baseUpdatedAt'],
     ),
     readOnly: false,
     run: setNote,
@@ -964,16 +1049,30 @@ const CATALOG: readonly ToolDefinition[] = [
   {
     name: 'append_note',
     description:
-      "Append text to one date's markdown note using its current updatedAt as the baseUpdatedAt CAS guard. Returns note_conflict (409) if the note changed first.",
+      "Append text to one note's markdown (by noteId, or the latest note on a day) using its current updatedAt as the baseUpdatedAt CAS guard. Returns note_conflict (409) if the note changed first.",
     inputSchema: schema(
       {
+        noteId: idProperty('The note id from list_notes or create_note.'),
         day: dayProperty,
         text: { type: 'string', minLength: 1 },
       },
-      ['day', 'text'],
+      ['text'],
     ),
     readOnly: false,
     run: appendNote,
+  },
+  {
+    name: 'delete_note',
+    description:
+      'Delete one note and its checkbox state by noteId (or the newest note on a day). Destructive: the deletion is recorded as a note_deleted event in the log.',
+    inputSchema: schema({
+      noteId: idProperty('The note id to delete.'),
+      day: dayProperty,
+    }),
+    readOnly: false,
+    destructive: true,
+    confirm: 'Delete this note? The deletion is recorded in the log.',
+    run: deleteNote,
   },
   {
     name: 'query_log',

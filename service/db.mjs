@@ -67,6 +67,7 @@ function openNodeDb(filePath) {
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 2000;');
+  prepareLegacyNotes(db);
   db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   migrate(db);
 
@@ -99,6 +100,7 @@ function openSqlJsDb(filePath) {
   });
 
   db.exec('PRAGMA foreign_keys = ON;');
+  prepareLegacyNotes(db);
   db.exec(readFileSync(SCHEMA_PATH, 'utf8'));
   migrate(db);
 
@@ -137,6 +139,108 @@ function hasColumn(db, table, column) {
   // The table names here are constants, never user input.
   const rows = db.prepare(`PRAGMA table_info(${table})`).all();
   return rows.some((row) => String(row.name) === column);
+}
+
+/**
+ * @param {ServiceDb} db
+ * @param {string} table
+ * @returns {boolean}
+ */
+function hasTable(db, table) {
+  const row = db
+    .prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table);
+  return row !== undefined && row !== null;
+}
+
+/**
+ * ADR 0009: v8 keyed notes and note_checks by `day`. schema.sql creates the
+ * v9 tables with `CREATE TABLE IF NOT EXISTS`, which cannot change an older
+ * table, and its `notes_day_created` index needs the new columns. Rename the
+ * legacy tables aside before schema.sql runs; migrate() then copies their rows
+ * into the v9 tables inside one transaction. Renaming happens atomically, and
+ * a interrupted migration leaves the legacy table for the next boot.
+ *
+ * @param {ServiceDb} db
+ */
+function prepareLegacyNotes(db) {
+  const legacyNotes = hasTable(db, 'notes') && !hasColumn(db, 'notes', 'id');
+  const legacyChecks = hasTable(db, 'note_checks') && !hasColumn(db, 'note_checks', 'note_id');
+  if (!legacyNotes && !legacyChecks) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (legacyNotes) {
+      db.exec('ALTER TABLE notes RENAME TO notes_legacy_v8');
+    }
+    if (legacyChecks) {
+      db.exec('ALTER TABLE note_checks RENAME TO note_checks_legacy_v8');
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // The transaction was already closed; the original error is the useful one.
+    }
+    throw error;
+  }
+}
+
+/**
+ * Copy the v8 notes and checkbox ticks into the v9 tables. Each old day-keyed
+ * note keeps its old day as its new id (deterministic, and matching how a
+ * replayed legacy `note_written` event rebuilds it), title '', created_at
+ * equal to updated_at, and note_checks re-keyed from day to note_id. Runs in
+ * one transaction and is safe to retry.
+ *
+ * @param {ServiceDb} db
+ */
+function migrateLegacyNotes(db) {
+  const legacyNotes = hasTable(db, 'notes_legacy_v8');
+  const legacyChecks = hasTable(db, 'note_checks_legacy_v8');
+  if (!legacyNotes && !legacyChecks) return;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (legacyNotes) {
+      const rows = db
+        .prepare('SELECT day, markdown, updated_at FROM notes_legacy_v8')
+        .all();
+      const insert = db.prepare(
+        `INSERT OR IGNORE INTO notes (id, day, title, markdown, created_at, updated_at)
+         VALUES (?, ?, '', ?, ?, ?)`,
+      );
+      for (const row of rows) {
+        const day = String(row.day);
+        const updatedAt = String(row.updated_at);
+        insert.run(day, day, String(row.markdown), updatedAt, updatedAt);
+      }
+    }
+    if (legacyChecks) {
+      const rows = db
+        .prepare('SELECT day, check_key, checked FROM note_checks_legacy_v8')
+        .all();
+      const insert = db.prepare(
+        `INSERT INTO note_checks (note_id, check_key, checked)
+         VALUES (?, ?, ?)
+         ON CONFLICT (note_id, check_key) DO UPDATE SET checked = excluded.checked`,
+      );
+      for (const row of rows) {
+        insert.run(String(row.day), String(row.check_key), Number(row.checked));
+      }
+    }
+    if (legacyNotes) db.exec('DROP TABLE notes_legacy_v8');
+    if (legacyChecks) db.exec('DROP TABLE note_checks_legacy_v8');
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // The transaction was already closed; the original error is the useful one.
+    }
+    throw error;
+  }
 }
 
 /**
@@ -279,6 +383,7 @@ function migrate(db) {
   addIdeasQueueColumns(db);
   backfillQueueOrder(db);
   movePickedIdeaIds(db);
+  migrateLegacyNotes(db);
 }
 
 /**

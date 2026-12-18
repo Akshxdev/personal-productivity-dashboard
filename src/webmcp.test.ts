@@ -133,7 +133,7 @@ describe('the WebMCP page bridge feature gate', () => {
     vi.stubGlobal('document', { modelContext: doc.context });
     vi.stubGlobal('navigator', {});
     const cleanupDoc = await installWebMcp({ port: docPort.port });
-    expect(doc.registered).toHaveLength(31);
+    expect(doc.registered).toHaveLength(34);
     cleanupDoc();
 
     const nav = fakeContext();
@@ -141,7 +141,7 @@ describe('the WebMCP page bridge feature gate', () => {
     vi.stubGlobal('document', {});
     vi.stubGlobal('navigator', { modelContext: nav.context });
     const cleanupNav = await installWebMcp({ port: navPort.port });
-    expect(nav.registered).toHaveLength(31);
+    expect(nav.registered).toHaveLength(34);
     cleanupNav();
   });
 });
@@ -151,7 +151,7 @@ describe('the WebMCP page bridge registration', () => {
     const { context, registered } = fakeContext();
     const { port } = toolListPort();
     const cleanup = await installWebMcp({ context, port });
-    expect(registered).toHaveLength(31);
+    expect(registered).toHaveLength(34);
 
     const readTool = toolNamed(registered, 'get_day_plan');
     expect(readTool.annotations).toEqual({
@@ -439,7 +439,7 @@ describe('the opt-in WebMCP bridge lifecycle', () => {
     vi.stubGlobal('window', dom.win);
 
     const cleanup = await enableWebMcpBridge({ port });
-    expect(registered).toHaveLength(31);
+    expect(registered).toHaveLength(34);
     expect(posted.filter((message) => message.type === 'webmcp-list')).toHaveLength(1);
     expect(dom.appendedScripts).toHaveLength(1);
     expect(dom.appendedScripts[0]?.src).toBe('./webmcp-relay/polyfill.js');
@@ -484,7 +484,7 @@ describe('the opt-in WebMCP bridge lifecycle', () => {
 
     await enableWebMcpBridge({ port });
     expect(dom.appendedScripts).toHaveLength(0);
-    expect(native.registered).toHaveLength(31);
+    expect(native.registered).toHaveLength(34);
     expect(getWebMcpBridgeMode()).toBe('native');
     expect(dom.body.children.filter((child) => child.tagName === 'IFRAME')).toHaveLength(1);
     disableWebMcpBridge();
