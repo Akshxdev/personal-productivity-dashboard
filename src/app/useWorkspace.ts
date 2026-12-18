@@ -85,6 +85,7 @@ import { applyTick, replaceHabit, type HabitWriteResult } from '../habits';
 import { newInterruptId } from '../interrupt';
 import type { MinuteRange } from '../blocks';
 import {
+  pickSlotForToday,
   replaceIdea,
   sortIdeas,
   type IdeaListWriteResult,
@@ -1755,14 +1756,18 @@ export function useWorkspace() {
   );
 
   // Picking an idea names the day it lands on. The day view always picks onto
-  // the day it shows; the week board picks onto the column the person chose.
+  // the day it shows; the week board and Cadence pick onto the day they name.
+  // A present slot may be supplied; without one the service chooses from 09:00.
   const pickIdeaOn = useCallback(
-    async (id: string, day: string): Promise<IdeaWriteResult> => {
+    async (id: string, day: string, startMin?: number): Promise<IdeaWriteResult> => {
       mutated.current = true;
       writeSeq.current += 1;
       const ideaSeq = ideaWriteSeq.current.get(id) ?? 0;
       try {
-        const picked = await pickIdeaRequest(id, { day });
+        const picked = await pickIdeaRequest(id, {
+          day,
+          ...(startMin === undefined ? {} : { startMin }),
+        });
         if ((ideaWriteSeq.current.get(id) ?? 0) === ideaSeq) {
           setIdeas((previous) => replaceIdea(previous ?? [], picked.idea));
         }
@@ -1790,9 +1795,46 @@ export function useWorkspace() {
     [displayedDay, ensureIdeasRead, updateBlocks],
   );
 
+  // Scheduling for today never lands in a past slot: read today's blocks and
+  // pick the first free 30-minute window at or after max(09:00, the next
+  // quarter hour). A full day is refused with a sentence naming the way out.
   const handlePickIdea = useCallback(
-    (id: string) => pickIdeaOn(id, displayedDay),
-    [displayedDay, pickIdeaOn],
+    async (
+      id: string,
+      options?: { day?: string; startMin?: number },
+    ): Promise<IdeaWriteResult> => {
+      const day = options?.day ?? displayedDay;
+      if (options?.startMin !== undefined) {
+        return pickIdeaOn(id, day, options.startMin);
+      }
+      if (day !== today) return pickIdeaOn(id, day);
+      try {
+        const dayPlan = await fetchDay(day);
+        if (dayPlan.sealed || dayPlan.markedOff) return pickIdeaOn(id, day);
+        const startMin = pickSlotForToday({
+          day,
+          today,
+          now: new Date(),
+          blocks: dayPlan.blocks,
+        });
+        if (startMin === null) {
+          return {
+            ok: false,
+            detail: 'No free 30-minute slot left today. Try Tomorrow.',
+          };
+        }
+        return await pickIdeaOn(id, day, startMin);
+      } catch (error) {
+        setIdeasStatus(ideaFailureStatus(error));
+        return {
+          ok: false,
+          detail: isRefused(error)
+            ? failureDetail(error, 'The idea could not be picked.')
+            : 'The service did not answer. Nothing was picked.',
+        };
+      }
+    },
+    [displayedDay, pickIdeaOn, today],
   );
 
   // A reorder is one write carrying the whole queue. The list takes the

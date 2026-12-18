@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Idea, ListedNote } from './api';
 import {
+  addIdeaTagDraft,
   appendNoteLine,
   cadenceDays,
+  cadenceIdeaQueue,
   captureIdea,
   captureNoteLine,
   countKind,
@@ -24,12 +26,15 @@ import {
   plainNoteText,
   queryWords,
   searchEntries,
+  shortDayLabel,
   sortEntries,
+  sortIdeaEntries,
   type CadenceEntry,
   type NoteVersion,
 } from './cadence';
 import cadenceSource from './cadence.ts?raw';
 import { checkboxKey } from './markdown';
+import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
 
 /**
  * The archive's rules, as pure functions: what the log holds, what a word
@@ -137,6 +142,10 @@ describe('ideaEntries', () => {
     ]);
 
     expect(entries.find((entry) => entry.id === 'picked')?.picksCount).toBe(2);
+    expect(entries.find((entry) => entry.id === 'picked')?.picks).toEqual([
+      { blockId: 'b1', day: '2026-06-14', startMin: 540, endMin: 570 },
+      { blockId: 'b2', day: '2026-06-15', startMin: 600, endMin: 630 },
+    ]);
     expect(entries.find((entry) => entry.id === 'dropped')?.dropReason).toBe(
       'No longer relevant',
     );
@@ -155,6 +164,90 @@ describe('ideaEntries', () => {
     expect(ideaExcerpt('  one\n\n  two  ')).toBe('one two');
     expect(ideaExcerpt('x'.repeat(300), 10)).toBe(`${'x'.repeat(9)}…`);
     expect(ideaExcerpt('short', 10)).toBe('short');
+  });
+});
+
+describe('the ideas queue order and its days', () => {
+  const ideas = [
+    idea({
+      id: 'fourth',
+      qOrder: 3,
+      status: 'done',
+      createdAt: '2026-06-04T09:00:00.000Z',
+    }),
+    idea({
+      id: 'second',
+      qOrder: 1,
+      status: 'open',
+      createdAt: '2026-06-02T09:00:00.000Z',
+    }),
+    idea({
+      id: 'first',
+      qOrder: 0,
+      status: 'open',
+      createdAt: '2026-06-01T09:00:00.000Z',
+    }),
+    idea({
+      id: 'third',
+      qOrder: 2,
+      status: 'open',
+      createdAt: '2026-06-10T09:00:00.000Z',
+    }),
+  ];
+  const entries = ideaEntries(ideas);
+
+  it('puts open ideas Q1 first across all days, then done and dropped ideas', () => {
+    const ordered = sortIdeaEntries(entries);
+    expect(ordered.map((entry) => entry.id)).toEqual([
+      'first',
+      'second',
+      'third',
+      'fourth',
+    ]);
+    expect(ordered.map((entry) => entry.queue)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('filters by the day an idea joined the queue without inverting Q1', () => {
+    // 2026-06-02 is a Tuesday; its week runs Monday 1 to Sunday 7 June.
+    const today = cadenceIdeaQueue(entries, { range: 'today', today: '2026-06-02' });
+    expect(today.map((entry) => entry.id)).toEqual(['second']);
+
+    const week = cadenceIdeaQueue(entries, { range: 'week', today: '2026-06-02' });
+    expect(week.map((entry) => entry.id)).toEqual(['first', 'second', 'fourth']);
+
+    const all = cadenceIdeaQueue(entries, { range: 'all', today: '2026-06-02' });
+    expect(all.map((entry) => entry.id)).toEqual(['first', 'second', 'third', 'fourth']);
+  });
+
+  it('labels a scheduled slot day deterministically and leaves bad keys alone', () => {
+    expect(shortDayLabel('2026-12-18')).toBe('Dec 18');
+    expect(shortDayLabel('2026-01-02')).toBe('Jan 2');
+    expect(shortDayLabel('not-a-day')).toBe('not-a-day');
+  });
+});
+
+describe('editing idea tags over the service limits', () => {
+  it('adds comma-separated tags, trimmed and unique by case', () => {
+    expect(addIdeaTagDraft([], ' api, ux ,, ')).toEqual({
+      ok: true,
+      tags: ['api', 'ux'],
+    });
+    expect(addIdeaTagDraft(['api'], 'API')).toEqual({
+      ok: false,
+      error: 'That tag is already here.',
+    });
+  });
+
+  it('refuses a tag over the length limit and one over the count limit', () => {
+    expect(addIdeaTagDraft([], 'x'.repeat(MAX_TAG_LENGTH + 1))).toEqual({
+      ok: false,
+      error: `A tag is at most ${MAX_TAG_LENGTH} characters.`,
+    });
+    const full = Array.from({ length: MAX_TAGS }, (_, index) => `tag-${index}`);
+    expect(addIdeaTagDraft(full, 'one-more')).toEqual({
+      ok: false,
+      error: `An idea carries at most ${MAX_TAGS} tags.`,
+    });
   });
 });
 
