@@ -84,7 +84,8 @@ function render(
       notesStatus={notesStatus}
       ideasStatus={ideasStatus}
       unsavedIds={unsavedIds}
-      onOpenDay={() => undefined}
+      onOpenDayNotes={() => undefined}
+      onOpenNoteItem={() => undefined}
       onCreateIdea={noWrite}
       onRetryIdeas={() => undefined}
       onReloadNotes={() => undefined}
@@ -112,7 +113,8 @@ function renderWithActions(
       ideasStatus="ok"
       today={options.today}
       displayedDay={options.displayedDay}
-      onOpenDay={() => undefined}
+      onOpenDayNotes={() => undefined}
+      onOpenNoteItem={() => undefined}
       onJumpToDay={options.onJumpToDay}
       onCreateIdea={noWrite}
       onPickIdea={noWrite}
@@ -141,6 +143,8 @@ describe('the archive page', () => {
     expect(html).toContain('data-layout="two"');
     expect(html).toContain('id="cadence-notes-title"');
     expect(html).toContain('id="cadence-ideas-title"');
+    expect(html).toContain('id="cadence-note-title"');
+    expect(html).toContain('Title (optional)');
     expect(html).toContain('id="cadence-note-text"');
     expect(html).toContain('id="cadence-note-day"');
     expect(html).toContain('type="date"');
@@ -179,7 +183,44 @@ describe('the archive page', () => {
     expect(html).not.toContain('1 note');
     expect(html).not.toContain('cadence-note-day-count');
     expect(html).toContain('Second day');
-    expect(html).toContain('Open the note for Tuesday, 2 June 2026');
+    expect(html).toContain('title="Open note: Second day"');
+    expect(html).toContain('Open note');
+    expect(html.match(/cadence-note-day-open/g)).toHaveLength(2);
+    expect(html).toContain('>Open notes<');
+  });
+
+  it('keeps several notes under one day heading, each card keyed by note id', () => {
+    const notes: CadenceEntry[] = [
+      {
+        kind: 'note',
+        id: 'note-a',
+        day: '2026-06-02',
+        at: '2026-06-02T09:00:00.000Z',
+        title: 'Morning',
+        text: 'First body line',
+        status: null,
+        hasTitle: true,
+      },
+      {
+        kind: 'note',
+        id: 'note-b',
+        day: '2026-06-02',
+        at: '2026-06-02T18:00:00.000Z',
+        title: 'Evening',
+        text: '## Evening\n\nSecond body',
+        status: null,
+      },
+    ];
+    const html = render(notes);
+    expect(html.match(/Tuesday, 2 June 2026/g)).toHaveLength(1);
+    expect(html).toContain('data-cadence-card="note:note-a"');
+    expect(html).toContain('data-cadence-card="note:note-b"');
+    expect(html).toContain('Morning');
+    expect(html).toContain('First body line');
+    expect(html).toContain('Evening');
+    expect(html).toContain('Second body');
+    // Older card first inside the day: newest updatedAt first.
+    expect(html.indexOf('Evening')).toBeLessThan(html.indexOf('Morning'));
   });
 
   it('sorts ideas in true queue order, Q1 first even when it is the older card', () => {
@@ -264,6 +305,7 @@ describe('the range in each column', () => {
     // The capture rows sit under the controls, in this range and every other.
     expect(html).toContain('id="cadence-note-text"');
     expect(html).toContain('id="cadence-idea-text"');
+    expect(html).toMatch(/id="cadence-note-day"[^>]*value="2026-06-02"/);
   });
 
   it('today keeps only today in either column, capture still there', () => {
@@ -767,6 +809,8 @@ describe('the archive cards keyboard', () => {
     expect(source).toContain("target.closest<HTMLElement>('[data-cadence-card]')");
     expect(source).toContain("card.dataset.cadenceKind !== 'note'");
     expect(source).toContain("action === 'toggle-done'");
+    expect(source).toContain('onOpenNoteItem?.(found.entry.id)');
+    expect(source).toContain('widenRange(notesRange, created.date, today)');
     // The search box every letter belongs to says so while focused.
     expect(source).toContain('id="cadence-search-keys"');
     expect(source).toContain('aria-describedby="cadence-search-keys"');

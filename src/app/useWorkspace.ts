@@ -24,6 +24,7 @@ import {
   duplicateBlock as duplicateBlockRequest,
   createHabit,
   createIdea,
+  createNote,
   dropBacklogItem,
   fetchBacklog,
   fetchDay,
@@ -59,6 +60,7 @@ import {
   type InterruptResolution,
   type InterruptionPrompt,
   type MonthPayload,
+  type NoteItem,
   type QueuedStart,
   type UrgentResult,
   type WeekPayload,
@@ -184,6 +186,11 @@ function queuedNotStarted(start: QueuedStart): string {
 export type DayOffWriteResult =
   | { ok: true; movedToBacklog: number }
   | { ok: false; error: string | null; detail: string; blockCount: number | null };
+
+/** The result of creating a note from the day notes sidebar. */
+export type NoteCreateResult =
+  | { ok: true; value: NoteItem }
+  | { ok: false; detail: string };
 
 /** A day with no blocks, for the first write before any read has answered. */
 function emptyPlan(day: string): DayPayload {
@@ -316,6 +323,11 @@ export function useWorkspace() {
   // month grid (ticket 09) opens a cell's note through `openNote(day)`, so the
   // drawer is not tied to the day on screen.
   const [noteDay, setNoteDay] = useState<string | null>(null);
+  // The individual note open in the centered modal, with the day it belongs
+  // to so the header can name it before the item read answers.
+  const [noteModal, setNoteModal] = useState<{ id: string; day: string | null } | null>(
+    null,
+  );
   // The log is a disclosure, closed by default: the day is the work surface.
   const [logOpen, setLogOpen] = useState(false);
   // The week is a second view of the same facts, never a second store: it reads
@@ -523,6 +535,34 @@ export function useWorkspace() {
 
   const openNote = useCallback((day: string) => {
     setNoteDay(day);
+  }, []);
+
+  const openNoteModal = useCallback((id: string, day?: string) => {
+    setNoteModal({ id, day: day ?? null });
+  }, []);
+
+  const closeNoteModal = useCallback(() => {
+    setNoteModal(null);
+  }, []);
+
+  const bumpRevision = useCallback(() => {
+    setLogRevision((revision) => revision + 1);
+  }, []);
+
+  const openNewNote = useCallback(async (day: string): Promise<NoteCreateResult> => {
+    try {
+      const created = await createNote({ day, title: '', markdown: '' });
+      setLogRevision((revision) => revision + 1);
+      setNoteModal({ id: created.id, day });
+      return { ok: true, value: created };
+    } catch (error) {
+      return {
+        ok: false,
+        detail: isRefused(error)
+          ? failureDetail(error, 'The note could not be created.')
+          : 'The service did not answer. The note was not created.',
+      };
+    }
   }, []);
 
   // The header's primary action: land on the Day (if the Week or Cadence is
@@ -2361,6 +2401,11 @@ export function useWorkspace() {
     setSessionError,
     noteDay,
     setNoteDay,
+    noteModal,
+    openNoteModal,
+    closeNoteModal,
+    openNewNote,
+    bumpRevision,
     logRevision,
     cadenceSearchRef,
     cadenceRef,

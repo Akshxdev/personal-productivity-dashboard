@@ -50,6 +50,8 @@ export const SAVE_DEBOUNCE_MS = 500;
 export interface NoteSessionView {
   load: LoadState;
   save: SaveState;
+  /** The optional plain title the editor shows (empty when unused). */
+  title: string;
   /** The text the editor shows. */
   text: string;
   /** The record's answer to the last settled write or read. */
@@ -68,8 +70,10 @@ export interface NoteSessionDeps {
   day: string;
   /** Read the record. */
   read: () => Promise<DayNote>;
-  /** Write the text and answer with the record as it now stands. */
-  write: (markdown: string) => Promise<DayNote>;
+  /** Write the text (and title, when enabled) and answer with the record. */
+  write: (markdown: string, title?: string) => Promise<DayNote>;
+  /** Track an optional plain-text title alongside the markdown body. */
+  withTitle?: boolean;
   /** The settle window for typing. Defaults to `SAVE_DEBOUNCE_MS`. */
   debounceMs?: number;
   /**
@@ -86,6 +90,7 @@ function initialView(): NoteSessionView {
   return {
     load: 'loading',
     save: 'clean',
+    title: '',
     text: '',
     note: null,
     pendingChecks: EMPTY_CHECK_HOLD,
@@ -96,6 +101,7 @@ function initialView(): NoteSessionView {
 export class NoteSession {
   private readonly deps: NoteSessionDeps;
   private readonly debounceMs: number;
+  private readonly withTitle: boolean;
   private readonly tab: string | null;
   private readonly tabKept: boolean;
   private readonly listeners = new Set<() => void>();
@@ -108,8 +114,12 @@ export class NoteSession {
   private writes = 0;
   /** The text of the newest write handed to the record. */
   private queued: string | null = null;
+  /** The title of the newest write handed to the record. */
+  private queuedTitle: string | null = null;
   /** The record's text as last acknowledged. */
   private confirmed = '';
+  /** The record's title as last acknowledged. */
+  private confirmedTitle = '';
   /**
    * The record moved away from `confirmed` while this tab held uncommitted
    * text against it. While set, no write is sent: sending it would overwrite
@@ -129,6 +139,7 @@ export class NoteSession {
   constructor(deps: NoteSessionDeps) {
     this.deps = deps;
     this.debounceMs = deps.debounceMs ?? SAVE_DEBOUNCE_MS;
+    this.withTitle = deps.withTitle === true;
     if (deps.tab !== undefined) {
       this.tab = deps.tab;
       this.tabKept = deps.tab !== null;
@@ -211,23 +222,29 @@ export class NoteSession {
       if (this.disposed) return;
 
       const folded = applyChecksToText(payload.markdown, payload.checks);
+      const recordTitle = this.withTitle ? (payload.title ?? '') : '';
       this.confirmed = folded;
+      this.confirmedTitle = recordTitle;
 
       // Someone may have typed while this read was in flight (the editor is
       // usable from the first paint). Their words win over the record's, and
       // the debounce is armed so they are written.
       const typed = this.view.text;
+      const typedTitle = this.view.title;
       const restored = restorable(stored, payload.updatedAt, folded);
       const text = typed.length > 0 ? typed : (restored ?? folded);
+      const title = this.withTitle && typedTitle.length > 0 ? typedTitle : recordTitle;
+      const clean = text === folded && title === recordTitle;
 
       this.set({
         load: 'ready',
         note: payload,
+        title,
         text,
-        save: text === folded ? 'clean' : 'dirty',
+        save: clean ? 'clean' : 'dirty',
       });
 
-      if (text === folded) {
+      if (clean) {
         // A draft whose words are the record is not a draft any more; nothing
         // unsent is lost by removing it, whoever typed it.
         if (stored.status === 'found' && stored.text === folded) {
@@ -239,7 +256,7 @@ export class NoteSession {
       // The draft is the newer thing to show, so keep it, now against this
       // record state.
       this.rememberDraft(text, payload.updatedAt);
-      if (typed.length > 0) this.arm();
+      if (typed.length > 0 || (this.withTitle && typedTitle.length > 0)) this.arm();
       this.startSettled = true;
     } catch {
       if (this.disposed) return;
@@ -248,7 +265,13 @@ export class NoteSession {
       const draft = stored.status === 'found' ? (stored.text ?? '') : '';
       const text = this.view.text.length > 0 ? this.view.text : draft;
       this.startSettled = true;
-      this.set({ load: 'unread', save: 'offline', text, note: null });
+      this.set({
+        load: 'unread',
+        save: 'offline',
+        title: this.withTitle ? this.view.title : '',
+        text,
+        note: null,
+      });
     }
   }
 
@@ -257,6 +280,13 @@ export class NoteSession {
     if (this.disposed || text === this.view.text) return;
     this.set({ text, save: this.stateForEdit(text) });
     this.rememberDraft(text, this.view.note?.updatedAt ?? null);
+    this.arm();
+  }
+
+  /** Adopt a typed title; a no-op unless the session tracks a title. */
+  adoptTitle(title: string): void {
+    if (!this.withTitle || this.disposed || title === this.view.title) return;
+    this.set({ title, save: this.stateForEdit(this.view.text, title) });
     this.arm();
   }
 
@@ -304,19 +334,22 @@ export class NoteSession {
     if (this.disposed) return;
     this.clearTimer();
     const text = this.view.text;
+    const title = this.withTitle ? this.view.title : '';
+    const differs =
+      text !== this.confirmed || (this.withTitle && title !== this.confirmedTitle);
     // A conflicted edit is refused, not written: the record holds another
     // tab's commit from this tab's base, and overwriting it with the whole
     // note would lose that commit silently.
-    if (this.conflicted && text !== this.confirmed) {
+    if (this.conflicted && differs) {
       this.set({ save: 'conflict' });
       return;
     }
     // Nothing is owed: the record already has this text and no write can still
     // change it.
-    if (text === this.confirmed && this.writes === 0) return;
+    if (!differs && this.writes === 0) return;
     // The same text is already on its way; a blur after a deadline is one write.
-    if (this.writes > 0 && this.queued === text) return;
-    void this.persist(text);
+    if (this.writes > 0 && this.queued === text && this.queuedTitle === title) return;
+    void this.persist(text, undefined, title);
   }
 
   /**
@@ -333,14 +366,19 @@ export class NoteSession {
 
     try {
       const before = this.confirmed;
+      const beforeTitle = this.confirmedTitle;
       const payload = await this.deps.read();
       if (this.disposed || this.writes > 0) return;
 
       const folded = applyChecksToText(payload.markdown, payload.checks);
+      const recordTitle = this.withTitle ? (payload.title ?? '') : '';
       // The person may have typed while this read was in flight. Their words
       // stay; the record becomes the base they belong to, and the debounce is
       // armed so they are written.
-      const typed = this.view.text !== before && this.view.text !== folded;
+      const typed = this.withTitle
+        ? !(this.view.text === before && this.view.title === beforeTitle) &&
+          !(this.view.text === folded && this.view.title === recordTitle)
+        : this.view.text !== before && this.view.text !== folded;
       // Base-version check: this tab typed against `before`. If the record
       // has moved away from that base (another tab committed from it) and
       // this tab had actually loaded a base to type against, the typed
@@ -350,7 +388,9 @@ export class NoteSession {
       // words on screen and in the draft, say conflict, and write nothing.
       // A tab that never loaded a base (the note was unreadable at open)
       // has no ancestor to protect, and its typed words keep the old path.
-      const diverged = this.view.note !== null && folded !== before;
+      const diverged =
+        this.view.note !== null &&
+        (folded !== before || (this.withTitle && recordTitle !== beforeTitle));
       if (typed && diverged) {
         this.conflicted = true;
         this.set({ load: 'ready', save: 'conflict' });
@@ -359,6 +399,7 @@ export class NoteSession {
       }
       this.conflicted = false;
       this.confirmed = folded;
+      this.confirmedTitle = recordTitle;
 
       if (typed) {
         this.set({ load: 'ready', note: payload, save: 'dirty' });
@@ -366,7 +407,13 @@ export class NoteSession {
         return;
       }
 
-      this.set({ load: 'ready', note: payload, text: folded, save: 'clean' });
+      this.set({
+        load: 'ready',
+        note: payload,
+        title: recordTitle,
+        text: folded,
+        save: 'clean',
+      });
       // This tab's draft was the old text; the record has moved on.
       this.forgetDraft();
     } catch {
@@ -386,11 +433,11 @@ export class NoteSession {
     this.listeners.clear();
   }
 
-  private stateForEdit(text: string): SaveState {
+  private stateForEdit(text: string, title: string = this.view.title): SaveState {
     // A write on its way can still change the record, so nothing on screen is
     // `clean` until it lands and no later edit is waiting.
     if (this.writes > 0) return 'saving';
-    if (text === this.confirmed) {
+    if (text === this.confirmed && (!this.withTitle || title === this.confirmedTitle)) {
       // Reverting to the record's own text ends the conflict with it: there
       // is nothing left here that would overwrite the other commit.
       this.conflicted = false;
@@ -452,7 +499,11 @@ export class NoteSession {
    * the writes land in the order the edits were made. Only the newest write may
    * paint the outcome; an older one is history by the time it answers.
    */
-  private persist(text: string, tickKey?: string): Promise<void> {
+  private persist(
+    text: string,
+    tickKey?: string,
+    title: string = this.withTitle ? this.view.title : '',
+  ): Promise<void> {
     const id = this.writeId + 1;
     this.writeId = id;
     this.writes += 1;
@@ -463,7 +514,9 @@ export class NoteSession {
     // while an earlier write was in flight) is refused instead of being
     // overwritten by this whole note.
     const expectedBase = this.queued ?? this.confirmed;
+    const expectedTitle = this.queuedTitle ?? this.confirmedTitle;
     this.queued = text;
+    this.queuedTitle = this.withTitle ? title : null;
     if (tickKey !== undefined) this.holdTick(tickKey);
     this.set({ save: 'saving' });
 
@@ -478,16 +531,19 @@ export class NoteSession {
         // tab that has loaded a base can conflict: with no loaded note
         // there is no ancestor text to diverge from.
         let currentFolded: string | null = null;
+        let currentTitle: string | null = null;
         try {
           const current = await this.deps.read();
           currentFolded = applyChecksToText(current.markdown, current.checks);
+          currentTitle = this.withTitle ? (current.title ?? '') : '';
         } catch {
           currentFolded = null;
         }
         if (
           currentFolded !== null &&
           this.view.note !== null &&
-          currentFolded !== expectedBase
+          (currentFolded !== expectedBase ||
+            (this.withTitle && currentTitle !== expectedTitle))
         ) {
           this.conflicted = true;
           if (tickKey !== undefined) this.failTick(tickKey);
@@ -498,9 +554,12 @@ export class NoteSession {
           return;
         }
 
-        const saved = await this.deps.write(text);
+        const saved = this.withTitle
+          ? await this.deps.write(text, title)
+          : await this.deps.write(text);
         this.conflicted = false;
         this.confirmed = saved.markdown;
+        this.confirmedTitle = this.withTitle ? (saved.title ?? '') : '';
 
         if (this.disposed) {
           // The drawer is gone but the write landed; its draft is the record.
@@ -515,7 +574,10 @@ export class NoteSession {
           this.set({ save: 'saving' });
           return;
         }
-        if (this.view.text === saved.markdown) {
+        if (
+          this.view.text === saved.markdown &&
+          (!this.withTitle || this.view.title === this.confirmedTitle)
+        ) {
           this.set({ save: 'clean' });
           this.forgetDraft();
         } else {
@@ -532,7 +594,10 @@ export class NoteSession {
         }
       } finally {
         this.writes -= 1;
-        if (this.queued === text) this.queued = null;
+        if (this.queued === text) {
+          this.queued = null;
+          this.queuedTitle = null;
+        }
         // A failed tick keeps its hold until a retry settles it; a landed one
         // releases it, because the text now agrees with the record.
         if (tickKey !== undefined && !this.disposed && !this.tickHold.get(tickKey)?.failed) {

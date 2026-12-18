@@ -1440,3 +1440,36 @@ describe('explicit Off day on the Day surface', () => {
     expect(css).toContain('.shell-off-toggle[aria-pressed=\'true\']');
   });
 });
+
+describe('the day notes sidebar and centered note modal wiring', () => {
+  const shell =
+    Object.entries(shellSources).find(
+      ([file]) => file.endsWith('/Shell.tsx') || file === 'Shell.tsx',
+    )?.[1] ?? '';
+  const tokens = uiSources['../ui/tokens.css'] ?? '';
+
+  it('renders the centered note modal outside the inert frame and wires Cadence note actions', () => {
+    const frameEnd = shell.indexOf('</Tabs>');
+    expect(frameEnd).toBeGreaterThan(-1);
+    expect(shell).toContain("from '../NoteModal'");
+    expect(shell.indexOf('<NoteModal')).toBeGreaterThan(frameEnd);
+    expect(shell).toContain('onOpenDayNotes={ws.openNote}');
+    expect(shell).toContain('onOpenNoteItem={ws.openNoteModal}');
+    expect(shell).toContain('onNewNote={ws.openNewNote}');
+    expect(shell).toContain('inert={ws.noteModal !== null}');
+    expect(shell).toContain('frameRef');
+    expect(shell).toContain('ws.noteModal !== null');
+    expect(tokens).toContain('--ui-note-modal-width: 680px;');
+    expect(tokens).toContain('--ui-note-modal-max-block-size: 86dvh;');
+  });
+
+  it('lets a field-owning escape handler keep one press on both capture and page shortcut paths', () => {
+    expect(shell).toContain("if (target.closest('[' + FIELD_ESCAPE_ATTR + ']')) return;");
+    expect(shell).toContain("if (target?.closest('[' + FIELD_ESCAPE_ATTR + ']')) return;");
+    // The modal and the day sidebar both own Escape, so one press closes them.
+    const modal = shellSources['../NoteModal.tsx'] ?? '';
+    const drawer = shellSources['../NoteDrawer.tsx'] ?? '';
+    expect(modal).toContain('data-escape-handles="true"');
+    expect(drawer).toContain('data-escape-handles="true"');
+  });
+});

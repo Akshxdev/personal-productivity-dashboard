@@ -73,6 +73,55 @@ async function requestsSent(page: Page): Promise<RequestSent[]> {
   return page.evaluate(() => (window as unknown as AppWindow).__ppdRequests ?? []);
 }
 
+async function workerCall(
+  page: Page,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; body: any }> {
+  return page.evaluate(
+    (req) =>
+      new Promise<{ status: number; body: any }>((resolve, reject) => {
+        const worker = (window as unknown as AppWindow).__ppdWorker;
+        if (!worker) {
+          reject(new Error('missing worker'));
+          return;
+        }
+        const requestId = crypto.randomUUID();
+        const timer = setTimeout(() => {
+          worker.removeEventListener('message', onMessage);
+          reject(new Error(`worker timeout ${req.method} ${req.path}`));
+        }, 15_000);
+        const onMessage = (event: MessageEvent): void => {
+          const data = event.data as {
+            requestId?: string;
+            type?: string;
+            status?: number;
+            body?: unknown;
+            error?: string;
+          } | null;
+          if (!data || data.requestId !== requestId) return;
+          clearTimeout(timer);
+          worker.removeEventListener('message', onMessage);
+          if (data.type === 'error') {
+            reject(new Error(data.error ?? 'worker error'));
+            return;
+          }
+          resolve({ status: data.status ?? 0, body: data.body });
+        };
+        worker.addEventListener('message', onMessage);
+        worker.postMessage({
+          type: 'request',
+          requestId,
+          method: req.method,
+          path: req.path,
+          body: req.body,
+        });
+      }),
+    { method, path, body },
+  );
+}
+
 function dayKey(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -99,13 +148,38 @@ test('the add and queue lines write through the archive', async ({ page, context
   await page.getByRole('tab', { name: 'Cadence' }).click();
   await page.locator('.cadence').waitFor({ state: 'visible' });
 
-  // --- the note line: type, submit, read it back on the archive ---
+  // --- the note line: type a title and note, submit, read it back ---
   const noteLine = `a captured note ${Date.now()}`;
+  await page.locator('#cadence-note-title').fill('Captured note');
   await page.locator('#cadence-note-text').fill(noteLine);
   await page.locator('.cadence-notes .cadence-capture-go').click();
 
-  await expect(page.locator('.cadence-notice[data-tone="ok"]')).toContainText('Added to the note');
-  await expect(page.locator('.cadence-note-card')).toContainText(noteLine);
+  await expect(page.locator('.cadence-notice[data-tone="ok"]')).toContainText(
+    'Added a note for 2026-12-16.',
+  );
+  await expect(
+    page.locator('.cadence-note-card', { hasText: 'Captured note' }),
+  ).toContainText(noteLine);
+  const noteRequests = (await requestsSent(page)).filter(
+    (request) => request.path === '/api/notes' && request.method === 'POST',
+  );
+  expect(noteRequests).toHaveLength(1);
+  expect(noteRequests[0]?.body).toMatchObject({
+    day: '2026-12-16',
+    title: 'Captured note',
+    markdown: noteLine,
+  });
+
+  // A second note on the same day is its own card under the same day heading.
+  await page.locator('#cadence-note-title').fill('Second note same day');
+  await page.locator('#cadence-note-text').fill('Second body');
+  await page.locator('.cadence-notes .cadence-capture-go').click();
+  await expect(page.locator('.cadence-note-card')).toHaveCount(2);
+  const todayGroup = page.locator('.cadence-note-day', { hasText: 'Wednesday, 16 December 2026' });
+  await expect(todayGroup.locator('.cadence-note-card')).toHaveCount(2);
+  await expect(todayGroup).toContainText('Captured note');
+  await expect(todayGroup).toContainText('Second note same day');
+  await expect(todayGroup.getByRole('button', { name: 'Open notes' })).toBeVisible();
 
   // --- the idea line: type a title and a tag, submit, read both back ---
   const ideaTitle = `a captured idea ${Date.now()}`;
@@ -127,6 +201,150 @@ test('the add and queue lines write through the archive', async ({ page, context
   );
   expect(ideaRequests.map((request) => request.method)).toEqual(['POST']);
   expect(ideaRequests[0]?.body).toMatchObject({ title: ideaTitle, tags: ['research'] });
+});
+
+test('notes group by day across Today, Week and All, and open in the sidebar and modal', async ({
+  page,
+  context,
+}) => {
+  await installApp(context);
+  await openApp(page);
+  // Seed two notes today, one earlier this week and one last week.
+  for (const note of [
+    { day: '2026-12-16', title: 'Today note', markdown: 'today body' },
+    { day: '2026-12-16', title: 'Today second', markdown: 'second today body' },
+    { day: '2026-12-14', title: 'Monday note', markdown: 'monday body' },
+    { day: '2026-12-08', title: 'Last week note', markdown: 'last week body' },
+  ]) {
+    const answer = await workerCall(page, 'POST', '/api/notes', note);
+    expect(answer.status).toBe(201);
+  }
+
+  await page.getByRole('tab', { name: 'Cadence' }).click();
+  await page.locator('.cadence').waitFor({ state: 'visible' });
+  const notes = page.locator('.cadence-notes');
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(4);
+
+  const range = (name: string) => notes.locator('.cadence-range').getByRole('radio', { name });
+  await range('Today').click();
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(2);
+  await expect(notes.locator('.cadence-note-day')).toHaveCount(1);
+  await expect(notes).toContainText('Today note');
+  await expect(notes).not.toContainText('Monday note');
+  await expect(notes).not.toContainText('Last week note');
+
+  await range('Week').click();
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(3);
+  await expect(notes).toContainText('Monday note');
+  await expect(notes).not.toContainText('Last week note');
+
+  await range('All').click();
+  await expect(notes.locator('.cadence-note-card')).toHaveCount(4);
+  await expect(notes).toContainText('Last week note');
+
+  // Open notes for today in the right sidebar, then a tile in the centered modal.
+  const todayGroup = notes.locator('.cadence-note-day', { hasText: 'Wednesday, 16 December 2026' });
+  await todayGroup.getByRole('button', { name: 'Open notes' }).click();
+  const drawer = page.locator('#note-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText('Wednesday 16 December');
+  await expect(drawer.getByRole('button', { name: '+ New note' })).toBeVisible();
+  await expect(drawer.locator('.note-tile')).toHaveCount(2);
+  await drawer.locator('.note-tile', { hasText: 'Today note' }).click();
+
+  const modal = page.locator('#note-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText('Note');
+  const title = modal.getByLabel('Note title');
+  const body = modal.getByLabel('Note text, in markdown');
+  await expect(title).toHaveValue('Today note');
+  await expect(body).toHaveValue('today body');
+
+  // Edit title, use the format strip, add and tick a checkbox.
+  await title.fill('Today note edited');
+  await body.fill('Edited body ');
+  await modal.getByRole('button', { name: 'Bold' }).click();
+  await expect(body).toHaveValue('Edited body **bold**');
+  await body.fill('Edited body **bold**\n\n- [ ] ship it');
+  await modal.getByRole('button', { name: 'Save' }).click();
+  const saveState = modal.locator('.note-save-state');
+  await expect(saveState).toHaveAttribute('data-save', 'clean');
+  await expect(saveState).toHaveAttribute('data-written', 'true');
+  await expect(saveState).toContainText(/^Saved/);
+  const checkbox = modal.getByRole('checkbox');
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+  await expect(body).toHaveValue(/\[x\] ship it/);
+  await expect(saveState).toHaveAttribute('data-save', 'clean');
+
+  // A single Escape from the title field saves pending edits and closes.
+  await title.fill('Today note final');
+  await title.focus();
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
+  await expect(drawer.locator('.note-tile', { hasText: 'Today note final' })).toBeVisible();
+  // The sidebar stays open; one Escape closes it and returns focus to Cadence.
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+
+  // Reloading keeps both edited notes and the ticked checkbox.
+  await page.reload();
+  await page.locator('.day-grid').waitFor({ state: 'visible' });
+  await page.getByRole('tab', { name: 'Cadence' }).click();
+  await page.locator('.cadence').waitFor({ state: 'visible' });
+  await expect(
+    page.locator('.cadence-note-card', { hasText: 'Today note final' }),
+  ).toContainText('ship it');
+  await page.locator('.cadence-note-card', { hasText: 'Today note final' }).click();
+  await expect(page.locator('#note-modal')).toBeVisible();
+  await expect(page.locator('#note-modal').getByLabel('Note title')).toHaveValue(
+    'Today note final',
+  );
+});
+
+test('the note date recovers from clearing and a capture on another day widens the range', async ({
+  page,
+  context,
+}) => {
+  await installApp(context);
+  await openApp(page);
+  await page.getByRole('tab', { name: 'Cadence' }).click();
+  await page.locator('.cadence').waitFor({ state: 'visible' });
+  const notes = page.locator('.cadence-notes');
+  const range = (name: string) => notes.locator('.cadence-range').getByRole('radio', { name });
+
+  await range('Today').click();
+  await page.locator('#cadence-note-title').fill('Recovery note');
+  await page.locator('#cadence-note-text').fill('body');
+  await page.locator('#cadence-note-day').fill('');
+  await expect(page.locator('.cadence-date-warn')).toContainText('Date is incomplete');
+  await expect(page.locator('#cadence-note-day')).toHaveValue('');
+  const add = notes.getByRole('button', { name: 'Add' });
+  await expect(add).toBeEnabled();
+  await page.locator('.cadence-date-today').click();
+  await expect(page.locator('#cadence-note-day')).toHaveValue('2026-12-16');
+  await expect(page.locator('.cadence-date-warn')).toHaveCount(0);
+
+  // Adding a note in this week widens Today to Week.
+  await page.locator('#cadence-note-day').fill('2026-12-14');
+  await add.click();
+  await expect(page.locator('.cadence-notice[data-tone="ok"]')).toContainText(
+    'Added a note for 2026-12-14.',
+  );
+  await expect(range('Week')).toHaveAttribute('aria-checked', 'true');
+  await expect(notes.locator('.cadence-note-card', { hasText: 'Recovery note' })).toBeVisible();
+
+  // Adding one outside this week widens Week to All.
+  await page.locator('#cadence-note-title').fill('Older note');
+  await page.locator('#cadence-note-text').fill('older body');
+  await page.locator('#cadence-note-day').fill('2026-12-08');
+  await add.click();
+  await expect(page.locator('.cadence-notice[data-tone="ok"]')).toContainText(
+    'Added a note for 2026-12-08.',
+  );
+  await expect(range('All')).toHaveAttribute('aria-checked', 'true');
+  await expect(notes.locator('.cadence-note-card', { hasText: 'Older note' })).toBeVisible();
 });
 
 test('ideas reorder, edit in place, and schedule honestly for today', async ({

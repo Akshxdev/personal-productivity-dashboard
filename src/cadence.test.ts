@@ -29,6 +29,7 @@ import {
   shortDayLabel,
   sortEntries,
   sortIdeaEntries,
+  widenRange,
   type CadenceEntry,
   type NoteVersion,
 } from './cadence';
@@ -43,7 +44,12 @@ import { MAX_TAG_LENGTH, MAX_TAGS } from '../service/ideas.mjs';
  */
 
 /** One projection row, as `GET /api/notes` answers it. */
-function listed(date: string, markdown: string, updatedAt = `${date}T09:00:00.000Z`): ListedNote {
+function listed(
+  date: string,
+  markdown: string,
+  updatedAt = `${date}T09:00:00.000Z`,
+  overrides: Partial<ListedNote> = {},
+): ListedNote {
   return {
     id: date,
     date,
@@ -51,6 +57,7 @@ function listed(date: string, markdown: string, updatedAt = `${date}T09:00:00.00
     markdown,
     createdAt: updatedAt,
     updatedAt,
+    ...overrides,
   };
 }
 
@@ -86,21 +93,41 @@ function entry(overrides: Partial<CadenceEntry> = {}): CadenceEntry {
 }
 
 describe('noteEntries', () => {
-  it('reads one entry per projection row, under the day the note is about', () => {
+  it('keeps each note as its own entry keyed by id, even on the same day', () => {
     const entries = noteEntries([
-      listed('2026-06-01', 'edited words', '2026-06-01T10:00:00.000Z'),
-      listed('2026-06-02', 'another day'),
+      listed('2026-06-01', 'edited words', '2026-06-01T10:00:00.000Z', { id: 'n1' }),
+      listed('2026-06-01', 'evening words', '2026-06-01T18:00:00.000Z', {
+        id: 'n2',
+        title: 'Evening',
+      }),
+      listed('2026-06-02', 'another day', undefined, { id: 'n3' }),
     ]);
 
-    expect(entries).toHaveLength(2);
-    const june1 = entries.find((item) => item.day === '2026-06-01');
-    expect(june1?.text).toBe('edited words');
-    expect(june1?.title).toBe('edited words');
-    expect(june1?.at).toBe('2026-06-01T10:00:00.000Z');
+    expect(entries).toHaveLength(3);
+    expect(entries.map((item) => item.id)).toEqual(['n1', 'n2', 'n3']);
+    const first = entries.find((item) => item.id === 'n1');
+    expect(first?.day).toBe('2026-06-01');
+    expect(first?.text).toBe('edited words');
+    expect(first?.title).toBe('edited words');
+    expect(first?.hasTitle).toBe(false);
+    expect(first?.at).toBe('2026-06-01T10:00:00.000Z');
+    const titled = entries.find((item) => item.id === 'n2');
+    expect(titled?.day).toBe('2026-06-01');
+    expect(titled?.title).toBe('Evening');
+    expect(titled?.hasTitle).toBe(true);
+    expect(titled?.text).toBe('evening words');
   });
 
-  it('drops a blank note, because there is nothing to read', () => {
+  it('drops a note blank in both title and markdown, but keeps a title-only note', () => {
     expect(noteEntries([listed('2026-06-01', '   ')])).toEqual([]);
+    expect(
+      noteEntries([listed('2026-06-01', '   ', undefined, { title: '  ', id: 'blank' })]),
+    ).toEqual([]);
+    const titleOnly = noteEntries([
+      listed('2026-06-01', '', undefined, { id: 'titled', title: 'Daily log' }),
+    ]);
+    expect(titleOnly).toHaveLength(1);
+    expect(titleOnly[0]?.title).toBe('Daily log');
   });
 
   it('drops a row whose day no calendar has', () => {
@@ -395,6 +422,16 @@ describe('the range: today, this week, all', () => {
     expect(rangeWindow('week', '2026-02-31')).toBeNull();
     expect(rangeWindow('today', 'not-a-day')).toBeNull();
     expect(filterByRange(ranged, 'today', 'not-a-day')).toHaveLength(ranged.length);
+  });
+
+  it('widens the notes range just enough for a newly added day', () => {
+    expect(widenRange('today', today, today)).toBe('today');
+    expect(widenRange('today', '2026-06-01', today)).toBe('week');
+    expect(widenRange('today', '2026-06-07', today)).toBe('week');
+    expect(widenRange('today', '2026-06-08', today)).toBe('all');
+    expect(widenRange('week', '2026-06-01', today)).toBe('week');
+    expect(widenRange('week', '2026-06-08', today)).toBe('all');
+    expect(widenRange('all', '2026-01-01', today)).toBe('all');
   });
 
   it('groups a range by day with its count, newest day first', () => {
