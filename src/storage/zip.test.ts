@@ -161,4 +161,25 @@ describe('the zip writer and reader', () => {
     expect(() => readZip(createZip(files))).toThrow(ZipError);
     expect(() => readZip(createZip(files))).toThrow(/more than/i);
   });
+
+  it('refuses entry names with path traversal, backslashes, NUL bytes, or leading slashes', () => {
+    const unsafe = [
+      '../evil.txt',
+      'a/../b.txt',
+      'a/..',
+      '..',
+      '/etc/passwd',
+      'dir\\file.txt',
+      'bad\0name.txt',
+    ];
+    for (const name of unsafe) {
+      const zip = createZip([entry(name, 'x')]);
+      expect(() => readZip(zip), `expected "${name}" to be refused`).toThrow(ZipError);
+      expect(() => readZip(zip), `expected "${name}" message`).toThrow(/unsafe/i);
+    }
+
+    // Safe filenames containing double dots inside a segment still pass.
+    const safe = createZip([entry('backup..v1.txt', 'ok')]);
+    expect(readZip(safe).map((item) => item.name)).toEqual(['backup..v1.txt']);
+  });
 });

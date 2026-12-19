@@ -643,7 +643,7 @@ function DaySurface({
 /** The month grid, compacted for the rail. */
 function RailMonth({ ws }: { ws: Workspace }) {
   return (
-    <section className="shell-panel shell-panel-month" aria-label="Month">
+    <div className="shell-panel shell-panel-month">
       <MonthBoard
         month={ws.boardMonth}
         hasRead={ws.readMonth !== null}
@@ -659,7 +659,7 @@ function RailMonth({ ws }: { ws: Workspace }) {
         compact
         hideOfflineMark
       />
-    </section>
+    </div>
   );
 }
 

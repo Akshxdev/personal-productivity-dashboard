@@ -1213,7 +1213,11 @@ export function CadenceView({
                   onKeyDown={(event) => {
                     if (
                       event.key === ',' ||
-                      (event.key === 'Enter' && !event.ctrlKey && !event.metaKey)
+                      (event.key === 'Enter' &&
+                        !event.nativeEvent.isComposing &&
+                        event.nativeEvent.keyCode !== 229 &&
+                        !event.ctrlKey &&
+                        !event.metaKey)
                     ) {
                       event.preventDefault();
                       event.stopPropagation();
