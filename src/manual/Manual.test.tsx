@@ -113,7 +113,7 @@ describe('the standalone manual page', () => {
       'Month sits in the left rail: click any day to open its Day timeline and schedule.',
       'Week (<kbd>W</kbd>) in the top tabs opens a 7-day planning board showing daily totals, off days, blocks you can move between days, Backlog and Ideas.',
       'In the Dashboard, click Urgent in the Day toolbar to start an immediate block right now.',
-      'Every day still has a Markdown Note drawer',
+      'Every day holds multiple Markdown notes',
       'What a block did not finish lands here, with its cause, until you schedule, defer or dismiss it.',
       'A habit is ticked by the day, never by adding a zero-length block.',
       'Ideas wait in a queue, in order, until you pick one into the day.',

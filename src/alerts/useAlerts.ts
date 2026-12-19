@@ -101,6 +101,25 @@ export function usePageAlerts(input: PageAlertInput): PageAlerts {
   const session = input.session;
   const sealed = input.sealed;
 
+  // Drop waiting alerts for blocks that were removed or interrupted so a
+  // stale "Starts now" banner never outlives the block it named.
+  useEffect(() => {
+    if (!blocks) return;
+    const liveIds = new Set(
+      blocks.filter((block) => !block.interrupted).map((block) => block.id),
+    );
+    setQueue((previous) => {
+      const next = previous.filter(
+        (alert) =>
+          alert.test === true ||
+          alert.catchUp === true ||
+          alert.type === 'session-checkin' ||
+          liveIds.has(alert.blockId),
+      );
+      return next.length === previous.length ? previous : next;
+    });
+  }, [blocks]);
+
   const push = useCallback((fresh: InPageAlert[]) => {
     if (fresh.length === 0) return;
     setQueue((previous) => {
