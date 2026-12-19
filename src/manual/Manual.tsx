@@ -350,7 +350,7 @@ function MonthSandbox() {
   const month = useMemo(() => previewMonthPayload(today), [today]);
   return (
     <div className="manual-walk-preview" inert>
-      <section className="shell-panel shell-panel-month" aria-label="Month">
+      <div className="shell-panel shell-panel-month">
         <MonthBoard
           month={month}
           hasRead={true}
@@ -366,7 +366,7 @@ function MonthSandbox() {
           compact
           hideOfflineMark
         />
-      </section>
+      </div>
     </div>
   );
 }

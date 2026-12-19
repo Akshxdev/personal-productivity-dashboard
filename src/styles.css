@@ -4871,43 +4871,56 @@ body {
 
 /* ---------- scrollbars ---------- */
 
-.day-scroll::-webkit-scrollbar,
-.backlog-panel::-webkit-scrollbar,
-.ideas-rail::-webkit-scrollbar,
-.habits-rail::-webkit-scrollbar,
-.log-drawer::-webkit-scrollbar {
-  width: 6px;
+.day-scroll,
+.backlog-panel,
+.ideas-rail,
+.habits-rail,
+.log-drawer,
+.week-columns,
+.week-backlog {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
 }
 
-.day-scroll::-webkit-scrollbar-thumb,
-.backlog-panel::-webkit-scrollbar-thumb,
-.ideas-rail::-webkit-scrollbar-thumb,
-.log-drawer::-webkit-scrollbar-thumb {
-  background: var(--hairline);
-  border-radius: 3px;
-}
+@supports not (scrollbar-color: auto) {
+  .day-scroll,
+  .backlog-panel,
+  .ideas-rail,
+  .habits-rail,
+  .log-drawer,
+  .week-columns,
+  .week-backlog {
+    scrollbar-width: auto;
+  }
 
-.day-scroll::-webkit-scrollbar-track,
-.backlog-panel::-webkit-scrollbar-track,
-.ideas-rail::-webkit-scrollbar-track,
-.log-drawer::-webkit-scrollbar-track {
-  background: transparent;
-}
+  .day-scroll::-webkit-scrollbar,
+  .backlog-panel::-webkit-scrollbar,
+  .ideas-rail::-webkit-scrollbar,
+  .habits-rail::-webkit-scrollbar,
+  .log-drawer::-webkit-scrollbar,
+  .week-columns::-webkit-scrollbar,
+  .week-backlog::-webkit-scrollbar {
+    width: 6px;
+  }
 
-.week-columns::-webkit-scrollbar,
-.week-backlog::-webkit-scrollbar {
-  width: 6px;
-}
+  .day-scroll::-webkit-scrollbar-thumb,
+  .backlog-panel::-webkit-scrollbar-thumb,
+  .ideas-rail::-webkit-scrollbar-thumb,
+  .log-drawer::-webkit-scrollbar-thumb,
+  .week-columns::-webkit-scrollbar-thumb,
+  .week-backlog::-webkit-scrollbar-thumb {
+    background: var(--hairline);
+    border-radius: 3px;
+  }
 
-.week-columns::-webkit-scrollbar-thumb,
-.week-backlog::-webkit-scrollbar-thumb {
-  background: var(--hairline);
-  border-radius: 3px;
-}
-
-.week-columns::-webkit-scrollbar-track,
-.week-backlog::-webkit-scrollbar-track {
-  background: transparent;
+  .day-scroll::-webkit-scrollbar-track,
+  .backlog-panel::-webkit-scrollbar-track,
+  .ideas-rail::-webkit-scrollbar-track,
+  .log-drawer::-webkit-scrollbar-track,
+  .week-columns::-webkit-scrollbar-track,
+  .week-backlog::-webkit-scrollbar-track {
+    background: transparent;
+  }
 }
 
 

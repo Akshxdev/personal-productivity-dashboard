@@ -201,6 +201,13 @@ function readName(bytes: Uint8Array, offset: number, length: number): string {
   return new TextDecoder().decode(bytes.subarray(offset, offset + length));
 }
 
+function isUnsafeEntryName(name: string): boolean {
+  if (name === '' || name.startsWith('/') || name.includes('\\') || name.includes('\0')) {
+    return true;
+  }
+  return name.split('/').includes('..');
+}
+
 /**
  * Read an archive written by `createZip`, and refuse anything else with the
  * reason rather than a decoded guess. Every bound is checked before it is used,
@@ -278,6 +285,10 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     }
     const name = readName(bytes, nameStart, nameLength);
     cursor = nameStart + nameLength + extraLength + entryCommentLength;
+
+    if (isUnsafeEntryName(name)) {
+      throw new ZipError('The archive contains an unsafe file path and cannot be read.');
+    }
 
     if (seenNames.has(name)) {
       throw new ZipError(`The archive lists "${name}" more than once.`);
