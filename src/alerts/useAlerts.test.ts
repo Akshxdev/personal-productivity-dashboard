@@ -34,4 +34,9 @@ describe('the page alert queue', () => {
     expect(callbackBody('dismissAll')).toContain('setQueue([])');
     expect(callbackBody('dismiss')).toContain('previous.slice(1)');
   });
+
+  it('prunes waiting alerts whose block was removed or interrupted', () => {
+    expect(source).toContain('blocks.filter((block) => !block.interrupted)');
+    expect(source).toContain('liveIds.has(alert.blockId)');
+  });
 });

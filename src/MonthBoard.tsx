@@ -154,7 +154,7 @@ export function cellLabel(
   if (entry.hasNote) parts.push('has a note');
   if (options.today) parts.push('today');
   if (options.selected) parts.push('selected');
-  if (options.interactive !== false) parts.push('open the day and its note');
+  if (options.interactive !== false) parts.push('open the day');
   return parts.join(', ');
 }
 

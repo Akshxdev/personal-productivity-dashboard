@@ -269,6 +269,50 @@ describe('marking a day with planned blocks', () => {
     );
     expect(isDayMarkedOff(database, DAY)).toBe(true);
   });
+
+  it('ignores interrupted blocks when counting or sweeping blocks on markDayOff', () => {
+    const database = freshDb();
+    const first = seedBlock(database, DAY, 540, 600, 'Active One');
+    expect(startSession(database, first.id, NOW)?.ok).toBe(true);
+
+    // Send `Active One` to backlog via urgent interruption, then end `Urgent A`.
+    const step1 = startUrgent(
+      database,
+      { title: 'Urgent A', resolution: 'backlog', interruptId: 'int-1' },
+      new Date('2026-12-04T09:15:00Z'),
+    );
+    expect(step1.ok).toBe(true);
+
+    const step2 = startUrgent(
+      database,
+      { title: 'Urgent B', resolution: 'end', interruptId: 'int-2' },
+      new Date('2026-12-04T09:30:00Z'),
+    );
+    expect(step2.ok).toBe(true);
+    expect(stopSession(database, step2.block.id, new Date('2026-12-04T09:35:00Z')).ok).toBe(true);
+
+    // Only Urgent B is active on the day; Active One (backlog) and Urgent A (ended) are interrupted.
+    const refused = markDayOff(database, DAY, {}, NOW);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: 'day_has_blocks',
+      blockCount: 1,
+    });
+
+    const moved = markDayOff(database, DAY, { movePlannedToBacklog: true }, NOW);
+    expect(moved).toMatchObject({
+      ok: true,
+      markedOff: true,
+      movedToBacklog: 1,
+    });
+    const openTitles = readBacklog(database)
+      .filter((item) => item.status === 'open')
+      .map((item) => item.title)
+      .sort();
+    expect(openTitles).toEqual(['Active One', 'Urgent B']);
+    const ended = readBacklog(database).find((item) => item.title === 'Urgent A');
+    expect(ended?.status).toBe('dropped');
+  });
 });
 
 describe('an Off day refuses blocks until resumed', () => {

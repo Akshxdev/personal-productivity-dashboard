@@ -252,6 +252,16 @@ function TimelineBar({
     setOffError(null);
   }, [ws.displayedDay]);
 
+  useEffect(() => {
+    if (ws.present.openSession === null) {
+      setOffError((current) =>
+        current === 'A session is running. Stop it before marking the day off.'
+          ? null
+          : current,
+      );
+    }
+  }, [ws.present.openSession]);
+
   const toggleDayOff = async () => {
     if (ws.offBusy || ws.sealed) return;
     setOffError(null);
@@ -535,7 +545,10 @@ function DaySurface({
         }}
       >
         <DialogBackdrop className="habits-dialog-backdrop" />
-        <DialogContent className="habits-dialog urgent-dialog">
+        <DialogContent
+          className="habits-dialog urgent-dialog"
+          initialFocus="#quick-start-input"
+        >
           <div className="habits-dialog-head">
             <div className="urgent-dialog-title-row">
               <Icon name="urgent" size={16} className="urgent-dialog-icon" />

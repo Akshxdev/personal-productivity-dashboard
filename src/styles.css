@@ -393,6 +393,7 @@ body {
   border-left-color: var(--ui-action-strong);
   border-radius: 8px;
   box-shadow: var(--ui-shadow-sm);
+  z-index: 2;
   cursor: grab;
   touch-action: none;
   transition:
@@ -2182,7 +2183,7 @@ body {
   right: 0;
   height: 0;
   border-top: 1px solid var(--ui-live);
-  z-index: 6;
+  z-index: 1;
   pointer-events: none;
 }
 

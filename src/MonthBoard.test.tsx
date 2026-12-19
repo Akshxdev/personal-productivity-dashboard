@@ -163,7 +163,7 @@ describe('the month grid', () => {
     expect(html).not.toContain('>sealed</span>');
     expect(html).not.toContain('data-kind="sealed"');
     // The word survives only where a reader hears it: the cell label.
-    expect(html).toContain('sealed, open the day and its note');
+    expect(html).toContain('sealed, open the day');
     // A noted day has entries: the one filled dot, and no note vocabulary.
     expect(html).toContain('has a note');
     expect(html).not.toContain('month-cell-note');
@@ -196,7 +196,7 @@ describe('the month grid', () => {
     expect(html).toContain('outside this month');
     // The spoken label of a dimmed cell never promises to open it: only
     // the 31 button labels do.
-    expect(html.match(/open the day and its note/g)).toHaveLength(31);
+    expect(html.match(/open the day"/g)).toHaveLength(31);
   });
 
   it('keeps the interactive cells in grid order, so arrow keys have one path to follow', () => {
@@ -475,7 +475,7 @@ describe('a cell is reachable and openable', () => {
 
   it('names the day it opens in the cell label', () => {
     const html = render();
-    expect(html).toContain('open the day and its note');
+    expect(html).toContain('open the day');
     expect(html).toContain('4 Dec');
   });
 
@@ -536,7 +536,7 @@ describe('the cell helpers', () => {
       before: false,
       selected: true,
     });
-    expect(selected).toContain('selected, open the day and its note');
+    expect(selected).toContain('selected, open the day');
 
     const dimmed = cellLabel(cell({ day: '2026-11-30' }), {
       today: false,
@@ -630,7 +630,7 @@ describe('one mark per fact', () => {
   it('selected: dark ground with warm accent fill and border, distinct from today\u2019s ring, even on today itself', () => {
     const html = render({ selectedDay: '2026-12-03' });
     expect(html.match(/data-selected="true"/g)).toHaveLength(1);
-    expect(html).toContain('selected, open the day and its note');
+    expect(html).toContain('selected, open the day');
     const selectedRule = rule(styleSource, ".month-cell[data-selected='true']");
     expect(selectedRule).toContain('border-color: var(--accent)');
     expect(selectedRule).toContain('var(--accent)');
@@ -845,7 +845,7 @@ describe('explicit Off days on the month grid', () => {
     expect(html.match(/data-off="true"/g)).toHaveLength(1);
     expect(html).toMatch(/data-day="2026-12-03"[^>]*data-off="true"/);
     expect(html.match(/class="month-off-mark"/g)).toHaveLength(1);
-    expect(html).toContain('3 Dec, 0m planned, 0m worked, off day, open the day and its note');
+    expect(html).toContain('3 Dec, 0m planned, 0m worked, off day, open the day');
     // No loud fill or new legend entry: the existing marks and legend stay.
     expect(html).not.toContain('data-kind="off"');
     expect(html).not.toContain('month-cell-off');

@@ -2,6 +2,7 @@ import { isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed, sealedDayFailure } from './seal.mjs';
 import { enterBacklogInTransaction, findBacklogItemByBlock } from './backlog.mjs';
+import { interruptedBlockIds } from './blocks.mjs';
 import { findOpenSession } from './sessions.mjs';
 import {
   DAY_MARKED_OFF,
@@ -143,7 +144,8 @@ export function markDayOff(db, dayKey, options = {}, now = new Date()) {
       };
     }
 
-    const blocks = blocksOnDay(db, day);
+    const interrupted = interruptedBlockIds(db, day);
+    const blocks = blocksOnDay(db, day).filter((block) => !interrupted.has(block.id));
     if (blocks.length > 0) {
       const running = findOpenSession(db);
       if (running) {
