@@ -31,12 +31,3 @@ test-results/
 .DS_Store
 Thumbs.db
 *.swp
-
-# local AI agent tooling & scratch state (kept out of the public repo)
-.agents/
-.claude/
-.hermes/
-.impeccable/
-.scratch/
-graphify-out/
-skills-lock.json

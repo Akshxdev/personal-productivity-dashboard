@@ -22,7 +22,7 @@ npm run dev
 ## Development Workflow
 
 1. Branch from an up-to-date `main` (`feat/<slug>`, `fix/<slug>`, `docs/<slug>`, or `chore/<slug>`).
-2. Read [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) and [`GLOSSARY.md`](./GLOSSARY.md) before editing domain rules or UI copy.
+2. Follow the existing module layout and token rules in `src/ui/tokens.css`.
 3. Run checks before opening a PR:
    ```bash
    TZ=UTC npm run verify
