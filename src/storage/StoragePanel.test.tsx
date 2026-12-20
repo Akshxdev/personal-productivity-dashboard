@@ -246,18 +246,40 @@ describe('the calendar snapshot', () => {
     expect(loading).toContain('The day or week is still loading.');
   });
 
-  it('shows the inline confirmation status after exporting a calendar snapshot', () => {
+  it('shows saved, cancelled and failed calendar snapshot statuses', () => {
     const exported = render(
       {},
       {
         scope: 'day',
         canExport: true,
         onExport: () => undefined,
-        note: 'Downloaded ppd-day-2026-12-20.ics · 3 blocks',
+        note: 'Saved ppd-day-2026-12-20.ics · 3 blocks',
       },
     );
     expect(exported).toContain('class="storage-note" role="status"');
-    expect(exported).toContain('Downloaded ppd-day-2026-12-20.ics · 3 blocks');
+    expect(exported).toContain('Saved ppd-day-2026-12-20.ics · 3 blocks');
+    expect(
+      render(
+        {},
+        {
+          scope: 'day',
+          canExport: true,
+          onExport: () => undefined,
+          note: 'Export cancelled.',
+        },
+      ),
+    ).toContain('Export cancelled.');
+    expect(
+      render(
+        {},
+        {
+          scope: 'day',
+          canExport: true,
+          onExport: () => undefined,
+          note: 'Export failed: picker blocked',
+        },
+      ),
+    ).toContain('Export failed: picker blocked');
   });
 });
 
@@ -295,10 +317,13 @@ describe('the last export', () => {
     );
   });
 
-  it('reports what was written, and a failure as a failure', () => {
+  it('reports what was written, a cancel, and a failure as a failure', () => {
     expect(
       render({ exportNote: 'backup-2026-12-06.zip · 132 events · 3 files · 24.1 KB · verified' }),
     ).toContain('verified');
+    expect(render({ exportNote: 'Export cancelled.' })).toContain(
+      'class="storage-note" role="status">Export cancelled.',
+    );
     expect(render({ exportError: 'state.sqlite does not match' })).toContain(
       'Export failed',
     );

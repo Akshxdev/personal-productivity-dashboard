@@ -41,12 +41,8 @@ import { CurrentStrip } from '../CurrentStrip';
 import { QuickStart } from '../QuickStart';
 import { AlertsBanner, AlertsControl } from '../alerts/AlertsBanner';
 import { usePageAlerts } from '../alerts/useAlerts';
-import {
-  daySnapshot,
-  downloadSnapshot,
-  nextSequence,
-  weekSnapshot,
-} from '../alerts/ics';
+import { daySnapshot, nextSequence, peekSequence, weekSnapshot } from '../alerts/ics';
+import { saveBytes } from '../storage/exportFlow';
 import { MonthBoard } from '../MonthBoard';
 import { WeekBoard } from '../WeekBoard';
 import { HabitsPanel } from '../HabitsPanel';
@@ -1089,30 +1085,57 @@ export function Shell() {
         ? (ws.visiblePlan?.date ?? null)
         : null;
 
-  const exportSnapshot = () => {
+  const exportSnapshot = async () => {
+    const sequence = peekSequence();
+    let scope: 'day' | 'week';
+    let anchor: string;
+    let filename: string;
+    let text: string;
+    let count: number;
     if (snapshotScope === 'week') {
       const week = ws.readWeek;
       if (!week) return;
-      const snapshot = weekSnapshot(week, { sequence: nextSequence() });
-      const count = week.days.reduce((sum, day) => sum + activeBlocksOf(day.blocks).length, 0);
-      downloadSnapshot(snapshot.text, snapshot.filename);
-      setSnapshotNote({
-        scope: 'week',
-        anchor: week.start,
-        text: `Downloaded ${snapshot.filename} · ${count} ${count === 1 ? 'block' : 'blocks'}`,
-      });
-      return;
-    }
-    if (snapshotScope === 'day') {
+      const snapshot = weekSnapshot(week, { sequence });
+      scope = 'week';
+      anchor = week.start;
+      filename = snapshot.filename;
+      text = snapshot.text;
+      count = week.days.reduce((sum, day) => sum + activeBlocksOf(day.blocks).length, 0);
+    } else if (snapshotScope === 'day') {
       const plan = ws.visiblePlan;
       if (!plan) return;
       const blocks = activeBlocksOf(plan.blocks);
-      const snapshot = daySnapshot({ day: plan.date, blocks }, { sequence: nextSequence() });
-      downloadSnapshot(snapshot.text, snapshot.filename);
+      const snapshot = daySnapshot({ day: plan.date, blocks }, { sequence });
+      scope = 'day';
+      anchor = plan.date;
+      filename = snapshot.filename;
+      text = snapshot.text;
+      count = blocks.length;
+    } else {
+      return;
+    }
+    const base = { scope, anchor };
+    try {
+      const outcome = await saveBytes(
+        new TextEncoder().encode(text),
+        filename,
+        'text/calendar;charset=utf-8',
+        'iCalendar snapshot',
+        '.ics',
+      );
+      if (outcome === 'cancelled') {
+        setSnapshotNote({ ...base, text: 'Export cancelled.' });
+        return;
+      }
+      nextSequence();
       setSnapshotNote({
-        scope: 'day',
-        anchor: plan.date,
-        text: `Downloaded ${snapshot.filename} · ${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'}`,
+        ...base,
+        text: `${outcome === 'saved' ? 'Saved' : 'Sent'} ${filename}${outcome === 'handed-off' ? ' to browser downloads' : ''} · ${count} ${count === 1 ? 'block' : 'blocks'}`,
+      });
+    } catch (error) {
+      setSnapshotNote({
+        ...base,
+        text: `Export failed: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   };

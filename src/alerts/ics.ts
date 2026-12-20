@@ -469,12 +469,21 @@ export const ICS_SEQUENCE_KEY = 'ppd.ics.sequence';
  * imports it. Without storage the counter is 0: still a valid file, just not
  * distinguishable from the first one.
  */
-export function nextSequence(store: AlertStorage | null = browserStorage()): number {
+export function peekSequence(store: AlertStorage | null = browserStorage()): number {
   if (!store) return 0;
   try {
     const raw = store.getItem(ICS_SEQUENCE_KEY);
     const previous = raw === null ? 0 : Number.parseInt(raw, 10);
-    const next = Number.isFinite(previous) && previous >= 0 ? previous + 1 : 1;
+    return Number.isFinite(previous) && previous >= 0 ? previous + 1 : 1;
+  } catch {
+    return 0;
+  }
+}
+
+export function nextSequence(store: AlertStorage | null = browserStorage()): number {
+  if (!store) return 0;
+  try {
+    const next = peekSequence(store);
     store.setItem(ICS_SEQUENCE_KEY, String(next));
     return next;
   } catch {

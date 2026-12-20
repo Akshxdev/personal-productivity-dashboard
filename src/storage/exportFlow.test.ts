@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EventRow } from '../../core/events';
 import { buildArchive } from './archive';
-import { autoExport, exportNow } from './exportFlow';
+import { autoExport, exportNow, saveBytes } from './exportFlow';
 import { EMPTY_PREFERENCES, recordAutoExport, recordExport } from './preferences';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 /**
  * An export must never be recorded before it happened, and a copy must never be
@@ -48,7 +52,10 @@ describe('Export now', () => {
     const result = await exportNow(EMPTY_PREFERENCES, {
       exportArchive: () => realArchive([event(1), event(2)]),
       now: () => NOW,
-      deliver: (bytes, filename) => delivered.push({ filename, bytes: bytes.length }),
+      deliver: (bytes, filename) => {
+        delivered.push({ filename, bytes: bytes.length });
+        return 'saved';
+      },
     });
 
     expect(delivered).toHaveLength(1);
@@ -56,10 +63,30 @@ describe('Export now', () => {
     expect(delivered[0]!.bytes).toBeGreaterThan(0);
     // The last-export time is the moment the export ran, and the summary counts
     // what the archive itself says, not what the caller believed.
-    expect(result.preferences.lastExportAt).toBe(NOW.toISOString());
-    expect(result.summary.eventCount).toBe(2);
-    expect(result.summary.lastSeq).toBe(2);
-    expect(result.summary.files).toBe(3);
+    expect(result!.preferences.lastExportAt).toBe(NOW.toISOString());
+    expect(result!.summary.eventCount).toBe(2);
+    expect(result!.summary.lastSeq).toBe(2);
+    expect(result!.summary.files).toBe(3);
+    expect(result!.outcome).toBe('saved');
+  });
+
+  it('records nothing when the save picker is cancelled', async () => {
+    const result = await exportNow(EMPTY_PREFERENCES, {
+      exportArchive: () => realArchive([event(1)]),
+      now: () => NOW,
+      deliver: async () => 'cancelled' as const,
+    });
+    expect(result).toBeNull();
+  });
+
+  it('reports a handed-off download', async () => {
+    const result = await exportNow(EMPTY_PREFERENCES, {
+      exportArchive: () => realArchive([event(1)]),
+      now: () => NOW,
+      deliver: async () => 'handed-off' as const,
+    });
+    expect(result?.outcome).toBe('handed-off');
+    expect(result?.preferences.lastExportAt).toBe(NOW.toISOString());
   });
 
   it('records nothing and delivers nothing when the archive will not verify', async () => {
@@ -73,7 +100,10 @@ describe('Export now', () => {
       exportNow(recordExport(EMPTY_PREFERENCES, new Date(2026, 11, 1)), {
         exportArchive: corrupt,
         now: () => NOW,
-        deliver: (_bytes, filename) => delivered.push(filename),
+        deliver: (_bytes, filename) => {
+          delivered.push(filename);
+          return 'saved';
+        },
       }),
     ).rejects.toThrow(/truncated|too short/i);
     expect(delivered).toEqual([]);
@@ -84,10 +114,81 @@ describe('Export now', () => {
     const result = await exportNow(before, {
       exportArchive: () => realArchive([]),
       now: () => NOW,
-      deliver: () => undefined,
+      deliver: () => 'handed-off',
     });
-    expect(result.preferences.backupFolderName).toBe('Backups');
-    expect(result.summary.eventCount).toBe(0);
+    expect(result!.preferences.backupFolderName).toBe('Backups');
+    expect(result!.summary.eventCount).toBe(0);
+  });
+});
+
+describe('saving bytes', () => {
+  it('writes through the save picker and reports saved', async () => {
+    const written: number[] = [];
+    let closed = 0;
+    const picker = vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async (data: BufferSource) => {
+          written.push(new Uint8Array(data as ArrayBuffer).length);
+        },
+        close: async () => {
+          closed += 1;
+        },
+      }),
+    }));
+    vi.stubGlobal('showSaveFilePicker', picker);
+    await expect(
+      saveBytes(new Uint8Array([1, 2, 3]), 'backup-2026-12-06.zip', 'application/zip', 'Archive', '.zip'),
+    ).resolves.toBe('saved');
+    expect(picker).toHaveBeenCalledWith({
+      suggestedName: 'backup-2026-12-06.zip',
+      types: [{ description: 'Archive', accept: { 'application/zip': ['.zip'] } }],
+    });
+    expect(written).toEqual([3]);
+    expect(closed).toBe(1);
+  });
+
+  it('treats an aborted picker as cancelled, and a picker failure as an error', async () => {
+    vi.stubGlobal(
+      'showSaveFilePicker',
+      vi.fn(async () => {
+        throw new DOMException('aborted', 'AbortError');
+      }),
+    );
+    await expect(
+      saveBytes(new Uint8Array([1]), 'backup.zip', 'application/zip', 'Archive', '.zip'),
+    ).resolves.toBe('cancelled');
+
+    vi.stubGlobal(
+      'showSaveFilePicker',
+      vi.fn(async () => {
+        throw new DOMException('denied', 'SecurityError');
+      }),
+    );
+    await expect(
+      saveBytes(new Uint8Array([1]), 'backup.zip', 'application/zip', 'Archive', '.zip'),
+    ).rejects.toThrow(/denied/);
+  });
+
+  it('propagates a write failure and falls back to downloads without a picker', async () => {
+    vi.stubGlobal(
+      'showSaveFilePicker',
+      vi.fn(async () => ({
+        createWritable: async () => ({
+          write: async () => {
+            throw new Error('disk full');
+          },
+          close: async () => undefined,
+        }),
+      })),
+    );
+    await expect(
+      saveBytes(new Uint8Array([1]), 'backup.zip', 'application/zip', 'Archive', '.zip'),
+    ).rejects.toThrow(/disk full/);
+
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    await expect(
+      saveBytes(new Uint8Array([1]), 'ppd-day.ics', 'text/calendar', 'Calendar', '.ics'),
+    ).resolves.toBe('handed-off');
   });
 });
 
