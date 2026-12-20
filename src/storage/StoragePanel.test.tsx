@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   StorageBanners,
   StoragePanel,
+  WipeConfirmDialog,
   formatCheckTime,
   formatSpan,
   formatWhen,
@@ -496,6 +497,52 @@ describe('the wipe', () => {
 
   it('shows the typed value it was given', () => {
     expect(render({ wipeTyped: 'wipe' })).toContain('value="wipe"');
+  });
+
+  it('opens a confirmation dialog that names the count and starts focus on Cancel', () => {
+    const html = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ wipeTyped: 'wipe', wipeReady: true })}
+      />,
+    );
+    expect(html).toContain('Delete all local data?');
+    expect(html).toContain('Permanently deletes 132 events');
+    expect(html).toContain('id="storage-wipe-cancel"');
+    expect(html).toContain('Cancel');
+    expect(html).toContain('Delete everything permanently');
+    expect(html).not.toContain('window.confirm');
+  });
+
+  it('says all local data when the count is unknown, and shows busy and failure states', () => {
+    const unknown = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ facts: null, factsState: 'unavailable' })}
+      />,
+    );
+    expect(unknown).toContain('all local data stored in this browser');
+
+    const busy = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ wipeBusy: true, wipeReady: true })}
+      />,
+    );
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Cancel<\/button>/);
+    expect(busy).toMatch(/<button[^>]*disabled=""[^>]*>Wiping…<\/button>/);
+
+    const failed = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ wipeError: 'database locked', wipeReady: true })}
+      />,
+    );
+    expect(failed).toContain('Wipe failed: database locked');
   });
 });
 

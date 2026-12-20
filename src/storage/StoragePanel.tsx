@@ -1,4 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@ui-sdk/react/dialog';
 import { WIPE_WORD } from './useStorage';
 import type { StorageEngine } from './useStorage';
 import { formatBytes } from './useStorage';
@@ -112,6 +120,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const exportNowRef = useRef<HTMLButtonElement>(null);
+  const [wipeOpen, setWipeOpen] = useState(false);
 
   // A control that unmounts on activation must hand focus somewhere, or a
   // keyboard user is dropped back at the top of the page (WCAG 2.4.3).
@@ -554,21 +563,79 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
           <button
             type="button"
             className="storage-action storage-action-danger"
-            onClick={storage.wipe}
+            onClick={() => setWipeOpen(true)}
             disabled={!storage.wipeReady || storage.wipeBusy}
           >
-            {storage.wipeBusy ? 'Wiping…' : 'Wipe all local data'}
+            Wipe all local data
           </button>
         </div>
 
+      </section>
+
+      <WipeConfirmDialog
+        open={wipeOpen}
+        onOpenChange={(next) => {
+          if (!storage.wipeBusy) setWipeOpen(next);
+        }}
+        storage={storage}
+      />
+    </div>
+  );
+}
+
+export function WipeConfirmDialog({
+  open,
+  onOpenChange,
+  storage,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly storage: StorageEngine;
+}) {
+  const facts = storage.facts;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => onOpenChange(next)}
+      dismissible={!storage.wipeBusy}
+    >
+      <DialogBackdrop className="storage-dialog-backdrop" />
+      <DialogContent
+        className="storage-dialog"
+        initialFocus="#storage-wipe-cancel"
+      >
+        <DialogTitle className="storage-dialog-title">Delete all local data?</DialogTitle>
+        <DialogDescription className="storage-dialog-desc">
+          Permanently deletes{' '}
+          {facts === null
+            ? 'all local data stored in this browser'
+            : eventCountLabel(facts.eventCount)}
+          . There is no undo.
+        </DialogDescription>
         {storage.wipeError === null ? null : (
           <p className="storage-error" role="alert">
             Wipe failed: {storage.wipeError}
           </p>
         )}
-      </section>
-
-    </div>
+        <div className="storage-actions storage-dialog-actions">
+          <DialogClose
+            id="storage-wipe-cancel"
+            className="storage-action storage-action-quiet"
+            disabled={storage.wipeBusy}
+          >
+            Cancel
+          </DialogClose>
+          <button
+            type="button"
+            className="storage-action storage-action-danger"
+            onClick={storage.wipe}
+            disabled={storage.wipeBusy}
+          >
+            {storage.wipeBusy ? 'Wiping…' : 'Delete everything permanently'}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

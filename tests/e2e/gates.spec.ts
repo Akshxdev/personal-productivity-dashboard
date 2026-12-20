@@ -540,8 +540,14 @@ test.describe('browser gates', () => {
       .getByRole('button', { name: 'Wipe all local data', exact: true });
     await expect(wipeButton).toBeEnabled();
 
-    const wiped = page.waitForEvent('load');
     await wipeButton.click();
+    const confirmWipe = page.getByRole('button', {
+      name: 'Delete everything permanently',
+      exact: true,
+    });
+    await expect(confirmWipe).toBeVisible();
+    const wiped = page.waitForEvent('load');
+    await confirmWipe.click();
     await wiped;
     await waitReady(page);
 
