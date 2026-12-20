@@ -299,6 +299,20 @@ test.describe('Stitch UI + logic edge cases', () => {
     await expect(habitsModal.locator('.habits-compact-row')).toHaveCount(7);
     await expect(page.locator('.habits-card-count')).toContainText('7 habits');
 
+    // Retired toggle reveals retired habits read-only
+    await habitsModal.getByRole('button', { name: 'Show retired (1)' }).click();
+    await expect(habitsModal.locator('.habits-retired-row')).toHaveCount(1);
+    await expect(habitsModal.locator('.habits-retired-row')).toContainText('Habit #1');
+    await habitsModal.getByRole('button', { name: 'Hide retired (1)' }).click();
+    await expect(habitsModal.locator('.habits-retired-row')).toHaveCount(0);
+
+    // Duplicate active habit name is refused cleanly
+    await habitsModal.locator('#habit-new-title').fill('habit #2');
+    await habitsModal.locator('.habits-new button[type="submit"]').click();
+    await expect(habitsModal.locator('.habits-error')).toContainText(
+      'A habit with that name already exists.',
+    );
+
     await page.keyboard.press('Escape');
     await expect(habitsModal).toHaveCount(0);
 

@@ -102,6 +102,7 @@ export interface StoragePanelProps {
     readonly scope: 'day' | 'week' | null;
     readonly canExport: boolean;
     readonly onExport: () => void;
+    readonly note?: string | null;
   };
 }
 
@@ -299,6 +300,11 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
             {canSnapshot ? null : (
               <p className="storage-hint">{snapshotBlockedReason}</p>
             )}
+            {calendarSnapshot.note ? (
+              <p className="storage-note" role="status">
+                {calendarSnapshot.note}
+              </p>
+            ) : null}
           </div>
         )}
 

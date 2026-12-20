@@ -239,6 +239,20 @@ describe('the calendar snapshot', () => {
     expect(loading).toMatch(/<button[^>]*disabled=""[^>]*>Export Day \.ics<\/button>/);
     expect(loading).toContain('The day or week is still loading.');
   });
+
+  it('shows the inline confirmation status after exporting a calendar snapshot', () => {
+    const exported = render(
+      {},
+      {
+        scope: 'day',
+        canExport: true,
+        onExport: () => undefined,
+        note: 'Downloaded ppd-day-2026-12-20.ics · 3 blocks',
+      },
+    );
+    expect(exported).toContain('class="storage-note" role="status"');
+    expect(exported).toContain('Downloaded ppd-day-2026-12-20.ics · 3 blocks');
+  });
 });
 
 describe('the last export', () => {
