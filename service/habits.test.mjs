@@ -492,6 +492,34 @@ describe('habits are their own ticks', () => {
     expect(log.entries.some((entry) => entry.sentence.includes('Renamed the habit'))).toBe(true);
   });
 
+  it('refuses duplicate active habit names (case-insensitive) but allows reusing a retired name', async () => {
+    const database = await open();
+    const first = createHabit(database, { title: 'Drink Water' });
+    expect(first.ok).toBe(true);
+    const firstId = /** @type {{ habit: { id: string } }} */ (first).habit.id;
+
+    const dup = createHabit(database, { title: '  drink water  ' });
+    expect(dup.ok).toBe(false);
+    expect(dup.ok === false && dup.error).toBe('duplicate_habit');
+    expect(dup.ok === false && dup.status).toBe(409);
+
+    const second = createHabit(database, { title: 'Read' });
+    expect(second.ok).toBe(true);
+    const secondId = /** @type {{ habit: { id: string } }} */ (second).habit.id;
+    const dupRename = updateHabit(database, secondId, { title: 'DRINK WATER' });
+    expect(dupRename?.ok).toBe(false);
+    expect(dupRename && !dupRename.ok && dupRename.error).toBe('duplicate_habit');
+
+    // Renaming a habit to the same name with different casing is allowed.
+    const recase = updateHabit(database, firstId, { title: 'Drink water' });
+    expect(recase?.ok).toBe(true);
+
+    // Retiring frees the name for a new standing habit.
+    expect(updateHabit(database, firstId, { retire: true })?.ok).toBe(true);
+    const reused = createHabit(database, { title: 'Drink Water' });
+    expect(reused.ok).toBe(true);
+  });
+
   it('answers a surface with no habits defined', async () => {
     const database = await open();
     const surface = readHabitsSurface(database, '2026-12-03', at(2026, 12, 20));

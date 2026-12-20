@@ -132,6 +132,7 @@ export function HabitsPanel({
   const [calMonthOffset, setCalMonthOffset] = useState(0);
   const [confirmRetireId, setConfirmRetireId] = useState<string | null>(null);
   const [retiringId, setRetiringId] = useState<string | null>(null);
+  const [showRetired, setShowRetired] = useState(false);
   const [justTicked, setJustTicked] = useState<string | null>(null);
   const gridRef = useRef<HTMLTableElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,6 +148,9 @@ export function HabitsPanel({
   }, [modalOpen, focusAddOnOpen, calendarHabitId]);
 
   const habits = payload ? activeHabits(payload.habits) : [];
+  const retiredHabits = payload
+    ? payload.habits.filter((habit) => habit.retiredAt !== null)
+    : [];
   const days = payload?.days ?? [];
   const today = payload?.today ?? days[days.length - 1]?.day ?? null;
   const todayEntry = today ? days.find((entry) => entry.day === today) : days[days.length - 1];
@@ -413,6 +417,7 @@ export function HabitsPanel({
           setCalendarHabitId(null);
           setCalMonthOffset(0);
           setConfirmRetireId(null);
+          setShowRetired(false);
           setFocusAddOnOpen(false);
           setNewError(null);
           setNewTitle('');
@@ -627,6 +632,30 @@ export function HabitsPanel({
                 Enter adds the habit. Esc closes this dialog.
               </FieldHint>
             </form>
+            {retiredHabits.length > 0 ? (
+              <div className="habits-retired-section">
+                <button
+                  type="button"
+                  className="habits-retired-toggle"
+                  aria-expanded={showRetired}
+                  onClick={() => setShowRetired((open) => !open)}
+                >
+                  {showRetired ? 'Hide' : 'Show'} retired ({retiredHabits.length})
+                </button>
+                {showRetired ? (
+                  <ul className="habits-retired-list" aria-label="Retired habits">
+                    {retiredHabits.map((habit) => (
+                      <li key={habit.id} className="habits-retired-row">
+                        <span className="habits-retired-title">{habit.title}</span>
+                        <span className="habits-retired-meta mono">
+                          retired {habit.retiredAt?.slice(0, 10)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
           </>
         )}
       </DialogContent>
@@ -739,7 +768,7 @@ export function HabitsPanel({
               className="habits-open-trigger motion-press"
               onClick={() => {
                 setCalendarHabitId(null);
-                setFocusAddOnOpen(false);
+                setFocusAddOnOpen(habits.length === 0);
                 setModalOpen(true);
               }}
             >

@@ -1077,22 +1077,43 @@ export function Shell() {
     }
   };
 
+  const [snapshotNote, setSnapshotNote] = useState<{
+    scope: 'day' | 'week';
+    anchor: string;
+    text: string;
+  } | null>(null);
+  const snapshotAnchor =
+    snapshotScope === 'week'
+      ? (ws.readWeek?.start ?? null)
+      : snapshotScope === 'day'
+        ? (ws.visiblePlan?.date ?? null)
+        : null;
+
   const exportSnapshot = () => {
     if (snapshotScope === 'week') {
       const week = ws.readWeek;
       if (!week) return;
       const snapshot = weekSnapshot(week, { sequence: nextSequence() });
+      const count = week.days.reduce((sum, day) => sum + activeBlocksOf(day.blocks).length, 0);
       downloadSnapshot(snapshot.text, snapshot.filename);
+      setSnapshotNote({
+        scope: 'week',
+        anchor: week.start,
+        text: `Downloaded ${snapshot.filename} · ${count} ${count === 1 ? 'block' : 'blocks'}`,
+      });
       return;
     }
     if (snapshotScope === 'day') {
       const plan = ws.visiblePlan;
       if (!plan) return;
-      const snapshot = daySnapshot(
-        { day: plan.date, blocks: activeBlocksOf(plan.blocks) },
-        { sequence: nextSequence() },
-      );
+      const blocks = activeBlocksOf(plan.blocks);
+      const snapshot = daySnapshot({ day: plan.date, blocks }, { sequence: nextSequence() });
       downloadSnapshot(snapshot.text, snapshot.filename);
+      setSnapshotNote({
+        scope: 'day',
+        anchor: plan.date,
+        text: `Downloaded ${snapshot.filename} · ${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'}`,
+      });
     }
   };
 
@@ -1316,6 +1337,12 @@ export function Shell() {
                       scope: snapshotScope,
                       canExport,
                       onExport: exportSnapshot,
+                      note:
+                        snapshotNote !== null &&
+                        snapshotNote.scope === snapshotScope &&
+                        snapshotNote.anchor === snapshotAnchor
+                          ? snapshotNote.text
+                          : null,
                     }}
                   />
                 </RailDrawer>

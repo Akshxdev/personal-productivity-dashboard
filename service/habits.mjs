@@ -168,6 +168,32 @@ function nextOrder(db) {
 }
 
 /**
+ * Whether another active (non-retired) habit already uses this title,
+ * ignoring case. Retired habits keep their history and do not block reusing
+ * their name for a new standing habit.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} title
+ * @param {string | null} [excludeId]
+ * @returns {boolean}
+ */
+function hasActiveHabitTitle(db, title, excludeId = null) {
+  const row =
+    excludeId === null
+      ? db
+          .prepare(
+            'SELECT 1 AS found FROM habits WHERE retired_at IS NULL AND LOWER(title) = LOWER(?) LIMIT 1',
+          )
+          .get(title)
+      : db
+          .prepare(
+            'SELECT 1 AS found FROM habits WHERE retired_at IS NULL AND id != ? AND LOWER(title) = LOWER(?) LIMIT 1',
+          )
+          .get(excludeId, title);
+  return row !== undefined;
+}
+
+/**
  * Create a habit. Nothing about a habit belongs to a day, so this is not
  * blocked by a seal: a habit started after a day ended is a habit, and its
  * first tick will say which day it was true on.
@@ -181,6 +207,9 @@ export function createHabit(db, input, now = new Date()) {
   if (!isRecord(input)) return invalid('invalid_body', 'Expected a JSON object.');
   const title = validateHabitTitle(input.title);
   if (!title.ok) return title;
+  if (hasActiveHabitTitle(db, title.value)) {
+    return invalid('duplicate_habit', 'A habit with that name already exists.', 409);
+  }
 
   const existing = db.prepare('SELECT COUNT(*) AS count FROM habits').get();
   if (Number(existing?.count ?? 0) >= MAX_HABITS) {
@@ -243,7 +272,12 @@ export function updateHabit(db, id, patch, now = new Date()) {
   if (hasTitle) {
     const title = validateHabitTitle(patch.title);
     if (!title.ok) return title;
-    if (title.value !== current.title) rename = { from: current.title, to: title.value };
+    if (title.value !== current.title) {
+      if (hasActiveHabitTitle(db, title.value, id)) {
+        return invalid('duplicate_habit', 'A habit with that name already exists.', 409);
+      }
+      rename = { from: current.title, to: title.value };
+    }
   }
 
   if (rename === null && !wantsRetire) return { ok: true, habit: current };

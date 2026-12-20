@@ -185,6 +185,7 @@ test.describe('the day view defects at 1440x900 and 375x812', () => {
     await page.locator('.habits-open-trigger').click();
     await expect(page.locator('.habits-empty')).toContainText('No habits yet');
     await expect(page.locator('.habits-legend')).toHaveCount(0);
+    await expect(page.locator('#habit-new-title')).toBeFocused();
 
     await page.locator('#habit-new-title').fill('Read 20 pages');
     await page.locator('.habits-new button[type="submit"]').click();
