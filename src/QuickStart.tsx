@@ -113,6 +113,7 @@ export function QuickStart({
   // first step.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Escape') return;
+    if (title.length === 0 && localError === null) return;
     event.preventDefault();
     event.stopPropagation();
     setLocalError(null);
