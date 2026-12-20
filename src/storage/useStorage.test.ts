@@ -3,6 +3,7 @@ import { EMPTY_PREFERENCES, recordAutoExport } from './preferences';
 import {
   afterRecordReplaced,
   autoExportDue,
+  exportOutcomeNote,
   folderAfterCancel,
   folderChoiceOutcome,
   importOutcomeAfterAbort,
@@ -187,6 +188,27 @@ describe('another tab replacing the record', () => {
       (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel = previous;
       (globalThis as { location?: unknown }).location = previousLocation;
     }
+  });
+});
+
+describe('the Export now sentence', () => {
+  const summary = {
+    filename: 'backup-2026-12-06.zip',
+    bytes: 2048,
+    files: 3,
+    eventCount: 2,
+    lastSeq: 2,
+    exportedAt: NOW.toISOString(),
+  };
+
+  it('says saved, sent to downloads, or cancelled honestly', () => {
+    expect(exportOutcomeNote('saved', summary)).toBe(
+      'Saved backup-2026-12-06.zip · 2 events · 3 files · 2.0 KB · verified',
+    );
+    expect(exportOutcomeNote('handed-off', summary)).toBe(
+      'Sent backup-2026-12-06.zip to browser downloads · 2 events · 3 files · 2.0 KB · verified',
+    );
+    expect(exportOutcomeNote(null)).toBe('Export cancelled.');
   });
 });
 

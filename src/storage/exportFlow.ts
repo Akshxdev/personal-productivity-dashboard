@@ -31,12 +31,18 @@ export interface ExportSummary {
   readonly exportedAt: string;
 }
 
+/** What the save picker or download fallback did with the bytes. */
+export type SaveOutcome = 'saved' | 'cancelled' | 'handed-off';
+
 export interface ExportDeps {
   /** `api.exportArchive()`: the record as a zip, built by the worker transport. */
   readonly exportArchive: () => Promise<Blob>;
   readonly now: () => Date;
   /** Hand the finished bytes to the browser as a download. */
-  readonly deliver: (bytes: Uint8Array, filename: string) => void;
+  readonly deliver: (
+    bytes: Uint8Array,
+    filename: string,
+  ) => SaveOutcome | Promise<SaveOutcome>;
 }
 
 export interface AutoExportDeps {
@@ -72,14 +78,20 @@ export async function verifiedArchive(
 export async function exportNow(
   preferences: StoragePreferences,
   deps: ExportDeps,
-): Promise<{ preferences: StoragePreferences; summary: ExportSummary }> {
+): Promise<{
+  preferences: StoragePreferences;
+  summary: ExportSummary;
+  outcome: 'saved' | 'handed-off';
+} | null> {
   const at = deps.now();
   const { bytes, summary } = await verifiedArchive(deps.exportArchive);
   const filename = archiveFilename(at);
-  deps.deliver(bytes, filename);
+  const outcome = await deps.deliver(bytes, filename);
+  if (outcome === 'cancelled') return null;
   return {
     preferences: recordExport(preferences, at),
     summary: { ...summary, filename },
+    outcome,
   };
 }
 
@@ -109,14 +121,71 @@ export async function autoExport(
   };
 }
 
+function isAbort(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'AbortError'
+  );
+}
+
+/**
+ * Save bytes through the browser's save picker where one exists, so a
+ * cancelled dialog is a decision rather than a claim that a file was written.
+ * Browsers without the picker hand the file to their downloads instead.
+ */
+export async function saveBytes(
+  bytes: Uint8Array,
+  filename: string,
+  mime: string,
+  description: string,
+  ext: string,
+): Promise<SaveOutcome> {
+  const picker = (
+    globalThis as {
+      showSaveFilePicker?: (options: {
+        suggestedName: string;
+        types: { description: string; accept: Record<string, string[]> }[];
+      }) => Promise<{
+        createWritable: () => Promise<{
+          write: (data: BufferSource) => Promise<void>;
+          close: () => Promise<void>;
+        }>;
+      }>;
+    }
+  ).showSaveFilePicker;
+  if (typeof picker === 'function') {
+    let file;
+    try {
+      file = await picker({
+        suggestedName: filename,
+        types: [{ description, accept: { [mime]: [ext] } }],
+      });
+    } catch (error) {
+      if (isAbort(error)) return 'cancelled';
+      throw error;
+    }
+    const writable = await file.createWritable();
+    await writable.write(bytes as unknown as BufferSource);
+    await writable.close();
+    return 'saved';
+  }
+  downloadBytes(bytes, filename, mime);
+  return 'handed-off';
+}
+
 /**
  * Hand a file to the browser: a Blob, a temporary object URL, one click, and
  * the URL revoked. No server, no upload, no dependency — the same pattern the
  * `.ics` snapshot uses.
  */
-export function downloadBytes(bytes: Uint8Array, filename: string): void {
+export function downloadBytes(
+  bytes: Uint8Array,
+  filename: string,
+  mime = 'application/zip',
+): void {
   if (typeof document === 'undefined') return;
-  const blob = new Blob([bytes as unknown as BlobPart], { type: 'application/zip' });
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mime });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;

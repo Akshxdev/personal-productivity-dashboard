@@ -19,7 +19,7 @@ import type { EventRow } from '../../core/events';
 import { clearSnapshots } from '../cache';
 import { exportArchive, exportEvents, importArchive, wipeAll } from '../api';
 import { readArchive } from './archive';
-import { autoExport, downloadBytes, exportNow } from './exportFlow';
+import { autoExport, exportNow, saveBytes, type ExportSummary } from './exportFlow';
 import {
   chooseBackupFolder,
   folderPermission,
@@ -606,15 +606,17 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     exportNow(preferences, {
       exportArchive,
       now: () => new Date(),
-      deliver: downloadBytes,
+      deliver: (bytes, filename) =>
+        saveBytes(bytes, filename, 'application/zip', 'Verified backup archive', '.zip'),
     })
       .then((result) => {
         if (!mounted.current) return;
+        if (result === null) {
+          setExportNote(exportOutcomeNote(null));
+          return;
+        }
         persistPreferences(result.preferences);
-        const { summary } = result;
-        setExportNote(
-          `${summary.filename} · ${summary.eventCount} events · ${summary.files} files · ${formatBytes(summary.bytes)} · verified`,
-        );
+        setExportNote(exportOutcomeNote(result.outcome, result.summary));
       })
       .catch((error: unknown) => {
         if (!mounted.current) return;
@@ -1010,6 +1012,17 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     supportsFolder,
     supportsPersist: canPersist,
   };
+}
+
+/** What Export now says once the browser answered. */
+export function exportOutcomeNote(
+  outcome: 'saved' | 'handed-off' | null,
+  summary?: ExportSummary,
+): string {
+  if (outcome === null || summary === undefined) return 'Export cancelled.';
+  const lead = outcome === 'saved' ? 'Saved' : 'Sent';
+  const tail = outcome === 'handed-off' ? ' to browser downloads' : '';
+  return `${lead} ${summary.filename}${tail} · ${summary.eventCount} events · ${summary.files} files · ${formatBytes(summary.bytes)} · verified`;
 }
 
 /** Human bytes, for a size a person can compare with a disk. */
