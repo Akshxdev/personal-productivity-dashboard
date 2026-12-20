@@ -2,7 +2,7 @@
   <img src="public/favicon.svg" width="64" height="64" alt="PPBoard logo" />
   <h1>PPBoard</h1>
   <p>A quiet, local-first productivity dashboard that runs entirely in your browser.</p>
-  <p><strong><a href="https://personal-productivity-dashboard-ahd.pages.dev">Try it live →</a></strong></p>
+  <p><strong><a href="https://ppboard.pages.dev">Try it live →</a></strong></p>
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-e09f3e.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/offline-capable-accfae.svg" alt="Offline capable" />
@@ -36,7 +36,7 @@ UI (React 19 + @ui-sdk/react)
 
 ## Quick Start
 
-**Live app:** [personal-productivity-dashboard-ahd.pages.dev](https://personal-productivity-dashboard-ahd.pages.dev)
+**Live app:** [ppboard.pages.dev](https://ppboard.pages.dev)
 
 Or run locally (**Node.js >= 22.5**):
 
