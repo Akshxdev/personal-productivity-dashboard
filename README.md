@@ -6,12 +6,13 @@
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-e09f3e.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/offline-capable-accfae.svg" alt="Offline capable" />
     <img src="https://img.shields.io/badge/backend-none-1a1c1a.svg" alt="No backend" />
+    <img src="https://img.shields.io/badge/AI--native-WebMCP-6b736b.svg" alt="Optional WebMCP support" />
   </p>
 </div>
 
 ---
 
-Time-blocked planning, backlog, Markdown notes, ideas, daily habits, and an append-only activity log — with **no account, no cloud, and no tracking**. Your data stays in your browser's IndexedDB and works offline after the first load.
+Time-blocked planning, backlog, Markdown notes, ideas, daily habits, and an append-only activity log — with **no account, no cloud, and no tracking**. Your data stays in your browser's IndexedDB, works offline after the first load, and offers optional AI-native support via WebMCP.
 
 ## Features
 
