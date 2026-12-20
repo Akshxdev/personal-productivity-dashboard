@@ -134,6 +134,23 @@ describe('the daily automatic export', () => {
     expect(calls).toBe(0);
   });
 
+  it('writes one latest file in overwrite mode', async () => {
+    const written: Array<{ name: string; mode: string }> = [];
+    const result = await autoExport(
+      EMPTY_PREFERENCES,
+      {
+        exportArchive: () => realArchive([event(1)]),
+        now: () => NOW,
+        saveBackup: async (name, _bytes, mode) => {
+          written.push({ name, mode });
+        },
+      },
+      'overwrite',
+    );
+    expect(written).toEqual([{ name: 'backup-latest.zip', mode: 'overwrite' }]);
+    expect(result?.summary.filename).toBe('backup-latest.zip');
+  });
+
   it('leaves the manual export time alone', async () => {
     const manual = recordExport(EMPTY_PREFERENCES, new Date(2026, 11, 1, 8, 0));
     const result = await autoExport(manual, {

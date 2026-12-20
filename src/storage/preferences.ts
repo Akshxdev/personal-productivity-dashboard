@@ -21,6 +21,12 @@ export const BACKUPS_KEPT = 14;
 /** Days without an export before the nudge appears. */
 export const NUDGE_AFTER_DAYS = 14;
 
+/** The single file overwrite mode keeps replacing. */
+export const LATEST_BACKUP_NAME = 'backup-latest.zip';
+
+/** Stack keeps fourteen dated files; overwrite keeps one latest file. */
+export type BackupMode = 'stack' | 'overwrite';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface StoragePreferences {
@@ -34,6 +40,10 @@ export interface StoragePreferences {
   readonly backupFolderName: string | null;
   /** The nudge stays away until this instant, ISO-8601. */
   readonly nudgeSnoozedUntil: string | null;
+  /** Automatic folder backups run when a folder is granted. */
+  readonly autoBackupEnabled: boolean;
+  /** Date-stamped history or one replaced latest file. */
+  readonly backupMode: BackupMode;
 }
 
 export const EMPTY_PREFERENCES: StoragePreferences = {
@@ -42,6 +52,8 @@ export const EMPTY_PREFERENCES: StoragePreferences = {
   lastAutoExportAt: null,
   backupFolderName: null,
   nudgeSnoozedUntil: null,
+  autoBackupEnabled: true,
+  backupMode: 'stack',
 };
 
 function asDate(value: unknown): string | null {
@@ -72,6 +84,9 @@ export function parsePreferences(raw: string | null | undefined): StoragePrefere
     lastAutoExportAt: asDate(record.lastAutoExportAt),
     backupFolderName: asString(record.backupFolderName),
     nudgeSnoozedUntil: asDate(record.nudgeSnoozedUntil),
+    autoBackupEnabled:
+      typeof record.autoBackupEnabled === 'boolean' ? record.autoBackupEnabled : true,
+    backupMode: record.backupMode === 'overwrite' ? 'overwrite' : 'stack',
   };
 }
 
@@ -103,6 +118,35 @@ export function setBackupFolder(
   name: string | null,
 ): StoragePreferences {
   return { ...preferences, backupFolderName: name };
+}
+
+export function setAutoBackupEnabled(
+  preferences: StoragePreferences,
+  enabled: boolean,
+): StoragePreferences {
+  return { ...preferences, autoBackupEnabled: enabled };
+}
+
+export function setBackupMode(
+  preferences: StoragePreferences,
+  mode: BackupMode,
+): StoragePreferences {
+  return { ...preferences, backupMode: mode };
+}
+
+/** The newer of the two recorded backups, and which kind it was. */
+export function lastBackupInfo(
+  preferences: StoragePreferences,
+  _now: Date,
+): { at: string | null; kind: 'manual' | 'auto' | null } {
+  const manual = preferences.lastExportAt === null ? NaN : Date.parse(preferences.lastExportAt);
+  const auto =
+    preferences.lastAutoExportAt === null ? NaN : Date.parse(preferences.lastAutoExportAt);
+  if (!Number.isNaN(auto) && (Number.isNaN(manual) || auto > manual)) {
+    return { at: preferences.lastAutoExportAt, kind: 'auto' };
+  }
+  if (!Number.isNaN(manual)) return { at: preferences.lastExportAt, kind: 'manual' };
+  return { at: null, kind: null };
 }
 
 /** Whole days between two instants, or `null` when the earlier one is unknown. */

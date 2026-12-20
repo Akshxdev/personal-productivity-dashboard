@@ -133,7 +133,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
             ? 'No events yet.'
             : eventCountLabel(facts.eventCount);
 
-  const lastExportAt = formatWhen(storage.preferences.lastExportAt);
+  const lastExportAt = formatWhen(storage.lastBackupAt);
 
   const persistCheckLabel =
     storage.persistChecks > 0
@@ -247,7 +247,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         </p>
 
         <p className="storage-last">
-          Last export: <strong>{storage.lastExportLabel}</strong>
+          Last backup: <strong>{storage.lastExportLabel}</strong>
           {lastExportAt === null ? null : (
             <span className="storage-last-when"> · {lastExportAt}</span>
           )}
@@ -311,15 +311,58 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         {storage.supportsFolder ? (
           <div className="storage-folder">
             <h4 className="storage-subtitle">Automatic backup</h4>
-            <p className="storage-body">{FOLDER_SENTENCE[storage.folder]}</p>
+            <p className="storage-body">
+              {storage.folder === 'granted' && !storage.autoBackupEnabled
+                ? 'Automatic backup is turned off.'
+                : FOLDER_SENTENCE[storage.folder]}
+            </p>
             {storage.folderName === null ? null : (
               <p className="storage-fact-line">
                 Folder: <strong>{storage.folderName}</strong>
               </p>
             )}
+            <label className="storage-toggle">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={storage.autoBackupEnabled}
+                onChange={(event) => storage.setAutoBackupEnabled(event.target.checked)}
+              />
+              <span>Auto-backup</span>
+            </label>
+            <fieldset className="storage-modes">
+              <legend className="storage-file-label">Backup mode</legend>
+              <label className="storage-mode">
+                <input
+                  type="radio"
+                  name="storage-backup-mode"
+                  checked={storage.backupMode === 'stack'}
+                  onChange={() => storage.setBackupMode('stack')}
+                />
+                <span>Keep daily history ({storage.backupsKept})</span>
+              </label>
+              <label className="storage-mode">
+                <input
+                  type="radio"
+                  name="storage-backup-mode"
+                  checked={storage.backupMode === 'overwrite'}
+                  onChange={() => storage.setBackupMode('overwrite')}
+                />
+                <span>Overwrite single file</span>
+              </label>
+            </fieldset>
             <p className="storage-hint">
-              Saves <code>backup-YYYY-MM-DD.zip</code> once per day (keeps the last{' '}
-              {storage.backupsKept}).
+              {storage.backupMode === 'overwrite' ? (
+                <>
+                  Saves <code>backup-latest.zip</code> once per day, overwriting the previous
+                  file.
+                </>
+              ) : (
+                <>
+                  Saves <code>backup-YYYY-MM-DD.zip</code> once per day (keeps the last{' '}
+                  {storage.backupsKept}).
+                </>
+              )}
             </p>
             <div className="storage-actions">
               {storage.folder === 'none' || storage.folder === 'unsupported' ? null : (

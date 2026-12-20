@@ -35,15 +35,18 @@ import {
   BACKUPS_KEPT,
   daysSince,
   EMPTY_PREFERENCES,
+  lastBackupInfo,
   nudgeDue,
   nudgeElapsed,
   parsePreferences,
   serializePreferences,
+  setAutoBackupEnabled as withAutoBackup,
   setBackupFolder,
+  setBackupMode as withBackupMode,
   snoozeNudge,
   STORAGE_PREFERENCES_KEY,
 } from './preferences';
-import type { StoragePreferences } from './preferences';
+import type { BackupMode, StoragePreferences } from './preferences';
 
 /** `persist()` status, as the panel names it. */
 export type PersistState = 'reading' | 'persisted' | 'best-effort' | 'unsupported' | 'asking';
@@ -94,6 +97,12 @@ export interface StorageEngine {
   readonly preferences: StoragePreferences;
   readonly daysSinceExport: number | null;
   readonly lastExportLabel: string;
+  readonly lastBackupAt: string | null;
+  readonly lastBackupKind: 'manual' | 'auto' | null;
+  readonly autoBackupEnabled: boolean;
+  readonly setAutoBackupEnabled: (enabled: boolean) => void;
+  readonly backupMode: BackupMode;
+  readonly setBackupMode: (mode: BackupMode) => void;
   readonly exportBusy: boolean;
   readonly exportError: string | null;
   readonly exportNote: string | null;
@@ -422,6 +431,7 @@ export function autoExportDue(
   now: Date,
   sealedToday: boolean,
 ): boolean {
+  if (!preferences.autoBackupEnabled) return false;
   if (autoExportedToday(preferences, now)) return false;
   if (preferences.lastAutoExportAt === null) return true;
   if (sealedToday) return true;
@@ -436,6 +446,8 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   const [initial] = useState(loadPreferences);
 
   const [preferences, setPreferences] = useState<StoragePreferences>(initial.preferences);
+  const preferencesRef = useRef(preferences);
+  preferencesRef.current = preferences;
   const [preferencesWritable, setPreferencesWritable] = useState(initial.writable);
 
   const [facts, setFacts] = useState<StorageFacts | null>(null);
@@ -471,7 +483,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
   );
   const [autoExportNote, setAutoExportNote] = useState<string | null>(null);
   const handle = useRef<BackupDirectoryHandle | null>(null);
-  const autoRan = useRef(false);
+  const autoInFlight = useRef(false);
   const mounted = useRef(true);
 
   const supportsFolder = supportsBackupFolder();
@@ -480,10 +492,25 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     typeof navigator.storage?.persist === 'function';
 
   const persistPreferences = useCallback((next: StoragePreferences) => {
+    preferencesRef.current = next;
     const written = writePreferences(storageOf(), next);
     setPreferencesWritable(written);
     if (written) setPreferences(next);
   }, []);
+
+  const setAutoBackupEnabled = useCallback(
+    (enabled: boolean) => {
+      persistPreferences(withAutoBackup(preferencesRef.current, enabled));
+    },
+    [persistPreferences],
+  );
+
+  const setBackupMode = useCallback(
+    (mode: BackupMode) => {
+      persistPreferences(withBackupMode(preferencesRef.current, mode));
+    },
+    [persistPreferences],
+  );
 
   /* ------------------------------ persist ----------------------------- */
 
@@ -756,29 +783,63 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
 
   const runAutoExport = useCallback(
     (directory: BackupDirectoryHandle) => {
-      if (!autoExportDue(preferences, new Date(), sealedToday)) return;
-      autoExport(preferences, {
-        exportArchive,
-        now: () => new Date(),
-        saveBackup: (name, bytes) => writeBackup(directory, name, bytes),
-      })
+      if (autoInFlight.current) return;
+      const current = preferencesRef.current;
+      if (!current.autoBackupEnabled) return;
+      if (!autoExportDue(current, new Date(), sealedToday)) return;
+      autoInFlight.current = true;
+      const mode = current.backupMode;
+      autoExport(
+        current,
+        {
+          exportArchive,
+          now: () => new Date(),
+          saveBackup: (name, bytes) => writeBackup(directory, name, bytes, mode),
+        },
+        mode,
+      )
         .then((result) => {
           if (!mounted.current || result === null) return;
           persistPreferences(result.preferences);
           setAutoExportNote(
-            `Auto-exported ${result.summary.filename} · keeping the last ${BACKUPS_KEPT}`,
+            mode === 'overwrite'
+              ? `Auto-exported ${result.summary.filename} · overwriting one file`
+              : `Auto-exported ${result.summary.filename} · keeping the last ${BACKUPS_KEPT}`,
           );
         })
         .catch((error: unknown) => {
           if (!mounted.current) return;
           setAutoExportNote(`Automatic export failed: ${reasonOf(error)}`);
+        })
+        .finally(() => {
+          autoInFlight.current = false;
         });
     },
-    [persistPreferences, preferences, sealedToday],
+    [persistPreferences, sealedToday],
   );
 
   const autoExportLatest = useRef(runAutoExport);
   autoExportLatest.current = runAutoExport;
+
+  useEffect(() => {
+    if (!supportsFolder || folder !== 'granted') return;
+    const stored = handle.current;
+    if (stored) autoExportLatest.current(stored);
+  }, [supportsFolder, folder, preferences.autoBackupEnabled, facts?.eventCount, sealedToday]);
+
+  useEffect(() => {
+    if (!supportsFolder || typeof document === 'undefined') return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      const stored = handle.current;
+      if (!stored) return;
+      void folderPermission(stored).then((permission) => {
+        if (permission === 'granted' && mounted.current) autoExportLatest.current(stored);
+      });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [supportsFolder]);
 
   useEffect(() => {
     if (!supportsFolder) return;
@@ -796,10 +857,6 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         if (!live) return;
         if (permission === 'granted') {
           setFolder('granted');
-          if (!autoRan.current) {
-            autoRan.current = true;
-            autoExportLatest.current(stored);
-          }
           return;
         }
         setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
@@ -839,10 +896,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
           persistPreferences(setBackupFolder(preferences, chosen.handle.name));
         }
         if (outcome.note !== null) setAutoExportNote(outcome.note);
-        if (!autoRan.current) {
-          autoRan.current = true;
-          runAutoExport(chosen.handle);
-        }
+        autoExportLatest.current(chosen.handle);
       })
       .catch((error: unknown) => {
         if (!mounted.current) return;
@@ -860,10 +914,6 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         if (!mounted.current) return;
         if (permission === 'granted') {
           setFolder('granted');
-          if (!autoRan.current) {
-            autoRan.current = true;
-            autoExportLatest.current(stored);
-          }
           return;
         }
         setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
@@ -886,14 +936,18 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
 
   const now = new Date();
   const daysSinceExport = daysSince(preferences.lastExportAt, now);
-  const lastExportLabel =
-    daysSinceExport === null
+  const lastBackup = lastBackupInfo(preferences, now);
+  const lastBackupDays = daysSince(lastBackup.at, now);
+  const lastBackupAge =
+    lastBackupDays === null
       ? 'never'
-      : daysSinceExport === 0
+      : lastBackupDays === 0
         ? 'today'
-        : daysSinceExport === 1
+        : lastBackupDays === 1
           ? 'yesterday'
-          : `${daysSinceExport} days ago`;
+          : `${lastBackupDays} days ago`;
+  const lastExportLabel =
+    lastBackup.kind === 'auto' ? `${lastBackupAge} (auto)` : lastBackupAge;
   // Only where a folder is impossible: on Chromium the folder is the answer,
   // and a second reminder on top of it would be noise.
   const nudge = !supportsFolder && nudgeDue(preferences, now);
@@ -920,6 +974,12 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     preferences,
     daysSinceExport,
     lastExportLabel,
+    lastBackupAt: lastBackup.at,
+    lastBackupKind: lastBackup.kind,
+    autoBackupEnabled: preferences.autoBackupEnabled,
+    setAutoBackupEnabled,
+    backupMode: preferences.backupMode,
+    setBackupMode,
     exportBusy,
     exportError,
     exportNote,

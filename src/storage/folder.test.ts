@@ -273,6 +273,39 @@ describe('writing a backup', () => {
     expect(removed).not.toContain('backup-2026-11-02 (copy).zip');
   });
 
+  it('keeps every existing file in overwrite mode', async () => {
+    const removed: string[] = [];
+    let writtenName = '';
+    const handle = {
+      async getFileHandle(name: string) {
+        writtenName = name;
+        return {
+          async createWritable() {
+            return { async write() {}, async close() {} };
+          },
+        };
+      },
+      async *keys() {
+        yield 'backup-2026-11-01.zip';
+        yield 'backup-latest.zip';
+        yield 'notes.txt';
+      },
+      async removeEntry(name: string) {
+        removed.push(name);
+      },
+    };
+
+    await writeBackup(
+      handle as unknown as FileSystemDirectoryHandle,
+      'backup-latest.zip',
+      new Uint8Array(4),
+      'overwrite',
+    );
+
+    expect(writtenName).toBe('backup-latest.zip');
+    expect(removed).toEqual([]);
+  });
+
   it('keeps a file it cannot remove, and carries on', async () => {
     const handle = {
       async getFileHandle() {
