@@ -52,6 +52,12 @@ describe('when the automatic export runs', () => {
     const broken = { ...EMPTY_PREFERENCES, lastAutoExportAt: 'rubbish' };
     expect(autoExportDue(broken, NOW, false)).toBe(true);
   });
+
+  it('does not run when automatic backup is turned off', () => {
+    const off = { ...EMPTY_PREFERENCES, autoBackupEnabled: false };
+    expect(autoExportDue(off, NOW, true)).toBe(false);
+    expect(autoExportDue({ ...off, autoBackupEnabled: true }, NOW, true)).toBe(true);
+  });
 });
 
 describe('a cancelled folder picker', () => {

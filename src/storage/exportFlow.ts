@@ -13,8 +13,13 @@
  */
 
 import { archiveFilename, readArchive } from './archive';
-import { autoExportedToday, recordAutoExport, recordExport } from './preferences';
-import type { StoragePreferences } from './preferences';
+import {
+  autoExportedToday,
+  LATEST_BACKUP_NAME,
+  recordAutoExport,
+  recordExport,
+} from './preferences';
+import type { BackupMode, StoragePreferences } from './preferences';
 
 /** What one export produced, for the sentence the panel shows afterwards. */
 export interface ExportSummary {
@@ -37,8 +42,8 @@ export interface ExportDeps {
 export interface AutoExportDeps {
   readonly exportArchive: () => Promise<Blob>;
   readonly now: () => Date;
-  /** Write the file into the chosen folder, and prune old backups. */
-  readonly saveBackup: (name: string, bytes: Uint8Array) => Promise<void>;
+  /** Write the file into the chosen folder, pruning in stack mode. */
+  readonly saveBackup: (name: string, bytes: Uint8Array, mode: BackupMode) => Promise<void>;
 }
 
 /** The archive, verified from its own bytes. Throws when the check fails. */
@@ -88,6 +93,7 @@ export async function exportNow(
 export async function autoExport(
   preferences: StoragePreferences,
   deps: AutoExportDeps,
+  mode: BackupMode = 'stack',
 ): Promise<{ preferences: StoragePreferences; summary: ExportSummary } | null> {
   const at = deps.now();
   if (autoExportedToday(preferences, at)) return null;
@@ -95,8 +101,8 @@ export async function autoExport(
   const { bytes, summary } = await verifiedArchive(deps.exportArchive);
   if (summary.eventCount === 0) return null;
 
-  const filename = archiveFilename(at);
-  await deps.saveBackup(filename, bytes);
+  const filename = mode === 'overwrite' ? LATEST_BACKUP_NAME : archiveFilename(at);
+  await deps.saveBackup(filename, bytes, mode);
   return {
     preferences: recordAutoExport(preferences, at),
     summary: { ...summary, filename },

@@ -36,6 +36,12 @@ function engine(overrides: Partial<StorageEngine> = {}): StorageEngine {
     preferences: EMPTY_PREFERENCES,
     daysSinceExport: null,
     lastExportLabel: 'never',
+    lastBackupAt: null,
+    lastBackupKind: null,
+    autoBackupEnabled: true,
+    setAutoBackupEnabled: () => undefined,
+    backupMode: 'stack',
+    setBackupMode: () => undefined,
     exportBusy: false,
     exportError: null,
     exportNote: null,
@@ -256,17 +262,26 @@ describe('the calendar snapshot', () => {
 });
 
 describe('the last export', () => {
-  it('says never, then how long ago', () => {
+  it('says never, then how long ago, and marks automatic backups', () => {
     expect(render({ lastExportLabel: 'never', daysSinceExport: null })).toContain(
-      'Last export: <strong>never</strong>',
+      'Last backup: <strong>never</strong>',
     );
     const three = render({
       lastExportLabel: '3 days ago',
       daysSinceExport: 3,
+      lastBackupAt: '2026-12-03T09:00:00.000Z',
+      lastBackupKind: 'manual',
       preferences: { ...EMPTY_PREFERENCES, lastExportAt: '2026-12-03T09:00:00.000Z' },
     });
-    expect(three).toContain('Last export: <strong>3 days ago</strong>');
+    expect(three).toContain('Last backup: <strong>3 days ago</strong>');
     expect(three).toContain('Export now');
+    expect(
+      render({
+        lastExportLabel: 'today (auto)',
+        lastBackupAt: '2026-12-06T09:00:00.000Z',
+        lastBackupKind: 'auto',
+      }),
+    ).toContain('Last backup: <strong>today (auto)</strong>');
   });
 
   it('styles Export now as the warm-amber primary action', () => {
@@ -296,6 +311,23 @@ describe('the backup folder, where there is one', () => {
     expect(html).toContain('Choose backup folder');
     expect(html).toContain('Saves <code>backup-YYYY-MM-DD.zip</code>');
     expect(html).toContain('keeps the last 14');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('Auto-backup');
+    expect(html).toContain('Keep daily history (14)');
+    expect(html).toContain('Overwrite single file');
+  });
+
+  it('shows overwrite mode, disabled auto-backup and the latest filename', () => {
+    const overwrite = render({
+      supportsFolder: true,
+      folder: 'granted',
+      folderName: 'Backups',
+      autoBackupEnabled: false,
+      backupMode: 'overwrite',
+    });
+    expect(overwrite).toContain('Automatic backup is turned off.');
+    expect(overwrite).toContain('Saves <code>backup-latest.zip</code>');
+    expect(overwrite).not.toContain('keeps the last 14');
   });
 
   it('offers one click to re-authorise a forgotten permission', () => {

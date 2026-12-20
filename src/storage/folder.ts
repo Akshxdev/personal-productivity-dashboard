@@ -12,7 +12,7 @@
  * decision, not an error, and the panel says nothing about it.
  */
 
-import { BACKUP_NAME, backupsToDelete } from './preferences';
+import { BACKUP_NAME, backupsToDelete, type BackupMode } from './preferences';
 
 export type Permission = 'granted' | 'denied' | 'prompt';
 
@@ -224,7 +224,8 @@ export async function listBackups(
 }
 
 /**
- * Write one backup and keep the folder to fourteen of them. Only files matching
+ * Write one backup. Stack mode keeps the folder to fourteen dated files;
+ * overwrite mode leaves every existing file alone. Only files matching
  * `backup-YYYY-MM-DD.zip` are ever removed: the folder belongs to the person,
  * and anything else in it is not this page's to delete.
  */
@@ -232,6 +233,7 @@ export async function writeBackup(
   handle: FileSystemDirectoryHandle,
   name: string,
   bytes: Uint8Array,
+  mode: BackupMode = 'stack',
 ): Promise<void> {
   const file = await handle.getFileHandle(name, { create: true });
   const writable = await file.createWritable();
@@ -240,6 +242,7 @@ export async function writeBackup(
   } finally {
     await writable.close();
   }
+  if (mode !== 'stack') return;
 
   const stale = backupsToDelete(await listBackups(handle));
   for (const staleName of stale) {

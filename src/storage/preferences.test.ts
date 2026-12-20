@@ -5,12 +5,15 @@ import {
   BACKUPS_KEPT,
   daysSince,
   EMPTY_PREFERENCES,
+  lastBackupInfo,
   nudgeDue,
   parsePreferences,
   recordAutoExport,
   recordExport,
   serializePreferences,
+  setAutoBackupEnabled,
   setBackupFolder,
+  setBackupMode,
   snoozeNudge,
 } from './preferences';
 
@@ -45,7 +48,27 @@ describe('reading preferences', () => {
       lastAutoExportAt: null,
       backupFolderName: 'Backups',
       nudgeSnoozedUntil: null,
+      autoBackupEnabled: true,
+      backupMode: 'stack',
     });
+  });
+
+  it('defaults auto-backup on and stack mode for older or malformed values', () => {
+    expect(EMPTY_PREFERENCES.autoBackupEnabled).toBe(true);
+    expect(EMPTY_PREFERENCES.backupMode).toBe('stack');
+    expect(
+      parsePreferences(
+        JSON.stringify({
+          autoBackupEnabled: 'no',
+          backupMode: 'somewhere-else',
+        }),
+      ),
+    ).toMatchObject({ autoBackupEnabled: true, backupMode: 'stack' });
+    expect(
+      parsePreferences(
+        JSON.stringify({ autoBackupEnabled: false, backupMode: 'overwrite' }),
+      ),
+    ).toMatchObject({ autoBackupEnabled: false, backupMode: 'overwrite' });
   });
 
   it('round-trips through the one key', () => {
@@ -88,6 +111,36 @@ describe('the last export', () => {
     expect(autoExportedToday(automatic, new Date(2026, 11, 7, 0, 1))).toBe(false);
     expect(autoExportedToday(EMPTY_PREFERENCES, NOW)).toBe(false);
     expect(autoExportedToday({ ...automatic, lastAutoExportAt: 'rubbish' }, NOW)).toBe(false);
+  });
+
+  it('reports the newer backup and whether it was manual or automatic', () => {
+    const manual = recordExport(EMPTY_PREFERENCES, new Date(2026, 11, 1, 8, 0));
+    expect(lastBackupInfo(manual, NOW)).toEqual({
+      at: manual.lastExportAt,
+      kind: 'manual',
+    });
+
+    const automatic = recordAutoExport(manual, NOW);
+    expect(lastBackupInfo(automatic, NOW)).toEqual({
+      at: automatic.lastAutoExportAt,
+      kind: 'auto',
+    });
+
+    const olderAuto = recordAutoExport(
+      recordExport(EMPTY_PREFERENCES, NOW),
+      new Date(2026, 11, 1, 8, 0),
+    );
+    expect(lastBackupInfo(olderAuto, NOW).kind).toBe('manual');
+    expect(lastBackupInfo(EMPTY_PREFERENCES, NOW)).toEqual({ at: null, kind: null });
+  });
+
+  it('toggles auto-backup and the backup mode without touching other fields', () => {
+    const off = setAutoBackupEnabled(EMPTY_PREFERENCES, false);
+    expect(off.autoBackupEnabled).toBe(false);
+    const overwrite = setBackupMode(off, 'overwrite');
+    expect(overwrite.backupMode).toBe('overwrite');
+    expect(overwrite.autoBackupEnabled).toBe(false);
+    expect(setAutoBackupEnabled(overwrite, true).autoBackupEnabled).toBe(true);
   });
 });
 
