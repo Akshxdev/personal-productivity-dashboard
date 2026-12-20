@@ -27,18 +27,10 @@ test-results/
 .env.*
 !.env.example
 
-# agent scratch space and local tool state
-.scratch/
-.hermes/
-# Design skills stay tracked on the private repo so every worktree has them
-.agents/*
-!.agents/skills/
-
 # editor and OS
 .DS_Store
 Thumbs.db
 *.swp
 
-# Machine-local agent skill installs
-.claude/
-skills-lock.json
+# local throwaway scratch & machine-local consent flag
+.scratch/
