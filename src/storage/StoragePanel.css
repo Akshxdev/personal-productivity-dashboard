@@ -249,6 +249,11 @@
   }
 }
 
+.storage-action:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
 .storage-action:disabled {
   border-color: var(--ui-hairline);
   background: var(--ui-raised);
@@ -484,9 +489,91 @@
   font-size: var(--ui-text-xs);
 }
 
+/* ---------- wipe confirmation dialog ---------- */
+
+.storage-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--ui-scrim);
+  transition: opacity var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.storage-dialog-backdrop[data-starting-style],
+.storage-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.storage-dialog {
+  position: fixed;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  z-index: 61;
+  inline-size: min(22rem, calc(100vw - var(--ui-space-6)));
+  max-block-size: calc(100dvh - var(--ui-space-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-border-hover);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-panel);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-shadow-popover);
+  transform: translate(-50%, -50%) scale(1);
+  transform-origin: center;
+  transition:
+    opacity var(--ui-motion-slow) var(--ui-ease-out),
+    transform var(--ui-motion-slow) var(--ui-ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+
+.storage-dialog[data-starting-style],
+.storage-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.97);
+}
+
+.storage-dialog[data-ending-style] {
+  transition-duration: var(--ui-motion-fast);
+}
+
+.storage-dialog-title {
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+
+.storage-dialog-desc {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+}
+
+.storage-dialog-actions {
+  justify-content: flex-end;
+}
+
+.storage-dialog .storage-action-danger {
+  background: var(--ui-warn-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .storage-action,
   .storage-file-drop,
+  .storage-dialog-backdrop,
+  .storage-dialog,
   .storage-toggle input[role='switch'],
   .storage-toggle input[role='switch']::after {
     transition: none;
