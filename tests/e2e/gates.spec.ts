@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import { freezeClock } from './support';
 
@@ -522,16 +523,55 @@ test.describe('browser gates', () => {
     expect(beforeRows.some((row) => row.kind === 'habit.created')).toBe(true);
 
     await openStorage(page);
-    const downloadPromise = page.waitForEvent('download');
-    await page
+    const archivePath = testInfo.outputPath('archive.zip');
+    const usesSavePicker = await page.evaluate(() => {
+      const host = globalThis as unknown as {
+        showSaveFilePicker?: unknown;
+        __ppdSavedBytes?: number[] | null;
+      };
+      if (typeof host.showSaveFilePicker !== 'function') return false;
+      host.__ppdSavedBytes = null;
+      host.showSaveFilePicker = async () => ({
+        async createWritable() {
+          const chunks: number[] = [];
+          return {
+            async write(data: BufferSource) {
+              const view =
+                data instanceof ArrayBuffer
+                  ? new Uint8Array(data)
+                  : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+              for (const byte of view) chunks.push(byte);
+            },
+            async close() {
+              host.__ppdSavedBytes = chunks;
+            },
+          };
+        },
+      });
+      return true;
+    });
+    const exportButton = page
       .getByTestId('storage-panel')
       .getByRole('button', { name: 'Export now', exact: true })
-      .first()
-      .click();
-    const download = await downloadPromise;
-    const archivePath = testInfo.outputPath('archive.zip');
-    await download.saveAs(archivePath);
-    await expect(page.getByTestId('storage-panel').getByText(/verified/).first()).toBeVisible();
+      .first();
+    if (usesSavePicker) {
+      await exportButton.click();
+      await expect(page.getByTestId('storage-panel').getByText(/^Saved .*verified/).first()).toBeVisible();
+      const bytes = await page.evaluate(
+        () => (globalThis as unknown as { __ppdSavedBytes?: number[] | null }).__ppdSavedBytes ?? null,
+      );
+      expect(bytes).not.toBeNull();
+      (writeFileSync as unknown as (path: string, data: Uint8Array) => void)(
+        archivePath,
+        Uint8Array.from(bytes!),
+      );
+    } else {
+      const downloadPromise = page.waitForEvent('download');
+      await exportButton.click();
+      const download = await downloadPromise;
+      await download.saveAs(archivePath);
+      await expect(page.getByTestId('storage-panel').getByText(/verified/).first()).toBeVisible();
+    }
 
     const wipeInput = page.locator('.storage-confirm input');
     await wipeInput.fill('wipe');
@@ -539,6 +579,12 @@ test.describe('browser gates', () => {
       .getByTestId('storage-panel')
       .getByRole('button', { name: 'Wipe all local data', exact: true });
     await expect(wipeButton).toBeEnabled();
+
+    await wipeButton.click();
+    const cancelWipe = page.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancelWipe).toBeFocused();
+    await cancelWipe.click();
+    expect((await readJournalRows(page)).length).toBe(before.count);
 
     await wipeButton.click();
     const confirmWipe = page.getByRole('button', {

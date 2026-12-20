@@ -1,0 +1,32 @@
+name: Bug report
+description: Report something broken or behaving unexpectedly in PPBoard
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open /dashboard
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & OS
+      placeholder: e.g. Chromium 135 on Linux, Firefox 136 on macOS
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Console errors or screenshots (optional)
+      description: Please remove any private schedule data before sharing.

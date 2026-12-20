@@ -301,7 +301,7 @@ describe('the header links to the standalone routes', () => {
     expect(html).toContain('aria-label="Home"');
     expect(html).toContain('title="Home"');
     expect(html).toContain('href="/?landing=1"');
-    expect(html).toContain('data-icon="home"');
+    expect(html).toContain('data-brand="ppboard"');
     expect(html).toContain('class="shell-tool shell-guide-trigger motion-press"');
     expect(html).toContain('aria-label="Guide"');
     expect(html).toContain('href="/manual"');

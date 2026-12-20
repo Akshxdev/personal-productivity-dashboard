@@ -79,12 +79,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: var(--ui-space-6);
-  block-size: var(--ui-space-6);
-  border: 1px solid var(--ui-border-hover);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-raised);
-  color: var(--ui-accent);
+  flex: none;
+}
+
+.landing-foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.landing-foot-logo {
+  flex: none;
 }
 
 .landing-nav {

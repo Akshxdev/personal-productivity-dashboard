@@ -1,5 +1,5 @@
 import { LegalDialog } from '../legal/LegalDialog';
-import { Icon } from '../ui/Icon';
+import { BrandMark } from '../ui/BrandMark';
 import { dashboardHref, homeHref, manualHref } from '../routes';
 import { DraftingHero } from './DraftingHero';
 import { CadenceBand, PrivacyBand, RhythmBand } from './Bands';
@@ -16,7 +16,7 @@ export function LandingPage() {
         <div className="landing-top-inner">
           <a className="landing-brand" href={homeHref()} aria-label="PPBoard Home">
             <span className="landing-brand-mark" aria-hidden="true">
-              <Icon name="home" size={16} />
+              <BrandMark size={28} />
             </span>
             <span>PPBoard</span>
           </a>
@@ -58,7 +58,8 @@ export function LandingPage() {
           </div>
           <div className="landing-foot-meta">
             <p className="landing-foot-note">
-              © 2026 PPBoard · Local-first by design.
+              <BrandMark size={18} className="landing-foot-logo" />
+              <span>© 2026 PPBoard · Local-first by design.</span>
             </p>
             <div className="landing-foot-legal">
               <LegalDialog />

@@ -59,6 +59,7 @@ import { InterruptSheet } from '../InterruptSheet';
 import { addDays } from '../../service/day.mjs';
 import { shiftWeek } from '../week';
 import type { BacklogItem } from '../api';
+import { BrandMark } from '../ui/BrandMark';
 import { Icon, type IconName } from '../ui/Icon';
 import { homeHref, manualHref } from '../routes';
 import '../ui/tokens.css';
@@ -1316,7 +1317,7 @@ export function Shell() {
                   aria-label="Home"
                   title="Home"
                 >
-                  <Icon name="home" size={16} />
+                  <BrandMark size={20} />
                 </a>
                 <ConnectAgentDialog />
                 <AlertsControl

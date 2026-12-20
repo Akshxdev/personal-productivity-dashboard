@@ -9,6 +9,7 @@ import { HabitsPanel } from '../HabitsPanel';
 import { MonthBoard } from '../MonthBoard';
 import { CadenceView } from '../Cadence';
 import { ideaEntries, noteEntries, sortEntries } from '../cadence';
+import { BrandMark } from '../ui/BrandMark';
 import { Icon } from '../ui/Icon';
 import { NoteMarkdown } from '../NoteMarkdown';
 import { RadioView } from '../radio/RadioPlayer';
@@ -617,7 +618,10 @@ export function Manual() {
   return (
     <div className="manual">
       <header className="manual-bar">
-        <p className="manual-mark">PPBoard · Manual</p>
+        <a className="manual-brand" href={homeLink} aria-label="PPBoard Home">
+          <BrandMark size={24} />
+          <p className="manual-mark">PPBoard · Manual</p>
+        </a>
         <nav className="manual-nav" aria-label="Manual navigation">
           <a className="manual-nav-link" href={homeLink}>
             Home
