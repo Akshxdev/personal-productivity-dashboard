@@ -40,7 +40,6 @@ Browser UI (React 19 + @ui-sdk/react behavior primitives)
 - **Local-only by design:** Static build outputs classic IIFE bundles (`dist/`) plus a hash-versioned service worker (`sw.js`) for full offline operation.
 - **Strict budgets:** First paint under **300 ms p95** and Dashboard JS strictly under **300 kB gzipped** (`scripts/check-bundle.mjs --strict`).
 - **Dual-driver domain core:** Shared domain rules live in `service/` and are verified against both `node:sqlite` and `sql.js`.
-- **Architecture Decision Records:** Design trade-offs are documented in [`docs/adr/`](./docs/adr/).
 
 ## Tech Stack
 
@@ -104,15 +103,6 @@ See [`SECURITY.md`](./SECURITY.md) for the full threat model and reporting instr
 ## Contributing
 
 Bug reports and focused fixes are welcome — please read [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a PR.
-
-## Documentation
-
-- [`DESIGN.md`](./DESIGN.md) — Visual tokens, layout planes, and typography rules
-- [`GLOSSARY.md`](./GLOSSARY.md) — Domain vocabulary
-- [`CODING_STANDARDS.md`](./CODING_STANDARDS.md) — Engineering and testing standards
-- [`docs/adr/`](./docs/adr/) — Architecture decision records
-- [`docs/performance.md`](./docs/performance.md) — First-paint and bundle size measurement log
-- [`docs/icons-and-motion.md`](./docs/icons-and-motion.md) — Icon and motion guidelines
 
 ## License
 
