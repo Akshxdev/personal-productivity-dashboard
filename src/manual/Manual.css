@@ -73,6 +73,14 @@
 
 /* The wordmark is a word: sentence case, the body face, in full ink. It is not
    an eyebrow and it is not tracked capitals. */
+.manual-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  color: var(--ui-ink);
+  text-decoration: none;
+}
+
 .manual-mark {
   margin: 0;
   font-size: var(--ui-text-md);

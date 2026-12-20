@@ -603,7 +603,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     setExportBusy(true);
     setExportError(null);
     setExportNote(null);
-    exportNow(preferences, {
+    exportNow(preferencesRef.current, {
       exportArchive,
       now: () => new Date(),
       deliver: (bytes, filename) =>
@@ -627,7 +627,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
       .finally(() => {
         if (mounted.current) setExportBusy(false);
       });
-  }, [exportBusy, persistPreferences, preferences]);
+  }, [exportBusy, persistPreferences]);
 
   /* ------------------------------- import ----------------------------- */
 
@@ -895,7 +895,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         setFolderName(chosen.handle.name);
         setFolder(outcome.folder);
         if (outcome.persistName) {
-          persistPreferences(setBackupFolder(preferences, chosen.handle.name));
+          persistPreferences(setBackupFolder(preferencesRef.current, chosen.handle.name));
         }
         if (outcome.note !== null) setAutoExportNote(outcome.note);
         autoExportLatest.current(chosen.handle);
@@ -905,7 +905,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         setFolder(folderAfterCancel(before, handle.current !== null));
         setAutoExportNote(`The folder could not be used: ${reasonOf(error)}`);
       });
-  }, [folder, persistPreferences, preferences, runAutoExport]);
+  }, [folder, persistPreferences]);
 
   const reauthorise = useCallback(() => {
     const stored = handle.current;

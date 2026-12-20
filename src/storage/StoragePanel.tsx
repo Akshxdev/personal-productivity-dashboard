@@ -330,8 +330,9 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
                 Folder: <strong>{storage.folderName}</strong>
               </p>
             )}
-            <label className="storage-toggle">
+            <label className="storage-toggle" htmlFor="storage-auto-backup">
               <input
+                id="storage-auto-backup"
                 type="checkbox"
                 role="switch"
                 checked={storage.autoBackupEnabled}
@@ -339,7 +340,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
               />
               <span>Auto-backup</span>
             </label>
-            <fieldset className="storage-modes">
+            <fieldset className="storage-modes" disabled={!storage.autoBackupEnabled}>
               <legend className="storage-file-label">Backup mode</legend>
               <label className="storage-mode">
                 <input
@@ -542,11 +543,12 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
           </button>
         </div>
 
-        <label className="storage-file storage-confirm">
+        <label className="storage-file storage-confirm" htmlFor="storage-wipe-confirm">
           <span className="storage-file-label">
             Type <code>{WIPE_WORD}</code> to confirm
           </span>
           <input
+            id="storage-wipe-confirm"
             type="text"
             value={storage.wipeTyped}
             autoComplete="off"

@@ -27,19 +27,16 @@ test-results/
 .env.*
 !.env.example
 
-# agent scratch space and local tool state
-.scratch/
-.hermes/
-# The design skills are tracked so every worktree has them; nothing else in
-# .agents is (it is local tool state).
-.agents/*
-!.agents/skills/
-
 # editor and OS
 .DS_Store
 Thumbs.db
 *.swp
 
-# Agent skill installs stay out of git (skills are machine-local)
+# local AI agent tooling & scratch state (kept out of the public repo)
+.agents/
 .claude/
+.hermes/
+.impeccable/
+.scratch/
+graphify-out/
 skills-lock.json

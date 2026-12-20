@@ -362,6 +362,10 @@
   padding: 0;
 }
 
+.storage-modes:disabled {
+  opacity: 0.55;
+}
+
 .storage-file {
   display: flex;
   flex-direction: column;
