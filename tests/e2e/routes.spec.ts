@@ -130,4 +130,41 @@ test.describe('landing, manual and dashboard routes', () => {
       await expect(dialog.getByRole('heading', { name: title })).toBeVisible();
     }
   });
+
+  test.describe('with service worker enabled', () => {
+    test.use({ serviceWorkers: 'allow' });
+
+    test('service worker precaches clean-URL redirects without breaking /dashboard or /manual navigation', async ({
+      page,
+      context,
+    }) => {
+      await freezeClock(context);
+      await page.goto('/');
+      await expect(page.locator('.landing')).toBeVisible();
+
+      const redirectedEntries = await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        const redirected: string[] = [];
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          for (const req of await cache.keys()) {
+            const match = await cache.match(req);
+            if (match?.redirected) redirected.push(req.url);
+          }
+        }
+        return redirected;
+      });
+      expect(redirectedEntries).toEqual([]);
+
+      await page.locator('.landing-cta').click();
+      await expect(page).toHaveURL(/\/dashboard$/);
+      await expect(page.locator('.shell')).toBeVisible();
+
+      await page.goto('/?landing=1');
+      await expect(page.locator('.landing')).toBeVisible();
+      await page.locator('.landing a', { hasText: 'Interactive Manual' }).first().click();
+      await expect(page).toHaveURL(/\/manual$/);
+      await expect(page.locator('.manual')).toBeVisible();
+    });
+  });
 });

@@ -55,8 +55,21 @@ export function serveDist() {
       response.writeHead(400, { 'Content-Type': 'text/plain' }).end('bad path');
       return;
     }
-    // Cloudflare Pages clean URLs: `/dashboard` and `/manual` serve their
-    // `.html` files while `file://` keeps the explicit `.html` links.
+    // Match Cloudflare Pages' clean-URL 308 redirects for `.html` files so
+    // service-worker precaching and navigation are tested against the same
+    // redirected responses production returns.
+    const query = raw.includes('?') ? raw.slice(raw.indexOf('?')) : '';
+    if (decoded === '/index.html') {
+      response.writeHead(308, { Location: `/${query}` }).end();
+      return;
+    }
+    if (decoded.endsWith('.html')) {
+      response.writeHead(308, { Location: `${decoded.slice(0, -5)}${query}` }).end();
+      return;
+    }
+    // Cloudflare Pages clean URLs: `/dashboard`, `/manual`, and
+    // `/webmcp-relay/widget` serve their `.html` files while `file://` keeps
+    // the explicit `.html` links.
     const clean = decoded.length > 1 ? decoded.replace(/\/+$/, '') : decoded;
     const mapped =
       clean === '/' || clean === ''
@@ -65,7 +78,9 @@ export function serveDist() {
           ? 'dashboard.html'
           : clean === '/manual'
             ? 'manual.html'
-            : decoded;
+            : clean === '/webmcp-relay/widget'
+              ? 'webmcp-relay/widget.html'
+              : decoded;
     const target = normalize(join(dist, mapped));
     const inside = target === dist || target.startsWith(`${dist}${sep}`);
     if (!inside) {
