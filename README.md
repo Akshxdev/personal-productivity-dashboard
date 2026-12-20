@@ -37,8 +37,8 @@ UI (React 19 + @ui-sdk/react)
 Requires **Node.js >= 22.5**.
 
 ```bash
-git clone https://github.com/Akshxdev/personal-productivity-browser-dashboard.git
-cd personal-productivity-browser-dashboard
+git clone https://github.com/Akshxdev/personal-productivity-dashboard.git
+cd personal-productivity-dashboard
 npm install
 npm run dev
 ```
