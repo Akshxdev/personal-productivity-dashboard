@@ -119,7 +119,7 @@ describe('Cloudflare _headers', () => {
     );
     expect(payload.feature).toBe('WebMCP');
     expect(payload.origin).toBe('https://ppboard.pages.dev:443');
-    expect(text).not.toContain('akshat.win');
+    expect(text.match(/^\s*Origin-Trial:/gm)?.length).toBe(1);
   });
 
   it('loads no remote font or script origins', () => {
