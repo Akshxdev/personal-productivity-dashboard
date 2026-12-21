@@ -19,7 +19,11 @@ function parseHeaders(source: string): Map<string, Map<string, string>> {
     }
     const line = rawLine.trim();
     const colon = line.indexOf(':');
-    if (colon === -1 || !current) continue;
+    if (colon === -1) {
+      if (current && line.startsWith('! ')) current.set(line, '');
+      continue;
+    }
+    if (!current) continue;
     current.set(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
   }
   return routes;
@@ -42,6 +46,7 @@ describe('Cloudflare _headers', () => {
       '/llms.txt',
       '/route-gate.js',
       '/assets/*',
+      '/webmcp-relay/*',
     ]);
     expect(routes.get('/')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/index.html')?.get('Cache-Control')).toBe('no-cache');
@@ -135,5 +140,13 @@ describe('self-hosted WebMCP relay assets', () => {
     const csp = all?.get('Content-Security-Policy') ?? '';
     const frameSrc = /frame-src ([^;]+)/.exec(csp)?.[1] ?? '';
     expect(frameSrc.trim()).toBe("'self'");
+  });
+
+  it('allows same-origin framing only for the WebMCP relay widget', () => {
+    const relay = routes.get('/webmcp-relay/*');
+    expect(relay?.has('! Content-Security-Policy')).toBe(true);
+    const relayCsp = relay?.get('Content-Security-Policy') ?? '';
+    expect(relayCsp).toContain("frame-ancestors 'self'");
+    expect(all?.get('Content-Security-Policy') ?? '').toContain("frame-ancestors 'none'");
   });
 });
