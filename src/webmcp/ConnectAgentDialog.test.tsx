@@ -40,7 +40,7 @@ describe('buildAgentSetupPrompt', () => {
     expect(prompt).toContain('"productivity-dashboard"');
     expect(prompt).toContain('npx');
     expect(prompt).toContain('-y');
-    expect(prompt).toContain('@mcp-b/webmcp-local-relay');
+    expect(prompt).toContain('@mcp-b/webmcp-local-relay@latest');
     expect(prompt).toContain('127.0.0.1:9333');
     expect(prompt).toContain('background tab works');
     expect(prompt).toContain('closed tab cannot be reached');
@@ -48,7 +48,8 @@ describe('buildAgentSetupPrompt', () => {
     expect(prompt).not.toContain('Enable browser WebMCP bridge');
     expect(prompt).toContain("actor: 'agent'");
     expect(prompt).toContain('Activity Log');
-    expect(prompt).toContain('31 domain tools');
+    expect(prompt).toContain('34 domain tools');
+    expect(prompt).toContain('delete_note');
   });
 });
 

@@ -589,7 +589,7 @@ function AgentFlowSandbox() {
         >
           Next step
         </button>
-        <code className="manual-agent-command">npx -y @mcp-b/webmcp-local-relay</code>
+        <code className="manual-agent-command">npx -y @mcp-b/webmcp-local-relay@latest</code>
       </div>
       <p className="manual-agent-foot" role="status">
         {step === 2

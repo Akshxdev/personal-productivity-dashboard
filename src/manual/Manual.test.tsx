@@ -75,7 +75,7 @@ describe('the standalone manual page', () => {
     expect(html).toContain('manual-sandbox-log');
     expect(html).toContain('manual-agent-sandbox');
     expect(html).toContain('Next step');
-    expect(html).toContain('npx -y @mcp-b/webmcp-local-relay');
+    expect(html).toContain('npx -y @mcp-b/webmcp-local-relay@latest');
     expect(html).toContain('month-board');
     expect(html).toContain('month-board-compact');
     expect(html).toContain('month-cell-button');

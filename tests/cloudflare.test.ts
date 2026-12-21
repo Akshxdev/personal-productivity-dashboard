@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { listWebMcpTools } from '../engine/webmcp-tools';
 
 const headersPath = fileURLToPath(new URL('../public/_headers', import.meta.url));
 const text = readFileSync(headersPath, 'utf8');
@@ -59,15 +60,24 @@ describe('Cloudflare _headers', () => {
     );
   });
 
-  it('ships an llms.txt that documents the latest relay setup', () => {
+  it('ships an llms.txt that matches every registered WebMCP tool', () => {
     const llmsPath = fileURLToPath(new URL('../public/llms.txt', import.meta.url));
     const llms = readFileSync(llmsPath, 'utf8');
+    const tools = listWebMcpTools();
     expect(llms.length).toBeGreaterThan(200);
     expect(llms).toContain('@mcp-b/webmcp-local-relay@latest');
     expect(llms).toContain('/dashboard');
     expect(llms).toContain('ws://127.0.0.1:9333');
     expect(llms).toContain('Allow AI agent access');
     expect(llms).toContain("actor: 'agent'");
+    expect(llms).toContain(`${tools.length} domain tools`);
+    for (const tool of tools) {
+      expect(llms, `missing tool in llms.txt: ${tool.name}`).toContain(`\`${tool.name}\``);
+    }
+    const destructive = tools.filter((tool) => tool.destructive).map((tool) => tool.name);
+    for (const name of destructive) {
+      expect(llms, `missing destructive tool notice: ${name}`).toContain(`\`${name}\``);
+    }
   });
 
   it('sets a strict CSP with the allowed local and media origins', () => {

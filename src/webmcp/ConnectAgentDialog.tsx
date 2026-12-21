@@ -29,7 +29,7 @@ import './ConnectAgentDialog.css';
  *
  * The dialog owns only the preference and the two lifecycle calls:
  * enabling writes the flag, loads the self-hosted polyfill when needed,
- * registers the 31 worker tools and mounts the hidden same-origin relay
+ * registers the 34 worker tools and mounts the hidden same-origin relay
  * iframe; disabling removes the iframe and aborts tool registration. The
  * setup prompt is plain text a person can paste into any MCP harness.
  */
@@ -44,14 +44,14 @@ export function buildAgentSetupPrompt(origin: string): string {
   "mcpServers": {
     "productivity-dashboard": {
       "command": "npx",
-      "args": ["-y", "@mcp-b/webmcp-local-relay"]
+      "args": ["-y", "@mcp-b/webmcp-local-relay@latest"]
     }
   }
 }
 
 2. Keep this dashboard tab open in the browser. The relay listens on WebSocket port ${WEBMCP_RELAY_PORT} (ws://127.0.0.1:${WEBMCP_RELAY_PORT}) and bridges to the active tab. A background tab works; a closed tab cannot be reached. In the dashboard, open "Connect AI Agent" and turn on "Allow AI agent access".
 
-3. The agent can autonomously use 31 domain tools covering the schedule and blocks, sessions and urgent tasks, backlog, habits, ideas, notes and the activity log. Destructive tools (remove_block, drop_backlog_item, retire_habit, drop_idea) execute without a confirmation prompt; wiping or importing the whole record and sealing a day remain human-only.
+3. The agent can autonomously use 34 domain tools covering the schedule and blocks, sessions and urgent tasks, backlog, habits, ideas, notes and the activity log. Destructive tools (remove_block, drop_backlog_item, retire_habit, drop_idea, delete_note) execute without a confirmation prompt; wiping or importing the whole record and sealing a day remain human-only.
 
 4. Every write the agent makes is tagged actor: 'agent' in its event payload and marked with an "agent" badge in the Activity Log (query_log includes actor too). Use query_log to verify what happened.`;
 }

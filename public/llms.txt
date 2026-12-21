@@ -50,15 +50,15 @@ relay.
 
 ## Tools and safety
 
-The agent can autonomously use 34 domain tools covering:
+The agent can autonomously use 34 domain tools (9 read-only, 25 mutating):
 
-- the schedule and time blocks
-- focus sessions and urgent tasks
-- the backlog
-- habits
-- ideas
-- notes
-- the activity log
+- Schedule & time blocks: `get_day_plan`, `get_week_plan`, `get_month_summary`, `create_block`, `update_block`, `move_block`, `remove_block`, `set_day_off`
+- Focus sessions & urgent tasks: `start_session`, `stop_session`, `start_urgent_block`
+- Backlog: `get_backlog`, `send_block_to_backlog`, `reschedule_backlog_item`, `set_backlog_note`, `drop_backlog_item`
+- Habits: `get_habits`, `create_habit`, `tick_habit`, `retire_habit`
+- Ideas: `get_ideas`, `create_idea`, `update_idea`, `pick_idea_to_day`, `reorder_ideas`, `drop_idea`
+- Notes: `list_notes`, `get_note`, `create_note`, `set_note`, `append_note`, `delete_note`
+- Activity log: `query_log`, `annotate_log_entry`
 
 Every write the agent makes is tagged `actor: 'agent'` in its event payload and
 marked with an "agent" badge in the Activity Log; `query_log` exposes the actor
