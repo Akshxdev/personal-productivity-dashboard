@@ -109,6 +109,17 @@ describe('Cloudflare _headers', () => {
     expect(all?.get('Cross-Origin-Opener-Policy')).toBe('same-origin');
     expect(all?.get('X-Content-Type-Options')).toBe('nosniff');
     expect(all?.get('Referrer-Policy')).toBe('no-referrer');
+    const originTrial = all?.get('Origin-Trial') ?? '';
+    expect(originTrial.length).toBeGreaterThan(40);
+    const binary = atob(originTrial);
+    const decoded = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const payloadLen = new DataView(decoded.buffer).getUint32(65, false);
+    const payload = JSON.parse(
+      new TextDecoder().decode(decoded.subarray(69, 69 + payloadLen)),
+    );
+    expect(payload.feature).toBe('WebMCP');
+    expect(payload.origin).toBe('https://ppboard.pages.dev:443');
+    expect(text).not.toContain('akshat.win');
   });
 
   it('loads no remote font or script origins', () => {

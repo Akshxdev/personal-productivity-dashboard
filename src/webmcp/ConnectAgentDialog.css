@@ -323,9 +323,53 @@ html[data-input-modality='pointer'] .agent-dialog-copy:active {
 
 .agent-dialog-close:focus-visible,
 .agent-dialog-copy:focus-visible,
-.agent-dialog-copy-full:focus-visible {
+.agent-dialog-copy-full:focus-visible,
+.agent-confirm-cancel:focus-visible,
+.agent-confirm-stop:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
+}
+
+.agent-confirm-backdrop {
+  z-index: 62;
+}
+
+.agent-confirm-dialog {
+  z-index: 63;
+  inline-size: min(26rem, calc(100vw - var(--ui-space-6)));
+}
+
+.agent-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
+  padding-block-start: var(--ui-space-2);
+}
+
+.agent-confirm-cancel,
+.agent-confirm-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 32px;
+  padding: 0 var(--ui-space-3);
+  border-radius: var(--ui-radius-sm);
+  font: inherit;
+  font-size: var(--ui-type-label);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-confirm-cancel {
+  border: 1px solid var(--ui-hairline);
+  background: var(--ui-raised);
+  color: var(--ui-ink-2);
+}
+
+.agent-confirm-stop {
+  border: 1px solid var(--ui-warn);
+  background: var(--ui-warn-soft);
+  color: var(--ui-ink);
 }
 
 .agent-dialog-copy-note {

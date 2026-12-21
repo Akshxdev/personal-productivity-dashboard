@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ConnectAgentDialog,
+  DisableBridgeConfirmDialog,
   buildAgentLlmsCommand,
   buildAgentSetupPrompt,
 } from './ConnectAgentDialog';
@@ -191,5 +192,20 @@ describe('ConnectAgentDialog', () => {
     expect(fileHtml).toContain('data-status="blocked"');
     expect(fileHtml).toContain('Unavailable on file://');
     expect(fileHtml).toContain('Open the dashboard over http(s) to connect an AI agent.');
+  });
+
+  it('renders an accessible confirmation dialog before disabling the bridge', () => {
+    const html = renderToStaticMarkup(
+      <DisableBridgeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(html).toContain('Turn off WebMCP bridge?');
+    expect(html).toContain('local relay and browser-native WebMCP');
+    expect(html).toContain('id="agent-disable-cancel"');
+    expect(html).toContain('>Cancel<');
+    expect(html).toContain('>Turn off bridge<');
   });
 });

@@ -132,6 +132,7 @@ export function ConnectAgentDialog({
 }: ConnectAgentDialogProps = {}) {
   const [open, setOpen] = useState(initialOpen);
   const [enabled, setEnabled] = useState(() => readWebMcpOptIn(storage));
+  const [confirmOffOpen, setConfirmOffOpen] = useState(false);
   const [mode, setMode] = useState<WebMcpMode>(() => detectWebMcpMode());
   const [bridgeMode, setBridgeMode] = useState<'native' | 'polyfill' | null>(() =>
     getWebMcpBridgeMode(),
@@ -169,14 +170,23 @@ export function ConnectAgentDialog({
     setBridgeMode(getWebMcpBridgeMode());
   };
 
+  const disableBridge = (): void => {
+    writeWebMcpOptIn(false, storage);
+    disableWebMcpBridge();
+    setEnabled(false);
+    setConfirmOffOpen(false);
+    refreshRuntime();
+  };
+
   const toggle = async (next: boolean): Promise<void> => {
     if (busy) return;
     setError(null);
     if (!next) {
-      writeWebMcpOptIn(false, storage);
-      disableWebMcpBridge();
-      setEnabled(false);
-      refreshRuntime();
+      if (enabled) {
+        setConfirmOffOpen(true);
+        return;
+      }
+      disableBridge();
       return;
     }
     if (detectWebMcpMode() === 'file-blocked') {
@@ -343,6 +353,44 @@ export function ConnectAgentDialog({
               aria-label="Agent setup instructions"
             />
           ) : null}
+        </div>
+      </DialogContent>
+      <DisableBridgeConfirmDialog
+        open={confirmOffOpen}
+        onOpenChange={setConfirmOffOpen}
+        onConfirm={disableBridge}
+      />
+    </Dialog>
+  );
+}
+
+export function DisableBridgeConfirmDialog({
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogBackdrop className="agent-dialog-backdrop agent-confirm-backdrop" />
+      <DialogContent
+        className="agent-dialog agent-confirm-dialog"
+        initialFocus="#agent-disable-cancel"
+      >
+        <DialogTitle className="agent-dialog-title">Turn off WebMCP bridge?</DialogTitle>
+        <DialogDescription className="agent-dialog-desc">
+          Connected AI agents will lose access to PPBoard tools through both the local relay and browser-native WebMCP until you turn it back on.
+        </DialogDescription>
+        <div className="agent-confirm-actions">
+          <DialogClose id="agent-disable-cancel" className="agent-confirm-cancel">
+            Cancel
+          </DialogClose>
+          <button type="button" className="agent-confirm-stop" onClick={onConfirm}>
+            Turn off bridge
+          </button>
         </div>
       </DialogContent>
     </Dialog>

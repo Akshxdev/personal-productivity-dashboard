@@ -4,7 +4,7 @@
   Cross-Origin-Opener-Policy: same-origin
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
-  # Origin-Trial: <insert Chrome WebMCP Origin Trial token here when registered for canonical origin>
+  Origin-Trial: AtxnLaz9uLGLj3t8AQqeehxp3njyKJ89AuPVXLdr1+phkzKeKU2oAl+3nJuP+QIWetAEk14MzCsdppxobMy0dgoAAABReyJvcmlnaW4iOiJodHRwczovL3BwYm9hcmQucGFnZXMuZGV2OjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MTEyMDMyMDB9
 
 /
   Cache-Control: no-cache
