@@ -32,5 +32,3 @@ test-results/
 Thumbs.db
 *.swp
 
-# local throwaway scratch & machine-local consent flag
-.scratch/
