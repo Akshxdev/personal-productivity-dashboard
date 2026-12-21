@@ -165,6 +165,13 @@ test.describe('landing, manual and dashboard routes', () => {
       await page.locator('.landing a', { hasText: 'Interactive Manual' }).first().click();
       await expect(page).toHaveURL(/\/manual$/);
       await expect(page.locator('.manual')).toBeVisible();
+
+      // Non-shell static files like /llms.txt must bypass the HTML shell
+      // fallback even after ppd.returning is set and the SW is active.
+      const llmsResponse = await page.goto('/llms.txt');
+      expect(llmsResponse?.status()).toBe(200);
+      expect(page.url()).toMatch(/\/llms\.txt$/);
+      await expect(page.locator('body')).toContainText('# PPBoard');
     });
   });
 });
