@@ -6,8 +6,10 @@ import type {
 import {
   MIN_DEVICE_ID_LENGTH,
   defaultDeviceInfo,
+  isSafeDeviceId,
   parseBoundedTimestamp,
   parseDevicePlatform,
+  pruneDepartedDevices,
   sanitizeDeviceName,
 } from './device-info'
 import { requested, runTransaction } from '../idb-transaction'
@@ -150,21 +152,26 @@ export function createDefaultSyncState(
 function cloneDevices(
   devices: Readonly<Record<string, SyncDeviceRecord>>,
 ): Record<string, SyncDeviceRecord> {
-  const out: Record<string, SyncDeviceRecord> = {}
+  const out: Record<string, SyncDeviceRecord> = Object.create(null)
   for (const [id, record] of Object.entries(devices)) {
+    if (!isSafeDeviceId(id)) continue
     out[id] = { ...record }
   }
   return out
 }
 
 function cloneState(state: PersistedSyncState): PersistedSyncState {
+  const peers: Record<string, number> = Object.create(null)
+  for (const [id, seq] of Object.entries(state.watermark.peers)) {
+    if (isSafeDeviceId(id)) peers[id] = seq
+  }
   return {
     ...state,
     masterSecret: state.masterSecret ? new Uint8Array(state.masterSecret) : null,
     devices: cloneDevices(state.devices),
     watermark: {
       serverCursor: state.watermark.serverCursor,
-      peers: { ...state.watermark.peers },
+      peers,
     },
     inFlightChunk: state.inFlightChunk
       ? {
@@ -181,7 +188,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const record = raw as Record<string, unknown>
   const deviceId =
-    typeof record.deviceId === 'string' && record.deviceId.trim().length >= MIN_DEVICE_ID_LENGTH
+    typeof record.deviceId === 'string' && isSafeDeviceId(record.deviceId.trim())
       ? record.deviceId.trim()
       : newLocalDeviceId()
 
@@ -200,10 +207,10 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     rawWatermark && typeof rawWatermark.serverCursor === 'number' && Number.isSafeInteger(rawWatermark.serverCursor) && rawWatermark.serverCursor >= 0
       ? rawWatermark.serverCursor
       : 0
-  const peers: Record<string, number> = {}
+  const peers: Record<string, number> = Object.create(null)
   if (rawWatermark && typeof rawWatermark.peers === 'object' && rawWatermark.peers !== null && !Array.isArray(rawWatermark.peers)) {
     for (const [peerId, seq] of Object.entries(rawWatermark.peers as Record<string, unknown>)) {
-      if (peerId.trim().length < MIN_DEVICE_ID_LENGTH) continue
+      if (!isSafeDeviceId(peerId)) continue
       if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
         peers[peerId] = seq
       }
@@ -282,7 +289,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
   const info = defaultDeviceInfo()
   const baseTime = parseBoundedTimestamp(record.lastSyncedAt) ?? new Date().toISOString()
 
-  const devices: Record<string, SyncDeviceRecord> = {}
+  const devices: Record<string, SyncDeviceRecord> = Object.create(null)
   if (typeof record.devices === 'object' && record.devices !== null && !Array.isArray(record.devices)) {
     for (const [key, value] of Object.entries(record.devices as Record<string, unknown>)) {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
@@ -290,7 +297,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
       const explicitId = typeof d.deviceId === 'string' ? d.deviceId.trim() : ''
       const fallbackId = key.trim()
       const id = explicitId.length >= MIN_DEVICE_ID_LENGTH ? explicitId : fallbackId
-      if (id.length < MIN_DEVICE_ID_LENGTH) continue
+      if (!isSafeDeviceId(id)) continue
       const name = sanitizeDeviceName(typeof d.name === 'string' ? d.name : '')
       const firstSeenAt = parseBoundedTimestamp(d.firstSeenAt) ?? baseTime
       const lastActiveAt = parseBoundedTimestamp(d.lastActiveAt) ?? firstSeenAt
@@ -310,7 +317,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     }
   }
 
-  const existingOwn = devices[deviceId]
+  const existingOwn = Object.hasOwn(devices, deviceId) ? devices[deviceId] : undefined
   const rawDeviceName = typeof record.deviceName === 'string' ? sanitizeDeviceName(record.deviceName) : ''
   const deviceName = rawDeviceName || existingOwn?.name || info.name
   devices[deviceId] = {
@@ -324,7 +331,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
   }
 
   for (const peerId of Object.keys(peers)) {
-    if (peerId === deviceId || devices[peerId]) continue
+    if (peerId === deviceId || Object.hasOwn(devices, peerId)) continue
     devices[peerId] = {
       deviceId: peerId,
       name: 'Paired device',
@@ -336,6 +343,8 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     }
   }
 
+  const prunedDevices = pruneDepartedDevices(devices, deviceId)
+
   return {
     version: 1,
     enabled: record.enabled === true && masterSecret !== null,
@@ -345,7 +354,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     deviceId,
     deviceName,
     pendingHello: record.pendingHello === true,
-    devices,
+    devices: prunedDevices,
     lastPushedSeq:
       typeof record.lastPushedSeq === 'number' && Number.isSafeInteger(record.lastPushedSeq) && record.lastPushedSeq >= 0
         ? record.lastPushedSeq

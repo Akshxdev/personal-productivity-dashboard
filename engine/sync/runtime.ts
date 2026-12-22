@@ -11,10 +11,11 @@ import type {
   SyncStatusSnapshot,
 } from '../../core/sync-types'
 import {
-  MIN_DEVICE_ID_LENGTH,
   defaultDeviceInfo,
+  isSafeDeviceId,
   parseBoundedTimestamp,
   parseDevicePlatform,
+  pruneDepartedDevices,
   sanitizeDeviceName,
 } from './device-info'
 import type { Engine } from '../engine'
@@ -184,7 +185,7 @@ function parseControlPayload(parsed: unknown, chunkDeviceId: string): SyncContro
     if (parsed.v !== 1) return null
     if (
       typeof parsed.deviceId !== 'string' ||
-      parsed.deviceId.trim().length < MIN_DEVICE_ID_LENGTH ||
+      !isSafeDeviceId(parsed.deviceId) ||
       parsed.deviceId !== chunkDeviceId
     ) {
       return null
@@ -209,7 +210,7 @@ function parseControlPayload(parsed: unknown, chunkDeviceId: string): SyncContro
     if (parsed.v !== 1) return null
     if (
       typeof parsed.deviceId !== 'string' ||
-      parsed.deviceId.trim().length < MIN_DEVICE_ID_LENGTH ||
+      !isSafeDeviceId(parsed.deviceId) ||
       parsed.deviceId !== chunkDeviceId
     ) {
       return null
@@ -226,29 +227,28 @@ function touchPeerOnEventChunk(
   deviceId: string,
   nowIso: string,
 ): Record<string, SyncDeviceRecord> {
-  const existing = devices[deviceId]
+  if (!isSafeDeviceId(deviceId)) return devices as Record<string, SyncDeviceRecord>
+  const out: Record<string, SyncDeviceRecord> = Object.create(null)
+  Object.assign(out, devices)
+  const existing = Object.hasOwn(out, deviceId) ? out[deviceId] : undefined
   if (existing) {
-    return {
-      ...devices,
-      [deviceId]: {
-        ...existing,
-        lastActiveAt: maxTimestamp(existing.lastActiveAt, nowIso),
-        hasEvents: true,
-      },
-    }
-  }
-  return {
-    ...devices,
-    [deviceId]: {
-      deviceId,
-      name: 'Paired device',
-      platform: 'unknown',
-      firstSeenAt: nowIso,
-      lastActiveAt: nowIso,
-      leftAt: null,
+    out[deviceId] = {
+      ...existing,
+      lastActiveAt: maxTimestamp(existing.lastActiveAt, nowIso),
       hasEvents: true,
-    },
+    }
+    return out
   }
+  out[deviceId] = {
+    deviceId,
+    name: 'Paired device',
+    platform: 'unknown',
+    firstSeenAt: nowIso,
+    lastActiveAt: nowIso,
+    leftAt: null,
+    hasEvents: true,
+  }
+  return out
 }
 
 function applyControlToDevices(
@@ -256,24 +256,25 @@ function applyControlToDevices(
   control: SyncControlPayload,
   nowMs: number,
 ): Record<string, SyncDeviceRecord> {
-  const existing = devices[control.deviceId]
+  if (!isSafeDeviceId(control.deviceId)) return devices as Record<string, SyncDeviceRecord>
+  const existing = Object.hasOwn(devices, control.deviceId) ? devices[control.deviceId] : undefined
+  const out: Record<string, SyncDeviceRecord> = Object.create(null)
+  Object.assign(out, devices)
   if (control.kind === 'device_hello') {
     const seenAt = clampControlTimestamp(control.seenAt, nowMs)
     if (existing && existing.leftAt !== null && Date.parse(seenAt) <= Date.parse(existing.leftAt)) {
-      return devices
+      return devices as Record<string, SyncDeviceRecord>
     }
-    return {
-      ...devices,
-      [control.deviceId]: {
-        deviceId: control.deviceId,
-        name: control.name,
-        platform: control.platform,
-        firstSeenAt: existing?.firstSeenAt ?? seenAt,
-        lastActiveAt: maxTimestamp(existing?.lastActiveAt, seenAt),
-        leftAt: null,
-        ...(existing?.hasEvents !== undefined ? { hasEvents: existing.hasEvents } : {}),
-      },
+    out[control.deviceId] = {
+      deviceId: control.deviceId,
+      name: control.name,
+      platform: control.platform,
+      firstSeenAt: existing?.firstSeenAt ?? seenAt,
+      lastActiveAt: maxTimestamp(existing?.lastActiveAt, seenAt),
+      leftAt: null,
+      ...(existing?.hasEvents !== undefined ? { hasEvents: existing.hasEvents } : {}),
     }
+    return out
   }
   const leftAt = clampControlTimestamp(control.leftAt, nowMs)
   const base: SyncDeviceRecord = existing ?? {
@@ -284,14 +285,12 @@ function applyControlToDevices(
     lastActiveAt: leftAt,
     leftAt: null,
   }
-  return {
-    ...devices,
-    [control.deviceId]: {
-      ...base,
-      leftAt: existing?.leftAt ? maxTimestamp(existing.leftAt, leftAt) : leftAt,
-      lastActiveAt: maxTimestamp(existing?.lastActiveAt ?? base.lastActiveAt, leftAt),
-    },
+  out[control.deviceId] = {
+    ...base,
+    leftAt: existing?.leftAt ? maxTimestamp(existing.leftAt, leftAt) : leftAt,
+    lastActiveAt: maxTimestamp(existing?.lastActiveAt ?? base.lastActiveAt, leftAt),
   }
+  return out
 }
 
 /**
@@ -1098,6 +1097,14 @@ export class SyncRuntime {
     if (!this.state.enabled || !this.online || this.closed || !this.keys || this.state.deleted) {
       return
     }
+    // Bump lifecycleEpoch and stop timers/socket BEFORE persisting chunkSeq and
+    // posting device_left so no concurrent pushAll() or debounced timer can
+    // allocate chunkSeq N+2 and land ahead of N+1 on the relay.
+    this.lifecycleEpoch += 1
+    this.clearTimers()
+    this.closeWebSocket()
+    this.syncing = false
+    this.activeSyncPromise = null
     const keys = this.keys
     const deviceId = this.state.deviceId
     const chunkSeq = this.state.chunkSeq + 1
@@ -1113,15 +1120,30 @@ export class SyncRuntime {
     ) {
       return
     }
-    await settlesWithin(
-      this.postControlChunkBestEffort(keys, deviceId, chunkSeq, {
-        kind: 'device_left',
-        v: 1,
-        deviceId,
-        leftAt,
-      }),
-      DEVICE_LEFT_TIMEOUT_MS,
-    )
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const abortTimer = controller
+      ? this.setTimeoutFn(() => controller.abort(), DEVICE_LEFT_TIMEOUT_MS)
+      : null
+    try {
+      await settlesWithin(
+        this.postControlChunkBestEffort(
+          keys,
+          deviceId,
+          chunkSeq,
+          {
+            kind: 'device_left',
+            v: 1,
+            deviceId,
+            leftAt,
+          },
+          controller?.signal,
+        ),
+        DEVICE_LEFT_TIMEOUT_MS,
+      )
+    } finally {
+      if (abortTimer !== null) this.clearTimeoutFn(abortTimer)
+      controller?.abort()
+    }
   }
 
   private async postControlChunkBestEffort(
@@ -1129,6 +1151,7 @@ export class SyncRuntime {
     deviceId: string,
     chunkSeq: number,
     control: SyncControlPayload,
+    signal?: AbortSignal,
   ): Promise<void> {
     try {
       const plaintext = textEncoder.encode(JSON.stringify(control))
@@ -1147,6 +1170,7 @@ export class SyncRuntime {
             Authorization: `Bearer ${keys.authToken}`,
             'Content-Type': 'application/json',
           },
+          ...(signal ? { signal } : {}),
           body: JSON.stringify({
             v: encrypted.v,
             deviceId: encrypted.deviceId,
@@ -1372,7 +1396,10 @@ export class SyncRuntime {
     let totalSkipped = 0
     let anyRebuilt = false
     let nextWatermark = this.state.watermark
-    const expectedPeerSeq: Record<string, number> = { ...this.state.watermark.peers }
+    const expectedPeerSeq: Record<string, number> = Object.create(null)
+    for (const [id, seq] of Object.entries(this.state.watermark.peers)) {
+      if (isSafeDeviceId(id)) expectedPeerSeq[id] = seq
+    }
     let highestPulled = after
 
     while (hasMore && epoch === this.lifecycleEpoch && this.canRunNetwork()) {
@@ -1437,11 +1464,17 @@ export class SyncRuntime {
       }
 
       // 2. Check per-peer chunkSeq regression across chunks and pages monotonically.
-      const pageMaxPeers: Record<string, number> = {}
+      const pageMaxPeers: Record<string, number> = Object.create(null)
       const regressionReasons: SyncRollbackReason[] = []
       const baseServerCursor = this.state.watermark.serverCursor
       for (const chunk of body.chunks) {
-        const prevPeerSeq = expectedPeerSeq[chunk.deviceId]
+        if (!isSafeDeviceId(chunk.deviceId)) {
+          console.warn('[sync] ignored chunk with unsafe reserved deviceId')
+          continue
+        }
+        const prevPeerSeq = Object.hasOwn(expectedPeerSeq, chunk.deviceId)
+          ? expectedPeerSeq[chunk.deviceId]
+          : undefined
         const isOwnSeenChunk =
           chunk.deviceId === this.state.deviceId && chunk.cursor <= baseServerCursor
         if (
@@ -1460,7 +1493,9 @@ export class SyncRuntime {
         if (prevPeerSeq === undefined || chunk.chunkSeq > prevPeerSeq) {
           expectedPeerSeq[chunk.deviceId] = chunk.chunkSeq
         }
-        const currentMax = pageMaxPeers[chunk.deviceId] ?? 0
+        const currentMax = Object.hasOwn(pageMaxPeers, chunk.deviceId)
+          ? (pageMaxPeers[chunk.deviceId] ?? 0)
+          : 0
         if (chunk.chunkSeq > currentMax) {
           pageMaxPeers[chunk.deviceId] = chunk.chunkSeq
         }
@@ -1482,6 +1517,9 @@ export class SyncRuntime {
       const nowMs = this.now()
       const observedAt = new Date(nowMs).toISOString()
       for (const chunk of body.chunks) {
+        if (!isSafeDeviceId(chunk.deviceId)) {
+          continue
+        }
         const isOwnAlreadyAcked =
           chunk.deviceId === this.state.deviceId && chunk.chunkSeq <= this.state.chunkSeq
         if (isOwnAlreadyAcked) {
@@ -1593,14 +1631,19 @@ export class SyncRuntime {
           readOnly: this.engine.readOnly,
         }
       }
-      const mergedDevices: Record<string, SyncDeviceRecord> = { ...this.state.devices }
+      const mergedDevices: Record<string, SyncDeviceRecord> = Object.create(null)
+      Object.assign(mergedDevices, this.state.devices)
       for (const peerId of touchedPeerIds) {
-        if (peerId === this.state.deviceId) continue
-        const updated = workingDevices[peerId]
+        if (peerId === this.state.deviceId || !isSafeDeviceId(peerId)) continue
+        const updated = Object.hasOwn(workingDevices, peerId) ? workingDevices[peerId] : undefined
         if (updated) mergedDevices[peerId] = updated
       }
-      const currentOwn = this.state.devices[this.state.deviceId]
-      const fallbackOwn = workingDevices[this.state.deviceId]
+      const currentOwn = Object.hasOwn(this.state.devices, this.state.deviceId)
+        ? this.state.devices[this.state.deviceId]
+        : undefined
+      const fallbackOwn = Object.hasOwn(workingDevices, this.state.deviceId)
+        ? workingDevices[this.state.deviceId]
+        : undefined
       mergedDevices[this.state.deviceId] = {
         deviceId: this.state.deviceId,
         name: this.state.deviceName,
@@ -1615,11 +1658,12 @@ export class SyncRuntime {
             ? { hasEvents: fallbackOwn.hasEvents }
             : {}),
       }
+      const boundedDevices = pruneDepartedDevices(mergedDevices, this.state.deviceId)
       this.state = {
         ...this.state,
         watermark: nextWatermark,
         pulledCursor: highestPulled,
-        devices: mergedDevices,
+        devices: boundedDevices,
       }
       await this.persist()
     }

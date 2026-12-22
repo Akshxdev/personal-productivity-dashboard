@@ -221,7 +221,9 @@ export function validateDeviceName(raw: string): string | null {
   const name = raw.trim();
   if (!name) return 'Enter a device name.';
   if (name.length > 64) return 'Keep the device name to 64 characters or fewer.';
-  if (/[\u0000-\u001f\u007f]/.test(name)) return 'Device name cannot contain control characters.';
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(name)) {
+    return 'Device name cannot contain control characters.';
+  }
   return null;
 }
 

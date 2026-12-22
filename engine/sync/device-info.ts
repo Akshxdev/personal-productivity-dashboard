@@ -15,10 +15,63 @@ export interface DefaultDeviceInfo {
 }
 
 export const MIN_DEVICE_ID_LENGTH = 8
+export const MAX_DEVICE_ID_LENGTH = 128
 export const MAX_DEVICE_NAME_LENGTH = 64
+export const MAX_DEPARTED_DEVICES = 50
 const MAX_TIMESTAMP_LENGTH = 64
+const SAFE_DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,128}$/
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const DEVICE_NAME_CONTROL_RE =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
+
+/**
+ * Reject reserved `Object.prototype` keys so untrusted map keys can never
+ * collide with inherited properties or trigger `[[Prototype]]` replacement.
+ */
+export function isSafeMapKey(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length === 0) return false
+  if (RESERVED_KEYS.has(value)) return false
+  if (Object.prototype.hasOwnProperty.call(Object.prototype, value)) return false
+  return true
+}
+
+/**
+ * Validate a device ID format AND reject reserved `Object.prototype` keys.
+ */
+export function isSafeDeviceId(value: unknown): value is string {
+  return isSafeMapKey(value) && SAFE_DEVICE_ID_RE.test(value)
+}
+
+/**
+ * Bound departed (`leftAt !== null`) tombstones stored in `ppd-sync` so an
+ * insider peer cannot grow `devices` without bound while keeping all active
+ * peers intact.
+ */
+export function pruneDepartedDevices<T extends { readonly deviceId: string; readonly lastActiveAt: string; readonly leftAt: string | null }>(
+  devices: Readonly<Record<string, T>>,
+  currentDeviceId: string,
+  maxDeparted: number = MAX_DEPARTED_DEVICES,
+): Record<string, T> {
+  const out: Record<string, T> = Object.create(null)
+  const departed: T[] = []
+  for (const [id, record] of Object.entries(devices)) {
+    if (!isSafeDeviceId(id)) continue
+    if (id === currentDeviceId || record.leftAt === null) {
+      out[id] = record
+    } else {
+      departed.push(record)
+    }
+  }
+  if (departed.length > maxDeparted) {
+    departed.sort((a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt))
+  }
+  const keepCount = Math.min(departed.length, maxDeparted)
+  for (let i = 0; i < keepCount; i += 1) {
+    const rec = departed[i]!
+    out[rec.deviceId] = rec
+  }
+  return out
+}
 
 export function parseDevicePlatform(value: unknown): SyncDevicePlatform | null {
   return value === 'desktop' || value === 'mobile' || value === 'tablet' || value === 'unknown'

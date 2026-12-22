@@ -5,11 +5,13 @@ import type { EngineRequest, EngineResponse } from '../engine/protocol'
 import { MemorySyncStore, type PersistedSyncState } from '../engine/sync/store'
 import { SyncRuntime, defaultDeviceInfo, sanitizeDeviceName } from '../engine/sync/runtime'
 import {
+  advanceWatermark,
   buildPairingLink,
   deriveSyncKeys,
   encryptChunk,
   fromBase64Url,
 } from '../engine/sync/crypto'
+import { isSafeDeviceId, pruneDepartedDevices } from '../engine/sync/device-info'
 import { disableWebMcpBridge, enableWebMcpBridge, WEBMCP_OPT_IN_KEY, writeWebMcpOptIn } from '../src/webmcp'
 import { buildArchive, readArchive } from '../src/storage/archive'
 import type { EventRow } from '../core/events'
@@ -1947,5 +1949,75 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     const storeA3 = await devA.syncStore.load()
     expect(storeA3?.watermark.serverCursor).toBe(3)
     expect(storeA3?.watermark.peers[bId]).toBeGreaterThanOrEqual(2)
+  })
+
+  it('rejects reserved Object.prototype deviceId keys and bounds departed tombstones', async () => {
+    expect(isSafeDeviceId('__proto__')).toBe(false)
+    expect(isSafeDeviceId('constructor')).toBe(false)
+    expect(isSafeDeviceId('prototype')).toBe(false)
+    expect(isSafeDeviceId('toString')).toBe(false)
+    expect(isSafeDeviceId('hasOwnProperty')).toBe(false)
+    expect(isSafeDeviceId('device_safe_01')).toBe(true)
+
+    const wm = advanceWatermark(
+      { serverCursor: 1, peers: {} },
+      { serverCursor: 2, peers: { constructor: 9, toString: 4, peer_valid_01: 3 } },
+    )
+    expect(Object.getPrototypeOf(wm.peers)).toBeNull()
+    expect(wm.peers.peer_valid_01).toBe(3)
+    expect(wm.peers.constructor).toBeUndefined()
+    expect(wm.peers.toString).toBeUndefined()
+
+    const devices: Record<string, { deviceId: string; lastActiveAt: string; leftAt: string | null }> = {}
+    devices['own_device_01'] = {
+      deviceId: 'own_device_01',
+      lastActiveAt: '2026-12-22T10:00:00.000Z',
+      leftAt: null,
+    }
+    devices['active_peer_01'] = {
+      deviceId: 'active_peer_01',
+      lastActiveAt: '2026-12-21T10:00:00.000Z',
+      leftAt: null,
+    }
+    for (let i = 0; i < 60; i += 1) {
+      const id = `departed_${String(i).padStart(4, '0')}`
+      devices[id] = {
+        deviceId: id,
+        lastActiveAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+        leftAt: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString(),
+      }
+    }
+    const pruned = pruneDepartedDevices(devices, 'own_device_01')
+    expect(Object.getPrototypeOf(pruned)).toBeNull()
+    expect(pruned.own_device_01).toBeDefined()
+    expect(pruned.active_peer_01).toBeDefined()
+    expect(Object.keys(pruned).filter((id) => id.startsWith('departed_')).length).toBe(50)
+    expect(pruned.departed_0059).toBeDefined()
+    expect(pruned.departed_0000).toBeUndefined()
+
+    const poisoned: Record<string, unknown> = {
+      version: 1,
+      enabled: false,
+      deleted: false,
+      masterSecret: null,
+      mailboxId: null,
+      deviceId: 'constructor',
+      devices: {
+        constructor: { deviceId: 'constructor', name: 'Bad', platform: 'desktop' },
+        toString: { deviceId: 'toString', name: 'Bad2', platform: 'desktop' },
+      },
+      watermark: {
+        serverCursor: 1,
+        peers: { constructor: 5, toString: 2, good_peer_001: 4 },
+      },
+    }
+    const loaded = await new MemorySyncStore(poisoned as unknown as PersistedSyncState).load()
+    expect(loaded).not.toBeNull()
+    expect(isSafeDeviceId(loaded!.deviceId)).toBe(true)
+    expect(Object.getPrototypeOf(loaded!.watermark.peers)).toBeNull()
+    expect(Object.keys(loaded!.watermark.peers)).toEqual(['good_peer_001'])
+    expect(Object.getPrototypeOf(loaded!.devices)).toBeNull()
+    expect(Object.hasOwn(loaded!.devices, 'constructor')).toBe(false)
+    expect(Object.hasOwn(loaded!.devices, 'toString')).toBe(false)
   })
 })

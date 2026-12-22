@@ -1,4 +1,5 @@
 import { BIP39_ENGLISH } from './bip39-english'
+import { isSafeDeviceId, isSafeMapKey } from './device-info'
 
 /**
  * Zero-knowledge sync cryptography, compression, pairing links, recovery
@@ -127,7 +128,7 @@ function assertMasterSecret(masterSecret: Uint8Array): void {
 }
 
 function assertDeviceId(deviceId: string): void {
-  if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId)) {
+  if (typeof deviceId !== 'string' || !DEVICE_ID_RE.test(deviceId) || !isSafeDeviceId(deviceId)) {
     throw new SyncCryptoError('Invalid deviceId format')
   }
 }
@@ -655,11 +656,16 @@ export function advanceWatermark(
   previous: SyncWatermark,
   next: IncomingWatermarkSnapshot,
 ): SyncWatermark {
-  const peers: Record<string, number> = { ...previous.peers }
+  const peers: Record<string, number> = Object.create(null)
+  for (const [deviceId, seq] of Object.entries(previous.peers)) {
+    if (!isSafeMapKey(deviceId)) continue
+    if (Number.isSafeInteger(seq) && seq >= 0) peers[deviceId] = seq
+  }
   if (next.peers) {
     for (const [deviceId, seq] of Object.entries(next.peers)) {
+      if (!isSafeMapKey(deviceId)) continue
       if (!Number.isSafeInteger(seq) || seq < 0) continue
-      const current = peers[deviceId] ?? 0
+      const current = Object.hasOwn(peers, deviceId) ? (peers[deviceId] ?? 0) : 0
       if (seq > current) peers[deviceId] = seq
     }
   }
