@@ -250,7 +250,7 @@ export class Engine {
   private readonly notify: ((notice: EngineNotice) => void) | undefined
   private readonly checkpointEveryWrites: number
   private readonly checkpointIdleMs: number
-  private readonly deviceIdValue: string
+  private deviceIdValue: string
   private hlcValue: HlcTimestamp
 
   private constructor(
@@ -376,6 +376,20 @@ export class Engine {
 
   get deviceId(): string {
     return this.deviceIdValue
+  }
+
+  /**
+   * Rotate the local device ID (e.g. on sync enable, re-pair, or post-wipe
+   * reset) so deterministic sync chunk IVs can never repeat. Keeps the HLC
+   * `nodeId` aligned with the new device identifier.
+   */
+  setDeviceId(deviceId: string): void {
+    const trimmed = deviceId.trim()
+    if (trimmed.length === 0) {
+      throw new EngineError('deviceId must be a non-empty string')
+    }
+    this.deviceIdValue = trimmed
+    this.hlcValue = createHlc(trimmed, this.hlcValue.physicalMs, this.hlcValue.counter)
   }
 
   get hlc(): HlcTimestamp {
