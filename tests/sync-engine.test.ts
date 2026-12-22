@@ -1600,8 +1600,7 @@ describe('sync device presence: hello/left, naming & resilience', () => {
       deviceId: activePeerId,
       leftAt: seenAt,
     })
-    const cleanId = 'cleanpeer00001'
-    await postEncryptedChunk(relay, enabled.masterSecretB64Url, cleanId, 1, [
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, activePeerId, 2, [
       {
         id: '01900000-0000-7000-8000-000000000202',
         ts: seenAt,
@@ -1626,10 +1625,7 @@ describe('sync device presence: hello/left, naming & resilience', () => {
         (d) => d.deviceId === activePeerId && d.leftAt === null && d.isCurrent === false,
       ),
     ).toBe(true)
-    expect(status.peerCount).toBe(3)
-    expect(status.devices.some((d) => d.deviceId === cleanId && d.name === 'Paired device')).toBe(
-      true,
-    )
+    expect(status.peerCount).toBe(2)
     const day = await devA.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
       type: 'request',
       method: 'GET',
@@ -2910,6 +2906,105 @@ describe('sync device removal & key rotation', () => {
       expect(afterStatus.deleted).toBe(false)
       expect(afterStatus.state).toBe('synced')
       expect(afterStatus.mailboxId).toBe(rotated.mailboxId)
+    } finally {
+      relay.interceptFetch = null
+    }
+  })
+
+  it('enforces the 3-device cap on pair without merging remote data, and frees slots on removeDevice and unlink', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Three-device limit block' },
+    })
+    await devA.call({ type: 'sync-now' })
+
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    expect(pairedB.status.paired).toBe(true)
+
+    const devC = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedC = await devC.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    expect(pairedC.status.paired).toBe(true)
+    const cId = pairedC.status.deviceId!
+    await devA.waitForStatus((s) => s.peerCount === 3, 'A sees 3 active devices')
+
+    // 4th device is rejected BEFORE merging remote events or mutating local state
+    const devD = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await expect(
+      devD.call({ type: 'sync-pair', secret: enabled.masterSecretB64Url }),
+    ).rejects.toThrow(/already has 3 paired devices/i)
+    const statusD = await devD.call<SyncStatusSnapshot>({ type: 'sync-status' })
+    expect(statusD.paired).toBe(false)
+    const dayD = await devD.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayD.body.blocks).toHaveLength(0)
+
+    // Remove Device C -> frees slot on relay immediately -> Device D can pair cleanly
+    await devA.call({ type: 'sync-remove-device', targetDeviceId: cId })
+    const pairedD = await devD.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    expect(pairedD.status.paired).toBe(true)
+    const dayDAfter = await devD.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayDAfter.body.blocks.map((b) => b.title)).toContain('Three-device limit block')
+
+    // Device B unlinks -> frees slot -> Device E can pair cleanly
+    await devB.call({ type: 'sync-unlink' })
+    const devE = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedE = await devE.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    expect(pairedE.status.paired).toBe(true)
+
+    // Offline 4th device pairs while offline, then comes online -> unlinks cleanly without merging remote data
+    const devF = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devF.call({ type: 'sync-online', online: false })
+    await devF.call({ type: 'sync-pair', secret: enabled.masterSecretB64Url })
+    const afterOnlineF = await devF.call<SyncStatusSnapshot>({ type: 'sync-online', online: true })
+    expect(afterOnlineF.paired).toBe(false)
+    expect(afterOnlineF.lastError).toMatch(/already has 3 paired devices/i)
+    const dayF = await devF.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayF.body.blocks).toHaveLength(0)
+
+    // removeDevice fails honestly if relay slot DELETE fails (does not falsely drop peer locally)
+    const eId = pairedE.status.deviceId!
+    await devA.waitForStatus((s) => s.devices.some((d) => d.deviceId === eId), 'A sees E')
+    relay.interceptFetch = async (req, next) => {
+      if (req.method === 'DELETE' && req.url.includes(`/devices/${encodeURIComponent(eId)}`)) {
+        return new Response(JSON.stringify({ error: 'temporary_failure' }), { status: 503 })
+      }
+      return next()
+    }
+    try {
+      await expect(
+        devA.call({ type: 'sync-remove-device', targetDeviceId: eId }),
+      ).rejects.toThrow(/freeing its relay slot failed/i)
+      const statusAAfter = await devA.call<SyncStatusSnapshot>({ type: 'sync-status' })
+      expect(statusAAfter.devices.some((d) => d.deviceId === eId && d.leftAt === null)).toBe(true)
     } finally {
       relay.interceptFetch = null
     }

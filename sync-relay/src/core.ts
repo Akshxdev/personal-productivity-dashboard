@@ -26,6 +26,7 @@ export interface RelayLimits {
   readonly maxMailboxBytes: number
   readonly maxPullLimit: number
   readonly maxPostsPerMinute: number
+  readonly maxMailboxDevices: number
 }
 
 export const RELAY_LIMITS: RelayLimits = {
@@ -39,6 +40,8 @@ export const RELAY_LIMITS: RelayLimits = {
   maxPullLimit: 100,
   /** Maximum chunk POST attempts per minute per mailbox. */
   maxPostsPerMinute: 60,
+  /** Maximum active distinct devices allowed per mailbox. */
+  maxMailboxDevices: 3,
 }
 
 export interface SqlCursor {
@@ -202,8 +205,9 @@ function parseChunkBody(raw: unknown): ParsedChunkBody | string {
 }
 
 export interface RouteMatch {
-  readonly kind: 'health' | 'chunks' | 'mailbox' | 'ws'
+  readonly kind: 'health' | 'chunks' | 'mailbox' | 'ws' | 'device'
   readonly mailboxId?: string
+  readonly deviceId?: string
 }
 
 /**
@@ -220,6 +224,11 @@ export function matchRelayRoute(pathname: string): RouteMatch | null {
   const chunksMatch = /^\/v1\/mailboxes\/([^/]+)\/chunks$/.exec(normalized)
   if (chunksMatch) {
     return { kind: 'chunks', mailboxId: chunksMatch[1]! }
+  }
+
+  const deviceMatch = /^\/v1\/mailboxes\/([^/]+)\/devices\/([^/]+)$/.exec(normalized)
+  if (deviceMatch) {
+    return { kind: 'device', mailboxId: deviceMatch[1]!, deviceId: deviceMatch[2]! }
   }
 
   const wsMatch = /^\/v1\/mailboxes\/([^/]+)\/ws$/.exec(normalized)
@@ -312,6 +321,25 @@ export class MailboxCore {
     this.sql.exec(`
       CREATE INDEX IF NOT EXISTS idx_chunks_cursor ON chunks(cursor)
     `)
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS devices (
+        device_id TEXT PRIMARY KEY,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      )
+    `)
+    if (this.getMeta('devices_seeded') !== '1') {
+      this.sql.exec(
+        `INSERT OR IGNORE INTO devices (device_id, first_seen_at, last_seen_at)
+         SELECT device_id, MIN(created_at), MAX(created_at)
+         FROM chunks
+         GROUP BY device_id
+         ORDER BY MAX(created_at) DESC
+         LIMIT ?`,
+        this.limits.maxMailboxDevices,
+      )
+      this.setMeta('devices_seeded', '1')
+    }
     this.initialized = true
   }
 
@@ -343,6 +371,18 @@ export class MailboxCore {
       count: Number(rows[0]?.count ?? 0),
       bytes: Number(rows[0]?.bytes ?? 0),
     }
+  }
+
+  private getDeviceCount(): number {
+    const rows = this.sql.exec('SELECT COUNT(*) AS count FROM devices').toArray()
+    return Number(rows[0]?.count ?? 0)
+  }
+
+  private hasDevice(deviceId: string): boolean {
+    const rows = this.sql
+      .exec('SELECT 1 AS present FROM devices WHERE device_id = ? LIMIT 1', deviceId)
+      .toArray()
+    return rows.length > 0
   }
 
   private checkRateLimit(): { allowed: true } | { allowed: false; retryAfterSec: number } {
@@ -396,6 +436,12 @@ export class MailboxCore {
     if (route.kind === 'chunks') {
       if (request.method === 'POST') return this.handlePostChunk(request)
       if (request.method === 'GET') return this.handleGetChunks(request, url)
+      return json(405, { error: 'method_not_allowed' })
+    }
+
+    if (route.kind === 'device') {
+      if (request.method === 'PUT') return this.handlePutDevice(request, route.deviceId ?? '')
+      if (request.method === 'DELETE') return this.handleDeleteDevice(request, route.deviceId ?? '')
       return json(405, { error: 'method_not_allowed' })
     }
 
@@ -503,6 +549,18 @@ export class MailboxCore {
       )
     }
 
+    const knownDevice = this.hasDevice(parsed.deviceId)
+    if (!knownDevice) {
+      const activeDevices = this.getDeviceCount()
+      if (activeDevices >= this.limits.maxMailboxDevices) {
+        return json(409, {
+          error: 'device_limit_reached',
+          maxDevices: this.limits.maxMailboxDevices,
+          activeDevices,
+        })
+      }
+    }
+
     const stats = this.getStats()
     if (
       stats.count + 1 > this.limits.maxMailboxChunks ||
@@ -510,6 +568,16 @@ export class MailboxCore {
     ) {
       return json(507, { error: 'mailbox_quota_exceeded' })
     }
+
+    const nowMs = this.now()
+    this.sql.exec(
+      `INSERT INTO devices (device_id, first_seen_at, last_seen_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+      parsed.deviceId,
+      nowMs,
+      nowMs,
+    )
 
     this.sql.exec(
       `INSERT INTO chunks (device_id, chunk_seq, iv, ciphertext, codec, v, bytes, created_at)
@@ -521,7 +589,7 @@ export class MailboxCore {
       parsed.codec,
       parsed.v,
       parsed.decodedBytes,
-      this.now(),
+      nowMs,
     )
 
     const inserted = this.sql
@@ -557,6 +625,8 @@ export class MailboxCore {
         nextCursor: 0,
         hasMore: false,
         deleted: false,
+        activeDevices: 0,
+        maxDevices: this.limits.maxMailboxDevices,
       })
     }
 
@@ -611,6 +681,101 @@ export class MailboxCore {
       nextCursor,
       hasMore,
       deleted: false,
+      activeDevices: this.getDeviceCount(),
+      maxDevices: this.limits.maxMailboxDevices,
+    })
+  }
+
+  private async handlePutDevice(request: Request, rawDeviceId: string): Promise<Response> {
+    const auth = await this.authenticate(parseBearerToken(request))
+    if (!auth.ok) return auth.response
+
+    if (this.getMeta('deleted') === '1') {
+      return json(410, { error: 'mailbox_deleted', deleted: true })
+    }
+
+    let deviceId: string
+    try {
+      deviceId = decodeURIComponent(rawDeviceId)
+    } catch {
+      return json(400, { error: 'invalid_device_id' })
+    }
+    if (!DEVICE_ID_RE.test(deviceId)) {
+      return json(400, { error: 'invalid_device_id' })
+    }
+
+    // Do not bind/claim an uninitialized empty mailbox via PUT; POST /chunks binds auth_token_hash.
+    if (!auth.initialized) {
+      return json(200, {
+        claimed: false,
+        deviceId,
+        activeDevices: 0,
+        maxDevices: this.limits.maxMailboxDevices,
+      })
+    }
+
+    const nowMs = this.now()
+    if (this.hasDevice(deviceId)) {
+      this.sql.exec('UPDATE devices SET last_seen_at = ? WHERE device_id = ?', nowMs, deviceId)
+      return json(200, {
+        claimed: true,
+        deviceId,
+        activeDevices: this.getDeviceCount(),
+        maxDevices: this.limits.maxMailboxDevices,
+      })
+    }
+
+    const activeDevices = this.getDeviceCount()
+    if (activeDevices >= this.limits.maxMailboxDevices) {
+      return json(409, {
+        error: 'device_limit_reached',
+        maxDevices: this.limits.maxMailboxDevices,
+        activeDevices,
+      })
+    }
+
+    this.sql.exec(
+      'INSERT INTO devices (device_id, first_seen_at, last_seen_at) VALUES (?, ?, ?)',
+      deviceId,
+      nowMs,
+      nowMs,
+    )
+    return json(201, {
+      claimed: true,
+      deviceId,
+      activeDevices: this.getDeviceCount(),
+      maxDevices: this.limits.maxMailboxDevices,
+    })
+  }
+
+  private async handleDeleteDevice(request: Request, rawDeviceId: string): Promise<Response> {
+    const auth = await this.authenticate(parseBearerToken(request))
+    if (!auth.ok) return auth.response
+
+    if (this.getMeta('deleted') === '1') {
+      return json(410, { error: 'mailbox_deleted', deleted: true })
+    }
+
+    if (!auth.initialized) {
+      return json(404, { error: 'mailbox_not_found' })
+    }
+
+    let deviceId: string
+    try {
+      deviceId = decodeURIComponent(rawDeviceId)
+    } catch {
+      return json(400, { error: 'invalid_device_id' })
+    }
+    if (!DEVICE_ID_RE.test(deviceId)) {
+      return json(400, { error: 'invalid_device_id' })
+    }
+
+    this.sql.exec('DELETE FROM devices WHERE device_id = ?', deviceId)
+    return json(200, {
+      released: true,
+      deviceId,
+      activeDevices: this.getDeviceCount(),
+      maxDevices: this.limits.maxMailboxDevices,
     })
   }
 
@@ -623,6 +788,7 @@ export class MailboxCore {
     }
 
     this.sql.exec('DELETE FROM chunks')
+    this.sql.exec('DELETE FROM devices')
     this.setMeta('deleted', '1')
     this.setMeta('rate_window_start', '0')
     this.setMeta('rate_window_count', '0')
@@ -643,6 +809,11 @@ export class MailboxCore {
 
     if (this.getMeta('deleted') === '1') {
       return json(410, { error: 'mailbox_deleted', deleted: true })
+    }
+
+    const maxSockets = Math.max(1, this.limits.maxMailboxDevices * 4)
+    if (this.ws.getWebSockets().length >= maxSockets) {
+      return json(429, { error: 'too_many_connections', maxConnections: maxSockets })
     }
 
     const pair = this.ws.createPair()

@@ -44,6 +44,8 @@ const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : use
 
 export type SyncTabId = 'network' | 'pair' | 'manage';
 
+export const MAX_SYNC_DEVICES = 3;
+
 export interface SyncPageProps {
   /** Override worker port for tests. */
   readonly port?: EngineWorkerPort | null;
@@ -1333,15 +1335,21 @@ export function SyncPage({
                       </section>
 
                       <section className="sync-devices-pane" aria-labelledby="sync-devices-title">
-                        <div className="sync-pane-head sync-pane-head-row">
-                          <h2 className="sync-pane-title" id="sync-devices-title">
-                            Connected devices
-                          </h2>
-                          <InfoTip topic="connected devices">
-                            All paired devices are equal peers. Remove disconnects an honest
-                            device next time it connects while keeping its local data — use Rotate
-                            Sync Key if a device was lost or stolen.
-                          </InfoTip>
+                        <div className="sync-pane-head sync-pane-head-split">
+                          <div className="sync-pane-head-row">
+                            <h2 className="sync-pane-title" id="sync-devices-title">
+                              Connected devices
+                            </h2>
+                            <InfoTip topic="connected devices">
+                              Up to {MAX_SYNC_DEVICES} devices can sync to one mailbox as equal
+                              peers. Remove disconnects a device next time it connects and frees
+                              its slot while keeping its local data — use Rotate Sync Key if a
+                              device was lost or stolen.
+                            </InfoTip>
+                          </div>
+                          <span className="sync-device-quota">
+                            {devices.length} / {MAX_SYNC_DEVICES} devices
+                          </span>
                         </div>
 
                         {devices.length > 0 ? (
@@ -1535,8 +1543,9 @@ export function SyncPage({
                                 />
                               </div>
                               <p className="sync-hint">
-                                Scan with phone or paste straight into another browser&apos;s
-                                address bar.
+                                {devices.length >= MAX_SYNC_DEVICES
+                                  ? `All ${MAX_SYNC_DEVICES} device slots are in use. Remove a device on the Network tab before pairing another browser.`
+                                  : "Scan with phone or paste straight into another browser's address bar."}
                               </p>
                             </div>
                           </div>
@@ -1749,15 +1758,33 @@ export function SyncPage({
                               ) : null}
                             </dd>
                           </div>
-                          <div className="sync-fact-row">
-                            <dt>Observed cursor</dt>
-                            <dd>{status.cursor}</dd>
-                          </div>
-                          <div className="sync-fact-row">
-                            <dt>Pending queue</dt>
-                            <dd>{status.pendingCount}</dd>
-                          </div>
                         </dl>
+                        <details className="sync-dev-details">
+                          <summary className="sync-dev-summary">Developer details</summary>
+                          <dl className="sync-facts sync-facts-nested">
+                            <div className="sync-fact-row">
+                              <dt className="sync-label-row">
+                                <span>Observed cursor</span>
+                                <InfoTip topic="observed cursor">
+                                  The last batch number this browser has read from the relay (like
+                                  a bookmark page number). Used to fetch only new updates and spot
+                                  if server history ever rolls back.
+                                </InfoTip>
+                              </dt>
+                              <dd>{status.cursor}</dd>
+                            </div>
+                            <div className="sync-fact-row">
+                              <dt className="sync-label-row">
+                                <span>Pending queue</span>
+                                <InfoTip topic="pending queue">
+                                  Local edits waiting in this browser to be encrypted and
+                                  uploaded. Zero means everything is backed up.
+                                </InfoTip>
+                              </dt>
+                              <dd>{status.pendingCount}</dd>
+                            </div>
+                          </dl>
+                        </details>
                       </section>
                     </div>
                   </TabsPanel>

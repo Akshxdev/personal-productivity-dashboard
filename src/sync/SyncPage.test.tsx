@@ -1085,6 +1085,49 @@ describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
     expect(ready).toContain('Rotate Sync Key…');
     expect(ready).toContain('>Unlink this device</button>');
     expect(ready).toContain('Wipe / Unlink…');
+    expect(ready).toContain('Developer details');
+    expect(ready).toContain('About observed cursor');
+    expect(ready).toContain('About pending queue');
+
+    const fullNetwork = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{
+          ...PAIRED_STATUS,
+          peerCount: 3,
+          devices: [
+            {
+              deviceId: 'aaaaaaaaaaaaaaaa',
+              name: 'Laptop',
+              platform: 'desktop',
+              firstSeenAt: '2026-12-22T10:00:00.000Z',
+              lastActiveAt: '2026-12-22T11:58:00.000Z',
+              leftAt: null,
+              isCurrent: true,
+            },
+            {
+              deviceId: 'bbbbbbbbbbbbbbbb',
+              name: 'Phone',
+              platform: 'mobile',
+              firstSeenAt: '2026-12-22T10:05:00.000Z',
+              lastActiveAt: '2026-12-22T11:56:00.000Z',
+              leftAt: null,
+            },
+            {
+              deviceId: 'cccccccccccccccc',
+              name: 'Tablet',
+              platform: 'tablet',
+              firstSeenAt: '2026-12-22T10:10:00.000Z',
+              lastActiveAt: '2026-12-22T11:55:00.000Z',
+              leftAt: null,
+            },
+          ],
+        }}
+        initialLoading={false}
+        initialTab="network"
+      />,
+    );
+    expect(fullNetwork).toContain('3 / 3');
 
     const errored = renderToStaticMarkup(
       <SyncPage

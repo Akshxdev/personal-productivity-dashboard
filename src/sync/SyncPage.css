@@ -543,6 +543,21 @@
   gap: var(--ui-space-2);
 }
 
+.sync-pane-head-split {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+
+.sync-device-quota {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  font-size: var(--ui-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .sync-pane-title {
   margin: 0;
   display: inline-flex;
@@ -1247,6 +1262,49 @@
   min-block-size: 32px;
   padding-inline: var(--ui-space-3);
   font-size: var(--ui-text-xs);
+}
+
+.sync-dev-details {
+  border-block-start: 1px solid var(--ui-hairline);
+  padding-block-start: var(--ui-space-2);
+}
+
+.sync-dev-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding-block: var(--ui-space-1);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.sync-dev-summary::-webkit-details-marker {
+  display: none;
+}
+
+.sync-dev-summary::before {
+  content: '▸';
+  display: inline-block;
+  color: var(--ui-muted);
+  transition: transform var(--ui-motion-fast) var(--ui-ease-out);
+}
+
+.sync-dev-details[open] > .sync-dev-summary::before {
+  transform: rotate(90deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sync-dev-summary:hover {
+    color: var(--ui-ink);
+  }
+}
+
+.sync-facts-nested {
+  margin-block-start: var(--ui-space-2);
 }
 
 /* ---------- form fields ---------- */

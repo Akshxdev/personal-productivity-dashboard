@@ -69,6 +69,18 @@ const MAX_CONTROL_CLOCK_SKEW_MS = 5 * 60_000
 const DEVICE_LEFT_TIMEOUT_MS = 2_000
 /** Bounded best-effort old-mailbox DELETE after a Sync Key rotation. */
 const OLD_MAILBOX_DELETE_TIMEOUT_MS = 5_000
+const DEFAULT_MAX_MAILBOX_DEVICES = 3
+
+class DeviceLimitError extends Error {
+  readonly maxDevices: number
+  constructor(maxDevices: number) {
+    super(
+      `This sync mailbox already has ${maxDevices} paired devices (the maximum). Remove an existing device on another browser or rotate your Sync Key first.`,
+    )
+    this.name = 'DeviceLimitError'
+    this.maxDevices = maxDevices
+  }
+}
 
 export interface SyncWebSocketLike {
   readonly readyState: number
@@ -500,6 +512,7 @@ export class SyncRuntime {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempt = 0
   private retryAttempt = 0
+  private lastDeviceLimitError: DeviceLimitError | null = null
   private ws: SyncWebSocketLike | null = null
   private wsCleanup: (() => void) | null = null
   private lastEmittedJson = ''
@@ -1018,6 +1031,40 @@ export class SyncRuntime {
     // Parse and derive BEFORE touching any existing sync state.
     const masterSecret = await parsePairingSecret(secretInput)
     const keys = await deriveSyncKeys(masterSecret)
+    const deviceId = generateDeviceId()
+
+    // Atomically claim a relay device slot BEFORE mutating local state or pulling events.
+    if (this.online) {
+      let claimResponse: Response | null = null
+      try {
+        claimResponse = await this.fetchFn(
+          `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/devices/${encodeURIComponent(deviceId)}`,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${keys.authToken}`,
+            },
+          },
+        )
+      } catch {
+        // Offline/transient probe failure falls through to normal pairing flow.
+      }
+      if (claimResponse && claimResponse.status === 409) {
+        let conflictBody: { error?: unknown; maxDevices?: unknown } | null = null
+        try {
+          conflictBody = (await claimResponse.json()) as { error?: unknown; maxDevices?: unknown }
+        } catch {
+          conflictBody = null
+        }
+        if (conflictBody?.error === 'device_limit_reached') {
+          const maxDevices =
+            typeof conflictBody.maxDevices === 'number' && conflictBody.maxDevices > 0
+              ? conflictBody.maxDevices
+              : DEFAULT_MAX_MAILBOX_DEVICES
+          throw new DeviceLimitError(maxDevices)
+        }
+      }
+    }
 
     this.lifecycleEpoch += 1
     const epoch = this.lifecycleEpoch
@@ -1025,8 +1072,8 @@ export class SyncRuntime {
     this.closeWebSocket()
     this.syncing = false
     this.activeSyncPromise = null
+    this.lastDeviceLimitError = null
 
-    const deviceId = generateDeviceId()
     this.engine.setDeviceId(deviceId)
     this.keys = keys
     this.syncedIdSet.clear()
@@ -1070,6 +1117,14 @@ export class SyncRuntime {
     if (this.online) {
       this.connectWebSocket()
       const outcome = await this.runSyncCycle()
+      if (this.lastDeviceLimitError) {
+        const limitErr = this.lastDeviceLimitError
+        this.lastDeviceLimitError = null
+        if (this.state.masterSecret !== null) {
+          await this.resetUnlinked()
+        }
+        throw limitErr
+      }
       merged = outcome.merged
       skippedDuplicates = outcome.skippedDuplicates
       rebuilt = outcome.rebuilt
@@ -1240,6 +1295,53 @@ export class SyncRuntime {
     } finally {
       if (abortTimer !== null) this.clearTimeoutFn(abortTimer)
       controller?.abort()
+    }
+
+    // Give slot release its own bounded timeout so a slow presence POST cannot starve it.
+    await this.releaseDeviceSlotBounded(keys, deviceId)
+  }
+
+  private async releaseDeviceSlotBounded(keys: DerivedSyncKeys, deviceId: string): Promise<boolean> {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const abortTimer = controller
+      ? this.setTimeoutFn(() => controller.abort(), DEVICE_LEFT_TIMEOUT_MS)
+      : null
+    let released = false
+    try {
+      const settled = await settlesWithin(
+        this.releaseDeviceSlot(keys, deviceId, controller?.signal).then((ok) => {
+          released = ok
+        }),
+        DEVICE_LEFT_TIMEOUT_MS,
+      )
+      return settled && released
+    } catch {
+      return false
+    } finally {
+      if (abortTimer !== null) this.clearTimeoutFn(abortTimer)
+      controller?.abort()
+    }
+  }
+
+  private async releaseDeviceSlot(
+    keys: DerivedSyncKeys,
+    deviceId: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    try {
+      const response = await this.fetchFn(
+        `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/devices/${encodeURIComponent(deviceId)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${keys.authToken}`,
+          },
+          ...(signal ? { signal } : {}),
+        },
+      )
+      return response.ok || response.status === 404 || response.status === 410
+    } catch {
+      return false
     }
   }
 
@@ -1509,6 +1611,19 @@ export class SyncRuntime {
       }
       if (epoch !== this.lifecycleEpoch) {
         throw new Error('Sync state changed; device was not removed')
+      }
+
+      // Release the removed peer's relay device slot so a replacement device can pair immediately.
+      const released = await this.releaseDeviceSlotBounded(keys, targetDeviceId)
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed; device was not removed')
+      }
+      if (!released) {
+        this.emit(true)
+        await this.resumeControlNetwork(epoch)
+        throw new Error(
+          'Removed device notice was sent, but freeing its relay slot failed. Retry removal once online.',
+        )
       }
 
       // Only after the relay acknowledges `device_remove` mark the target left
@@ -1874,6 +1989,15 @@ export class SyncRuntime {
       try {
         do {
           this.resyncRequested = false
+          if (
+            this.keys &&
+            this.state.pendingHello &&
+            this.state.lastPushedSeq === 0 &&
+            this.state.chunkSeq === 0
+          ) {
+            await this.claimDeviceSlot(this.keys, this.state.deviceId, epoch)
+            if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) break
+          }
           const pulled = await this.pullAll(epoch)
           if (epoch !== this.lifecycleEpoch) return totals
           totals = {
@@ -1904,6 +2028,23 @@ export class SyncRuntime {
         this.resyncRequested = false
         if (this.state.deleted || this.state.rollbackReasons.length > 0) {
           // Specific terminal/warning state already persisted.
+        } else if (error instanceof DeviceLimitError) {
+          this.lastDeviceLimitError = error
+          this.offlineError = false
+          // If this device never committed a chunk to this mailbox (e.g. paired offline
+          // while the mailbox was already at the 3-device limit), unlink cleanly instead
+          // of staying stranded in a half-paired error state.
+          if (this.state.lastPushedSeq === 0 && this.state.chunkSeq <= 1) {
+            await this.resetUnlinked()
+            this.state = { ...this.state, lastError: error.message }
+            await this.persist()
+            this.emit(true)
+          } else {
+            this.state = { ...this.state, lastError: error.message }
+            await this.refreshPendingCount(epoch)
+            if (epoch !== this.lifecycleEpoch) return totals
+            await this.persist()
+          }
         } else if (isNetworkError(error) || !this.online) {
           this.offlineError = true
           this.state = { ...this.state, lastError: errorMessage(error) }
@@ -1938,6 +2079,42 @@ export class SyncRuntime {
     } finally {
       if (this.activeSyncPromise === promise) {
         this.activeSyncPromise = null
+      }
+    }
+  }
+
+  private async claimDeviceSlot(
+    keys: DerivedSyncKeys,
+    deviceId: string,
+    epoch: number,
+  ): Promise<void> {
+    const response = await this.fetchFn(
+      `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/devices/${encodeURIComponent(deviceId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${keys.authToken}`,
+        },
+      },
+    )
+    if (epoch !== this.lifecycleEpoch) return
+    if (response.status === 410) {
+      await this.markDeleted('Remote mailbox was deleted.')
+      return
+    }
+    if (response.status === 409) {
+      let conflictBody: { error?: unknown; maxDevices?: unknown } | null = null
+      try {
+        conflictBody = (await response.json()) as { error?: unknown; maxDevices?: unknown }
+      } catch {
+        conflictBody = null
+      }
+      if (conflictBody?.error === 'device_limit_reached') {
+        const maxDevices =
+          typeof conflictBody.maxDevices === 'number' && conflictBody.maxDevices > 0
+            ? conflictBody.maxDevices
+            : DEFAULT_MAX_MAILBOX_DEVICES
+        throw new DeviceLimitError(maxDevices)
       }
     }
   }
@@ -2241,6 +2418,11 @@ export class SyncRuntime {
       }
       await this.persist()
       if (selfRemoved) {
+        const ownKeys = this.keys
+        const ownId = this.state.deviceId
+        if (ownKeys && this.online) {
+          await this.releaseDeviceSlotBounded(ownKeys, ownId)
+        }
         await this.resetUnlinked({ removedByPeer: true })
         return {
           merged: totalMerged,
@@ -2282,6 +2464,26 @@ export class SyncRuntime {
     if (response.status === 410) {
       await this.markDeleted('Remote mailbox was deleted.')
       return
+    }
+    if (response.status === 409) {
+      let conflictBody: { error?: unknown; maxDevices?: unknown } | null = null
+      try {
+        conflictBody = (await response.json()) as { error?: unknown; maxDevices?: unknown }
+      } catch {
+        conflictBody = null
+      }
+      if (conflictBody?.error === 'device_limit_reached') {
+        const maxDevices =
+          typeof conflictBody.maxDevices === 'number' && conflictBody.maxDevices > 0
+            ? conflictBody.maxDevices
+            : DEFAULT_MAX_MAILBOX_DEVICES
+        this.state = {
+          ...this.state,
+          inFlightChunk: null,
+        }
+        await this.persist()
+        throw new DeviceLimitError(maxDevices)
+      }
     }
     if (response.status === 429) {
       const retryAfterSec = Number(response.headers.get('Retry-After') ?? '5')

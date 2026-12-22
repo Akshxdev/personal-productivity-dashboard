@@ -113,6 +113,7 @@ function createTestMailboxHarness(options?: { now?: () => number; maxChunkBytes?
       maxMailboxBytes: options.maxMailboxBytes ?? RELAY_LIMITS.maxMailboxBytes,
       maxPullLimit: RELAY_LIMITS.maxPullLimit,
       maxPostsPerMinute: options.maxPostsPerMinute ?? RELAY_LIMITS.maxPostsPerMinute,
+      maxMailboxDevices: RELAY_LIMITS.maxMailboxDevices,
     } } : {}),
   })
 
@@ -217,6 +218,8 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
       nextCursor: 0,
       hasMore: false,
       deleted: false,
+      activeDevices: 0,
+      maxDevices: 3,
     })
 
     // First valid POST binds auth_token_hash and returns monotonic cursor 1
@@ -515,6 +518,166 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, validEnv))).status).toBe(201)
     expect((await dispatch(getChunks(keys.mailboxId, keys.authToken, '?after=abc'))).status).toBe(400)
     expect((await dispatch(getChunks(keys.mailboxId, keys.authToken, '?limit=0'))).status).toBe(400)
+  })
+
+  it('enforces max 3 active devices per mailbox, releases slots on DELETE /devices/:id, and reports counts on GET', async () => {
+    const { dispatch } = createTestMailboxHarness()
+    const keys = await deriveSyncKeys(generateMasterSecret())
+    const wrongKeys = await deriveSyncKeys(generateMasterSecret())
+    const dev1 = generateDeviceId()
+    const dev2 = generateDeviceId()
+    const dev3 = generateDeviceId()
+    const dev4 = generateDeviceId()
+
+    const makeChunk = (deviceId: string, seq: number) =>
+      encryptChunk({
+        encKey: keys.encKey,
+        mailboxId: keys.mailboxId,
+        deviceId,
+        chunkSeq: seq,
+        plaintext: new TextEncoder().encode(`d:${deviceId}:${seq}`),
+      })
+
+    // Empty mailbox reports 0 / 3
+    const emptyGet = await dispatch(getChunks(keys.mailboxId, keys.authToken))
+    expect(emptyGet.status).toBe(200)
+    expect(await emptyGet.json()).toMatchObject({ activeDevices: 0, maxDevices: 3 })
+
+    // 3 distinct devices succeed
+    expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev1, 1)))).status).toBe(201)
+    expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev2, 1)))).status).toBe(201)
+    expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev3, 1)))).status).toBe(201)
+
+    // Existing device can continue posting subsequent chunks
+    expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev1, 2)))).status).toBe(201)
+
+    // 4th distinct device is rejected with 409 device_limit_reached
+    const fourth = await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev4, 1)))
+    expect(fourth.status).toBe(409)
+    expect(await fourth.json()).toEqual({
+      error: 'device_limit_reached',
+      maxDevices: 3,
+      activeDevices: 3,
+    })
+
+    // Unauthorized DELETE /devices/:id rejected with 403
+    const badDel = await dispatch(
+      new Request(
+        `https://ppboard.pages.dev/api/sync/v1/mailboxes/${keys.mailboxId}/devices/${dev3}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${wrongKeys.authToken}` },
+        },
+      ),
+    )
+    expect(badDel.status).toBe(403)
+
+    // Authorized DELETE /devices/:id frees slot 3 -> 2/3
+    const delRes = await dispatch(
+      new Request(
+        `https://ppboard.pages.dev/api/sync/v1/mailboxes/${keys.mailboxId}/devices/${dev3}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${keys.authToken}` },
+        },
+      ),
+    )
+    expect(delRes.status).toBe(200)
+    expect(await delRes.json()).toEqual({
+      released: true,
+      deviceId: dev3,
+      activeDevices: 2,
+      maxDevices: 3,
+    })
+
+    // Now dev4 succeeds -> 3/3
+    expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, await makeChunk(dev4, 1)))).status).toBe(201)
+    const afterGet = await dispatch(getChunks(keys.mailboxId, keys.authToken))
+    expect(await afterGet.json()).toMatchObject({ activeDevices: 3, maxDevices: 3 })
+
+    // PUT /devices/:id rejects a 4th device atomically and succeeds idempotently for an existing device
+    const dev5 = generateDeviceId()
+    const putFull = await dispatch(
+      new Request(
+        `https://ppboard.pages.dev/api/sync/v1/mailboxes/${keys.mailboxId}/devices/${dev5}`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${keys.authToken}` },
+        },
+      ),
+    )
+    expect(putFull.status).toBe(409)
+    expect(await putFull.json()).toMatchObject({ error: 'device_limit_reached', maxDevices: 3 })
+
+    const putExisting = await dispatch(
+      new Request(
+        `https://ppboard.pages.dev/api/sync/v1/mailboxes/${keys.mailboxId}/devices/${dev1}`,
+        {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${keys.authToken}` },
+        },
+      ),
+    )
+    expect(putExisting.status).toBe(200)
+    expect(await putExisting.json()).toMatchObject({ claimed: true, activeDevices: 3 })
+  })
+
+  it('caps legacy devices_seeded migration at maxMailboxDevices and enforces concurrent WebSocket cap', async () => {
+    const { dispatch, db } = createTestMailboxHarness()
+    const keys = await deriveSyncKeys(generateMasterSecret())
+    // Pre-populate legacy schema (chunks with 5 distinct historical devices, no devices_seeded)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chunks (
+        cursor INTEGER PRIMARY KEY AUTOINCREMENT,
+        device_id TEXT NOT NULL,
+        chunk_seq INTEGER NOT NULL,
+        iv TEXT NOT NULL,
+        ciphertext TEXT NOT NULL,
+        codec TEXT NOT NULL,
+        v INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE(device_id, chunk_seq)
+      );
+    `)
+    const enc = await encryptChunk({
+      encKey: keys.encKey,
+      mailboxId: keys.mailboxId,
+      deviceId: 'legacydev0000001',
+      chunkSeq: 1,
+      plaintext: new TextEncoder().encode('legacy'),
+    })
+    for (let i = 1; i <= 5; i += 1) {
+      db.prepare(
+        'INSERT INTO chunks (device_id, chunk_seq, iv, ciphertext, codec, v, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(`legacydev000000${i}`, 1, enc.iv, enc.ciphertext, enc.codec, 1, 20, i * 1000)
+    }
+    // Bind auth token hash matching keys.authToken via first GET/PUT setup
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(keys.authToken))
+    const hashHex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('auth_token_hash', hashHex)
+
+    const getRes = await dispatch(getChunks(keys.mailboxId, keys.authToken))
+    expect(getRes.status).toBe(200)
+    expect(await getRes.json()).toMatchObject({ activeDevices: 3, maxDevices: 3 })
+
+    // WebSocket cap: 12 concurrent sockets allowed (maxMailboxDevices * 4), 13th returns 429
+    for (let i = 0; i < 12; i += 1) {
+      const wsRes = await dispatch(
+        wsConnect(keys.mailboxId, {
+          subprotocol: `ppboard-sync-v1, auth.${keys.authToken}`,
+        }),
+      )
+      expect(wsRes.status).toBe(101)
+    }
+    const ws13 = await dispatch(
+      wsConnect(keys.mailboxId, {
+        subprotocol: `ppboard-sync-v1, auth.${keys.authToken}`,
+      }),
+    )
+    expect(ws13.status).toBe(429)
+    expect(await ws13.json()).toMatchObject({ error: 'too_many_connections', maxConnections: 12 })
   })
 })
 
