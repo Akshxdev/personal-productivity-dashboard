@@ -20,6 +20,8 @@ export const EMPTY_SYNC_STATUS: SyncStatusSnapshot = {
   enabled: false,
   paired: false,
   deviceId: null,
+  deviceName: null,
+  devices: [],
   mailboxId: null,
   pendingCount: 0,
   lastSyncedAt: null,
@@ -39,6 +41,7 @@ type SyncRpcPayload =
   | { readonly type: 'sync-disable' }
   | { readonly type: 'sync-resume' }
   | { readonly type: 'sync-unlink' }
+  | { readonly type: 'sync-rename-device'; readonly name: string }
   | { readonly type: 'sync-delete-remote-and-unlink' }
   | { readonly type: 'sync-visibility'; readonly visible: boolean }
   | { readonly type: 'sync-online'; readonly online: boolean };
@@ -99,6 +102,13 @@ export function resumeSync(port: EngineWorkerPort): Promise<SyncStatusSnapshot> 
 
 export function unlinkSync(port: EngineWorkerPort): Promise<SyncStatusSnapshot> {
   return sendSyncRequest<SyncStatusSnapshot>(port, { type: 'sync-unlink' });
+}
+
+export function renameSyncDevice(
+  port: EngineWorkerPort,
+  name: string,
+): Promise<SyncStatusSnapshot> {
+  return sendSyncRequest<SyncStatusSnapshot>(port, { type: 'sync-rename-device', name });
 }
 
 export function deleteRemoteAndUnlinkSync(

@@ -17,6 +17,19 @@ export type SyncState =
   | 'rollback-warning'
   | 'deleted'
 
+export type SyncDevicePlatform = 'desktop' | 'mobile' | 'tablet' | 'unknown'
+
+export interface SyncDeviceRecord {
+  readonly deviceId: string
+  readonly name: string
+  readonly platform: SyncDevicePlatform
+  readonly firstSeenAt: string
+  readonly lastActiveAt: string
+  readonly leftAt: string | null
+  readonly hasEvents?: boolean
+  readonly isCurrent?: boolean
+}
+
 export type SyncRollbackReason =
   | {
       readonly kind: 'cursor_regression'
@@ -35,6 +48,8 @@ export interface SyncStatusSnapshot {
   readonly enabled: boolean
   readonly paired: boolean
   readonly deviceId: string | null
+  readonly deviceName: string | null
+  readonly devices: readonly SyncDeviceRecord[]
   readonly mailboxId: string | null
   readonly pendingCount: number
   readonly lastSyncedAt: string | null

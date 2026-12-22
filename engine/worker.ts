@@ -6,11 +6,13 @@ import type { SyncStatusSnapshot } from '../core/sync-types'
 import {
   MemorySyncStore,
   createDefaultSyncState,
+  deviceStatusFromPersisted,
   newLocalDeviceId,
   openSyncStore,
   type PersistedSyncState,
   type SyncStore,
 } from './sync/store'
+import { sanitizeDeviceName } from './sync/device-info'
 import type { SyncRuntime, SyncWebSocketLike } from './sync/runtime'
 
 /** The part of the router the worker drives. */
@@ -60,6 +62,7 @@ export interface WorkerOptions {
 
 function offStatusOf(state: PersistedSyncState): SyncStatusSnapshot {
   const paired = state.masterSecret !== null
+  const deviceFields = deviceStatusFromPersisted(state)
   return {
     state: state.deleted
       ? 'deleted'
@@ -69,11 +72,13 @@ function offStatusOf(state: PersistedSyncState): SyncStatusSnapshot {
     enabled: state.enabled,
     paired,
     deviceId: paired ? state.deviceId : null,
+    deviceName: deviceFields.deviceName,
+    devices: deviceFields.devices,
     mailboxId: paired ? state.mailboxId : null,
     pendingCount: state.pendingCount,
     lastSyncedAt: state.lastSyncedAt,
     cursor: state.watermark.serverCursor,
-    peerCount: Object.keys(state.watermark.peers).length,
+    peerCount: deviceFields.peerCount,
     lastError: state.lastError,
     rollbackReasons: state.rollbackReasons.map((r) => ({ ...r })),
     deleted: state.deleted,
@@ -506,7 +511,48 @@ export function startWorker(
           }
           const freshDeviceId = newLocalDeviceId()
           running.setDeviceId(freshDeviceId)
-          await persistSyncState(createDefaultSyncState(freshDeviceId))
+          await persistSyncState(
+            createDefaultSyncState(freshDeviceId, {
+              deviceName: syncState.deviceName,
+              now: new Date(workerOptions.now ? workerOptions.now() : Date.now()).toISOString(),
+            }),
+          )
+          const status = offStatusOf(syncState)
+          emitSyncStatus(status)
+          post({ type: 'result', requestId: request.requestId, value: status })
+          return
+        }
+        case 'sync-rename-device': {
+          if (syncRuntime || syncState.masterSecret !== null) {
+            const runtime = await ensureSyncRuntime(running)
+            const value = await runtime.renameDevice(request.name)
+            post({ type: 'result', requestId: request.requestId, value })
+            return
+          }
+          const name = sanitizeDeviceName(request.name)
+          if (name === '') {
+            fail(request.requestId, 'Device name cannot be empty', running.readOnly)
+            return
+          }
+          const nowIso = new Date(workerOptions.now ? workerOptions.now() : Date.now()).toISOString()
+          const oldOwn = syncState.devices[syncState.deviceId]
+          const next: PersistedSyncState = {
+            ...syncState,
+            deviceName: name,
+            devices: {
+              ...syncState.devices,
+              [syncState.deviceId]: {
+                deviceId: syncState.deviceId,
+                name,
+                platform: oldOwn?.platform ?? 'unknown',
+                firstSeenAt: oldOwn?.firstSeenAt ?? nowIso,
+                lastActiveAt: nowIso,
+                leftAt: null,
+                ...(oldOwn?.hasEvents !== undefined ? { hasEvents: oldOwn.hasEvents } : {}),
+              },
+            },
+          }
+          await persistSyncState(next)
           const status = offStatusOf(syncState)
           emitSyncStatus(status)
           post({ type: 'result', requestId: request.requestId, value: status })
