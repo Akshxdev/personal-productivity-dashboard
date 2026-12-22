@@ -1072,17 +1072,12 @@ export function SyncPage({
                   </section>
 
                   <section className="sync-panel" aria-labelledby="sync-pair-existing-title">
-                    <div className="sync-panel-head">
-                      <h2 className="sync-panel-title" id="sync-pair-existing-title">
-                        Pair existing device
-                      </h2>
-                      <p className="sync-hint">
-                        Paste a <code>#sync=</code> link, 24-word phrase, or 43-character key.
-                      </p>
-                    </div>
+                    <h2 className="sync-panel-title" id="sync-pair-existing-title">
+                      Pair existing device
+                    </h2>
                     <form className="sync-field" onSubmit={(e) => void handlePairSubmit(e)}>
-                      <label className="sync-label" htmlFor="sync-pair-input">
-                        Pairing link or 24-word recovery phrase
+                      <label className="sync-hint" htmlFor="sync-pair-input">
+                        Paste a pairing link, 24-word recovery phrase, or Sync Key
                       </label>
                       <textarea
                         id="sync-pair-input"
@@ -1092,7 +1087,7 @@ export function SyncPage({
                           setPairInput(e.target.value);
                           if (pairError) setPairError(null);
                         }}
-                        placeholder="https://…/sync#sync=… or word1 word2 … word24"
+                        placeholder="https://…/sync#sync=… or 24 words"
                         autoComplete="off"
                         spellCheck={false}
                         aria-invalid={pairError ? 'true' : undefined}
