@@ -866,13 +866,13 @@ function handleDeleteNote(res, db, id, now = new Date()) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
-async function handleWriteNoteCheck(req, res, db, id) {
+async function handleWriteNoteCheck(req, res, db, id, now = new Date()) {
   const body = await readJsonBody(req);
   if (!body.ok) {
     sendFailure(res, req, body);
     return;
   }
-  const written = writeCheckById(db, id, body.value);
+  const written = writeCheckById(db, id, body.value, now);
   if (!written.ok) {
     if (written.error === 'not_found') {
       sendJson(res, 404, { error: written.error, detail: written.detail });
@@ -938,7 +938,7 @@ async function handleWriteNote(req, res, db, dayKey, now = new Date()) {
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  */
-async function handleWriteCheck(req, res, db, dayKey) {
+async function handleWriteCheck(req, res, db, dayKey, now = new Date()) {
   if (!isDayKey(dayKey)) {
     sendJson(res, 400, { error: 'invalid_date', message: 'Expected a YYYY-MM-DD date.' });
     return;
@@ -950,7 +950,7 @@ async function handleWriteCheck(req, res, db, dayKey) {
     return;
   }
 
-  const written = writeCheck(db, dayKey, body.value);
+  const written = writeCheck(db, dayKey, body.value, now);
   if (!written.ok) {
     // A date with no note is a miss; a body the page would never send is a
     // client error. The two are not the same answer.
@@ -1872,7 +1872,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 400, { error: 'bad_id', detail: 'The note id is not valid URL encoding.' });
       return;
     }
-    await handleWriteNoteCheck(req, res, db, id);
+    await handleWriteNoteCheck(req, res, db, id, context.now());
     return;
   }
 
@@ -1916,7 +1916,7 @@ async function handleRequest(req, res, db, context) {
       sendJson(res, 400, { error: 'bad_id', detail: 'The date is not valid URL encoding.' });
       return;
     }
-    await handleWriteCheck(req, res, db, dayKey);
+    await handleWriteCheck(req, res, db, dayKey, context.now());
     return;
   }
 

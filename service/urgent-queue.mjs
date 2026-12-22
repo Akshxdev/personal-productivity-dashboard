@@ -78,7 +78,7 @@ export function readPendingQueue(db, sessionId) {
     .prepare(
       `${SELECT_ROW}
         WHERE session_id = ? AND consumed_at IS NULL
-        ORDER BY created_at, rowid`,
+        ORDER BY created_at, id`,
     )
     .all(sessionId)
     .map((row) => toRow(/** @type {Record<string, unknown>} */ (row)));
@@ -199,12 +199,14 @@ export function rebuildUrgentQueue(db) {
         `SELECT at, day, type, payload
            FROM events
           WHERE type IN ('urgent_queued', 'urgent_started')
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all();
 
+    const findByBlock = db.prepare('SELECT id FROM urgent_queue WHERE block_id = ?');
+    const findById = db.prepare('SELECT id FROM urgent_queue WHERE id = ?');
     const insert = db.prepare(
-      `INSERT OR REPLACE INTO urgent_queue
+      `INSERT INTO urgent_queue
          (id, session_id, block_id, day, title, created_at, consumed_at)
        VALUES (?, ?, ?, ?, ?, ?, NULL)`,
     );
@@ -213,6 +215,8 @@ export function rebuildUrgentQueue(db) {
     );
 
     let replayed = 0;
+    /** @type {Map<string, string>} */
+    const aliasQueueId = new Map();
 
     for (const event of events) {
       const type = String(event.type);
@@ -237,6 +241,13 @@ export function rebuildUrgentQueue(db) {
         // The row's day comes from the event row, never from the payload.
         if (!isDayKey(eventDay)) continue;
 
+        const existingByBlock = findByBlock.get(payload.blockId);
+        if (existingByBlock) {
+          aliasQueueId.set(payload.queueId, String(existingByBlock.id));
+          continue;
+        }
+        if (findById.get(payload.queueId)) continue;
+
         insert.run(
           payload.queueId,
           payload.sessionId,
@@ -249,7 +260,8 @@ export function rebuildUrgentQueue(db) {
         continue;
       }
 
-      const result = consume.run(at, payload.queueId);
+      const resolvedQueueId = aliasQueueId.get(payload.queueId) ?? payload.queueId;
+      const result = consume.run(at, resolvedQueueId);
       if (Number(result.changes) > 0) replayed += 1;
     }
 

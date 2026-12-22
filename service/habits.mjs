@@ -780,7 +780,7 @@ export function rebuildHabits(db) {
             'habit_ticked',
             'habit_unticked'
           )
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all();
 

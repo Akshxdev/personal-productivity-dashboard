@@ -1145,7 +1145,7 @@ export function rebuildBacklog(db) {
             'block_resized',
             'block_renamed'
           )
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all();
 
@@ -1206,6 +1206,9 @@ export function rebuildBacklog(db) {
 
     let replayed = 0;
     const claimedBlocks = new Set();
+    /** @type {Map<string, string>} */
+    const aliasBacklogId = new Map();
+    const resolveBacklogId = (rawId) => aliasBacklogId.get(rawId) ?? rawId;
 
     for (const event of events) {
       const at = String(event.at);
@@ -1279,8 +1282,9 @@ export function rebuildBacklog(db) {
         continue;
       }
 
-      const backlogId = payload.backlogId;
-      if (typeof backlogId !== 'string') continue;
+      const rawBacklogId = payload.backlogId;
+      if (typeof rawBacklogId !== 'string') continue;
+      const backlogId = resolveBacklogId(rawBacklogId);
 
       if (ENTRY_EVENTS.has(type)) {
         const expectedCause = CAUSE_FOR_EVENT[type];
@@ -1295,12 +1299,15 @@ export function rebuildBacklog(db) {
         const title = validateTitle(payload.title);
         if (!title.ok) continue;
 
-        const existing = findById.get(backlogId);
+        const existing = findById.get(rawBacklogId);
         if (existing) {
           // One block belongs to one item. A log that would break that rule is
           // not replayed into a broken projection; the event is skipped.
           const clash = findByBlock.get(blockId);
-          if (clash && String(clash.id) !== backlogId) continue;
+          if (clash && String(clash.id) !== rawBacklogId) {
+            aliasBacklogId.set(rawBacklogId, String(clash.id));
+            continue;
+          }
 
           reopen.run(
             blockId,
@@ -1311,21 +1318,25 @@ export function rebuildBacklog(db) {
             title.value,
             at,
             at,
-            backlogId,
+            rawBacklogId,
           );
           claimedBlocks.add(blockId);
           replayed += 1;
           continue;
         }
 
-        // Two items claiming one block would break the one-row rule; the later
-        // event is skipped rather than overwriting the first. A block whose
-        // item was rescheduled away and re-opened elsewhere is still claimed by
-        // its earlier entry history.
-        if (findByBlock.get(blockId) || claimedBlocks.has(blockId)) continue;
+        // Two items claiming one block would break the one-row rule; the first
+        // writer by (hlc/at, id) wins and later references alias to it so
+        // concurrent offline resolutions are never orphaned or rejected.
+        const existingByBlock = findByBlock.get(blockId);
+        if (existingByBlock) {
+          aliasBacklogId.set(rawBacklogId, String(existingByBlock.id));
+          continue;
+        }
+        if (claimedBlocks.has(blockId)) continue;
 
         insert.run(
-          backlogId,
+          rawBacklogId,
           blockId,
           expectedCause,
           /** @type {string} */ (payload.day),

@@ -79,13 +79,42 @@ export function withEventActor(actor, work) {
   }
 }
 
+const HLC_SUFFIX_PATTERN = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)-(\d{6})-/;
+
+/**
+ * Assign a monotonic canonical HLC string for `event.at` so sequential writes
+ * sharing a frozen timestamp still replay in write order under
+ * `ORDER BY COALESCE(hlc, at), id` (ADR 0010), without shifting deliberately
+ * backdated timestamps.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} at
+ * @returns {string | null}
+ */
+function nextServiceHlc(db, at) {
+  if (typeof at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(at)) {
+    return null;
+  }
+  const existing = db
+    .prepare('SELECT hlc FROM events WHERE at = ? AND hlc IS NOT NULL ORDER BY hlc DESC LIMIT 1')
+    .get(at);
+  let counter = 0;
+  if (existing && typeof existing.hlc === 'string') {
+    const match = HLC_SUFFIX_PATTERN.exec(existing.hlc);
+    if (match && match[1] === at) {
+      counter = Number(match[2]) + 1;
+    }
+  }
+  return `${at}-${String(counter).padStart(6, '0')}-service`;
+}
+
 /**
  * Append one immutable event. Nothing in the system updates or deletes it.
  * A write made through the WebMCP router carries `actor: 'agent'` in its
  * payload; human and system writes stay untagged, which reads as `'user'`.
  *
  * @param {import('node:sqlite').DatabaseSync} db
- * @param {{ at: string, day: string, type: string, payload: unknown }} event
+ * @param {{ at: string, day: string, type: string, payload: unknown, hlc?: string | null }} event
  * @returns {string} the event id
  */
 export function appendEvent(db, event) {
@@ -94,9 +123,13 @@ export function appendEvent(db, event) {
     activeActor === 'agent' && isRecord(event.payload)
       ? { ...event.payload, actor: 'agent' }
       : event.payload;
+  const hlc =
+    typeof event.hlc === 'string' && event.hlc.length > 0
+      ? event.hlc
+      : nextServiceHlc(db, event.at);
   db.prepare(
-    `INSERT INTO events (id, at, day, type, payload)
-     VALUES (?, ?, ?, ?, ?)`,
-  ).run(id, event.at, event.day, event.type, JSON.stringify(payload));
+    `INSERT INTO events (id, at, day, type, payload, hlc)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(id, event.at, event.day, event.type, JSON.stringify(payload), hlc);
   return id;
 }

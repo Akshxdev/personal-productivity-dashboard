@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
+import { hasCheckboxKey, setCheckboxInText } from './note-markdown.mjs';
 
 /**
  * Notes are mutable records, not projections (ADR 0001): a note is authored,
@@ -507,7 +508,14 @@ export function updateNote(db, id, input, now = new Date()) {
       at,
       day: dayKey,
       type: 'note_written',
-      payload: { noteId: id, day: dayKey, title, markdown, createdAt },
+      payload: {
+        noteId: id,
+        day: dayKey,
+        title,
+        markdown,
+        createdAt,
+        baseUpdatedAt: currentAt,
+      },
     });
   });
 
@@ -605,7 +613,14 @@ export function writeNote(db, dayKey, input, now = new Date()) {
       // does: a note written today about 2026-12-01 belongs to 2026-12-01.
       day: dayKey,
       type: 'note_written',
-      payload: { noteId: id, day: dayKey, title, markdown, createdAt },
+      payload: {
+        noteId: id,
+        day: dayKey,
+        title,
+        markdown,
+        createdAt,
+        baseUpdatedAt: currentAt,
+      },
     });
   });
 
@@ -614,13 +629,18 @@ export function writeNote(db, dayKey, input, now = new Date()) {
 
 /**
  * Record the tick state of one checkbox line on one note, by note id.
+ * When `key` matches an actual `- [ ]` / `- [x]` line in the note's Markdown,
+ * fold the toggle directly into the Markdown via `note_written` (ADR 0010) so
+ * ticks survive cross-device sync and Markdown export with no new event type.
+ * Legacy synthetic keys that match no line fall back to `note_checks`.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  * @param {unknown} input
+ * @param {Date} [now]
  * @returns {{ ok: true, note: NonNullable<ReturnType<typeof readNoteById>> } | { ok: false, error: string, detail: string, status?: number }}
  */
-export function writeCheckById(db, id, input) {
+export function writeCheckById(db, id, input, now = new Date()) {
   const validated = validateCheck(input);
   if (!validated.ok) return validated;
 
@@ -630,6 +650,42 @@ export function writeCheckById(db, id, input) {
   }
 
   const { key, checked } = validated.value;
+  const currentMarkdown = String(row.markdown);
+  if (hasCheckboxKey(currentMarkdown, key)) {
+    const nextMarkdown = setCheckboxInText(currentMarkdown, key, checked);
+    if (nextMarkdown !== currentMarkdown) {
+      const currentAt = String(row.updated_at);
+      const dayKey = String(row.day);
+      const title = String(row.title ?? '');
+      const createdAt = String(row.created_at);
+      const at = nextVersion(now.toISOString(), currentAt);
+      transact(db, () => {
+        db.prepare('UPDATE notes SET markdown = ?, updated_at = ? WHERE id = ?').run(
+          nextMarkdown,
+          at,
+          id,
+        );
+        db.prepare('DELETE FROM note_checks WHERE note_id = ?').run(id);
+        appendEvent(db, {
+          at,
+          day: dayKey,
+          type: 'note_written',
+          payload: {
+            noteId: id,
+            day: dayKey,
+            title,
+            markdown: nextMarkdown,
+            createdAt,
+            baseUpdatedAt: currentAt,
+          },
+        });
+      });
+    }
+    const note = readNoteById(db, id);
+    if (!note) return invalid('not_found', 'No note with that id.');
+    return { ok: true, note };
+  }
+
   transact(db, () => {
     if (checked) {
       db.prepare(
@@ -649,14 +705,15 @@ export function writeCheckById(db, id, input) {
 
 /**
  * Tick or untick one `- [ ]` line of the latest note on a date (legacy
- * day-keyed route). A tick is state beside the text, not an event, so it
- * carries no timestamp of its own and takes no clock.
+ * day-keyed route). Real checkbox lines fold directly into Markdown via
+ * `note_written` (ADR 0010); legacy synthetic keys fall back to `note_checks`.
  *
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} dayKey
  * @param {unknown} input
+ * @param {Date} [now]
  */
-export function writeCheck(db, dayKey, input) {
+export function writeCheck(db, dayKey, input, now = new Date()) {
   const validated = validateCheck(input);
   if (!validated.ok) return validated;
 
@@ -667,6 +724,13 @@ export function writeCheck(db, dayKey, input) {
 
   const { key, checked } = validated.value;
   const noteId = String(row.id);
+  const currentMarkdown = String(row.markdown);
+  if (hasCheckboxKey(currentMarkdown, key)) {
+    const updated = writeCheckById(db, noteId, { key, checked }, now);
+    if (!updated.ok) return updated;
+    return { ok: true, note: readNote(db, dayKey) };
+  }
+
   transact(db, () => {
     if (checked) {
       db.prepare(

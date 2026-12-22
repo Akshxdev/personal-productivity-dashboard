@@ -2,6 +2,7 @@ import { MAX_ANNOTATION_LENGTH, collapse, validateAnnotation } from './annotatio
 import { DAY_START_HOUR, dayBounds, isDayKey } from './day.mjs';
 import { appendEvent, transact } from './events.mjs';
 import { isDaySealed } from './seal.mjs';
+import { findAutoClosedSessions } from './sessions.mjs';
 
 // The annotation line's rule lives in its own module so the page can enforce
 // the same cap and the same sentence without loading the Log's reading code.
@@ -17,12 +18,26 @@ export { MAX_ANNOTATION_LENGTH, validateAnnotation };
  * row is not touched, and no column on it is updated. The day's log is the
  * record of what happened, not a statement of what was planned.
  *
- * Ordering is `at`, then insertion order. `rowid` is the insertion order and
- * the tiebreak, so two facts written in the same millisecond always read in
- * the order they were written, on every read.
+ * Ordering is `COALESCE(hlc, at)`, then event `id`, so every device reads the
+ * exact same chronological order regardless of insertion order (ADR 0010).
  */
 
 export const ANNOTATION_EVENT = 'event_annotated';
+
+/**
+ * Events legitimately appended on a sealed day (ADR 0001). Any other event
+ * whose order key falls strictly after the day's `day_sealed` event arrived
+ * from an offline device and is kept and flagged in the Activity Log.
+ */
+const POST_SEAL_ALLOWED_EVENTS = new Set([
+  'day_sealed',
+  'event_annotated',
+  'session_stopped',
+  'block_missed',
+  'backlog_note_written',
+  'block_completed',
+  'block_dropped',
+]);
 
 const MONTHS = [
   'Jan',
@@ -718,10 +733,10 @@ export function readDayLog(db, dayKey, now = new Date()) {
   const boundsEnd = bounds.end.getTime();
   const rows = db
     .prepare(
-      `SELECT rowid AS seq, id, at, day, type, payload
+      `SELECT id, at, hlc, day, type, payload
          FROM events
         WHERE day = ?
-        ORDER BY at, rowid`,
+        ORDER BY COALESCE(hlc, at), id`,
     )
     .all(dayKey);
 
@@ -767,15 +782,31 @@ export function readDayLog(db, dayKey, now = new Date()) {
   const entries = [];
   /** @type {Map<string, string>} */
   const targetIds = new Map();
+  let sealedOrderKey = null;
+  let sealedEventId = null;
+  for (const row of rows) {
+    if (String(row.type) === 'day_sealed' && sealedOrderKey === null) {
+      sealedOrderKey =
+        typeof row.hlc === 'string' && row.hlc.length > 0 ? row.hlc : String(row.at);
+      sealedEventId = String(row.id);
+    }
+  }
   for (const row of rows) {
     const type = String(row.type);
     const payload = parsePayload(row.payload);
     const at = String(row.at);
+    const orderKey =
+      typeof row.hlc === 'string' && row.hlc.length > 0 ? row.hlc : at;
     const facts = isRecord(payload) ? payload : {};
     const info = timeInfo(at, boundsStart, boundsEnd);
     const kind = type === ANNOTATION_EVENT ? 'annotation' : 'system';
     const id = String(row.id);
     const rowDay = String(row.day);
+    const postSeal =
+      sealedOrderKey !== null &&
+      sealedEventId !== null &&
+      !POST_SEAL_ALLOWED_EVENTS.has(type) &&
+      (orderKey > sealedOrderKey || (orderKey === sealedOrderKey && id > sealedEventId));
 
     // Only an annotation names another event; a system fact names a block,
     // a session or an idea, not a log row.
@@ -784,6 +815,7 @@ export function readDayLog(db, dayKey, now = new Date()) {
       if (targetId !== null) targetIds.set(id, targetId);
     }
 
+    const baseSentence = describeEvent(type, payload, lookups, rowDay);
     entries.push({
       id,
       at,
@@ -791,15 +823,50 @@ export function readDayLog(db, dayKey, now = new Date()) {
       type,
       kind,
       actor: facts.actor === 'agent' ? 'agent' : 'user',
+      ...(postSeal ? { postSeal: true } : {}),
       timeLabel: info.timeLabel,
       afterMidnight: info.afterMidnight,
       outOfDay: info.outOfDay,
-      sentence: describeEvent(type, payload, lookups, rowDay),
+      sentence: postSeal ? `${baseSentence} (recorded after seal)` : baseSentence,
       // The Block or Habit the fact belongs to, when it belongs to one: the
       // log row says what it is about, not only what was done.
       subject: subjectOf(type, facts, lookups),
       annotation: null,
       target: null,
+    });
+  }
+
+  // Surface a read-only Activity Log notice whenever two genuinely open
+  // sessions from offline devices forced `rebuildSessions` to auto-close the
+  // earlier one (ADR 0010).
+  const autoClosed = findAutoClosedSessions(db, dayKey);
+  for (const notice of autoClosed) {
+    const info = timeInfo(notice.closedAt, boundsStart, boundsEnd);
+    const earlierLabel = named(blocks.get(notice.blockId) ?? null, 'a block');
+    const winnerLabel = named(blocks.get(notice.supersededByBlockId) ?? null, 'another block');
+    entries.push({
+      id: `notice:session-auto-close:${notice.sessionId}`,
+      at: notice.closedAt,
+      day: dayKey,
+      type: 'session_auto_closed',
+      kind: 'system',
+      actor: 'user',
+      timeLabel: info.timeLabel,
+      afterMidnight: info.afterMidnight,
+      outOfDay: info.outOfDay,
+      sentence: `Earlier open session on ${earlierLabel} was auto-closed when ${winnerLabel} started concurrently`,
+      subject: blocks.has(notice.blockId)
+        ? { kind: 'block', label: blocks.get(notice.blockId) ?? '' }
+        : null,
+      annotation: null,
+      target: null,
+    });
+  }
+  if (autoClosed.length > 0) {
+    entries.sort((left, right) => {
+      if (left.at !== right.at) return left.at < right.at ? -1 : 1;
+      if (left.id === right.id) return 0;
+      return left.id < right.id ? -1 : 1;
     });
   }
 

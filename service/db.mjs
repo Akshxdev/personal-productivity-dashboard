@@ -377,7 +377,13 @@ function movePickedIdeaIds(db) {
  *
  * @param {ServiceDb} db
  */
+function addEventsHlc(db) {
+  if (hasColumn(db, 'events', 'hlc')) return;
+  db.exec('ALTER TABLE events ADD COLUMN hlc TEXT');
+}
+
 function migrate(db) {
+  addEventsHlc(db);
   addBlocksIdeaId(db);
   enforceIdeasStatusCheck(db);
   addIdeasQueueColumns(db);
