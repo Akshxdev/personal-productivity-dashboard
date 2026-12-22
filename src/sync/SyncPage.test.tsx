@@ -28,6 +28,8 @@ import {
   nextCopyMessage,
   resetCopyAnnouncer,
 } from './CopyButton';
+import { SyncConfirmDialog } from './SyncConfirmDialog';
+import { InfoTip } from './InfoTip';
 import { SyncGraph, buildGraphModel, connectedDevices } from './SyncGraph';
 import {
   animatePairHandshake,
@@ -78,7 +80,7 @@ describe('SyncPage standalone route', () => {
     expect(html).not.toContain('Checking local sync state');
     expect(html).not.toContain('Enable Sync');
     // iOS tip stays visible on every view.
-    expect(html).toContain('iOS Safari storage tip');
+    expect(html).toContain('iOS Safari');
     expect(html).toContain('Add to Home Screen');
   });
 
@@ -95,51 +97,99 @@ describe('SyncPage standalone route', () => {
     );
     expect(html).toContain('data-state="off"');
     expect(html).toContain('Cloudflare Durable Objects');
-    expect(html).toContain('No accounts, emails, passwords');
-    expect(html).toContain('IP address, ciphertext chunk sizes');
+    expect(html).toContain('No account, email, password');
+    expect(html).toContain('aria-label="About encrypted relay"');
     expect(html).toContain('Enable Sync');
     expect(html).toContain('Pair &amp; restore');
     expect(html).toContain('24-word recovery phrase');
-    expect(html).toContain('7 days');
+    expect(html).toContain('7-day tab eviction');
     expect(html).toContain('Add to Home Screen');
   });
 
-  it('renders the paired/full state with diagnostics, inline QR SVG, pairing link, and recovery phrase warning', () => {
+  it('renders the removedByPeer notice on the Off view when disconnected by a peer', () => {
     const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...EMPTY_SYNC_STATUS, removedByPeer: true }}
+        initialLoading={false}
+      />,
+    );
+    expect(html).toContain('This device was removed from sync by another device.');
+    expect(html).toContain('Your local schedule and notes are still here.');
+    expect(html).toContain('Enable Sync');
+    expect(html).toContain('Pair &amp; restore');
+  });
+
+  it('renders the paired Network, Pair & Backup, and Manage tabs cleanly', () => {
+    const networkHtml = renderToStaticMarkup(
       <SyncPage
         protocol="https:"
         origin="https://ppboard.pages.dev"
         initialStatus={PAIRED_STATUS}
         initialSecrets={SECRETS}
         initialLoading={false}
+      />,
+    );
+    expect(networkHtml).toContain('role="tablist"');
+    expect(networkHtml).toContain('aria-label="Sync sections"');
+    expect(networkHtml).toContain('Network');
+    expect(networkHtml).toContain('Pair &amp; Backup');
+    expect(networkHtml).toContain('Manage');
+    expect(networkHtml).toContain('Synced');
+    expect(networkHtml).toContain('Last synced');
+    expect(networkHtml).toContain('Sync now');
+    expect(networkHtml).toContain('data-sync-graph="true"');
+    expect(networkHtml).toContain('aria-label="Connected devices"');
+
+    const pairHtml = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        initialTab="pair"
         initialPhraseVisible
       />,
     );
-    expect(html).toContain('Synced');
-    expect(html).toContain('Last synced');
-    expect(html).toContain('Pending queue');
-    expect(html).toContain('>2<');
-    expect(html).toContain('Observed cursor');
-    expect(html).toContain('>42<');
-    expect(html).not.toContain('Known devices');
-    expect(html).toContain('device_0…abcdef');
-    expect(html).toContain('mailbox_…456789');
-    expect(html).toContain('Sync now');
-    expect(html).toContain('Disable without wiping');
-    expect(html).toContain('Wipe / Unlink…');
     // Inline SVG QR code rendered with CSS tokens only (no hex literals).
-    expect(html).toContain('class="sync-qr-svg"');
-    expect(html).toContain('fill="var(--ui-ink)"');
-    expect(html).toContain('fill="var(--ui-ground)"');
-    // Pairing link and revealed 24-word recovery phrase + permanent-loss warning.
-    expect(html).toContain(`https://ppboard.pages.dev/sync#sync=${'A'.repeat(43)}`);
-    expect(html).toContain('Pairing link');
-    expect(html).not.toContain('One-time pairing link');
-    expect(html).toContain('data-testid="recovery-phrase"');
-    expect(html.match(/class="sync-phrase-word"/g)).toHaveLength(24);
-    expect(recoveryPhraseText(html)).toBe(SECRETS.recoveryPhrase);
-    expect(html).toContain('Permanent loss warning');
-    expect(html).toContain('cannot be recovered by anyone');
+    expect(pairHtml).toContain('class="sync-qr-svg"');
+    expect(pairHtml).toContain('fill="var(--ui-ink)"');
+    expect(pairHtml).toContain('fill="var(--ui-ground)"');
+    // Pairing link and revealed 24-word recovery phrase + loss warning.
+    expect(pairHtml).toContain(`https://ppboard.pages.dev/sync#sync=${'A'.repeat(43)}`);
+    expect(pairHtml).toContain('Pairing link');
+    expect(pairHtml).toContain('aria-label="About pairing links"');
+    expect(pairHtml).toContain('aria-label="About 24-word recovery phrase"');
+    expect(pairHtml).toContain('aria-label="About iOS Safari storage"');
+    expect(pairHtml).toContain('data-testid="recovery-phrase"');
+    expect(pairHtml.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(pairHtml)).toBe(SECRETS.recoveryPhrase);
+    expect(pairHtml).toContain('cannot be recovered');
+
+    const manageHtml = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        initialTab="manage"
+      />,
+    );
+    expect(manageHtml).toContain('Disable without wiping');
+    expect(manageHtml).toContain('Rotate Sync Key…');
+    expect(manageHtml).toContain('Wipe / Unlink…');
+    expect(manageHtml).toContain('Pending queue');
+    expect(manageHtml).toContain('>2<');
+    expect(manageHtml).toContain('Observed cursor');
+    expect(manageHtml).toContain('>42<');
+    expect(manageHtml).not.toContain('Known devices');
+    expect(manageHtml).toContain('device_0…abcdef');
+    expect(manageHtml).toContain('mailbox_…456789');
+    expect(manageHtml).toContain('aria-label="Copy mailbox ID"');
+    expect(manageHtml).toContain('aria-label="About encrypted mailbox ID"');
+    expect(manageHtml).toContain('aria-label="About rotating your Sync Key"');
   });
 
   it('renders offline, error, rollback-warning, and deleted states honestly', () => {
@@ -151,8 +201,7 @@ describe('SyncPage standalone route', () => {
       />,
     );
     expect(offline).toContain('Offline');
-    expect(offline).toContain('4 changes waiting to sync');
-    expect(offline).not.toContain('4 pending');
+    expect(offline).toContain('4 waiting');
 
     const errored = renderToStaticMarkup(
       <SyncPage
@@ -178,7 +227,7 @@ describe('SyncPage standalone route', () => {
         initialLoading={false}
       />,
     );
-    expect(rollback).toContain('Sync paused: relay rollback detected');
+    expect(rollback).toContain('Relay rollback detected — sync paused');
     expect(rollback).toContain('Server cursor regressed from 42 to 10.');
     expect(rollback).toContain('sequence regressed from 5 to 2.');
 
@@ -536,6 +585,7 @@ describe('sync motion helpers and animejs-only boundary', () => {
         initialStatus={PAIRED_STATUS}
         initialSecrets={SECRETS}
         initialLoading={false}
+        initialTab="pair"
         initialPhraseVisible
       />,
     );
@@ -758,32 +808,28 @@ describe('plain-English status helpers', () => {
   it('writes exact topology summaries for zero, one, and many peers plus offline/paused states', () => {
     const peer = makeDevice('peer_1_0123456789abcdef', 'Phone', 1);
     expect(graphSummaryText(PAIRED_STATUS)).toBe(
-      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
+      'This device and 1 encrypted relay. No other devices paired yet.',
     );
     expect(graphSummaryText({ ...PAIRED_STATUS, devices: [peer] })).toBe(
-      'Your device and 1 paired device connected through 1 blind encrypted relay.',
+      'This device and 1 paired device via 1 encrypted relay.',
     );
     expect(graphSummaryText(MULTI_DEVICE_STATUS)).toBe(
-      'Your device and 7 paired devices connected through 1 blind encrypted relay.',
+      'This device and 7 paired devices via 1 encrypted relay.',
     );
     expect(graphSummaryText({ ...PAIRED_STATUS, state: 'offline' })).toContain(
-      'Offline — changes stay queued locally.',
+      'Offline — queued locally.',
     );
     expect(
       graphSummaryText({ ...PAIRED_STATUS, state: 'idle', enabled: false }),
-    ).toContain('Sync is paused.');
+    ).toContain('Paused.');
   });
 
-  it('summarizes the pending queue in plain English even when offline', () => {
+  it('summarizes the pending queue concisely even when offline', () => {
     expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 0 })).toBe('All caught up');
-    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 1 })).toBe(
-      '1 change waiting to sync',
-    );
-    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 2 })).toBe(
-      '2 changes waiting to sync',
-    );
+    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 1 })).toBe('1 waiting');
+    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 2 })).toBe('2 waiting');
     expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 4 })).toBe(
-      '4 changes waiting to sync',
+      '4 waiting',
     );
     expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 0 })).toBe(
       'All caught up',
@@ -791,10 +837,10 @@ describe('plain-English status helpers', () => {
   });
 });
 
-describe('SyncPage hub layout, state coverage, and progressive disclosure', () => {
+describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
   const now = Date.parse('2026-12-22T11:15:00.000Z');
 
-  it('places the graph before the plain-English status bar and keeps technical details collapsed', () => {
+  it('places compact status strip above 3 tabs and defaults to Network with graph + devices', () => {
     const html = renderToStaticMarkup(
       <SyncPage
         protocol="https:"
@@ -804,44 +850,26 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
         now={now}
       />,
     );
+    const stripAt = html.indexOf('class="sync-status-strip"');
+    const tabsAt = html.indexOf('role="tablist"');
     const graphAt = html.indexOf('data-sync-graph="true"');
-    const statusAt = html.indexOf('aria-labelledby="sync-status-title"');
-    expect(graphAt).toBeGreaterThan(0);
-    expect(graphAt).toBeLessThan(statusAt);
+    const devicesAt = html.indexOf('aria-label="Connected devices"');
+    expect(stripAt).toBeGreaterThan(0);
+    expect(tabsAt).toBeGreaterThan(stripAt);
+    expect(graphAt).toBeGreaterThan(tabsAt);
+    expect(devicesAt).toBeGreaterThan(graphAt);
 
-    expect(html).toContain('Live sync network');
-    expect(html).toContain('Sync status');
     expect(html).toContain('Last synced <strong>1 hr ago</strong>');
-    expect(html).toContain('2 changes waiting to sync');
-    expect(html).toContain('Encrypted data is up to date with the relay.');
-
-    const graphSectionAt = html.indexOf('<section class="sync-graph-section"');
-    const graphSectionEnd = html.indexOf('</section>', graphSectionAt);
-    const graphSection = html.slice(graphSectionAt, graphSectionEnd);
-    expect(graphSection).toContain(
-      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
-    );
-
-    const detailsAt = html.indexOf('<details class="sync-details">');
-    expect(detailsAt).toBeGreaterThan(statusAt);
-    const detailsHtml = html.slice(detailsAt);
-    expect(detailsHtml).toMatch(/^<details class="sync-details">/);
-    expect(detailsHtml).toContain('<summary class="sync-details-summary">');
-    expect(detailsHtml).toContain('Technical details');
-    expect(detailsHtml).toContain('Device ID');
-    expect(detailsHtml).toContain('Encrypted mailbox ID');
-    expect(detailsHtml).toContain('Opaque server-side ID for your Cloudflare Durable Object');
-    expect(detailsHtml).toContain('Observed cursor');
-    expect(detailsHtml).toContain('>42<');
-    expect(detailsHtml).toContain('Pending queue');
-    expect(detailsHtml).toContain('>2<');
-    expect(detailsHtml).not.toContain('Known devices');
-    expect(html).not.toContain('Known devices');
-    expect(detailsHtml).toContain('aria-label="Copy mailbox ID"');
-    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(html).toContain('2 waiting');
+    expect(html).toContain('This device and 1 encrypted relay. No other devices paired yet.');
+    expect(html).toContain('aria-label="About encrypted relay"');
+    expect(html).toContain('aria-label="About connected devices"');
+    // Manage and Pair & Backup panels are hidden while Network is selected.
+    expect(html).not.toContain('id="sync-share-link"');
+    expect(html).not.toContain('Rotate Sync Key…');
   });
 
-  it('renders connected devices, relative activity, and a current-device rename trigger without retired devices', () => {
+  it('renders connected devices with Rename on current device and Remove only on remote peers', () => {
     const html = renderToStaticMarkup(
       <SyncPage
         protocol="https:"
@@ -852,14 +880,17 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
       />,
     );
     expect(html).toContain('aria-label="Connected devices"');
+    expect(html).toContain('<span class="sync-tab-count">8</span>');
     for (const name of PEER_NAMES) {
       expect(html).toContain(name);
+      expect(html).toContain(`aria-label="Remove ${name}"`);
     }
     expect(html).toContain('Chrome on Linux');
+    expect(html).not.toContain('aria-label="Remove Chrome on Linux"');
     expect(html).not.toContain('Old Phone');
     expect(html).toContain('(This device)');
     expect(html).toContain('Last active: 2 min ago');
-    expect(html).toContain('Your device and 7 paired devices connected through 1 blind encrypted relay.');
+    expect(html).toContain('This device and 7 paired devices via 1 encrypted relay.');
     expect(html).toContain('>Rename</button>');
     expect(html).not.toContain('id="sync-device-rename"');
   });
@@ -897,59 +928,44 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(currentRow).toContain('(This device)');
     expect(currentRow).toContain('In sync');
     expect(currentRow).toContain('data-state="synced"');
+    expect(currentRow).toContain('>Rename</button>');
+    expect(currentRow).not.toContain('>Remove</button>');
 
     const staleRow = rowFor('Stale Phone');
     expect(staleRow).toContain('Last active: 3 days ago');
     expect(staleRow).toContain('Paired');
     expect(staleRow).not.toContain('In sync');
     expect(staleRow).toContain('data-state="paired"');
+    expect(staleRow).toContain('aria-label="Remove Stale Phone"');
 
     const freshRow = rowFor('Fresh Tablet');
     expect(freshRow).toContain('Active');
     expect(freshRow).not.toContain('In sync');
     expect(freshRow).toContain('data-state="active"');
+    expect(freshRow).toContain('aria-label="Remove Fresh Tablet"');
   });
 
-  it('keeps pairing details progressive, with two guided paths, unique-key explainer, and loss warning', () => {
-    const collapsed = renderToStaticMarkup(
-      <SyncPage
-        protocol="https:"
-        origin="https://ppboard.pages.dev"
-        initialStatus={PAIRED_STATUS}
-        initialLoading={false}
-      />,
-    );
-    expect(collapsed).toContain('Pair another device');
-    expect(collapsed).not.toContain('Hide pairing details');
-    expect(collapsed).not.toContain('Fastest: paste the link or scan the QR code');
-    expect(collapsed).not.toContain('Permanent loss warning');
-    expect(collapsed.match(/class="sync-copy-tip"/g)).toHaveLength(1);
-
-    const expanded = renderToStaticMarkup(
+  it('renders Pair & Backup tab with QR, copyable link, hidden/revealed phrase, and iOS note', () => {
+    const hiddenPhrase = renderToStaticMarkup(
       <SyncPage
         protocol="https:"
         origin="https://ppboard.pages.dev"
         initialStatus={PAIRED_STATUS}
         initialSecrets={SECRETS}
         initialLoading={false}
+        initialTab="pair"
       />,
     );
-    expect(expanded).toContain('Hide pairing details');
-    expect(expanded).toContain('aria-expanded="true"');
-    expect(expanded).toContain('Fastest: paste the link or scan the QR code');
-    expect(expanded).toContain('Manual: paste the link or restore from your phrase');
-    expect(expanded).toContain('Scan with your phone to pair');
-    expect(expanded).toContain('Pairing link');
-    expect(expanded).toContain('aria-label="Copy pairing link"');
-    expect(expanded).toContain('aria-label="Copy 24-word recovery phrase"');
-    expect(expanded).toContain('BIP-39');
-    expect(expanded).toContain('2^256');
-    expect(expanded).toContain('unique and secret to you');
-    expect(expanded).toContain('Permanent loss warning');
-    expect(expanded).toContain('cannot be recovered by anyone');
-    // Live regions live outside buttons: 1 mailbox + link + phrase.
-    expect(expanded.match(/class="sync-copy-tip"/g)).toHaveLength(3);
-    expect(expanded).not.toContain('data-testid="recovery-phrase"');
+    expect(hiddenPhrase).toContain('Pair another device');
+    expect(hiddenPhrase).toContain('class="sync-qr-svg"');
+    expect(hiddenPhrase).toContain('aria-label="Copy pairing link"');
+    expect(hiddenPhrase).toContain('aria-label="Copy 24-word recovery phrase"');
+    expect(hiddenPhrase).toContain('Reveal 24-word recovery phrase');
+    expect(hiddenPhrase).not.toContain('data-testid="recovery-phrase"');
+    expect(hiddenPhrase).toContain('Share → Add to Home Screen');
+    expect(hiddenPhrase).toContain('cannot be recovered');
+    // Live regions live outside buttons: link + phrase.
+    expect(hiddenPhrase.match(/class="sync-copy-tip"/g)).toHaveLength(2);
 
     const revealed = renderToStaticMarkup(
       <SyncPage
@@ -958,6 +974,7 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
         initialStatus={PAIRED_STATUS}
         initialSecrets={SECRETS}
         initialLoading={false}
+        initialTab="pair"
         initialPhraseVisible
       />,
     );
@@ -965,6 +982,57 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(revealed).toContain('data-testid="recovery-phrase"');
     expect(revealed.match(/class="sync-phrase-word"/g)).toHaveLength(24);
     expect(recoveryPhraseText(revealed)).toBe(SECRETS.recoveryPhrase);
+  });
+
+  it('renders accessible InfoTip trigger markup and Cancel-first SyncConfirmDialog', () => {
+    const tipHtml = renderToStaticMarkup(
+      <InfoTip topic="encrypted relay">Stores ciphertext only.</InfoTip>,
+    );
+    expect(tipHtml).toContain('type="button"');
+    expect(tipHtml).toContain('aria-label="About encrypted relay"');
+    expect(tipHtml).toContain('aria-expanded="false"');
+    expect(tipHtml).not.toContain('aria-describedby=');
+    expect(tipHtml).not.toContain('role="tooltip"');
+
+    const busyDialogHtml = renderToStaticMarkup(
+      <SyncConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        title='Rotate Sync Key?'
+        description="Replaces your key."
+        consequences={['Cuts off old devices.']}
+        confirmLabel="Rotate Sync Key"
+        busyLabel="Rotating…"
+        busy
+        error={null}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(busyDialogHtml).toContain('aria-busy="true"');
+    expect(busyDialogHtml).toContain('aria-disabled="true"');
+    expect(busyDialogHtml).not.toContain('disabled=""');
+    expect(busyDialogHtml).toContain('Rotating…');
+
+    const dialogHtml = renderToStaticMarkup(
+      <SyncConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        title='Remove "Phone"?'
+        description="This removes the device."
+        consequences={['Disconnects next time online.', 'Keeps local data untouched.']}
+        confirmLabel="Remove device"
+        busyLabel="Removing…"
+        busy={false}
+        error={null}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(dialogHtml).toContain('Remove &quot;Phone&quot;?');
+    expect(dialogHtml).toContain('Disconnects next time online.');
+    expect(dialogHtml).toContain('data-sync-confirm-cancel="true"');
+    expect(dialogHtml).toContain('>Cancel</button>');
+    expect(dialogHtml).toContain('>Remove device</button>');
+    expect(dialogHtml.indexOf('Cancel')).toBeLessThan(dialogHtml.indexOf('Remove device'));
   });
 
   it('covers syncing, idle paused/ready, and error status states truthfully', () => {
@@ -977,8 +1045,7 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     );
     expect(syncing).toContain('data-sync-state="syncing"');
     expect(syncing).toContain('Syncing…');
-    expect(syncing).toContain('1 change waiting to sync');
-    expect(syncing).toContain('Syncing encrypted changes with the relay…');
+    expect(syncing).toContain('1 waiting');
     expect(syncing).toMatch(/disabled=""[^>]*>Syncing…<\/button>/);
 
     const paused = renderToStaticMarkup(
@@ -986,11 +1053,10 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
         protocol="https:"
         initialStatus={{ ...PAIRED_STATUS, state: 'idle', enabled: false }}
         initialLoading={false}
+        initialTab="manage"
       />,
     );
-    expect(paused).toContain('data-sync-state="idle"');
     expect(paused).toContain('Paused');
-    expect(paused).toContain('Sync is paused. Local data and pairing keys stay untouched.');
     expect(paused).toContain('>Resume sync</button>');
     expect(paused).not.toContain('Disable without wiping');
 
@@ -999,11 +1065,12 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
         protocol="https:"
         initialStatus={{ ...PAIRED_STATUS, state: 'idle', enabled: true }}
         initialLoading={false}
+        initialTab="manage"
       />,
     );
     expect(ready).toContain('Ready');
-    expect(ready).toContain('Sync is ready.');
     expect(ready).toContain('Disable without wiping');
+    expect(ready).toContain('Rotate Sync Key…');
 
     const errored = renderToStaticMarkup(
       <SyncPage
@@ -1015,7 +1082,6 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(errored).toContain('data-sync-state="error"');
     expect(errored).toContain('Sync error');
     expect(errored).toContain('Last error: HTTP 503');
-    expect(errored).toContain('Local data stays safe');
   });
 
   it('keeps rollback and deleted safety actions available', () => {
@@ -1033,7 +1099,7 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
       />,
     );
     expect(rollback).toContain('data-sync-state="rollback-warning"');
-    expect(rollback).toContain('Automatic sync is paused to protect your data.');
+    expect(rollback).toContain('Relay rollback detected — sync paused');
     expect(rollback).toContain('>Unlink this device</button>');
     expect(rollback).toContain('Wipe / Unlink…');
 
@@ -1045,7 +1111,7 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
       />,
     );
     expect(deleted).toContain('data-sync-state="deleted"');
-    expect(deleted).toContain('cleared records cannot resurrect automatically');
+    expect(deleted).toContain('Sync is stopped so cleared records cannot resurrect.');
     expect(deleted).toContain('>Unlink this device</button>');
   });
 });

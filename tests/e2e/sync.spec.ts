@@ -503,6 +503,7 @@ test.describe('two-context E2EE sync gates', () => {
 
     // Mode 1: Unlink this device & wipe local data on Context A.
     await openSync(pageA);
+    await pageA.getByRole('tab', { name: 'Manage' }).click();
     await pageA.getByRole('button', { name: 'Wipe / Unlink…' }).click();
     const dialog1 = pageA.getByRole('dialog');
     await expect(dialog1).toBeVisible();
@@ -529,6 +530,7 @@ test.describe('two-context E2EE sync gates', () => {
 
     // Mode 2: Wipe synced copy & all devices (requires typing `wipe`).
     await openSync(pageA);
+    await pageA.getByRole('tab', { name: 'Manage' }).click();
     await pageA.getByRole('button', { name: 'Wipe / Unlink…' }).click();
     const dialog2 = pageA.getByRole('dialog');
     await expect(dialog2).toBeVisible();
@@ -656,26 +658,169 @@ test.describe('two-context E2EE sync gates', () => {
       expect(syncOverflow, `/sync unpaired overflow at ${viewport.width}`).toBeLessThanOrEqual(0);
     }
 
-    // Also verify /sync with pairing QR code & 24-word recovery phrase expanded on desktop & mobile.
-    await page.setViewportSize({ width: 1280, height: 720 });
+    // Also verify /sync across all 3 tabs on desktop & mobile (zero overflow + compact height).
+    await page.setViewportSize({ width: 1440, height: 900 });
     await openSync(page);
+    const unpairedHeight = await page.evaluate(() => {
+      const bar = document.querySelector('.sync-bar')?.getBoundingClientRect().height ?? 0;
+      const main = document.querySelector('.sync-main')?.getBoundingClientRect().height ?? 0;
+      return { contentHeight: Math.round(bar + main), scrollHeight: document.documentElement.scrollHeight };
+    });
+    expect(unpairedHeight.contentHeight, '/sync unpaired desktop content height').toBeLessThanOrEqual(860);
+    expect(unpairedHeight.scrollHeight, '/sync unpaired desktop scrollHeight').toBeLessThanOrEqual(900);
+
     await page.getByRole('button', { name: 'Enable Sync' }).click();
+    // Auto-selects Pair & Backup tab with QR code immediately visible.
+    await expect(page.getByRole('tab', { name: 'Pair & Backup' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await expect(page.locator('.sync-qr-svg')).toBeVisible();
     await page.getByRole('button', { name: 'Reveal 24-word recovery phrase' }).click();
     await expect(page.getByTestId('recovery-phrase')).toBeVisible();
 
-    for (const viewport of [
-      { width: 1280, height: 720 },
-      { width: 1440, height: 900 },
-      { width: 375, height: 812 },
-    ]) {
-      await page.setViewportSize(viewport);
-      const pairedOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - window.innerWidth,
-      );
-      expect(pairedOverflow, `/sync paired overflow at ${viewport.width}`).toBeLessThanOrEqual(0);
+    for (const tabName of ['Network', 'Pair & Backup', 'Manage'] as const) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole('tab', { name: new RegExp(`^${tabName}`) }).click();
+      const desktopMetrics = await page.evaluate(() => {
+        const bar = document.querySelector('.sync-bar')?.getBoundingClientRect().height ?? 0;
+        const main = document.querySelector('.sync-main')?.getBoundingClientRect().height ?? 0;
+        return {
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          contentHeight: Math.round(bar + main),
+          scrollHeight: document.documentElement.scrollHeight,
+        };
+      });
+      expect(desktopMetrics.overflowX, `/sync ${tabName} overflow at 1440`).toBeLessThanOrEqual(0);
+      expect(desktopMetrics.contentHeight, `/sync ${tabName} content height at 1440x900`).toBeLessThanOrEqual(860);
+      expect(desktopMetrics.scrollHeight, `/sync ${tabName} scrollHeight at 1440x900`).toBeLessThanOrEqual(900);
+
+      for (const viewport of [
+        { width: 1280, height: 720 },
+        { width: 375, height: 812 },
+      ]) {
+        await page.setViewportSize(viewport);
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        );
+        expect(overflow, `/sync ${tabName} overflow at ${viewport.width}`).toBeLessThanOrEqual(0);
+      }
     }
 
     await context.close();
+  });
+
+  test('9. Network device rename + Remove (Cancel-first dialog) and Manage Rotate Sync Key flow', async ({
+    browser,
+  }) => {
+    const { contextA, contextB, pageA, pageB, shareUrl } = await newIsolatedPair(browser);
+    const oldShareUrl = shareUrl;
+
+    // Seed a local block on Peer B so we can prove Remove keeps local data untouched.
+    await openDashboard(pageB);
+    await apiRequest(pageB, 'POST', '/api/blocks', {
+      day: DAY,
+      title: 'Survives peer removal',
+      startMin: 600,
+      endMin: 660,
+    });
+    await expect(pageB.locator('.block-title', { hasText: /^Survives peer removal$/ })).toBeVisible();
+
+    // Context A switches to Network tab and verifies keyboard tabs + InfoTip Escape.
+    const networkTab = pageA.getByRole('tab', { name: /^Network/ });
+    await networkTab.click();
+    await networkTab.focus();
+    await pageA.keyboard.press('ArrowRight');
+    await expect(pageA.getByRole('tab', { name: 'Pair & Backup' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await pageA.keyboard.press('ArrowLeft');
+    await expect(networkTab).toHaveAttribute('aria-selected', 'true');
+
+    const relayTipTrigger = pageA.getByRole('button', { name: 'About encrypted relay' });
+    await relayTipTrigger.focus();
+    await expect(pageA.getByRole('tooltip')).toBeVisible();
+    await pageA.keyboard.press('Escape');
+    await expect(pageA.getByRole('tooltip')).toHaveCount(0);
+
+    const peerRows = pageA.locator('.sync-device-row[data-current="false"]');
+    await expect(peerRows).toHaveCount(1);
+
+    // Rename current device inline on Peer A.
+    await pageA.getByRole('button', { name: 'Rename' }).click();
+    const renameInput = pageA.locator('#sync-device-rename');
+    await renameInput.fill('Desk Browser A');
+    await pageA.getByRole('button', { name: 'Save' }).click();
+    await expect(pageA.locator('.sync-device-row[data-current="true"]')).toContainText(
+      'Desk Browser A',
+    );
+
+    // Click Remove on Peer B -> Cancel-first alertdialog -> Escape cancels safely, then confirm Remove device.
+    const removeBtn = peerRows.first().getByRole('button', { name: /^Remove / });
+    await removeBtn.click();
+    const removeDialog = pageA.getByRole('alertdialog');
+    await expect(removeDialog).toBeVisible();
+    await expect(removeDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await pageA.keyboard.press('Escape');
+    await expect(removeDialog).toBeHidden();
+    await expect(pageA.locator('.sync-device-row[data-current="false"]')).toHaveCount(1);
+
+    await removeBtn.click();
+    await expect(removeDialog).toBeVisible();
+    await expect(removeDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await removeDialog.getByRole('button', { name: 'Remove device' }).click();
+    await expect(removeDialog).toBeHidden();
+    await expect(pageA.locator('.sync-device-row[data-current="false"]')).toHaveCount(0);
+
+    // Peer B auto-unlinks with removedByPeer notice while keeping its local schedule blocks!
+    await openSync(pageB);
+    await expect(pageB.locator('.sync-badge')).toContainText('Off');
+    await expect(pageB.locator('.sync-alert-banner')).toContainText(
+      'This device was removed from sync by another device.',
+    );
+    await openDashboard(pageB);
+    await expect(pageB.locator('.block-title', { hasText: /^Survives peer removal$/ })).toBeVisible();
+
+    // Pair a third Context C on the old key before rotating.
+    const contextC = await browser.newContext();
+    await prepareContext(contextC);
+    const pageC = await contextC.newPage();
+    await pageC.goto(oldShareUrl);
+    await waitWorkerReady(pageC);
+    await expect(pageC.locator('.sync-badge')).toContainText('Synced');
+
+    // Peer A opens Manage tab -> Rotate Sync Key… -> Cancel-first dialog -> Rotate Sync Key.
+    await pageA.getByRole('tab', { name: 'Manage' }).click();
+    const oldMailbox = await pageA.locator('.sync-fact-mailbox span').first().textContent();
+    await pageA.getByRole('button', { name: 'Rotate Sync Key…' }).click();
+    const rotateDialog = pageA.getByRole('alertdialog');
+    await expect(rotateDialog).toBeVisible();
+    await expect(rotateDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await rotateDialog.getByRole('button', { name: 'Rotate Sync Key' }).click();
+    await expect(rotateDialog).toBeHidden();
+
+    // Lands automatically on Pair & Backup tab with a fresh QR code and new share link.
+    await expect(pageA.getByRole('tab', { name: 'Pair & Backup' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(pageA.locator('.sync-qr-svg')).toBeVisible();
+    const newShareUrl = await pageA.locator('#sync-share-link').inputValue();
+    expect(newShareUrl).toContain('/sync#sync=');
+    expect(newShareUrl).not.toBe(oldShareUrl);
+
+    await pageA.getByRole('tab', { name: 'Manage' }).click();
+    const newMailbox = await pageA.locator('.sync-fact-mailbox span').first().textContent();
+    expect(newMailbox).not.toBe(oldMailbox);
+
+    // Old paired Context C sees remote deletion of the old mailbox.
+    await expect
+      .poll(async () => (await pageC.locator('.sync-badge').textContent()) ?? '')
+      .toContain('Deleted on another device');
+
+    await contextA.close();
+    await contextB.close();
+    await contextC.close();
   });
 });
