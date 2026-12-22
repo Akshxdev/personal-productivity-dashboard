@@ -65,6 +65,7 @@ console.log(
 for (const [label, name] of [
   ['Landing', 'landing'],
   ['Manual', 'manual'],
+  ['Sync', 'sync'],
 ]) {
   const file = pickBundle(name);
   if (file === null) {

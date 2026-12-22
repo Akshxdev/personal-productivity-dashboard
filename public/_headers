@@ -24,6 +24,12 @@
 /manual.html
   Cache-Control: no-cache
 
+/sync
+  Cache-Control: no-cache
+
+/sync.html
+  Cache-Control: no-cache
+
 /sw.js
   Cache-Control: no-cache
 

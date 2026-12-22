@@ -42,6 +42,8 @@ describe('Cloudflare _headers', () => {
       '/dashboard.html',
       '/manual',
       '/manual.html',
+      '/sync',
+      '/sync.html',
       '/sw.js',
       '/llms.txt',
       '/route-gate.js',
@@ -54,6 +56,8 @@ describe('Cloudflare _headers', () => {
     expect(routes.get('/dashboard.html')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/manual')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/manual.html')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/sync')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/sync.html')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/sw.js')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/llms.txt')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/route-gate.js')?.get('Cache-Control')).toBe('no-cache');
@@ -159,5 +163,15 @@ describe('self-hosted WebMCP relay assets', () => {
     const relayCsp = relay?.get('Content-Security-Policy') ?? '';
     expect(relayCsp).toContain("frame-ancestors 'self'");
     expect(all?.get('Content-Security-Policy') ?? '').toContain("frame-ancestors 'none'");
+  });
+
+  it('includes /sync in the offline precache service-worker template', () => {
+    const viteConfig = readFileSync(
+      fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+      'utf8',
+    );
+    expect(viteConfig).toContain("const shells = ['index.html', 'manual.html', 'sync.html', 'dashboard.html']");
+    expect(viteConfig).toContain("path.endsWith('/sync') || path.endsWith('/sync.html')");
+    expect(viteConfig).toContain('ppd-v5-');
   });
 });
