@@ -474,16 +474,17 @@
   flex: 0 0 auto;
 }
 
-.sync-presence[data-state='synced'] .sync-presence-dot {
+:is(.sync-presence, .sync-device-presence)[data-state='synced'] .sync-presence-dot,
+:is(.sync-presence, .sync-device-presence)[data-state='active'] .sync-presence-dot {
   background: var(--ui-action);
 }
 
-.sync-presence[data-state='syncing'] .sync-presence-dot,
-.sync-presence[data-state='offline'] .sync-presence-dot {
+:is(.sync-presence, .sync-device-presence)[data-state='syncing'] .sync-presence-dot,
+:is(.sync-presence, .sync-device-presence)[data-state='offline'] .sync-presence-dot {
   background: var(--ui-accent);
 }
 
-.sync-presence[data-state='warn'] .sync-presence-dot {
+:is(.sync-presence, .sync-device-presence)[data-state='warn'] .sync-presence-dot {
   background: var(--ui-warn);
 }
 
@@ -524,14 +525,6 @@
   );
   background-size: 20px 20px;
   overflow: hidden;
-}
-
-.sync-graph-plate::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse at center, transparent 46%, var(--ui-ground) 100%);
 }
 
 .sync-graph {
@@ -582,7 +575,7 @@
 
 .sync-graph-node-tag {
   fill: var(--ui-muted);
-  font-size: 9px;
+  font-size: 10.5px;
   font-weight: 500;
 }
 
@@ -615,7 +608,7 @@
 
 .sync-graph-hub-sub {
   fill: var(--ui-muted);
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -636,58 +629,55 @@
   font-weight: 600;
 }
 
-.sync-graph-svg[data-sync-state='synced'] .sync-graph-edge {
+/* Only the current device's channel/node carries this browser's live state;
+ * remote peer links stay calm so stale devices do not look actively synced. */
+.sync-graph-svg[data-sync-state='synced'] .sync-graph-edge[data-current='true'] {
   stroke: var(--ui-action-strong);
 }
 
-.sync-graph-svg[data-sync-state='synced'] .sync-graph-hub-core {
-  stroke: var(--ui-action-strong);
-}
-
-.sync-graph-svg[data-sync-state='synced'] .sync-graph-node-state {
+.sync-graph-svg[data-sync-state='synced']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state {
   fill: var(--ui-action);
 }
 
-.sync-graph-svg[data-sync-state='syncing'] .sync-graph-edge {
+.sync-graph-svg[data-sync-state='syncing'] .sync-graph-edge[data-current='true'] {
   stroke: var(--ui-accent);
 }
 
-.sync-graph-svg[data-sync-state='syncing'] .sync-graph-hub-core {
-  stroke: var(--ui-accent);
-}
-
-.sync-graph-svg[data-sync-state='syncing'] .sync-graph-node-state {
+.sync-graph-svg[data-sync-state='syncing']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state {
   fill: var(--ui-accent);
 }
 
-.sync-graph-svg[data-sync-state='offline'] .sync-graph-edge {
+.sync-graph-svg[data-sync-state='offline'] .sync-graph-edge[data-current='true'] {
   stroke: var(--ui-accent);
   stroke-dasharray: 4 5;
 }
 
-.sync-graph-svg[data-sync-state='offline'] .sync-graph-hub-core {
-  stroke: var(--ui-accent);
-}
-
-.sync-graph-svg[data-sync-state='offline'] .sync-graph-node-state {
+.sync-graph-svg[data-sync-state='offline']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state {
   fill: var(--ui-accent);
 }
 
-.sync-graph-svg[data-sync-state='error'] .sync-graph-edge,
-.sync-graph-svg[data-sync-state='rollback-warning'] .sync-graph-edge,
-.sync-graph-svg[data-sync-state='deleted'] .sync-graph-edge {
+.sync-graph-svg[data-sync-state='error'] .sync-graph-edge[data-current='true'],
+.sync-graph-svg[data-sync-state='rollback-warning']
+  .sync-graph-edge[data-current='true'],
+.sync-graph-svg[data-sync-state='deleted'] .sync-graph-edge[data-current='true'] {
   stroke: var(--ui-warn);
 }
 
-.sync-graph-svg[data-sync-state='error'] .sync-graph-hub-core,
-.sync-graph-svg[data-sync-state='rollback-warning'] .sync-graph-hub-core,
-.sync-graph-svg[data-sync-state='deleted'] .sync-graph-hub-core {
-  stroke: var(--ui-warn);
-}
-
-.sync-graph-svg[data-sync-state='error'] .sync-graph-node-state,
-.sync-graph-svg[data-sync-state='rollback-warning'] .sync-graph-node-state,
-.sync-graph-svg[data-sync-state='deleted'] .sync-graph-node-state {
+.sync-graph-svg[data-sync-state='error']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state,
+.sync-graph-svg[data-sync-state='rollback-warning']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state,
+.sync-graph-svg[data-sync-state='deleted']
+  .sync-graph-node[data-current='true']
+  .sync-graph-node-state {
   fill: var(--ui-warn);
 }
 

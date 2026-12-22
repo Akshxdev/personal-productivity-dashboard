@@ -3,8 +3,11 @@ import type { SyncDevicePlatform } from '../../core/sync-types';
 
 /**
  * Sync-only inline marks: 16×16 grid, stroke 1.5, `currentColor`, round caps
- * and joins, decorative by default. Kept here (instead of widening
- * `src/ui/Icon.tsx`) so the Dashboard entry bundle stays byte-for-byte unchanged.
+ * and joins, decorative by default.
+ *
+ * These intentionally live here rather than in `src/ui/Icon.tsx` so the
+ * Dashboard entry bundle keeps its 6 B gzip headroom
+ * (`dashboard-*.js`: 299,994 B / 300,000 B budget).
  */
 
 type MarkProps = SVGProps<SVGSVGElement>;

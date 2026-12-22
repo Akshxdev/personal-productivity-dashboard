@@ -135,12 +135,12 @@ function DeviceNode({ device, x, y, width, height, showTag }: DeviceNodeProps) {
       <text
         className="sync-graph-node-name"
         x={32}
-        y={showTag ? 18 : height / 2 + 4}
+        y={showTag ? 17 : height / 2 + 4}
       >
         {truncateLabel(device.name, maxChars)}
       </text>
       {showTag ? (
-        <text className="sync-graph-node-tag" x={32} y={31}>
+        <text className="sync-graph-node-tag" x={32} y={32.5}>
           (This device)
         </text>
       ) : null}
@@ -182,10 +182,13 @@ function RelayHub({ cx, cy, r }: { readonly cx: number; readonly cy: number; rea
 
 export interface SyncGraphProps {
   readonly status: SyncStatusSnapshot;
+  /** Force the compact (<= 640px) geometry for SSR/tests without matchMedia. */
+  readonly forceCompact?: boolean;
 }
 
-export function SyncGraph({ status }: SyncGraphProps) {
-  const compact = useCompactLayout();
+export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
+  const matchMediaCompact = useCompactLayout();
+  const compact = forceCompact ?? matchMediaCompact;
   const { current, peers, overflow } = buildGraphModel(status);
   const hasOverflow = overflow > 0;
 
@@ -208,7 +211,7 @@ export function SyncGraph({ status }: SyncGraphProps) {
     const nodeY = (index: number): number => peersTop + Math.floor(index / 2) * (ROW_HEIGHT + ROW_GAP);
 
     return (
-      <figure className="sync-graph" data-sync-layout="mobile">
+      <figure className="sync-graph" data-sync-layout="compact">
         <svg
           className="sync-graph-svg"
           viewBox={`0 0 360 ${height}`}
@@ -218,13 +221,14 @@ export function SyncGraph({ status }: SyncGraphProps) {
           focusable="false"
           data-sync-graph="true"
           data-sync-state={status.state}
-          data-layout="mobile"
+          data-layout="compact"
         >
           <g className="sync-graph-edges">
             {current ? (
               <path
                 className="sync-graph-edge"
                 data-sync-edge={current.deviceId}
+                data-current="true"
                 d={`M 180 ${currentY + ROW_HEIGHT} C 180 76 180 88 ${hubX} ${hubY - hubR}`}
                 fill="none"
               />
@@ -240,6 +244,7 @@ export function SyncGraph({ status }: SyncGraphProps) {
                   key={peer.deviceId}
                   className="sync-graph-edge"
                   data-sync-edge={peer.deviceId}
+                  data-current="false"
                   d={`M ${fromX} ${hubY} C ${ctrlX} ${hubY} ${x} ${y - 30} ${x} ${y}`}
                   fill="none"
                 />
@@ -325,6 +330,7 @@ export function SyncGraph({ status }: SyncGraphProps) {
             <path
               className="sync-graph-edge"
               data-sync-edge={current.deviceId}
+              data-current="true"
               d={`M 180 ${hubY} C 224 ${hubY} 268 ${hubY} ${hubX - hubR} ${hubY}`}
               fill="none"
             />
@@ -337,6 +343,7 @@ export function SyncGraph({ status }: SyncGraphProps) {
                 key={peer.deviceId}
                 className="sync-graph-edge"
                 data-sync-edge={peer.deviceId}
+                data-current="false"
                 d={`M ${fromX} ${hubY} C ${fromX + 70} ${hubY} ${peerX - 70} ${y} ${peerX} ${y}`}
                 fill="none"
               />

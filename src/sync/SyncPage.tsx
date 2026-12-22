@@ -131,10 +131,42 @@ export function formatRelativeTime(
 
 /** Plain-English queue summary used in the status bar. */
 export function queueSummaryText(status: SyncStatusSnapshot): string {
-  if (status.state === 'offline') return `${status.pendingCount} pending`;
   if (status.pendingCount <= 0) return 'All caught up';
   if (status.pendingCount === 1) return '1 change waiting to sync';
   return `${status.pendingCount} changes waiting to sync`;
+}
+
+const PEER_ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+
+export interface PeerPresence {
+  readonly key: 'active' | 'paired';
+  readonly word: 'Active' | 'Paired';
+}
+
+/** Honest remote-peer label: never echo this browser's live sync presence. */
+export function peerPresence(
+  lastActiveAt: string | null | undefined,
+  now: number = Date.now(),
+): PeerPresence {
+  const at = lastActiveAt ? Date.parse(lastActiveAt) : Number.NaN;
+  if (Number.isFinite(at) && now >= at && now - at <= PEER_ACTIVE_WINDOW_MS) {
+    return { key: 'active', word: 'Active' };
+  }
+  return { key: 'paired', word: 'Paired' };
+}
+
+/** Plain-English topology summary mirrored beside the decorative SVG. */
+export function graphSummaryText(status: SyncStatusSnapshot): string {
+  const peerCount = connectedDevices(status).filter((device) => !device.isCurrent).length;
+  const topology =
+    peerCount === 0
+      ? 'Your device connected through 1 blind encrypted relay; no other devices paired yet.'
+      : peerCount === 1
+        ? 'Your device and 1 paired device connected through 1 blind encrypted relay.'
+        : `Your device and ${peerCount} paired devices connected through 1 blind encrypted relay.`;
+  if (status.state === 'offline') return `${topology} Offline — changes stay queued locally.`;
+  if (status.state === 'idle' && !status.enabled) return `${topology} Sync is paused.`;
+  return topology;
 }
 
 function statusSummaryText(status: SyncStatusSnapshot): string {
@@ -301,6 +333,7 @@ export function SyncPage({
   const [renameError, setRenameError] = useState<string | null>(null);
   const renameButtonRef = useRef<HTMLButtonElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameComposingRef = useRef(false);
   const focusRenameAfterCloseRef = useRef(false);
 
   const [wipeOpen, setWipeOpen] = useState(false);
@@ -629,12 +662,14 @@ export function SyncPage({
   const currentDeviceName = currentDevice?.name ?? status.deviceName ?? '';
 
   const openRename = (): void => {
+    renameComposingRef.current = false;
     setRenameValue(currentDeviceName);
     setRenameError(null);
     setRenaming(true);
   };
 
   const closeRename = (returnFocus: boolean = true): void => {
+    renameComposingRef.current = false;
     focusRenameAfterCloseRef.current = returnFocus;
     setRenameError(null);
     setRenaming(false);
@@ -654,12 +689,14 @@ export function SyncPage({
     }
     setStatus(result.status);
     setNotice('Device renamed.');
+    renameComposingRef.current = false;
     focusRenameAfterCloseRef.current = true;
     setRenaming(false);
   };
 
   const handleRenameSubmit = (event: React.FormEvent): void => {
     event.preventDefault();
+    if (renameComposingRef.current) return;
     void submitRename();
   };
 
@@ -670,7 +707,10 @@ export function SyncPage({
       return;
     }
     if (event.key !== 'Enter') return;
-    if (isImeComposing(event)) return;
+    if (renameComposingRef.current || isImeComposing(event)) {
+      event.preventDefault();
+      return;
+    }
     event.preventDefault();
     void submitRename();
   };
@@ -682,6 +722,7 @@ export function SyncPage({
   const lastSyncedRelative = formatRelativeTime(status.lastSyncedAt, renderNow);
   const queueText = queueSummaryText(status);
   const summaryText = statusSummaryText(status);
+  const graphSummary = graphSummaryText(status);
 
   return (
     <div className="sync-page" data-state={badge.key}>
@@ -894,9 +935,7 @@ export function SyncPage({
                     <h2 className="sync-panel-title" id="sync-graph-title">
                       <LockIcon className="sync-title-icon" /> Live sync network
                     </h2>
-                    <p className="sync-graph-note">
-                      Hub-and-spoke · encrypted here, ciphertext only at the relay
-                    </p>
+                    <p className="sync-graph-note">{graphSummary}</p>
                   </div>
                   <div className="sync-graph-plate">
                     <SyncGraph status={status} />
@@ -1080,6 +1119,9 @@ export function SyncPage({
                           renderNow,
                         );
                         const name = device.name || 'This device';
+                        const rowPresence = isCurrent
+                          ? presence
+                          : peerPresence(device.lastActiveAt, renderNow);
                         return (
                           <li
                             key={device.deviceId}
@@ -1095,9 +1137,9 @@ export function SyncPage({
                                 {isCurrent ? (
                                   <span className="sync-device-tag">(This device)</span>
                                 ) : null}
-                                <span className="sync-device-presence" data-state={presence.key}>
+                                <span className="sync-device-presence" data-state={rowPresence.key}>
                                   <span className="sync-presence-dot" aria-hidden="true" />
-                                  {presence.word}
+                                  {rowPresence.word}
                                 </span>
                               </div>
                               <p className="sync-device-meta">Last active: {lastActive}</p>
@@ -1119,6 +1161,12 @@ export function SyncPage({
                                       onChange={(event) => {
                                         setRenameValue(event.target.value);
                                         if (renameError) setRenameError(null);
+                                      }}
+                                      onCompositionStart={() => {
+                                        renameComposingRef.current = true;
+                                      }}
+                                      onCompositionEnd={() => {
+                                        renameComposingRef.current = false;
                                       }}
                                       onKeyDown={handleRenameKeyDown}
                                       aria-invalid={renameError ? 'true' : undefined}
@@ -1365,10 +1413,6 @@ export function SyncPage({
                       <div className="sync-fact-row">
                         <dt>Pending queue</dt>
                         <dd>{status.pendingCount}</dd>
-                      </div>
-                      <div className="sync-fact-row">
-                        <dt>Known devices</dt>
-                        <dd>{Math.max(1, status.peerCount)}</dd>
                       </div>
                     </dl>
                   </div>

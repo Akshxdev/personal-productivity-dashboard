@@ -120,23 +120,33 @@ export function CopyButton({ text, label, ariaLabel, className }: CopyButtonProp
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [fallbackText, setFallbackText] = useState<string | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attemptRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      attemptRef.current += 1;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleCopy = async (): Promise<void> => {
+    const attempt = ++attemptRef.current;
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     const outcome = await copyValue(text);
+    if (!mountedRef.current || attempt !== attemptRef.current) return;
     setFeedback({ ok: outcome.ok, message: outcome.message });
     setFallbackText(outcome.fallbackText);
     timerRef.current = setTimeout(() => {
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
       timerRef.current = null;
       setFeedback(null);
     }, FEEDBACK_MS);

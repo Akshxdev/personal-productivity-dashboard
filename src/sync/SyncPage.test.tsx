@@ -9,7 +9,9 @@ import type {
 import {
   SyncPage,
   formatRelativeTime,
+  graphSummaryText,
   isImeComposing,
+  peerPresence,
   queueSummaryText,
   submitDeviceRename,
   validateDeviceName,
@@ -104,8 +106,7 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('>2<');
     expect(html).toContain('Observed cursor');
     expect(html).toContain('>42<');
-    expect(html).toContain('Known devices');
-    expect(html).toContain('>3<');
+    expect(html).not.toContain('Known devices');
     expect(html).toContain('device_0…abcdef');
     expect(html).toContain('mailbox_…456789');
     expect(html).toContain('Sync now');
@@ -134,7 +135,8 @@ describe('SyncPage standalone route', () => {
       />,
     );
     expect(offline).toContain('Offline');
-    expect(offline).toContain('4 pending');
+    expect(offline).toContain('4 changes waiting to sync');
+    expect(offline).not.toContain('4 pending');
 
     const errored = renderToStaticMarkup(
       <SyncPage
@@ -371,14 +373,36 @@ describe('SyncGraph topology and semantic hooks', () => {
     expect(html).toContain('data-sync-relay="true"');
     expect(html).toContain('data-sync-edge="device_0123456789abcdef"');
     expect(html.match(/data-sync-edge="/g)).toHaveLength(7);
+    expect(html.match(/data-sync-edge="[^"]+" data-current="true"/g)).toHaveLength(1);
+    expect(html.match(/data-sync-edge="[^"]+" data-current="false"/g)).toHaveLength(6);
     expect(html.match(/data-sync-node="/g)).toHaveLength(7);
-    expect(html.match(/data-current="true"/g)).toHaveLength(1);
+    expect(html.match(/data-sync-node="[^"]+" data-current="true"/g)).toHaveLength(1);
+    expect(html.match(/data-sync-node="[^"]+" data-current="false"/g)).toHaveLength(6);
     expect(html.match(/d="M [^"]+ C /g)).toHaveLength(7);
     expect(html).toContain('Encrypted relay');
     expect(html).toContain('+1 more');
     // The seventh peer stays in the list below, not on the graph stage.
     expect(html).not.toContain('Spare Laptop');
     expect(html).not.toContain('Old Phone');
+  });
+
+  it('renders the compact mobile geometry directly through forceCompact', () => {
+    const html = renderToStaticMarkup(<SyncGraph status={MULTI_DEVICE_STATUS} forceCompact />);
+    expect(html).toContain('data-sync-layout="compact"');
+    expect(html).toContain('data-layout="compact"');
+    expect(html).toMatch(/viewBox="0 0 360 \d+"/);
+    expect(html.match(/data-sync-edge="/g)).toHaveLength(7);
+    expect(html).toContain('data-sync-edge="device_0123456789abcdef" data-current="true"');
+    expect(html).toContain('data-sync-edge="peer_1_0123456789abcdef" data-current="false"');
+    expect(html.match(/data-sync-node="/g)).toHaveLength(7);
+    expect(html).toContain('+1 more');
+    expect(html.match(/\(This device\)/g)).toHaveLength(1);
+
+    const empty = renderToStaticMarkup(
+      <SyncGraph status={PAIRED_STATUS} forceCompact />,
+    );
+    expect(empty).toContain('No other devices paired yet');
+    expect(empty).toContain('data-layout="compact"');
   });
 
   it('shows the empty graph and carries each sync state onto the SVG', () => {
@@ -416,11 +440,55 @@ describe('plain-English status helpers', () => {
     expect(formatRelativeTime('2026-12-23T09:30:00.000Z', now)).toBe('2 hrs ago');
     expect(formatRelativeTime('2026-12-22T12:00:00.000Z', now)).toBe('1 day ago');
     expect(formatRelativeTime('2026-12-20T12:00:00.000Z', now)).toBe('3 days ago');
-    expect(formatRelativeTime('2026-12-10T12:00:00.000Z', now)).not.toBe('Never');
+    const older = formatRelativeTime('2026-12-10T12:00:00.000Z', now);
+    expect(older).toMatch(/2026/);
+    expect(older).toMatch(/(Dec|12)/);
+    expect(older).toMatch(/\d{1,2}:\d{2}/);
+    expect(older).not.toMatch(/days? ago/);
     expect(formatRelativeTime('garbage', now)).toBe('Never');
   });
 
-  it('summarizes the pending queue in plain English and calls out offline counts', () => {
+  it('labels remote peers honestly without echoing this browser live sync presence', () => {
+    expect(peerPresence('2026-12-23T11:58:00.000Z', now)).toEqual({
+      key: 'active',
+      word: 'Active',
+    });
+    expect(peerPresence('2026-12-23T11:55:00.000Z', now)).toEqual({
+      key: 'active',
+      word: 'Active',
+    });
+    expect(peerPresence('2026-12-23T11:54:59.000Z', now)).toEqual({
+      key: 'paired',
+      word: 'Paired',
+    });
+    expect(peerPresence('2026-12-20T12:00:00.000Z', now)).toEqual({
+      key: 'paired',
+      word: 'Paired',
+    });
+    expect(peerPresence(null, now)).toEqual({ key: 'paired', word: 'Paired' });
+    expect(peerPresence('not-a-date', now)).toEqual({ key: 'paired', word: 'Paired' });
+  });
+
+  it('writes exact topology summaries for zero, one, and many peers plus offline/paused states', () => {
+    const peer = makeDevice('peer_1_0123456789abcdef', 'Phone', 1);
+    expect(graphSummaryText(PAIRED_STATUS)).toBe(
+      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
+    );
+    expect(graphSummaryText({ ...PAIRED_STATUS, devices: [peer] })).toBe(
+      'Your device and 1 paired device connected through 1 blind encrypted relay.',
+    );
+    expect(graphSummaryText(MULTI_DEVICE_STATUS)).toBe(
+      'Your device and 7 paired devices connected through 1 blind encrypted relay.',
+    );
+    expect(graphSummaryText({ ...PAIRED_STATUS, state: 'offline' })).toContain(
+      'Offline — changes stay queued locally.',
+    );
+    expect(
+      graphSummaryText({ ...PAIRED_STATUS, state: 'idle', enabled: false }),
+    ).toContain('Sync is paused.');
+  });
+
+  it('summarizes the pending queue in plain English even when offline', () => {
     expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 0 })).toBe('All caught up');
     expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 1 })).toBe(
       '1 change waiting to sync',
@@ -429,10 +497,10 @@ describe('plain-English status helpers', () => {
       '2 changes waiting to sync',
     );
     expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 4 })).toBe(
-      '4 pending',
+      '4 changes waiting to sync',
     );
     expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 0 })).toBe(
-      '0 pending',
+      'All caught up',
     );
   });
 });
@@ -461,6 +529,13 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(html).toContain('2 changes waiting to sync');
     expect(html).toContain('Encrypted data is up to date with the relay.');
 
+    const graphSectionAt = html.indexOf('<section class="sync-graph-section"');
+    const graphSectionEnd = html.indexOf('</section>', graphSectionAt);
+    const graphSection = html.slice(graphSectionAt, graphSectionEnd);
+    expect(graphSection).toContain(
+      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
+    );
+
     const detailsAt = html.indexOf('<details class="sync-details">');
     expect(detailsAt).toBeGreaterThan(statusAt);
     const detailsHtml = html.slice(detailsAt);
@@ -474,7 +549,8 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(detailsHtml).toContain('>42<');
     expect(detailsHtml).toContain('Pending queue');
     expect(detailsHtml).toContain('>2<');
-    expect(detailsHtml).toContain('Known devices');
+    expect(detailsHtml).not.toContain('Known devices');
+    expect(html).not.toContain('Known devices');
     expect(detailsHtml).toContain('aria-label="Copy mailbox ID"');
     expect(html).not.toMatch(/<details[^>]*\sopen/);
   });
@@ -497,8 +573,55 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(html).not.toContain('Old Phone');
     expect(html).toContain('(This device)');
     expect(html).toContain('Last active: 2 min ago');
+    expect(html).toContain('Your device and 7 paired devices connected through 1 blind encrypted relay.');
     expect(html).toContain('>Rename</button>');
     expect(html).not.toContain('id="sync-device-rename"');
+  });
+
+  it('shows live sync presence only on this device and honest Active/Paired labels on remote peers', () => {
+    const presenceStatus: SyncStatusSnapshot = {
+      ...PAIRED_STATUS,
+      devices: [
+        makeDevice('device_0123456789abcdef', 'Chrome on Linux', 0, {
+          isCurrent: true,
+          lastActiveAt: '2026-12-23T11:59:00.000Z',
+        }),
+        makeDevice('peer_stale_0123456789abcdef', 'Stale Phone', 1, {
+          lastActiveAt: '2026-12-20T11:59:00.000Z',
+        }),
+        makeDevice('peer_fresh_0123456789abcdef', 'Fresh Tablet', 1, {
+          lastActiveAt: '2026-12-23T11:59:00.000Z',
+        }),
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={presenceStatus}
+        initialLoading={false}
+        now={Date.parse('2026-12-23T12:00:00.000Z')}
+      />,
+    );
+    expect(html).toContain('Synced');
+    const rowParts = html.split('<li class="sync-device-row"').slice(1);
+    const rowFor = (name: string): string =>
+      rowParts.find((part) => part.split('</li>')[0]?.includes(name))?.split('</li>')[0] ?? '';
+
+    const currentRow = rowFor('Chrome on Linux');
+    expect(currentRow).toContain('(This device)');
+    expect(currentRow).toContain('In sync');
+    expect(currentRow).toContain('data-state="synced"');
+
+    const staleRow = rowFor('Stale Phone');
+    expect(staleRow).toContain('Last active: 3 days ago');
+    expect(staleRow).toContain('Paired');
+    expect(staleRow).not.toContain('In sync');
+    expect(staleRow).toContain('data-state="paired"');
+
+    const freshRow = rowFor('Fresh Tablet');
+    expect(freshRow).toContain('Active');
+    expect(freshRow).not.toContain('In sync');
+    expect(freshRow).toContain('data-state="active"');
   });
 
   it('keeps pairing details progressive, with two guided paths, unique-key explainer, and loss warning', () => {
