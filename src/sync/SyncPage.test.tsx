@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SyncSecretsExport, SyncStatusSnapshot } from '../../core/sync-types';
 import { SyncPage } from './SyncPage';
 import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing-link';
-import { EMPTY_SYNC_STATUS, syncBadgeCopy } from './client';
+import { EMPTY_SYNC_STATUS, resumeSync, syncBadgeCopy } from './client';
+import type { EngineWorkerPort } from '../api';
 
 const PAIRED_STATUS: SyncStatusSnapshot = {
   state: 'synced',
@@ -94,6 +95,8 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('fill="var(--ui-ground)"');
     // Pairing link and revealed 24-word recovery phrase + permanent-loss warning.
     expect(html).toContain(`https://ppboard.pages.dev/sync#sync=${'A'.repeat(43)}`);
+    expect(html).toContain('Pairing link');
+    expect(html).not.toContain('One-time pairing link');
     expect(html).toContain('data-testid="recovery-phrase"');
     expect(html).toContain(SECRETS.recoveryPhrase);
     expect(html).toContain('Permanent loss warning');
@@ -169,6 +172,31 @@ describe('SyncPage standalone route', () => {
       state: 'deleted',
       ariaLabel: 'Sync, deleted remotely',
     });
+  });
+
+  it('resumeSync sends sync-resume (not sync-pair) over the worker port', async () => {
+    const sent: unknown[] = [];
+    const listeners: Array<(event: MessageEvent) => void> = [];
+    const fakePort: EngineWorkerPort = {
+      postMessage(message: unknown) {
+        sent.push(message);
+        const req = message as { requestId: string; type: string };
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener({
+              data: { type: 'result', requestId: req.requestId, value: PAIRED_STATUS },
+            } as MessageEvent);
+          }
+        });
+      },
+      addEventListener(_type, listener) {
+        listeners.push(listener as (event: MessageEvent) => void);
+      },
+    };
+    const next = await resumeSync(fakePort);
+    expect(next).toEqual(PAIRED_STATUS);
+    expect(sent).toHaveLength(1);
+    expect((sent[0] as { type: string }).type).toBe('sync-resume');
   });
 });
 

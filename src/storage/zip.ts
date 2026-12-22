@@ -148,17 +148,16 @@ export function createZip(
     const crc = crcs[index]!;
     offsets.push(cursor);
 
+    // `out` is zero-initialized, so flags, method (stored), extra, comment,
+    // disk numbers and attributes stay 0 without redundant writes.
     writeU32(view, cursor, LOCAL_SIGNATURE);
     writeU16(view, cursor + 4, 20); // version needed: 2.0
-    writeU16(view, cursor + 6, 0); // flags: no encryption, no data descriptor
-    writeU16(view, cursor + 8, 0); // method 0: stored
     writeU16(view, cursor + 10, stamp.time);
     writeU16(view, cursor + 12, stamp.date);
     writeU32(view, cursor + 14, crc);
     writeU32(view, cursor + 18, bytes.length); // compressed
     writeU32(view, cursor + 22, bytes.length); // uncompressed
     writeU16(view, cursor + 26, name.length);
-    writeU16(view, cursor + 28, 0); // no extra field
     out.set(name, cursor + LOCAL_HEADER_BYTES);
     out.set(bytes, cursor + LOCAL_HEADER_BYTES + name.length);
     cursor += LOCAL_HEADER_BYTES + name.length + bytes.length;
@@ -173,38 +172,29 @@ export function createZip(
     writeU32(view, cursor, CENTRAL_SIGNATURE);
     writeU16(view, cursor + 4, 20); // version made by: 2.0, MS-DOS
     writeU16(view, cursor + 6, 20); // version needed
-    writeU16(view, cursor + 8, 0);
-    writeU16(view, cursor + 10, 0);
     writeU16(view, cursor + 12, stamp.time);
     writeU16(view, cursor + 14, stamp.date);
     writeU32(view, cursor + 16, crc);
     writeU32(view, cursor + 20, bytes.length);
     writeU32(view, cursor + 24, bytes.length);
     writeU16(view, cursor + 28, name.length);
-    writeU16(view, cursor + 30, 0); // extra
-    writeU16(view, cursor + 32, 0); // comment
-    writeU16(view, cursor + 34, 0); // disk number
-    writeU16(view, cursor + 36, 0); // internal attributes
-    writeU32(view, cursor + 38, 0); // external attributes
     writeU32(view, cursor + 42, offsets[index]!);
     out.set(name, cursor + CENTRAL_HEADER_BYTES);
     cursor += CENTRAL_HEADER_BYTES + name.length;
   }
 
   writeU32(view, cursor, END_SIGNATURE);
-  writeU16(view, cursor + 4, 0); // this disk
-  writeU16(view, cursor + 6, 0); // disk with the central directory
   writeU16(view, cursor + 8, entries.length);
   writeU16(view, cursor + 10, entries.length);
   writeU32(view, cursor + 12, centralBytes);
   writeU32(view, cursor + 16, centralStart);
-  writeU16(view, cursor + 20, 0); // no archive comment
 
   return out;
 }
 
+const textDecoder = new TextDecoder();
 function readName(bytes: Uint8Array, offset: number, length: number): string {
-  return new TextDecoder().decode(bytes.subarray(offset, offset + length));
+  return textDecoder.decode(bytes.subarray(offset, offset + length));
 }
 
 function isUnsafeEntryName(name: string): boolean {
@@ -340,12 +330,5 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
 }
 
 /** The first entry with this name, or `null`. A duplicate name is not merged. */
-export function findEntry(
-  entries: readonly ZipEntry[],
-  name: string,
-): Uint8Array | null {
-  for (const entry of entries) {
-    if (entry.name === name) return entry.bytes;
-  }
-  return null;
-}
+export const findEntry = (entries: readonly ZipEntry[], name: string): Uint8Array | null =>
+  entries.find((entry) => entry.name === name)?.bytes ?? null;

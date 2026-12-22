@@ -45,6 +45,7 @@ export type EngineRequest =
   | { readonly type: 'sync-export-secrets'; readonly requestId: string }
   | { readonly type: 'sync-now'; readonly requestId: string }
   | { readonly type: 'sync-disable'; readonly requestId: string }
+  | { readonly type: 'sync-resume'; readonly requestId: string }
   | { readonly type: 'sync-unlink'; readonly requestId: string }
   | { readonly type: 'sync-delete-remote-and-unlink'; readonly requestId: string }
   | { readonly type: 'sync-visibility'; readonly requestId: string; readonly visible: boolean }

@@ -782,12 +782,18 @@ export function readDayLog(db, dayKey, now = new Date()) {
   const entries = [];
   /** @type {Map<string, string>} */
   const targetIds = new Map();
+  /** @type {Map<string, string>} */
+  const orderKeysById = new Map();
   let sealedOrderKey = null;
   let sealedEventId = null;
+  let sealedAt = null;
+  let sealedHasHlc = false;
   for (const row of rows) {
     if (String(row.type) === 'day_sealed' && sealedOrderKey === null) {
-      sealedOrderKey =
-        typeof row.hlc === 'string' && row.hlc.length > 0 ? row.hlc : String(row.at);
+      const hlc = typeof row.hlc === 'string' && row.hlc.length > 0 ? row.hlc : null;
+      sealedHasHlc = hlc !== null;
+      sealedAt = String(row.at);
+      sealedOrderKey = hlc ?? sealedAt;
       sealedEventId = String(row.id);
     }
   }
@@ -795,18 +801,22 @@ export function readDayLog(db, dayKey, now = new Date()) {
     const type = String(row.type);
     const payload = parsePayload(row.payload);
     const at = String(row.at);
-    const orderKey =
-      typeof row.hlc === 'string' && row.hlc.length > 0 ? row.hlc : at;
+    const candidateHasHlc = typeof row.hlc === 'string' && row.hlc.length > 0;
+    const orderKey = candidateHasHlc ? String(row.hlc) : at;
     const facts = isRecord(payload) ? payload : {};
     const info = timeInfo(at, boundsStart, boundsEnd);
     const kind = type === ANNOTATION_EVENT ? 'annotation' : 'system';
     const id = String(row.id);
     const rowDay = String(row.day);
+    orderKeysById.set(id, orderKey);
+    const sameMsLegacySeal = !sealedHasHlc && candidateHasHlc && at === sealedAt;
     const postSeal =
       sealedOrderKey !== null &&
       sealedEventId !== null &&
       !POST_SEAL_ALLOWED_EVENTS.has(type) &&
-      (orderKey > sealedOrderKey || (orderKey === sealedOrderKey && id > sealedEventId));
+      (sameMsLegacySeal
+        ? false
+        : orderKey > sealedOrderKey || (orderKey === sealedOrderKey && id > sealedEventId));
 
     // Only an annotation names another event; a system fact names a block,
     // a session or an idea, not a log row.
@@ -844,8 +854,10 @@ export function readDayLog(db, dayKey, now = new Date()) {
     const info = timeInfo(notice.closedAt, boundsStart, boundsEnd);
     const earlierLabel = named(blocks.get(notice.blockId) ?? null, 'a block');
     const winnerLabel = named(blocks.get(notice.supersededByBlockId) ?? null, 'another block');
+    const noticeId = `notice:session-auto-close:${notice.sessionId}`;
+    orderKeysById.set(noticeId, notice.closedAt);
     entries.push({
-      id: `notice:session-auto-close:${notice.sessionId}`,
+      id: noticeId,
       at: notice.closedAt,
       day: dayKey,
       type: 'session_auto_closed',
@@ -864,7 +876,9 @@ export function readDayLog(db, dayKey, now = new Date()) {
   }
   if (autoClosed.length > 0) {
     entries.sort((left, right) => {
-      if (left.at !== right.at) return left.at < right.at ? -1 : 1;
+      const leftKey = orderKeysById.get(left.id) ?? left.at;
+      const rightKey = orderKeysById.get(right.id) ?? right.at;
+      if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
       if (left.id === right.id) return 0;
       return left.id < right.id ? -1 : 1;
     });

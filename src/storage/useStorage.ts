@@ -439,6 +439,9 @@ export function autoExportDue(
   return since === null ? true : since >= 1;
 }
 
+const folderStateOf = (permission: Permission): FolderState =>
+  permission === 'granted' ? 'granted' : permission === 'denied' ? 'denied' : 'needs-permission';
+
 export function useStorage(options: UseStorageOptions): StorageEngine {
   const { open, sealedToday } = options;
   // Read once, on the first render: `localStorage` is synchronous but it is not
@@ -857,11 +860,7 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
         setFolderName(stored.name);
         const permission: Permission = await folderPermission(stored);
         if (!live) return;
-        if (permission === 'granted') {
-          setFolder('granted');
-          return;
-        }
-        setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
+        setFolder(folderStateOf(permission));
       })
       .catch(() => {
         if (live) setFolder('none');
@@ -914,16 +913,12 @@ export function useStorage(options: UseStorageOptions): StorageEngine {
     requestFolderPermission(stored)
       .then((permission) => {
         if (!mounted.current) return;
-        if (permission === 'granted') {
-          setFolder('granted');
-          return;
-        }
-        setFolder(permission === 'denied' ? 'denied' : 'needs-permission');
+        setFolder(folderStateOf(permission));
       })
       .catch(() => {
         if (mounted.current) setFolder('needs-permission');
       });
-  }, [runAutoExport]);
+  }, []);
 
   /* ------------------------------ the nudge --------------------------- */
 
@@ -1028,8 +1023,10 @@ export function exportOutcomeNote(
 /** Human bytes, for a size a person can compare with a disk. */
 export function formatBytes(bytes: number | null): string {
   if (bytes === null) return 'unknown';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  let value = bytes;
+  for (const unit of ['B', 'KB', 'MB']) {
+    if (value < 1024) return `${unit === 'B' ? value : value.toFixed(1)} ${unit}`;
+    value /= 1024;
+  }
+  return `${value.toFixed(1)} GB`;
 }

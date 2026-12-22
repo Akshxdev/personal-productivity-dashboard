@@ -419,6 +419,118 @@ describe('multi-device deterministic replay (ADR 0010)', () => {
     }
   });
 
+  it('does not falsely flag same-millisecond HLC events as postSeal against a legacy day_sealed without hlc', () => {
+    const db = freshDb();
+    try {
+      insertRaw(db, [
+        {
+          id: '01900000-0000-7000-8000-000000000001',
+          at: '2026-12-22T09:00:00.000Z',
+          type: 'habit_created',
+          payload: { habitId: 'h1', title: 'Read', order: 0 },
+          hlc: null,
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000002',
+          at: '2026-12-22T23:59:59.000Z',
+          type: 'day_sealed',
+          payload: { day: DAY },
+          hlc: null,
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000003',
+          at: '2026-12-22T23:59:59.000Z',
+          type: 'habit_ticked',
+          payload: { habitId: 'h1', day: DAY },
+          hlc: '2026-12-22T23:59:59.000Z-000000-dev-a',
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000004',
+          at: '2026-12-23T00:00:00.000Z',
+          type: 'habit_unticked',
+          payload: { habitId: 'h1', day: DAY },
+          hlc: '2026-12-23T00:00:00.000Z-000000-dev-a',
+        },
+      ]);
+
+      rebuildHabits(db);
+      const log = readDayLog(db, DAY, new Date('2026-12-23T01:00:00.000Z'));
+      const sameMs = log.entries.find((entry) => entry.id === '01900000-0000-7000-8000-000000000003');
+      const afterSeal = log.entries.find((entry) => entry.id === '01900000-0000-7000-8000-000000000004');
+      expect(sameMs?.postSeal).toBeUndefined();
+      expect(afterSeal?.postSeal).toBe(true);
+    } finally {
+      closeDb(db);
+    }
+  });
+
+  it('preserves HLC ordering and annotation superseding order when autoClosed notices exist', () => {
+    const db = freshDb();
+    try {
+      insertRaw(db, [
+        {
+          id: '01900000-0000-7000-8000-000000000001',
+          at: '2026-12-22T08:00:00.000Z',
+          type: 'block_created',
+          payload: { blockId: 'b1', day: DAY, startMin: 480, endMin: 540, title: 'Block A' },
+          hlc: '2026-12-22T08:00:00.000Z-000000-dev-a',
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000002',
+          at: '2026-12-22T08:00:00.000Z',
+          type: 'block_created',
+          payload: { blockId: 'b2', day: DAY, startMin: 540, endMin: 600, title: 'Block B' },
+          hlc: '2026-12-22T08:00:00.000Z-000001-dev-a',
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000003',
+          at: '2026-12-22T09:00:00.000Z',
+          type: 'session_started',
+          payload: { sessionId: 's1', blockId: 'b1', startedAt: '2026-12-22T09:00:00.000Z' },
+          hlc: '2026-12-22T09:00:00.000Z-000000-dev-a',
+        },
+        {
+          id: '01900000-0000-7000-8000-000000000004',
+          at: '2026-12-22T09:15:00.000Z',
+          type: 'session_started',
+          payload: { sessionId: 's2', blockId: 'b2', startedAt: '2026-12-22T09:15:00.000Z' },
+          hlc: '2026-12-22T09:15:00.000Z-000000-dev-b',
+        },
+        // Causally older annotation with a FASTER wall clock (09:20)
+        {
+          id: '01900000-0000-7000-8000-000000000005',
+          at: '2026-12-22T09:20:00.000Z',
+          type: 'event_annotated',
+          payload: { eventId: '01900000-0000-7000-8000-000000000001', text: 'Earlier causal note' },
+          hlc: '2026-12-22T09:16:00.000Z-000000-dev-a',
+        },
+        // Causally newer annotation with a SLOWER wall clock (09:17)
+        {
+          id: '01900000-0000-7000-8000-000000000006',
+          at: '2026-12-22T09:17:00.000Z',
+          type: 'event_annotated',
+          payload: { eventId: '01900000-0000-7000-8000-000000000001', text: 'Latest causal note' },
+          hlc: '2026-12-22T09:20:00.000Z-000001-dev-b',
+        },
+      ]);
+
+      rebuildDay(db, DAY);
+      rebuildSessions(db);
+      const log = readDayLog(db, DAY, new Date('2026-12-22T12:00:00.000Z'));
+      expect(log.entries.some((entry) => entry.type === 'session_auto_closed')).toBe(true);
+
+      const blockEntry = log.entries.find((entry) => entry.id === '01900000-0000-7000-8000-000000000001');
+      expect(blockEntry?.annotation?.text).toBe('Latest causal note');
+
+      const earlierIdx = log.entries.findIndex((entry) => entry.id === '01900000-0000-7000-8000-000000000005');
+      const newerIdx = log.entries.findIndex((entry) => entry.id === '01900000-0000-7000-8000-000000000006');
+      expect(earlierIdx).toBeGreaterThan(-1);
+      expect(newerIdx).toBeGreaterThan(earlierIdx);
+    } finally {
+      closeDb(db);
+    }
+  });
+
   it('folds real checkbox toggles into note Markdown via note_written with baseUpdatedAt', () => {
     const db = freshDb();
     try {

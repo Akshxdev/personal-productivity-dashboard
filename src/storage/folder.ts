@@ -171,32 +171,30 @@ export async function saveFolderHandle(handle: BackupDirectoryHandle): Promise<b
   return true;
 }
 
-/** What the browser currently allows without asking again. */
-export async function folderPermission(
+async function checkPermission(
   handle: BackupDirectoryHandle,
+  method: 'queryPermission' | 'requestPermission',
+  fallback: Permission,
 ): Promise<Permission> {
-  if (typeof handle.queryPermission !== 'function') return 'granted';
+  const fn = handle[method];
+  if (typeof fn !== 'function') return 'granted';
   try {
-    return await handle.queryPermission({ mode: 'readwrite' });
+    return await fn.call(handle, { mode: 'readwrite' });
   } catch {
-    return 'prompt';
+    return fallback;
   }
 }
+
+/** What the browser currently allows without asking again. */
+export const folderPermission = (handle: BackupDirectoryHandle): Promise<Permission> =>
+  checkPermission(handle, 'queryPermission', 'prompt');
 
 /**
  * Ask again, from a click. Browsers only allow this inside a user gesture,
  * which is why the shell has a button and not a timer.
  */
-export async function requestFolderPermission(
-  handle: BackupDirectoryHandle,
-): Promise<Permission> {
-  if (typeof handle.requestPermission !== 'function') return 'granted';
-  try {
-    return await handle.requestPermission({ mode: 'readwrite' });
-  } catch {
-    return 'denied';
-  }
-}
+export const requestFolderPermission = (handle: BackupDirectoryHandle): Promise<Permission> =>
+  checkPermission(handle, 'requestPermission', 'denied');
 
 /**
  * The directory is async-iterable in Chromium, but the DOM types this build

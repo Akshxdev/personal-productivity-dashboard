@@ -484,6 +484,20 @@ export function startWorker(
           post({ type: 'result', requestId: request.requestId, value: status })
           return
         }
+        case 'sync-resume': {
+          if (!syncRuntime && syncState.masterSecret === null) {
+            fail(request.requestId, 'Sync is not paired on this device', running.readOnly)
+            return
+          }
+          if (!syncRuntime && syncState.deleted) {
+            fail(request.requestId, 'Remote mailbox was deleted; unlink before re-enabling sync', running.readOnly)
+            return
+          }
+          const runtime = await ensureSyncRuntime(running)
+          const value = await runtime.resume()
+          post({ type: 'result', requestId: request.requestId, value })
+          return
+        }
         case 'sync-unlink': {
           if (syncRuntime) {
             const value = await syncRuntime.unlink()

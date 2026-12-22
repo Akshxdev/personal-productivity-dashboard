@@ -3,6 +3,7 @@ import { Engine } from '../engine/engine'
 import { startWorker, type WorkerScope } from '../engine/worker'
 import type { EngineRequest, EngineResponse } from '../engine/protocol'
 import { MemorySyncStore } from '../engine/sync/store'
+import { SyncRuntime } from '../engine/sync/runtime'
 import { buildPairingLink, fromBase64Url } from '../engine/sync/crypto'
 import { disableWebMcpBridge, enableWebMcpBridge, WEBMCP_OPT_IN_KEY, writeWebMcpOptIn } from '../src/webmcp'
 import type {
@@ -829,5 +830,305 @@ describe('sync engine: disable, unlink, fresh deviceId & bounded backoff', () =>
     const afterWipeStatus = await dev.call<SyncStatusSnapshot>({ type: 'sync-status' })
     expect(afterWipeStatus.deviceId).not.toBe(beforeWipeDeviceId)
     expect((await syncStore.load())?.deviceId).toBe(afterWipeStatus.deviceId)
+  })
+})
+
+describe('sync engine: review regressions', () => {
+  it('leaves pulledCursor unchanged when mergeEvents fails so retry delivers all events', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Must not be skipped' },
+    })
+    await devA.call({ type: 'sync-now' })
+
+    const storeB = createStore()
+    const syncStoreB = new MemorySyncStore()
+    const engineB = track(
+      await Engine.boot({
+        journal: new MemoryJournal(storeB),
+        locks,
+        clock: () => FIXED_NOW,
+        makeId,
+        checkpointIdleMs: 0,
+      }),
+    )
+
+    const realMerge = engineB.mergeEvents.bind(engineB)
+    let failOnce = true
+    vi.spyOn(engineB, 'mergeEvents').mockImplementation(async (envelopes) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('simulated local merge failure')
+      }
+      return realMerge(envelopes)
+    })
+
+    const runtimeB = new SyncRuntime(
+      {
+        engine: engineB,
+        store: syncStoreB,
+        emitStatus: () => undefined,
+        fetch: relay.fetch,
+        createWebSocket: relay.createWebSocket,
+        relayBaseUrl: `${relay.origin}/api/sync`,
+        now: () => FIXED_NOW,
+        debounceMs: 60_000,
+      },
+      (await syncStoreB.load()) ?? {
+        version: 1,
+        enabled: false,
+        deleted: false,
+        masterSecret: null,
+        mailboxId: null,
+        deviceId: engineB.deviceId,
+        lastPushedSeq: 0,
+        chunkSeq: 0,
+        watermark: { serverCursor: 0, peers: {} },
+        pulledCursor: 0,
+        inFlightChunk: null,
+        syncedEventIds: [],
+        pendingCount: 0,
+        lastSyncedAt: null,
+        lastError: null,
+        rollbackReasons: [],
+      },
+    )
+    try {
+      const first = await runtimeB.pairWithSecret(enabled.masterSecretB64Url)
+      expect(first.status.state).toBe('error')
+      const afterFail = await syncStoreB.load()
+      expect(afterFail?.pulledCursor).toBe(0)
+      expect(afterFail?.watermark.serverCursor).toBe(0)
+
+      const second = await runtimeB.syncNow()
+      expect(second.state).toBe('synced')
+      expect(second.cursor).toBe(1)
+      expect(storeB.bySeq.size).toBe(1)
+    } finally {
+      runtimeB.close()
+    }
+  })
+
+  it('does not skip a mid-push local write when pushAll finishes', async () => {
+    const relay = new FakeRelayHub()
+    const storeA = createStore()
+    const syncStoreA = new MemorySyncStore()
+    const engineA = track(
+      await Engine.boot({
+        journal: new MemoryJournal(storeA),
+        locks,
+        clock: () => FIXED_NOW,
+        makeId,
+        checkpointIdleMs: 0,
+      }),
+    )
+    const runtimeA = new SyncRuntime(
+      {
+        engine: engineA,
+        store: syncStoreA,
+        emitStatus: () => undefined,
+        fetch: relay.fetch,
+        // Omit live WS echo so this test isolates a single pushAll() cycle deterministically.
+        createWebSocket: () => ({
+          readyState: 1,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+          send: () => undefined,
+          close: () => undefined,
+        }),
+        relayBaseUrl: `${relay.origin}/api/sync`,
+        now: () => FIXED_NOW,
+        debounceMs: 60_000,
+      },
+      {
+        version: 1,
+        enabled: false,
+        deleted: false,
+        masterSecret: null,
+        mailboxId: null,
+        deviceId: engineA.deviceId,
+        lastPushedSeq: 0,
+        chunkSeq: 0,
+        watermark: { serverCursor: 0, peers: {} },
+        pulledCursor: 0,
+        inFlightChunk: null,
+        syncedEventIds: [],
+        pendingCount: 0,
+        lastSyncedAt: null,
+        lastError: null,
+        rollbackReasons: [],
+      },
+    )
+
+    try {
+      const enabled = await runtimeA.enableNew()
+      await engineA.appendMany([
+        {
+          id: '01900000-0000-7000-8000-000000000101',
+          ts: new Date(FIXED_NOW).toISOString(),
+          kind: 'block.created',
+          payload: { dayKey: '2026-12-10', blockId: 'b1', startMin: 540, endMin: 600, title: 'Batch 1' },
+          schema: 1,
+        },
+      ])
+
+      let injected = false
+      relay.interceptFetch = async (req, next) => {
+        const res = await next()
+        if (!injected && req.method === 'POST') {
+          injected = true
+          // Commit a new write AFTER batch 1 was exported and POSTed, BEFORE pushAll finishes.
+          await engineA.appendMany([
+            {
+              id: '01900000-0000-7000-8000-000000000102',
+              ts: new Date(FIXED_NOW + 1000).toISOString(),
+              kind: 'block.created',
+              payload: { dayKey: '2026-12-10', blockId: 'b2', startMin: 600, endMin: 660, title: 'Mid-push write' },
+              schema: 1,
+            },
+          ])
+        }
+        return res
+      }
+
+      const afterFirst = await runtimeA.syncNow()
+      relay.interceptFetch = null
+
+      const midState = await syncStoreA.load()
+      expect(midState?.lastPushedSeq).toBe(1)
+      expect(afterFirst.pendingCount).toBe(1)
+
+      const afterSecond = await runtimeA.syncNow()
+      expect(afterSecond.pendingCount).toBe(0)
+      expect((await syncStoreA.load())?.lastPushedSeq).toBe(2)
+
+      const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+      const pairedB = await devB.call<SyncPairResult>({ type: 'sync-pair', secret: enabled.masterSecretB64Url })
+      expect(pairedB.merged).toBe(2)
+    } finally {
+      runtimeA.close()
+    }
+  })
+
+  it('does not trigger rollback-warning on 200 duplicate retry after a concurrent peer push', async () => {
+    const relay = new FakeRelayHub()
+    const syncStoreA = new MemorySyncStore()
+    const devA = await bootWorkerRig({ relay, syncStore: syncStoreA, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devB.call<SyncPairResult>({ type: 'sync-pair', secret: enabled.masterSecretB64Url })
+
+    // A uploads chunk 1 (committed at cursor 1), but response is dropped
+    relay.dropNextPostResponse = true
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'A chunk 1' },
+    })
+    const offlineA = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(offlineA.state).toBe('offline')
+
+    // Peer B pushes cursor 2 before A retries chunk 1
+    await devB.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 600, endMin: 660, title: 'B chunk 2' },
+    })
+    await devB.call({ type: 'sync-now' })
+
+    // A syncs again: pulls cursor 2 (watermark -> 2), then retries chunk 1 (200 duplicate, cursor: 1, latestCursor: 2)
+    const syncedA = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(syncedA.state).toBe('synced')
+    expect(syncedA.rollbackReasons).toEqual([])
+    expect(syncedA.cursor).toBe(2)
+
+    const duplicatePost = relay.fetchCalls.filter((c) => c.method === 'POST' && c.status === 200)
+    expect(duplicatePost.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('does not let an in-flight pull/push clobber unlink() or pairWithSecret()', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Pending remote' },
+    })
+    await devA.call({ type: 'sync-now' })
+
+    let releaseFetch!: () => void
+    const fetchStarted = new Promise<void>((resolve) => {
+      relay.interceptFetch = async (_req, next) => {
+        resolve()
+        await new Promise<void>((done) => {
+          releaseFetch = done
+        })
+        return next()
+      }
+    })
+
+    const staleSync = devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    await fetchStarted
+
+    const unlinked = await devA.call<SyncStatusSnapshot>({ type: 'sync-unlink' })
+    expect(unlinked.paired).toBe(false)
+    expect(unlinked.mailboxId).toBeNull()
+
+    releaseFetch()
+    await staleSync
+    await sleep(20)
+
+    const after = await devA.call<SyncStatusSnapshot>({ type: 'sync-status' })
+    expect(after.state).toBe('off')
+    expect(after.paired).toBe(false)
+    expect(after.mailboxId).toBeNull()
+    expect(enabled.mailboxId).toBeTruthy()
+  })
+
+  it('resume preserves deviceId, watermark, chunkSeq and avoids re-uploading old events', async () => {
+    const relay = new FakeRelayHub()
+    const syncStore = new MemorySyncStore()
+    const dev = await bootWorkerRig({ relay, syncStore, debounceMs: 60_000 })
+
+    await dev.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Before pause' },
+    })
+    const enabled = await dev.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const beforeDisable = await syncStore.load()
+    expect(beforeDisable?.chunkSeq).toBe(1)
+    expect(beforeDisable?.watermark.serverCursor).toBe(1)
+
+    await dev.call({ type: 'sync-disable' })
+    relay.resetCallLog()
+
+    const resumed = await dev.call<SyncStatusSnapshot>({ type: 'sync-resume' })
+    expect(resumed.state).toBe('synced')
+    expect(resumed.enabled).toBe(true)
+    expect(resumed.deviceId).toBe(enabled.status.deviceId)
+    expect(resumed.cursor).toBe(1)
+
+    const afterResume = await syncStore.load()
+    expect(afterResume?.chunkSeq).toBe(1)
+    expect(afterResume?.watermark.serverCursor).toBe(1)
+    expect(relay.fetchCalls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
+    // Unpaired device refuses sync-resume cleanly
+    const unpaired = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await expect(unpaired.call({ type: 'sync-resume' })).rejects.toThrow(/not paired/i)
   })
 })

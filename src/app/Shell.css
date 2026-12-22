@@ -1862,6 +1862,7 @@
   background: var(--ui-action);
 }
 
+.shell-guide-trigger,
 .shell-sync-trigger {
   text-decoration: none;
 }
