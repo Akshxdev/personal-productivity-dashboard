@@ -58,6 +58,7 @@ export interface SyncStatusSnapshot {
   readonly lastError: string | null
   readonly rollbackReasons: readonly SyncRollbackReason[]
   readonly deleted: boolean
+  readonly removedByPeer?: boolean
 }
 
 export interface SyncSecretsExport {
@@ -84,4 +85,12 @@ export interface SyncPairResult {
 export interface SyncDeleteRemoteResult {
   readonly remoteDeleted: boolean
   readonly status: SyncStatusSnapshot
+}
+
+export interface SyncRotateKeyResult {
+  readonly status: SyncStatusSnapshot
+  readonly mailboxId: string
+  readonly recoveryPhrase: string
+  readonly masterSecretB64Url: string
+  readonly oldMailboxDeleted: boolean
 }

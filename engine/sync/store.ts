@@ -51,6 +51,8 @@ export interface PersistedSyncState {
   readonly version: 1
   readonly enabled: boolean
   readonly deleted: boolean
+  /** True after a paired peer removes this device via `device_remove`. */
+  readonly removedByPeer: boolean
   /** 32-byte CSPRNG Sync Key. Never written to events.jsonl or .zip backups. */
   readonly masterSecret: Uint8Array | null
   /** Derived opaque mailbox identifier cached for offline status display. */
@@ -121,6 +123,7 @@ export function createDefaultSyncState(
     version: 1,
     enabled: false,
     deleted: false,
+    removedByPeer: false,
     masterSecret: null,
     mailboxId: null,
     deviceId,
@@ -349,6 +352,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     version: 1,
     enabled: record.enabled === true && masterSecret !== null,
     deleted: record.deleted === true,
+    removedByPeer: record.removedByPeer === true,
     masterSecret,
     mailboxId: typeof record.mailboxId === 'string' && record.mailboxId.length > 0 ? record.mailboxId : null,
     deviceId,

@@ -82,6 +82,7 @@ function offStatusOf(state: PersistedSyncState): SyncStatusSnapshot {
     lastError: state.lastError,
     rollbackReasons: state.rollbackReasons.map((r) => ({ ...r })),
     deleted: state.deleted,
+    ...(state.removedByPeer ? { removedByPeer: true } : {}),
   }
 }
 
@@ -95,6 +96,19 @@ async function resolveDefaultSyncStore(): Promise<SyncStore> {
 
 function isSyncRequest(request: EngineRequest): boolean {
   return request.type.startsWith('sync-')
+}
+
+function syncControlRejection(
+  state: PersistedSyncState,
+  action: 'remove' | 'rotate',
+): string | null {
+  if (state.deleted) {
+    return action === 'remove'
+      ? 'Remote mailbox was deleted; unlink before removing devices'
+      : 'Remote mailbox was deleted; unlink before rotating your Sync Key'
+  }
+  if (state.masterSecret === null) return 'Sync is not paired on this device'
+  return null
 }
 
 function messageOf(error: unknown): string {
@@ -357,6 +371,7 @@ export function startWorker(
             await persistSyncState({
               ...syncState,
               deviceId: freshDeviceId,
+              removedByPeer: false,
               lastPushedSeq: 0,
               chunkSeq: 0,
               inFlightChunk: null,
@@ -556,6 +571,32 @@ export function startWorker(
           const status = offStatusOf(syncState)
           emitSyncStatus(status)
           post({ type: 'result', requestId: request.requestId, value: status })
+          return
+        }
+        case 'sync-remove-device': {
+          if (!syncRuntime) {
+            const rejection = syncControlRejection(syncState, 'remove')
+            if (rejection !== null) {
+              fail(request.requestId, rejection, running.readOnly)
+              return
+            }
+          }
+          const runtime = await ensureSyncRuntime(running)
+          const value = await runtime.removeDevice(request.targetDeviceId)
+          post({ type: 'result', requestId: request.requestId, value })
+          return
+        }
+        case 'sync-rotate-key': {
+          if (!syncRuntime) {
+            const rejection = syncControlRejection(syncState, 'rotate')
+            if (rejection !== null) {
+              fail(request.requestId, rejection, running.readOnly)
+              return
+            }
+          }
+          const runtime = await ensureSyncRuntime(running)
+          const value = await runtime.rotateKey()
+          post({ type: 'result', requestId: request.requestId, value })
           return
         }
         case 'sync-delete-remote-and-unlink': {
