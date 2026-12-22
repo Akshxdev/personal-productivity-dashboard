@@ -2,12 +2,15 @@ import {
   SUPPORTED_SCHEMA,
   assertEventInput,
   assertEventRow,
-  assertSyncEnvelope,
   eventRow,
+} from '../core/events'
+import type { EventInput, EventRow } from '../core/events'
+import {
+  assertSyncEnvelope,
   extractHlc,
   toSyncEnvelope,
-} from '../core/events'
-import type { EventInput, EventRow, SyncEnvelope } from '../core/events'
+} from '../core/sync-envelope'
+import type { SyncEnvelope } from '../core/sync-envelope'
 import {
   compareEventOrder,
   createHlc,

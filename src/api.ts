@@ -121,6 +121,7 @@ function listenTo(port: EngineWorkerPort): void {
       requestId?: unknown;
       status?: unknown;
       body?: unknown;
+      value?: unknown;
       error?: unknown;
     };
     if (!message || typeof message !== 'object') return;
@@ -130,7 +131,7 @@ function listenTo(port: EngineWorkerPort): void {
     if (message.type === 'fatal') {
       failPort(
         port,
-        typeof message.error === 'string' ? message.error : 'the data worker could not start',
+        isStr(message.error) ? message.error : 'the data worker could not start',
       );
       return;
     }
@@ -149,9 +150,15 @@ function listenTo(port: EngineWorkerPort): void {
       });
       return;
     }
+    if (message.type === 'result' && 'value' in message) {
+      call.cleanup();
+      const value = message.value;
+      call.resolve({ ok: true, status: 200, json: async () => value });
+      return;
+    }
     if (message.type === 'error') {
       call.cleanup();
-      const error = typeof message.error === 'string' ? message.error : 'the data worker failed';
+      const error = isStr(message.error) ? message.error : 'the data worker failed';
       call.reject(new DayRequestError(error, null, error));
     }
   });
@@ -227,7 +234,7 @@ function askWorker(
     }
 
     let body: unknown;
-    if (typeof init.body === 'string') {
+    if (isStr(init.body)) {
       try {
         body = JSON.parse(init.body);
       } catch {
@@ -247,6 +254,47 @@ function askWorker(
         path,
         ...(body !== undefined ? { body } : {}),
       });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+export function askWorkerMessage<T>(
+  port: EngineWorkerPort,
+  payload: Record<string, unknown>,
+  timeoutMs: number = 15_000,
+): Promise<T> {
+  listenTo(port);
+  const deadReason = deadPorts.get(port);
+  if (deadReason !== undefined) {
+    return Promise.reject(new DayRequestError(deadReason, null, deadReason));
+  }
+  const requestId = `w-${nextRequestId++}`;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            cleanup();
+            reject(new Error(WORKER_TIMEOUT_MESSAGE));
+          }, timeoutMs)
+        : null;
+    const cleanup = (): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      pendingCalls.delete(requestId);
+    };
+    pendingCalls.set(requestId, {
+      port,
+      resolve: (answer) => void answer.json().then((v) => resolve(v as T), reject),
+      reject,
+      cleanup,
+    });
+    try {
+      port.postMessage({ ...payload, requestId });
     } catch (error) {
       cleanup();
       reject(error);
@@ -926,6 +974,7 @@ export function isRefused(error: unknown): boolean {
   );
 }
 
+const isStr = (v: unknown): v is string => typeof v === 'string';
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -935,7 +984,7 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 function isOutcome(value: unknown): value is Outcome {
-  return typeof value === 'string' && (OUTCOMES as readonly string[]).includes(value);
+  return isStr(value) && (OUTCOMES as readonly string[]).includes(value);
 }
 
 function clampCoverage(value: number): number {
@@ -963,7 +1012,7 @@ function parseBlock(value: unknown): DayBlock | null {
   return {
     id,
     taskId,
-    ideaId: typeof ideaId === 'string' ? ideaId : null,
+    ideaId: isStr(ideaId) ? ideaId : null,
     day,
     startMin,
     endMin,
@@ -1263,35 +1312,19 @@ export function parseListedNotePayload(value: unknown): ListedNote | null {
   return { id, date, title, markdown, createdAt, updatedAt };
 }
 
-export async function fetchDay(
+export function fetchDay(
   date: string,
   options: FetchDayOptions = {},
 ): Promise<DayPayload> {
-  const timeoutMs = readTimeoutMs(options.timeoutMs);
-  const timeout = AbortSignal.timeout(timeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-
-  const response = await call(`${SERVICE_BASE}/api/day/${encodeURIComponent(date)}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-    signal,
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseDayPayload(await response.json());
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed day payload');
-  }
-
-  return payload;
+  return requestJson(
+    `${SERVICE_BASE}/api/day/${enc(date)}`,
+    'GET',
+    undefined,
+    { ...options, timeoutMs: readTimeoutMs(options.timeoutMs) },
+    parseDayPayload,
+    'day payload',
+    false,
+  );
 }
 
 /**
@@ -1306,14 +1339,14 @@ async function readServiceJson(response: ServiceAnswer, what: string): Promise<u
   try {
     return await response.json();
   } catch {
-    throw new DayRequestError(`Service answered with a malformed ${what}`);
+    throw errOf(`Service answered with a malformed ${what}`);
   }
 }
 
 async function readErrorDetail(response: ServiceAnswer): Promise<string | null> {
   try {
     const body: unknown = await response.json();
-    if (isRecord(body) && typeof body.detail === 'string') return body.detail;
+    if (isRecord(body) && isStr(body.detail)) return body.detail;
   } catch {
     // No usable detail; the status is still the fact that matters.
   }
@@ -1338,10 +1371,10 @@ async function readErrorBody(
       return { detail: null, prompt: null, blockCount: null, code: null };
     }
     return {
-      detail: typeof body.detail === 'string' ? body.detail : null,
+      detail: isStr(body.detail) ? body.detail : null,
       prompt: parseInterruptionPrompt(body.prompt),
       blockCount: isFiniteNumber(body.blockCount) ? body.blockCount : null,
-      code: typeof body.error === 'string' ? body.error : null,
+      code: isStr(body.error) ? body.error : null,
     };
   } catch {
     return { detail: null, prompt: null, blockCount: null, code: null };
@@ -1359,44 +1392,30 @@ export interface SetDayOffResult extends DayPayload {
   movedToBacklog: number;
 }
 
-export async function setDayOff(
+export function setDayOff(
   day: string,
   input: SetDayOffInput,
   options: FetchDayOptions = {},
 ): Promise<SetDayOffResult> {
-  const response = await call(
-    `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/off`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
+  return requestJson(
+    `${SERVICE_BASE}/api/day/${enc(day)}/off`,
+    'POST',
+    input,
+    options,
+    (body) => {
+      const payload = parseDayPayload(body);
+      return payload
+        ? {
+            ...payload,
+            movedToBacklog:
+              isRecord(body) && isFiniteNumber(body.movedToBacklog) ? body.movedToBacklog : 0,
+          }
+        : null;
     },
+    'off-day result',
+    true,
+    true,
   );
-
-  if (!response.ok) {
-    const failure = await readErrorBody(response);
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      failure.detail,
-      failure.prompt,
-      failure.blockCount,
-      failure.code,
-    );
-  }
-
-  const body = await readServiceJson(response, 'off-day result');
-  const payload = parseDayPayload(body);
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed off-day result');
-  }
-  return {
-    ...payload,
-    movedToBacklog:
-      isRecord(body) && isFiniteNumber(body.movedToBacklog) ? body.movedToBacklog : 0,
-  };
 }
 
 /**
@@ -1421,33 +1440,64 @@ function signalFor(
   return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 }
 
-async function requestBlock(
+const enc = encodeURIComponent;
+const ACCEPT_JSON = { Accept: 'application/json' };
+const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
+const errOf = (m: string, st?: number | null, d?: string | null) => new DayRequestError(m, st, d);
+const badStatus = (
+  status: number,
+  detail?: string | null,
+  prompt?: InterruptionPrompt | null,
+  blockCount?: number | null,
+  code?: string | null,
+) => new DayRequestError(`Service answered ${status}`, status, detail, prompt, blockCount, code);
+const malformed = (what: string): DayRequestError =>
+  new DayRequestError(`Service answered with a malformed ${what}`);
+
+async function requestOk(
   url: string,
-  method: 'POST' | 'PATCH',
-  body: NewBlockInput | BlockPatch,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  body: unknown,
   options: FetchDayOptions,
-): Promise<DayBlock> {
+  fullError = false,
+): Promise<ServiceAnswer> {
   const response = await call(url, {
     method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: body === undefined && method === 'GET' ? ACCEPT_JSON : JSON_HEADERS,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: 'no-store',
-    signal: signalFor(options, 'write'),
+    ...(options.keepalive ? { keepalive: true } : {}),
+    signal: signalFor(options, method === 'GET' ? 'read' : 'write'),
   });
-
   if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
+    if (fullError) {
+      const failure = await readErrorBody(response);
+      throw badStatus(response.status, failure.detail, failure.prompt, failure.blockCount, failure.code);
+    }
+    throw badStatus(response.status, await readErrorDetail(response));
   }
+  return response;
+}
 
-  const block = parseBlock(await response.json());
-  if (!block) {
-    throw new DayRequestError('Service answered with a malformed block');
-  }
-  return block;
+async function requestJson<T>(
+  url: string,
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  body: unknown,
+  options: FetchDayOptions,
+  parse: (value: unknown) => T | null,
+  label: string,
+  safeJson: boolean,
+  fullError = false,
+): Promise<T> {
+  const response = await requestOk(url, method, body, options, fullError);
+  const raw = safeJson ? await readServiceJson(response, label) : await response.json();
+  const parsed = parse(raw);
+  if (!parsed) throw malformed(label);
+  return parsed;
+}
+
+function requestBlock(url: string, method: 'POST' | 'PATCH', body: NewBlockInput | BlockPatch, options: FetchDayOptions): Promise<DayBlock> {
+  return requestJson(url, method, body, options, parseBlock, 'block', false);
 }
 
 /** Create a block. The service writes block_created and returns the projection. */
@@ -1465,7 +1515,7 @@ export function patchBlock(
   options: FetchDayOptions = {},
 ): Promise<DayBlock> {
   return requestBlock(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}`,
+    `${SERVICE_BASE}/api/blocks/${enc(id)}`,
     'PATCH',
     patch,
     options,
@@ -1479,33 +1529,8 @@ export function patchBlock(
  * snapshot. A running block is refused (409) rather than removed under its
  * session.
  */
-export async function removeBlock(
-  id: string,
-  options: FetchDayOptions = {},
-): Promise<DayBlock> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}`,
-    {
-      method: 'DELETE',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const block = parseBlock(await response.json());
-  if (!block) {
-    throw new DayRequestError('Service answered with a malformed removed block');
-  }
-  return block;
+export function removeBlock(id: string, options: FetchDayOptions = {}): Promise<DayBlock> {
+  return requestJson(`${SERVICE_BASE}/api/blocks/${enc(id)}`, 'DELETE', undefined, options, parseBlock, 'removed block', false);
 }
 
 /**
@@ -1513,93 +1538,21 @@ export async function removeBlock(
  * snapshot and puts the projection row back; the answer is the restored
  * block with its derived facts.
  */
-export async function restoreBlock(
-  id: string,
-  options: FetchDayOptions = {},
-): Promise<DayBlock> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/restore`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const block = parseBlock(await response.json());
-  if (!block) {
-    throw new DayRequestError('Service answered with a malformed restored block');
-  }
-  return block;
+export function restoreBlock(id: string, options: FetchDayOptions = {}): Promise<DayBlock> {
+  return requestJson(`${SERVICE_BASE}/api/blocks/${enc(id)}/restore`, 'POST', undefined, options, parseBlock, 'restored block', false);
 }
 
 /**
  * Duplicate a block. The service appends a fresh `block_created` with a new
  * id and the same day, window and title; the answer is the new block.
  */
-export async function duplicateBlock(
-  id: string,
-  options: FetchDayOptions = {},
-): Promise<DayBlock> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/duplicate`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const block = parseBlock(await response.json());
-  if (!block) {
-    throw new DayRequestError('Service answered with a malformed duplicated block');
-  }
-  return block;
+export function duplicateBlock(id: string, options: FetchDayOptions = {}): Promise<DayBlock> {
+  return requestJson(`${SERVICE_BASE}/api/blocks/${enc(id)}/duplicate`, 'POST', undefined, options, parseBlock, 'duplicated block', false);
 }
 
 /** Read the week that contains `date`; the answer is always Monday to Sunday. */
-export async function fetchWeek(
-  date: string,
-  options: FetchDayOptions = {},
-): Promise<WeekPayload> {
-  const response = await call(`${SERVICE_BASE}/api/week/${encodeURIComponent(date)}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-    signal: signalFor(options),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseWeekPayload(await readServiceJson(response, 'week payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed week payload');
-  }
-  return payload;
+export function fetchWeek(date: string, options: FetchDayOptions = {}): Promise<WeekPayload> {
+  return requestJson(`${SERVICE_BASE}/api/week/${enc(date)}`, 'GET', undefined, options, parseWeekPayload, 'week payload', true);
 }
 
 /**
@@ -1626,7 +1579,7 @@ export function parseMonthPayload(value: unknown): MonthPayload | null {
   const firstRecordedDay =
     value.firstRecordedDay === null || value.firstRecordedDay === undefined
       ? null
-      : typeof value.firstRecordedDay === 'string'
+      : isStr(value.firstRecordedDay)
         ? value.firstRecordedDay
         : undefined;
   if (firstRecordedDay === undefined) return null;
@@ -1673,151 +1626,84 @@ export function parseMonthPayload(value: unknown): MonthPayload | null {
 }
 
 /** Read the month that contains `dayKey`; the answer is whole weeks around it. */
-export async function fetchMonth(
+export function fetchMonth(
   dayKey: string,
   options: FetchDayOptions = {},
 ): Promise<MonthPayload> {
-  const response = await call(`${SERVICE_BASE}/api/month/${encodeURIComponent(dayKey)}`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-    signal: signalFor(options),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseMonthPayload(await readServiceJson(response, 'month payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed month payload');
-  }
-  return payload;
+  return requestJson(
+    `${SERVICE_BASE}/api/month/${enc(dayKey)}`,
+    'GET',
+    undefined,
+    options,
+    parseMonthPayload,
+    'month payload',
+    true,
+  );
 }
 
 /**
  * Copy one day's plan onto another as fresh, editable blocks. The service
  * writes one `block_created` per copy and refuses a sealed or identical day.
  */
-export async function copyDayPlan(
+export function copyDayPlan(
   from: string,
   to: string,
   options: FetchDayOptions = {},
 ): Promise<CopyDayResult> {
-  const response = await call(
-    `${SERVICE_BASE}/api/day/${encodeURIComponent(from)}/copy`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to }),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
+  return requestJson(
+    `${SERVICE_BASE}/api/day/${enc(from)}/copy`,
+    'POST',
+    { to },
+    options,
+    (body) => {
+      if (
+        !isRecord(body) ||
+        !Array.isArray(body.blocks) ||
+        typeof body.from !== 'string' ||
+        typeof body.day !== 'string' ||
+        !isFiniteNumber(body.copied)
+      ) {
+        return null;
+      }
+      const blocks: DayBlock[] = [];
+      for (const entry of body.blocks) {
+        const block = parseBlock(entry);
+        if (!block) return null;
+        blocks.push(block);
+      }
+      return { from: body.from, day: body.day, blocks, copied: body.copied };
     },
+    'copy result',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const body = await readServiceJson(response, 'copy result');
-  if (!isRecord(body) || !Array.isArray(body.blocks)) {
-    throw new DayRequestError('Service answered with a malformed copy result');
-  }
-  if (
-    typeof body.from !== 'string' ||
-    typeof body.day !== 'string' ||
-    !isFiniteNumber(body.copied)
-  ) {
-    throw new DayRequestError('Service answered with a malformed copy result');
-  }
-
-  const blocks: DayBlock[] = [];
-  for (const entry of body.blocks) {
-    const block = parseBlock(entry);
-    if (!block) {
-      throw new DayRequestError('Service answered with a malformed copy result');
-    }
-    blocks.push(block);
-  }
-
-  return { from: body.from, day: body.day, blocks, copied: body.copied };
 }
 
 /**
  * Move one block to another day, keeping its window. The service records the
  * move as `block_moved` on both days it touches.
  */
-export async function moveBlockToDay(
+export function moveBlockToDay(
   id: string,
   day: string,
   options: FetchDayOptions = {},
 ): Promise<DayBlock> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/move`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ day }),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
+  return requestJson(
+    `${SERVICE_BASE}/api/blocks/${enc(id)}/move`,
+    'POST',
+    { day },
+    options,
+    parseBlock,
+    'moved block',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const block = parseBlock(await readServiceJson(response, 'moved block'));
-  if (!block) {
-    throw new DayRequestError('Service answered with a malformed moved block');
-  }
-  return block;
 }
 
 /**
  * A session write answers with the day it belongs to, so the page re-renders
  * from the service's derived state instead of its own guess.
  */
-async function requestSession(
-  id: string,
-  action: 'start' | 'stop',
-  options: FetchDayOptions,
-): Promise<DayPayload> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/${action}`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseDayPayload(await response.json());
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed day payload');
-  }
-  return payload;
+function requestSession(id: string, action: 'start' | 'stop', options: FetchDayOptions): Promise<DayPayload> {
+  return requestJson(`${SERVICE_BASE}/api/blocks/${enc(id)}/${action}`, 'POST', undefined, options, parseDayPayload, 'day payload', false);
 }
 
 /** Start a block. The service writes session_started. */
@@ -1905,7 +1791,7 @@ export function parseIdea(value: unknown): Idea | null {
     // as 0 keeps the cached list readable until the next confirmed read.
     qOrder: isFiniteNumber(qOrder) ? qOrder : 0,
     tags: parsedTags,
-    dropReason: typeof dropReason === 'string' ? dropReason : null,
+    dropReason: isStr(dropReason) ? dropReason : null,
     createdAt,
     updatedAt,
     droppedAt,
@@ -2065,54 +1951,12 @@ function parsePickResult(value: unknown): PickIdeaResult | null {
 }
 
 /** Read every idea, dropped ones included. The panel sorts them for display. */
-export async function fetchIdeas(options: FetchDayOptions = {}): Promise<IdeasPayload> {
-  const response = await call(`${SERVICE_BASE}/api/ideas`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-    signal: signalFor(options),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseIdeasPayload(await readServiceJson(response, 'ideas payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed ideas payload');
-  }
-  return payload;
+export function fetchIdeas(options: FetchDayOptions = {}): Promise<IdeasPayload> {
+  return requestJson(`${SERVICE_BASE}/api/ideas`, 'GET', undefined, options, parseIdeasPayload, 'ideas payload', true);
 }
 
-async function requestIdea(
-  url: string,
-  method: 'POST' | 'PATCH',
-  body: NewIdeaInput | IdeaPatch,
-  options: FetchDayOptions,
-): Promise<Idea> {
-  const response = await call(url, {
-    method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const idea = parseIdea(await readServiceJson(response, 'idea'));
-  if (!idea) throw new DayRequestError('Service answered with a malformed idea');
-  return idea;
+function requestIdea(url: string, method: 'POST' | 'PATCH', body: NewIdeaInput | IdeaPatch, options: FetchDayOptions): Promise<Idea> {
+  return requestJson(url, method, body, options, parseIdea, 'idea', true);
 }
 
 /** Create an idea. The service writes idea_created and returns the projection. */
@@ -2130,7 +1974,7 @@ export function patchIdea(
   options: FetchDayOptions = {},
 ): Promise<Idea> {
   return requestIdea(
-    `${SERVICE_BASE}/api/ideas/${encodeURIComponent(id)}`,
+    `${SERVICE_BASE}/api/ideas/${enc(id)}`,
     'PATCH',
     patch,
     options,
@@ -2141,66 +1985,16 @@ export function patchIdea(
  * Move an idea in the queue. The body carries the whole queue in order, so a
  * move is one write; the answer is the re-read list in its new order.
  */
-export async function reorderIdeas(
-  input: ReorderIdeasInput,
-  options: FetchDayOptions = {},
-): Promise<IdeasPayload> {
-  const response = await call(`${SERVICE_BASE}/api/ideas/reorder`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseIdeasPayload(await readServiceJson(response, 'ideas payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed ideas payload');
-  }
-  return payload;
+export function reorderIdeas(input: ReorderIdeasInput, options: FetchDayOptions = {}): Promise<IdeasPayload> {
+  return requestJson(`${SERVICE_BASE}/api/ideas/reorder`, 'POST', input, options, parseIdeasPayload, 'ideas payload', true);
 }
 
 /**
  * Pick an open idea into a day as a candidate block. Without `startMin` the
  * service chooses the first free 30-minute slot from 09:00.
  */
-export async function pickIdea(
-  id: string,
-  input: PickIdeaInput,
-  options: FetchDayOptions = {},
-): Promise<PickIdeaResult> {
-  const response = await call(
-    `${SERVICE_BASE}/api/ideas/${encodeURIComponent(id)}/pick`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const result = parsePickResult(await readServiceJson(response, 'pick result'));
-  if (!result) {
-    throw new DayRequestError('Service answered with a malformed pick result');
-  }
-  return result;
+export function pickIdea(id: string, input: PickIdeaInput, options: FetchDayOptions = {}): Promise<PickIdeaResult> {
+  return requestJson(`${SERVICE_BASE}/api/ideas/${enc(id)}/pick`, 'POST', input, options, parsePickResult, 'pick result', true);
 }
 
 /**
@@ -2208,39 +2002,8 @@ export async function pickIdea(
  * with the whole note, so the drawer renders the service's state rather than
  * its own reconstruction.
  */
-async function requestNote(
-  date: string,
-  suffix: '' | '/checks',
-  init: { method: 'GET' | 'PUT' | 'POST'; body?: unknown },
-  options: FetchDayOptions,
-): Promise<DayNote> {
-  const response = await call(
-    `${SERVICE_BASE}/api/notes/${encodeURIComponent(date)}${suffix}`,
-    {
-      method: init.method,
-      headers:
-        init.body === undefined
-          ? { Accept: 'application/json' }
-          : { Accept: 'application/json', 'Content-Type': 'application/json' },
-      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-      cache: 'no-store',
-      signal: signalFor(options, init.method === 'GET' ? 'read' : 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const note = parseNotePayload(await response.json());
-  if (!note) {
-    throw new DayRequestError('Service answered with a malformed note');
-  }
-  return note;
+function requestNote(date: string, suffix: '' | '/checks', init: { method: 'GET' | 'PUT' | 'POST'; body?: unknown }, options: FetchDayOptions): Promise<DayNote> {
+  return requestJson(`${SERVICE_BASE}/api/notes/${enc(date)}${suffix}`, init.method, init.body, options, parseNotePayload, 'note', false);
 }
 
 /** Read one date's note. A date never written answers an empty, unsaved note. */
@@ -2295,39 +2058,8 @@ export function setNoteCheck(
  * One id-keyed note request. Every item route answers the whole note item,
  * so the caller renders the service's state rather than reconstructing it.
  */
-async function requestNoteItem(
-  path: string,
-  init: { method: 'GET' | 'PUT' | 'PATCH' | 'POST'; body?: unknown },
-  options: FetchDayOptions,
-): Promise<NoteItem> {
-  const response = await call(`${SERVICE_BASE}${path}`, {
-    method: init.method,
-    headers:
-      init.body === undefined
-        ? { Accept: 'application/json' }
-        : { Accept: 'application/json', 'Content-Type': 'application/json' },
-    ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    cache: 'no-store',
-    signal: signalFor(options, init.method === 'GET' ? 'read' : 'write'),
-  });
-
-  if (!response.ok) {
-    const failure = await readErrorBody(response);
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      failure.detail,
-      failure.prompt,
-      failure.blockCount,
-      failure.code,
-    );
-  }
-
-  const note = parseNoteItemPayload(await response.json());
-  if (!note) {
-    throw new DayRequestError('Service answered with a malformed note');
-  }
-  return note;
+function requestNoteItem(path: string, init: { method: 'GET' | 'PUT' | 'PATCH' | 'POST'; body?: unknown }, options: FetchDayOptions): Promise<NoteItem> {
+  return requestJson(`${SERVICE_BASE}${path}`, init.method, init.body, options, parseNoteItemPayload, 'note', false, true);
 }
 
 /** Read one note by its id. */
@@ -2335,7 +2067,7 @@ export function fetchNoteById(
   id: string,
   options: FetchDayOptions = {},
 ): Promise<NoteItem> {
-  return requestNoteItem(`/api/notes/items/${encodeURIComponent(id)}`, { method: 'GET' }, options);
+  return requestNoteItem(`/api/notes/items/${enc(id)}`, { method: 'GET' }, options);
 }
 
 /** Create a new independent note on a day. */
@@ -2345,33 +2077,16 @@ export async function createNote(
 ): Promise<NoteItem> {
   const body: Record<string, unknown> = { day: input.day, markdown: input.markdown };
   if (input.title !== undefined) body.title = input.title;
-  const response = await call(`${SERVICE_BASE}/api/notes`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    const failure = await readErrorBody(response);
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      failure.detail,
-      failure.prompt,
-      failure.blockCount,
-      failure.code,
-    );
-  }
-
-  const raw = await readServiceJson(response, 'note');
-  const candidate = isRecord(raw) && isRecord(raw.note) ? raw.note : raw;
-  const note = parseNoteItemPayload(candidate);
-  if (!note) {
-    throw new DayRequestError('Service answered with a malformed note');
-  }
-  return note;
+  return requestJson(
+    `${SERVICE_BASE}/api/notes`,
+    'POST',
+    body,
+    options,
+    (raw) => parseNoteItemPayload(isRecord(raw) && isRecord(raw.note) ? raw.note : raw),
+    'note',
+    true,
+    true,
+  );
 }
 
 /**
@@ -2385,7 +2100,7 @@ export function saveNoteById(
 ): Promise<NoteItem> {
   let body: Record<string, unknown>;
   let fetchOptions: FetchDayOptions;
-  if (typeof markdownOrInput === 'string') {
+  if (isStr(markdownOrInput)) {
     const { title, baseUpdatedAt, ...rest } = options;
     body = { markdown: markdownOrInput };
     if (title !== undefined) body.title = title;
@@ -2401,41 +2116,30 @@ export function saveNoteById(
     fetchOptions = options;
   }
   return requestNoteItem(
-    `/api/notes/items/${encodeURIComponent(id)}`,
+    `/api/notes/items/${enc(id)}`,
     { method: 'PUT', body },
     fetchOptions,
   );
 }
 
 /** Delete one note and its checkbox state. The log keeps a note_deleted fact. */
-export async function deleteNoteById(
+export function deleteNoteById(
   id: string,
   options: FetchDayOptions = {},
 ): Promise<DeleteNoteResult> {
-  const response = await call(`${SERVICE_BASE}/api/notes/items/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    const failure = await readErrorBody(response);
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      failure.detail,
-      failure.prompt,
-      failure.blockCount,
-      failure.code,
-    );
-  }
-
-  const body = await readServiceJson(response, 'note deletion');
-  if (!isRecord(body) || body.deleted !== true || typeof body.id !== 'string') {
-    throw new DayRequestError('Service answered with a malformed note deletion');
-  }
-  return { deleted: true, id: body.id };
+  return requestJson(
+    `${SERVICE_BASE}/api/notes/items/${enc(id)}`,
+    'DELETE',
+    undefined,
+    options,
+    (body) =>
+      isRecord(body) && body.deleted === true && isStr(body.id)
+        ? { deleted: true, id: body.id }
+        : null,
+    'note deletion',
+    true,
+    true,
+  );
 }
 
 /** Store or clear one checkbox line's tick on one note, by note id. */
@@ -2446,7 +2150,7 @@ export function toggleNoteCheck(
   options: FetchDayOptions = {},
 ): Promise<NoteItem> {
   return requestNoteItem(
-    `/api/notes/items/${encodeURIComponent(noteId)}/checks`,
+    `/api/notes/items/${enc(noteId)}/checks`,
     { method: 'POST', body: { key, checked } },
     options,
   );
@@ -2502,7 +2206,7 @@ export function parseBacklogItem(value: unknown): BacklogItem | null {
   }
 
   const nullableString = (entry: unknown): string | null | undefined =>
-    entry === null || entry === undefined ? null : typeof entry === 'string' ? entry : undefined;
+    entry === null || entry === undefined ? null : isStr(entry) ? entry : undefined;
 
   const resolved = nullableString(resolvedAt);
   const rescheduledBlock = nullableString(rescheduledBlockId);
@@ -2561,7 +2265,7 @@ async function readBacklogPayload(
   what: string,
 ): Promise<BacklogPayload> {
   const payload = parseBacklogPayload(await readServiceJson(response, what));
-  if (!payload) throw new DayRequestError(`Service answered with a malformed ${what}`);
+  if (!payload) throw errOf(`Service answered with a malformed ${what}`);
   return payload;
 }
 
@@ -2569,25 +2273,10 @@ async function readBacklogPayload(
  * Read the queue. Resolved items are included: dropping and completing are
  * recorded decisions, and the item stays traceable afterwards.
  */
-export async function fetchBacklog(
-  options: FetchDayOptions = {},
-): Promise<BacklogPayload> {
-  const response = await call(`${SERVICE_BASE}/api/backlog`, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    cache: 'no-store',
-    signal: signalFor(options),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  return readBacklogPayload(response, 'backlog payload');
+export function fetchBacklog(options: FetchDayOptions = {}): Promise<BacklogPayload> {
+  return requestOk(`${SERVICE_BASE}/api/backlog`, 'GET', undefined, options).then((r) =>
+    readBacklogPayload(r, 'backlog payload'),
+  );
 }
 
 /**
@@ -2595,57 +2284,17 @@ export async function fetchBacklog(
  * and answer the queue. Running it twice changes nothing, so a page load may
  * sweep the day it shows.
  */
-export async function sweepBacklog(
-  day: string,
-  options: FetchDayOptions = {},
-): Promise<BacklogPayload> {
-  const response = await call(
-    `${SERVICE_BASE}/api/day/${encodeURIComponent(day)}/backlog`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
-  );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  return readBacklogPayload(response, 'backlog payload');
+export function sweepBacklog(day: string, options: FetchDayOptions = {}): Promise<BacklogPayload> {
+  return requestOk(
+    `${SERVICE_BASE}/api/day/${enc(day)}/backlog`,
+    'POST',
+    undefined,
+    options,
+  ).then((r) => readBacklogPayload(r, 'backlog payload'));
 }
 
-async function requestBacklogItem(
-  url: string,
-  method: 'POST' | 'PATCH',
-  body: unknown,
-  options: FetchDayOptions,
-): Promise<BacklogItem> {
-  const response = await call(url, {
-    method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    cache: 'no-store',
-    ...(options.keepalive ? { keepalive: true } : {}),
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const item = parseBacklogItem(await readServiceJson(response, 'backlog item'));
-  if (!item) throw new DayRequestError('Service answered with a malformed backlog item');
-  return item;
+function requestBacklogItem(url: string, method: 'POST' | 'PATCH', body: unknown, options: FetchDayOptions): Promise<BacklogItem> {
+  return requestJson(url, method, body, options, parseBacklogItem, 'backlog item', true);
 }
 
 /** Save the item's short note: why it is in the queue. */
@@ -2655,7 +2304,7 @@ export function saveBacklogNote(
   options: FetchDayOptions = {},
 ): Promise<BacklogItem> {
   return requestBacklogItem(
-    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}`,
+    `${SERVICE_BASE}/api/backlog/${enc(id)}`,
     'PATCH',
     { note },
     options,
@@ -2666,40 +2315,25 @@ export function saveBacklogNote(
  * Reschedule an open item onto a day. Without `startMin` the service picks the
  * first free slot of the item's length. The answer carries the new block.
  */
-export async function rescheduleBacklogItem(
+export function rescheduleBacklogItem(
   id: string,
   input: RescheduleBacklogInput,
   options: FetchDayOptions = {},
 ): Promise<RescheduleBacklogResult> {
-  const response = await call(
-    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/reschedule`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
+  return requestJson(
+    `${SERVICE_BASE}/api/backlog/${enc(id)}/reschedule`,
+    'POST',
+    input,
+    options,
+    (body) => {
+      if (!isRecord(body)) return null;
+      const item = parseBacklogItem(body.item);
+      const block = parseBlock(body.block);
+      return item && block ? { item, block } : null;
     },
+    'reschedule result',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const body = await readServiceJson(response, 'reschedule result');
-  if (!isRecord(body)) {
-    throw new DayRequestError('Service answered with a malformed reschedule result');
-  }
-  const item = parseBacklogItem(body.item);
-  const block = parseBlock(body.block);
-  if (!item || !block) {
-    throw new DayRequestError('Service answered with a malformed reschedule result');
-  }
-  return { item, block };
 }
 
 /** Drop the item with a reason. The row stays; only its status changes. */
@@ -2709,7 +2343,7 @@ export function dropBacklogItem(
   options: FetchDayOptions = {},
 ): Promise<BacklogItem> {
   return requestBacklogItem(
-    `${SERVICE_BASE}/api/backlog/${encodeURIComponent(id)}/drop`,
+    `${SERVICE_BASE}/api/backlog/${enc(id)}/drop`,
     'POST',
     { reason },
     options,
@@ -2721,32 +2355,16 @@ export function dropBacklogItem(
  * item was rescheduled from reopens that same item, note and all, so dropping
  * it here is the round trip back. The answer is the item.
  */
-export async function interruptBlock(
-  id: string,
-  options: FetchDayOptions = {},
-): Promise<BacklogItem> {
-  const response = await call(
-    `${SERVICE_BASE}/api/blocks/${encodeURIComponent(id)}/interrupt`,
-    {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
-    },
+export function interruptBlock(id: string, options: FetchDayOptions = {}): Promise<BacklogItem> {
+  return requestJson(
+    `${SERVICE_BASE}/api/blocks/${enc(id)}/interrupt`,
+    'POST',
+    undefined,
+    options,
+    (body) => (isRecord(body) ? parseBacklogItem(body.item) : null),
+    'backlog item',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const body = await readServiceJson(response, 'backlog item');
-  const item = isRecord(body) ? parseBacklogItem(body.item) : null;
-  if (!item) throw new DayRequestError('Service answered with a malformed backlog item');
-  return item;
 }
 
 /**
@@ -2784,7 +2402,7 @@ export function parseInterruptionPrompt(value: unknown): InterruptionPrompt | nu
   if (Array.isArray(value.choices)) {
     for (const choice of value.choices) {
       if (
-        typeof choice === 'string' &&
+        isStr(choice) &&
         (INTERRUPT_RESOLUTIONS as readonly string[]).includes(choice) &&
         !choices.includes(choice as InterruptResolution)
       ) {
@@ -2798,7 +2416,7 @@ export function parseInterruptionPrompt(value: unknown): InterruptionPrompt | nu
   if (isRecord(value.suggested)) {
     const slot = value.suggested;
     if (
-      typeof slot.day === 'string' &&
+      isStr(slot.day) &&
       isFiniteNumber(slot.startMin) &&
       isFiniteNumber(slot.endMin)
     ) {
@@ -2869,31 +2487,20 @@ export function parseUrgentResult(value: unknown): UrgentResult | null {
  * same `interruptId` sent twice is answered from the record the first one
  * wrote, so a double submit cannot start the work twice.
  */
-export async function startUrgent(
+export function startUrgent(
   input: UrgentStartInput,
   options: FetchDayOptions = {},
 ): Promise<UrgentResult> {
-  const response = await call(`${SERVICE_BASE}/api/urgent`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    const failure = await readErrorBody(response);
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      failure.detail,
-      failure.prompt,
-    );
-  }
-
-  const result = parseUrgentResult(await readServiceJson(response, 'urgent result'));
-  if (!result) throw new DayRequestError('Service answered with a malformed urgent result');
-  return result;
+  return requestJson(
+    `${SERVICE_BASE}/api/urgent`,
+    'POST',
+    input,
+    options,
+    parseUrgentResult,
+    'urgent result',
+    true,
+    true,
+  );
 }
 
 /**
@@ -2901,34 +2508,16 @@ export async function startUrgent(
  * order, each already a sentence, with the latest annotation on each event.
  * Reading a sealed day is allowed: it is not a change.
  */
-export async function fetchDayLog(
-  date: string,
-  options: FetchDayOptions = {},
-): Promise<DayLogPayload> {
-  const timeoutMs = readTimeoutMs(options.timeoutMs);
-  const response = await call(
-    `${SERVICE_BASE}/api/day/${encodeURIComponent(date)}/log`,
-    {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: signalFor({ ...options, timeoutMs }),
-    },
+export function fetchDayLog(date: string, options: FetchDayOptions = {}): Promise<DayLogPayload> {
+  return requestJson(
+    `${SERVICE_BASE}/api/day/${enc(date)}/log`,
+    'GET',
+    undefined,
+    { ...options, timeoutMs: readTimeoutMs(options.timeoutMs) },
+    parseDayLogPayload,
+    'log payload',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseDayLogPayload(await readServiceJson(response, 'log payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed log payload');
-  }
-  return payload;
 }
 
 /**
@@ -2943,39 +2532,23 @@ export interface AnnotateOptions extends FetchDayOptions {
   annotationId?: string;
 }
 
-export async function annotateEvent(
+export function annotateEvent(
   eventId: string,
   text: string,
   options: AnnotateOptions = {},
 ): Promise<DayLogPayload> {
-  const body = {
-    text,
-    ...(options.annotationId === undefined ? {} : { annotationId: options.annotationId }),
-  };
-  const response = await call(
-    `${SERVICE_BASE}/api/events/${encodeURIComponent(eventId)}/annotation`,
+  return requestJson(
+    `${SERVICE_BASE}/api/events/${enc(eventId)}/annotation`,
+    'POST',
     {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      cache: 'no-store',
-      signal: signalFor(options, 'write'),
+      text,
+      ...(options.annotationId === undefined ? {} : { annotationId: options.annotationId }),
     },
+    options,
+    parseDayLogPayload,
+    'log payload',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseDayLogPayload(await readServiceJson(response, 'log payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed log payload');
-  }
-  return payload;
 }
 
 /**
@@ -2995,7 +2568,7 @@ function parseHabit(value: unknown): Habit | null {
   const ticks: string[] = [];
   if (Array.isArray(value.ticks)) {
     for (const day of value.ticks) {
-      if (typeof day === 'string') ticks.push(day);
+      if (isStr(day)) ticks.push(day);
     }
   }
 
@@ -3003,7 +2576,7 @@ function parseHabit(value: unknown): Habit | null {
     id,
     title,
     order: isFiniteNumber(order) ? order : 0,
-    retiredAt: typeof retiredAt === 'string' ? retiredAt : null,
+    retiredAt: isStr(retiredAt) ? retiredAt : null,
     ticks,
   };
 }
@@ -3094,97 +2667,37 @@ export function parseHabitsPayload(value: unknown): HabitsPayload | null {
     days,
     streak: { current, best },
     // An older cached read has no date. `null` says "not known", not a date.
-    lastJudgedDay: typeof lastJudgedDay === 'string' ? lastJudgedDay : null,
+    lastJudgedDay: isStr(lastJudgedDay) ? lastJudgedDay : null,
     generatedAt,
   };
 }
 
 /** Read the habit surface for the window ending on `today`. */
-export async function fetchHabits(
+export function fetchHabits(
   today: string,
   options: FetchDayOptions = {},
 ): Promise<HabitsPayload> {
-  const response = await call(
-    `${SERVICE_BASE}/api/habits?day=${encodeURIComponent(today)}`,
-    {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      signal: signalFor(options),
-    },
+  return requestJson(
+    `${SERVICE_BASE}/api/habits?day=${enc(today)}`,
+    'GET',
+    undefined,
+    options,
+    parseHabitsPayload,
+    'habits payload',
+    true,
   );
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseHabitsPayload(await readServiceJson(response, 'habits payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed habits payload');
-  }
-  return payload;
 }
 
 /**
  * Tick or untick one habit on one day. The answer is the whole surface, so the
  * page draws the service's derived streak rather than its own arithmetic.
  */
-export async function tickHabit(
-  input: HabitTickInput,
-  options: FetchDayOptions = {},
-): Promise<HabitsPayload> {
-  const response = await call(`${SERVICE_BASE}/api/habits/ticks`, {
-    method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const payload = parseHabitsPayload(await readServiceJson(response, 'habits payload'));
-  if (!payload) {
-    throw new DayRequestError('Service answered with a malformed habits payload');
-  }
-  return payload;
+export function tickHabit(input: HabitTickInput, options: FetchDayOptions = {}): Promise<HabitsPayload> {
+  return requestJson(`${SERVICE_BASE}/api/habits/ticks`, 'POST', input, options, parseHabitsPayload, 'habits payload', true);
 }
 
-async function requestHabit(
-  url: string,
-  method: 'POST' | 'PATCH',
-  body: NewHabitInput | HabitPatch,
-  options: FetchDayOptions,
-): Promise<Habit> {
-  const response = await call(url, {
-    method,
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-    signal: signalFor(options, 'write'),
-  });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const habit = parseHabitPayload(await readServiceJson(response, 'habit'));
-  if (!habit) throw new DayRequestError('Service answered with a malformed habit');
-  return habit;
+function requestHabit(url: string, method: 'POST' | 'PATCH', body: NewHabitInput | HabitPatch, options: FetchDayOptions): Promise<Habit> {
+  return requestJson(url, method, body, options, parseHabitPayload, 'habit', true);
 }
 
 /** Add one habit. */
@@ -3202,7 +2715,7 @@ export function patchHabit(
   options: FetchDayOptions = {},
 ): Promise<Habit> {
   return requestHabit(
-    `${SERVICE_BASE}/api/habits/${encodeURIComponent(id)}`,
+    `${SERVICE_BASE}/api/habits/${enc(id)}`,
     'PATCH',
     patch,
     options,
@@ -3224,7 +2737,7 @@ export async function exportState(options: FetchDayOptions = {}): Promise<Uint8A
       signal: signalFor(options),
     });
     if (!answer.ok) {
-      throw new DayRequestError(
+      throw errOf(
         `The data worker answered ${answer.status}`,
         answer.status,
         await readErrorDetail(answer),
@@ -3233,7 +2746,7 @@ export async function exportState(options: FetchDayOptions = {}): Promise<Uint8A
     const body = await answer.json();
     if (body instanceof Uint8Array) return body;
     if (body instanceof ArrayBuffer) return new Uint8Array(body);
-    throw new DayRequestError('The data worker answered with a malformed export');
+    throw errOf('The data worker answered with a malformed export');
   }
 
   const response = await httpFallback(`${SERVICE_BASE}/api/export`, {
@@ -3242,11 +2755,7 @@ export async function exportState(options: FetchDayOptions = {}): Promise<Uint8A
     signal: signalFor(options),
   });
   if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
+    throw badStatus(response.status, await readErrorDetail(response));
   }
   return new Uint8Array(await response.arrayBuffer());
 }
@@ -3270,7 +2779,7 @@ export async function importState(
 ): Promise<ImportResult> {
   const port = workerPort();
   if (!port) {
-    throw new DayRequestError(
+    throw errOf(
       'Import requires the data worker, which is not running in this page.',
     );
   }
@@ -3281,11 +2790,7 @@ export async function importState(
   });
 
   if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
+    throw badStatus(response.status, await readErrorDetail(response));
   }
 
   const body = await readServiceJson(response, 'import result');
@@ -3294,7 +2799,7 @@ export async function importState(
     !isFiniteNumber(body.imported) ||
     !isFiniteNumber(body.lastSeq)
   ) {
-    throw new DayRequestError('Service answered with a malformed import result');
+    throw malformed('import result');
   }
   return { imported: body.imported, lastSeq: body.lastSeq };
 }
@@ -3321,41 +2826,27 @@ export interface FetchNotesOptions extends FetchDayOptions {
  * can never disagree about which notes a day holds. A malformed row fails the
  * whole read rather than silently dropping a note.
  */
-export async function fetchNotes(options: FetchNotesOptions = {}): Promise<ListedNote[]> {
+export function fetchNotes(options: FetchNotesOptions = {}): Promise<ListedNote[]> {
   const { day, ...fetchOptions } = options;
-  const path = day === undefined ? '/api/notes' : `/api/notes?day=${encodeURIComponent(day)}`;
-  const port = workerPort();
-  const response = port
-    ? await askWorker(port, path, { method: 'GET', signal: signalFor(fetchOptions) })
-    : await httpFallback(`${SERVICE_BASE}${path}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-        signal: signalFor(fetchOptions),
-      });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const body = await readServiceJson(response, 'notes');
-  if (!isRecord(body) || !Array.isArray(body.notes)) {
-    throw new DayRequestError('Service answered with a malformed notes list');
-  }
-
-  const notes: ListedNote[] = [];
-  for (const entry of body.notes) {
-    const note = parseListedNotePayload(entry);
-    if (!note) {
-      throw new DayRequestError('Service answered with a malformed notes list');
-    }
-    notes.push(note);
-  }
-  return notes;
+  const path = day === undefined ? '/api/notes' : `/api/notes?day=${enc(day)}`;
+  return requestJson(
+    `${SERVICE_BASE}${path}`,
+    'GET',
+    undefined,
+    fetchOptions,
+    (body) => {
+      if (!isRecord(body) || !Array.isArray(body.notes)) return null;
+      const notes: ListedNote[] = [];
+      for (const entry of body.notes) {
+        const note = parseListedNotePayload(entry);
+        if (!note) return null;
+        notes.push(note);
+      }
+      return notes;
+    },
+    'notes list',
+    true,
+  );
 }
 
 /** List one day's non-blank notes, newest createdAt first. */
@@ -3372,30 +2863,26 @@ export function fetchDayNotes(
  * half-believes.
  */
 function parseEventLog(body: unknown): EventRow[] {
-  if (!isRecord(body) || !Array.isArray(body.events)) {
-    throw new DayRequestError('Service answered with a malformed event log');
-  }
+  if (!isRecord(body) || !Array.isArray(body.events)) throw malformed('event log');
   const events: EventRow[] = [];
   for (const entry of body.events) {
-    if (!isRecord(entry)) {
-      throw new DayRequestError('Service answered with a malformed event log');
-    }
+    if (!isRecord(entry)) throw malformed('event log');
     const { seq, id, ts, kind, payload, schema } = entry;
     if (
-      typeof seq !== 'number' ||
-      typeof id !== 'string' ||
-      typeof ts !== 'string' ||
-      typeof kind !== 'string' ||
-      typeof payload !== 'string' ||
-      typeof schema !== 'number'
+      !isFiniteNumber(seq) ||
+      !isStr(id) ||
+      !isStr(ts) ||
+      !isStr(kind) ||
+      !isStr(payload) ||
+      !isFiniteNumber(schema)
     ) {
-      throw new DayRequestError('Service answered with a malformed event log');
+      throw malformed('event log');
     }
     const row: EventRow = { seq, id, ts, kind, payload, schema };
     try {
       assertEventRow(row);
     } catch {
-      throw new DayRequestError('Service answered with a malformed event log');
+      throw malformed('event log');
     }
     events.push(row);
   }
@@ -3409,26 +2896,8 @@ function parseEventLog(body: unknown): EventRow[] {
  * no such route, so the panel says the log cannot be read rather than claiming
  * an empty record.
  */
-export async function exportEvents(options: FetchDayOptions = {}): Promise<EventRow[]> {
-  const port = workerPort();
-  const response = port
-    ? await askWorker(port, '/api/events', { method: 'GET', signal: signalFor(options) })
-    : await httpFallback(`${SERVICE_BASE}/api/events`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        cache: 'no-store',
-        signal: signalFor(options),
-      });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  return parseEventLog(await readServiceJson(response, 'event log'));
+export function exportEvents(options: FetchDayOptions = {}): Promise<EventRow[]> {
+  return requestJson(`${SERVICE_BASE}/api/events`, 'GET', undefined, options, parseEventLog, 'event log', true);
 }
 
 /**
@@ -3449,7 +2918,7 @@ export async function exportArchive(options: FetchDayOptions = {}): Promise<Blob
       signal: signalFor(options),
     });
     if (!answer.ok) {
-      throw new DayRequestError(
+      throw errOf(
         `The data worker answered ${answer.status}`,
         answer.status,
         await readErrorDetail(answer),
@@ -3457,7 +2926,7 @@ export async function exportArchive(options: FetchDayOptions = {}): Promise<Blob
     }
     const body = await readServiceJson(answer, 'snapshot');
     if (!isRecord(body) || !(body.bytes instanceof Uint8Array)) {
-      throw new DayRequestError('The data worker answered with a malformed snapshot');
+      throw errOf('The data worker answered with a malformed snapshot');
     }
     const events = parseEventLog(body);
     const bytes = await buildArchive({ events, stateBytes: body.bytes });
@@ -3495,7 +2964,7 @@ export async function importArchive(
   if (!port) {
     // No HTTP fallback: the local service has no `/api/import` route, so
     // posting the checkpoint there could only ever 404.
-    throw new DayRequestError(
+    throw errOf(
       'Import requires the data worker, which is not running in this page.',
     );
   }
@@ -3512,11 +2981,7 @@ export async function importArchive(
     signal: signalFor(options, 'write'),
   });
   if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
+    throw badStatus(response.status, await readErrorDetail(response));
   }
   const body = await readServiceJson(response, 'import result');
   if (
@@ -3524,7 +2989,7 @@ export async function importArchive(
     !isFiniteNumber(body.imported) ||
     !isFiniteNumber(body.lastSeq)
   ) {
-    throw new DayRequestError('Service answered with a malformed import result');
+    throw malformed('import result');
   }
   return { imported: body.imported, lastSeq: body.lastSeq };
 }
@@ -3534,28 +2999,17 @@ export async function importArchive(
  * view; the answer arrives only after the record is gone, so a page may reload
  * on it without meeting the data it deleted.
  */
-export async function wipeAll(options: FetchDayOptions = {}): Promise<{ lastSeq: number }> {
-  const port = workerPort();
-  const response = port
-    ? await askWorker(port, '/api/wipe', { method: 'POST', signal: signalFor(options, 'write') })
-    : await httpFallback(`${SERVICE_BASE}/api/wipe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        signal: signalFor(options, 'write'),
-      });
-
-  if (!response.ok) {
-    throw new DayRequestError(
-      `Service answered ${response.status}`,
-      response.status,
-      await readErrorDetail(response),
-    );
-  }
-
-  const body = await readServiceJson(response, 'wipe result');
-  if (!isRecord(body) || body.wiped !== true || !isFiniteNumber(body.lastSeq)) {
-    throw new DayRequestError('Service answered with a malformed wipe result');
-  }
-  return { lastSeq: body.lastSeq };
+export function wipeAll(options: FetchDayOptions = {}): Promise<{ lastSeq: number }> {
+  return requestJson(
+    `${SERVICE_BASE}/api/wipe`,
+    'POST',
+    undefined,
+    options,
+    (body) =>
+      isRecord(body) && body.wiped === true && isFiniteNumber(body.lastSeq)
+        ? { lastSeq: body.lastSeq }
+        : null,
+    'wipe result',
+    true,
+  );
 }
