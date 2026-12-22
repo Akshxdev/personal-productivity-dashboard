@@ -1,6 +1,8 @@
 import type { SyncEnvelope } from '../../core/events'
 import type {
   SyncDeleteRemoteResult,
+  SyncDevicePlatform,
+  SyncDeviceRecord,
   SyncEnableResult,
   SyncPairResult,
   SyncRollbackReason,
@@ -8,6 +10,7 @@ import type {
   SyncState,
   SyncStatusSnapshot,
 } from '../../core/sync-types'
+import { defaultDeviceInfo, sanitizeDeviceName } from './device-info'
 import type { Engine } from '../engine'
 import {
   advanceWatermark,
@@ -29,10 +32,14 @@ import {
 } from './crypto'
 import {
   createDefaultSyncState,
+  deviceStatusFromPersisted,
+  normalizePersistedSyncState,
   type InFlightChunkRecord,
   type PersistedSyncState,
   type SyncStore,
 } from './store'
+
+export { defaultDeviceInfo, sanitizeDeviceName } from './device-info'
 
 /**
  * Lazy ES-module sync runtime loaded exclusively inside `engine/worker.ts`.
@@ -107,6 +114,130 @@ function errorMessage(error: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export type SyncControlPayload =
+  | {
+      readonly kind: 'device_hello'
+      readonly v: 1
+      readonly deviceId: string
+      readonly name: string
+      readonly platform: SyncDevicePlatform
+      readonly seenAt: string
+    }
+  | {
+      readonly kind: 'device_left'
+      readonly v: 1
+      readonly deviceId: string
+      readonly leftAt: string
+    }
+
+function isSyncDevicePlatform(value: unknown): value is SyncDevicePlatform {
+  return value === 'desktop' || value === 'mobile' || value === 'tablet' || value === 'unknown'
+}
+
+function parseControlTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 64) return null
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return null
+  return new Date(ms).toISOString()
+}
+
+function parseControlPayload(parsed: unknown, chunkDeviceId: string): SyncControlPayload | null {
+  if (!isRecord(parsed)) return null
+  if (parsed.kind === 'device_hello') {
+    if (parsed.v !== 1) return null
+    if (typeof parsed.deviceId !== 'string' || parsed.deviceId !== chunkDeviceId) return null
+    if (typeof parsed.name !== 'string') return null
+    const name = sanitizeDeviceName(parsed.name)
+    if (name === '') return null
+    if (!isSyncDevicePlatform(parsed.platform)) return null
+    const seenAt = parseControlTimestamp(parsed.seenAt)
+    if (seenAt === null) return null
+    return {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: parsed.deviceId,
+      name,
+      platform: parsed.platform,
+      seenAt,
+    }
+  }
+  if (parsed.kind === 'device_left') {
+    if (parsed.v !== 1) return null
+    if (typeof parsed.deviceId !== 'string' || parsed.deviceId !== chunkDeviceId) return null
+    const leftAt = parseControlTimestamp(parsed.leftAt)
+    if (leftAt === null) return null
+    return { kind: 'device_left', v: 1, deviceId: parsed.deviceId, leftAt }
+  }
+  return null
+}
+
+function touchPeerOnEventChunk(
+  devices: Readonly<Record<string, SyncDeviceRecord>>,
+  deviceId: string,
+  nowIso: string,
+): Record<string, SyncDeviceRecord> {
+  const existing = devices[deviceId]
+  if (existing) {
+    return {
+      ...devices,
+      [deviceId]: {
+        ...existing,
+        lastActiveAt: nowIso,
+        hasEvents: true,
+      },
+    }
+  }
+  return {
+    ...devices,
+    [deviceId]: {
+      deviceId,
+      name: 'Paired device',
+      platform: 'unknown',
+      firstSeenAt: nowIso,
+      lastActiveAt: nowIso,
+      leftAt: null,
+      hasEvents: true,
+    },
+  }
+}
+
+function applyControlToDevices(
+  devices: Readonly<Record<string, SyncDeviceRecord>>,
+  control: SyncControlPayload,
+): Record<string, SyncDeviceRecord> {
+  const existing = devices[control.deviceId]
+  if (control.kind === 'device_hello') {
+    return {
+      ...devices,
+      [control.deviceId]: {
+        deviceId: control.deviceId,
+        name: control.name,
+        platform: control.platform,
+        firstSeenAt: existing?.firstSeenAt ?? control.seenAt,
+        lastActiveAt: control.seenAt,
+        leftAt: null,
+        ...(existing?.hasEvents !== undefined ? { hasEvents: existing.hasEvents } : {}),
+      },
+    }
+  }
+  const base: SyncDeviceRecord = existing ?? {
+    deviceId: control.deviceId,
+    name: 'Paired device',
+    platform: 'unknown',
+    firstSeenAt: control.leftAt,
+    lastActiveAt: control.leftAt,
+    leftAt: null,
+  }
+  return {
+    ...devices,
+    [control.deviceId]: {
+      ...base,
+      leftAt: control.leftAt,
+      lastActiveAt: control.leftAt,
+    },
+  }
 }
 
 /**
@@ -207,16 +338,19 @@ export function statusFromPersisted(
     syncing: flags.syncing ?? false,
     offline: flags.offline ?? false,
   })
+  const deviceFields = deviceStatusFromPersisted(persisted)
   return {
     state,
     enabled: persisted.enabled,
     paired,
     deviceId: paired ? persisted.deviceId : null,
+    deviceName: deviceFields.deviceName,
+    devices: deviceFields.devices,
     mailboxId: paired ? persisted.mailboxId : null,
     pendingCount: persisted.pendingCount,
     lastSyncedAt: persisted.lastSyncedAt,
     cursor: persisted.watermark.serverCursor,
-    peerCount: Object.keys(persisted.watermark.peers).length,
+    peerCount: deviceFields.peerCount,
     lastError: persisted.lastError,
     rollbackReasons: persisted.rollbackReasons.map((r) => ({ ...r })),
     deleted: persisted.deleted,
@@ -278,8 +412,13 @@ export class SyncRuntime {
         ? navigator.onLine
         : true)
 
-    this.state = initialState
-    this.syncedIdSet = new Set(initialState.syncedEventIds)
+    const normalized = normalizePersistedSyncState(initialState)
+    this.state =
+      normalized ??
+      createDefaultSyncState(initialState.deviceId || options.engine.deviceId, {
+        now: new Date(this.now()).toISOString(),
+      })
+    this.syncedIdSet = new Set(this.state.syncedEventIds)
     this.lastLogGeneration = this.engine.logGeneration
   }
 
@@ -479,6 +618,7 @@ export class SyncRuntime {
       ...this.state,
       enabled: false,
       deleted: true,
+      pendingHello: false,
       inFlightChunk: null,
       pendingCount: 0,
       lastError: reason,
@@ -592,9 +732,25 @@ export class SyncRuntime {
     const freshDeviceId = generateDeviceId()
     this.engine.setDeviceId(freshDeviceId)
     this.syncedIdSet.clear()
+    const oldDeviceId = this.state.deviceId
+    const oldOwn = this.state.devices[oldDeviceId]
+    const nowIso = new Date(this.now()).toISOString()
+    const nextDevices: Record<string, SyncDeviceRecord> = { ...this.state.devices }
+    delete nextDevices[oldDeviceId]
+    nextDevices[freshDeviceId] = {
+      deviceId: freshDeviceId,
+      name: this.state.deviceName,
+      platform: oldOwn?.platform ?? defaultDeviceInfo().platform,
+      firstSeenAt: nowIso,
+      lastActiveAt: nowIso,
+      leftAt: null,
+      ...(oldOwn?.hasEvents !== undefined ? { hasEvents: oldOwn.hasEvents } : {}),
+    }
     this.state = {
       ...this.state,
       deviceId: freshDeviceId,
+      devices: nextDevices,
+      pendingHello: false,
       lastPushedSeq: 0,
       chunkSeq: 0,
       inFlightChunk: null,
@@ -664,10 +820,17 @@ export class SyncRuntime {
     this.reconnectAttempt = 0
     this.retryAttempt = 0
 
+    const deviceInfo = defaultDeviceInfo()
+    const nowIso = new Date(this.now()).toISOString()
     this.state = {
-      ...createDefaultSyncState(deviceId),
+      ...createDefaultSyncState(deviceId, {
+        deviceName: sanitizeDeviceName(this.state.deviceName) || deviceInfo.name,
+        platform: deviceInfo.platform,
+        now: nowIso,
+      }),
       enabled: true,
       deleted: false,
+      pendingHello: true,
       masterSecret,
       mailboxId: keys.mailboxId,
     }
@@ -717,10 +880,17 @@ export class SyncRuntime {
     this.reconnectAttempt = 0
     this.retryAttempt = 0
 
+    const deviceInfo = defaultDeviceInfo()
+    const nowIso = new Date(this.now()).toISOString()
     this.state = {
-      ...createDefaultSyncState(deviceId),
+      ...createDefaultSyncState(deviceId, {
+        deviceName: sanitizeDeviceName(this.state.deviceName) || deviceInfo.name,
+        platform: deviceInfo.platform,
+        now: nowIso,
+      }),
       enabled: true,
       deleted: false,
+      pendingHello: true,
       masterSecret,
       mailboxId: keys.mailboxId,
     }
@@ -818,7 +988,96 @@ export class SyncRuntime {
     return this.getStatus()
   }
 
+  async renameDevice(rawName: string): Promise<SyncStatusSnapshot> {
+    if (typeof rawName !== 'string') throw new Error('Device name must be a string')
+    const name = sanitizeDeviceName(rawName)
+    if (name === '') throw new Error('Device name cannot be empty')
+    const nowIso = new Date(this.now()).toISOString()
+    const existingOwn = this.state.devices[this.state.deviceId]
+    const own: SyncDeviceRecord = {
+      deviceId: this.state.deviceId,
+      name,
+      platform: existingOwn?.platform ?? defaultDeviceInfo().platform,
+      firstSeenAt: existingOwn?.firstSeenAt ?? nowIso,
+      lastActiveAt: nowIso,
+      leftAt: null,
+      ...(existingOwn?.hasEvents !== undefined ? { hasEvents: existingOwn.hasEvents } : {}),
+    }
+    this.state = {
+      ...this.state,
+      deviceName: name,
+      pendingHello: this.state.masterSecret !== null && !this.state.deleted,
+      devices: { ...this.state.devices, [this.state.deviceId]: own },
+    }
+    await this.persist()
+    this.emit(true)
+    if (this.canRunNetwork() && this.online) {
+      this.connectWebSocket()
+      await this.syncNow()
+    }
+    return this.getStatus()
+  }
+
+  private emitBestEffortDeviceLeft(): void {
+    if (!this.online || this.state.masterSecret === null || !this.keys || this.state.deleted) {
+      return
+    }
+    const keys = this.keys
+    const deviceId = this.state.deviceId
+    const chunkSeq = this.state.chunkSeq + 1
+    const leftAt = new Date(this.now()).toISOString()
+    void this.postControlChunkBestEffort(keys, deviceId, chunkSeq, {
+      kind: 'device_left',
+      v: 1,
+      deviceId,
+      leftAt,
+    })
+  }
+
+  private async postControlChunkBestEffort(
+    keys: DerivedSyncKeys,
+    deviceId: string,
+    chunkSeq: number,
+    control: SyncControlPayload,
+  ): Promise<void> {
+    try {
+      const plaintext = textEncoder.encode(JSON.stringify(control))
+      const encrypted = await encryptChunk({
+        encKey: keys.encKey,
+        mailboxId: keys.mailboxId,
+        deviceId,
+        chunkSeq,
+        plaintext,
+      })
+      await this.fetchFn(
+        `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/chunks`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${keys.authToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            v: encrypted.v,
+            deviceId: encrypted.deviceId,
+            chunkSeq: encrypted.chunkSeq,
+            iv: encrypted.iv,
+            ciphertext: encrypted.ciphertext,
+            codec: encrypted.codec,
+          }),
+        },
+      )
+    } catch {
+      // Best effort: unlink still resets locally even when offline or the relay is unreachable.
+    }
+  }
+
   async unlink(): Promise<SyncStatusSnapshot> {
+    this.emitBestEffortDeviceLeft()
+    return this.resetUnlinked()
+  }
+
+  private async resetUnlinked(): Promise<SyncStatusSnapshot> {
     this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
@@ -832,7 +1091,10 @@ export class SyncRuntime {
     this.activeSyncPromise = null
     this.reconnectAttempt = 0
     this.retryAttempt = 0
-    this.state = createDefaultSyncState(freshDeviceId)
+    this.state = createDefaultSyncState(freshDeviceId, {
+      deviceName: this.state.deviceName,
+      now: new Date(this.now()).toISOString(),
+    })
     await this.persist()
     this.emit(true)
     return this.getStatus()
@@ -863,7 +1125,7 @@ export class SyncRuntime {
     }
 
     if (response.status === 200 || response.status === 404 || response.status === 410) {
-      const status = await this.unlink()
+      const status = await this.resetUnlinked()
       return { remoteDeleted: true, status }
     }
 
@@ -1121,6 +1383,8 @@ export class SyncRuntime {
 
       // 3. Decrypt all chunks in this page.
       const pageEnvelopes: SyncEnvelope[] = []
+      let pageDevices = this.state.devices
+      const observedAt = new Date(this.now()).toISOString()
       for (const chunk of body.chunks) {
         const isOwnAlreadyAcked =
           chunk.deviceId === this.state.deviceId && chunk.chunkSeq <= this.state.chunkSeq
@@ -1148,12 +1412,29 @@ export class SyncRuntime {
           }
         }
         const decoded = decodeUtf8Strict(plaintextBytes)
-        const parsed = JSON.parse(decoded) as unknown
-        if (!Array.isArray(parsed)) {
-          throw new Error('Decrypted sync chunk payload is not an event array')
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(decoded) as unknown
+        } catch {
+          console.warn('[sync] ignored sync chunk with invalid JSON')
+          continue
         }
-        for (const item of parsed) {
-          pageEnvelopes.push(item as SyncEnvelope)
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            pageEnvelopes.push(item as SyncEnvelope)
+          }
+          if (chunk.deviceId !== this.state.deviceId) {
+            pageDevices = touchPeerOnEventChunk(pageDevices, chunk.deviceId, observedAt)
+          }
+        } else if (isRecord(parsed) && (parsed.kind === 'device_hello' || parsed.kind === 'device_left')) {
+          const control = parseControlPayload(parsed, chunk.deviceId)
+          if (control) {
+            pageDevices = applyControlToDevices(pageDevices, control)
+          } else {
+            console.warn('[sync] ignored invalid or spoofed device presence control chunk')
+          }
+        } else {
+          console.warn('[sync] ignored unknown sync chunk payload')
         }
       }
 
@@ -1215,6 +1496,7 @@ export class SyncRuntime {
         ...this.state,
         watermark: nextWatermark,
         pulledCursor: highestPulled,
+        devices: pageDevices,
       }
       await this.persist()
     }
@@ -1298,12 +1580,59 @@ export class SyncRuntime {
     await this.persist()
   }
 
+  private async pushHelloChunk(epoch: number): Promise<void> {
+    if (!this.keys || epoch !== this.lifecycleEpoch) return
+    const nextChunkSeq = this.state.chunkSeq + 1
+    const control: SyncControlPayload = {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: this.state.deviceId,
+      name: this.state.deviceName,
+      platform: this.state.devices[this.state.deviceId]?.platform ?? defaultDeviceInfo().platform,
+      seenAt: new Date(this.now()).toISOString(),
+    }
+    const plaintext = textEncoder.encode(JSON.stringify(control))
+    const encrypted = await encryptChunk({
+      encKey: this.keys.encKey,
+      mailboxId: this.keys.mailboxId,
+      deviceId: this.state.deviceId,
+      chunkSeq: nextChunkSeq,
+      plaintext,
+    })
+    if (epoch !== this.lifecycleEpoch) return
+
+    const inFlight: InFlightChunkRecord = {
+      ...encrypted,
+      throughLocalSeq: 0,
+      eventIds: [],
+      controlKind: 'device_hello',
+    }
+    const stillPending =
+      this.state.deviceName !== control.name || this.state.deviceId !== control.deviceId
+    // Persist BEFORE sending so retries after crash/offline resend identical ciphertext & IV.
+    this.state = {
+      ...this.state,
+      chunkSeq: nextChunkSeq,
+      pendingHello: stillPending,
+      inFlightChunk: inFlight,
+    }
+    await this.persist()
+    if (epoch !== this.lifecycleEpoch) return
+
+    await this.postInFlightChunk(inFlight, epoch)
+  }
+
   private async pushAll(epoch: number): Promise<void> {
     if (!this.keys || epoch !== this.lifecycleEpoch) return
 
     // Always retry any durable in-flight chunk first with identical bytes/IV.
     if (this.state.inFlightChunk !== null) {
       await this.postInFlightChunk(this.state.inFlightChunk, epoch)
+      if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) return
+    }
+
+    if (this.state.pendingHello && this.state.masterSecret !== null) {
+      await this.pushHelloChunk(epoch)
       if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) return
     }
 

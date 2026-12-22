@@ -11,6 +11,8 @@ const PAIRED_STATUS: SyncStatusSnapshot = {
   enabled: true,
   paired: true,
   deviceId: 'device_0123456789abcdef',
+  deviceName: 'Chrome on Linux',
+  devices: [],
   mailboxId: 'mailbox_abcdefghijklmnopqrstuvwxyz0123456789',
   pendingCount: 2,
   lastSyncedAt: '2026-12-22T10:15:00.000Z',

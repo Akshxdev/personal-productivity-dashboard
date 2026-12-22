@@ -47,6 +47,7 @@ export type EngineRequest =
   | { readonly type: 'sync-disable'; readonly requestId: string }
   | { readonly type: 'sync-resume'; readonly requestId: string }
   | { readonly type: 'sync-unlink'; readonly requestId: string }
+  | { readonly type: 'sync-rename-device'; readonly requestId: string; readonly name: string }
   | { readonly type: 'sync-delete-remote-and-unlink'; readonly requestId: string }
   | { readonly type: 'sync-visibility'; readonly requestId: string; readonly visible: boolean }
   | { readonly type: 'sync-online'; readonly requestId: string; readonly online: boolean }
