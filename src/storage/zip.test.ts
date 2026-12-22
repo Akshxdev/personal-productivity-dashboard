@@ -126,7 +126,7 @@ describe('the zip writer and reader', () => {
     const renamed = new Uint8Array(zip);
     // The local header's copy of the name starts at byte 30.
     renamed[30] = 0x61;
-    expect(() => readZip(renamed)).toThrow(/does not match/i);
+    expect(() => readZip(renamed)).toThrow(/mismatch/i);
   });
 
   it('refuses a nameless entry at write time', () => {
@@ -136,7 +136,7 @@ describe('the zip writer and reader', () => {
   it('refuses an archive that lists one name twice', () => {
     const zip = createZip([entry('a.txt', 'one'), entry('a.txt', 'two')]);
     expect(() => readZip(zip)).toThrow(ZipError);
-    expect(() => readZip(zip)).toThrow(/more than once/i);
+    expect(() => readZip(zip)).toThrow(/duplicate/i);
   });
 
   it('refuses overlapping entry byte ranges', () => {

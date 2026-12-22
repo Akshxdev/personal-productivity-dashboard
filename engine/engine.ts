@@ -63,8 +63,8 @@ export interface BootReport {
 }
 
 export type EngineNotice =
-  | { readonly type: 'events-appended'; readonly lastSeq: number }
-  | { readonly type: 'replaced'; readonly lastSeq: number }
+  | { readonly type: 'events-appended'; readonly lastSeq: number; readonly remote?: true }
+  | { readonly type: 'replaced'; readonly lastSeq: number; readonly remote?: true }
   | { readonly type: 'read-only'; readonly reason: string }
   | { readonly type: 'wiped' }
   | { readonly type: 'warning'; readonly message: string }
@@ -769,7 +769,7 @@ export class Engine {
         this.lastLocalSeq = rows[rows.length - 1]!.seq
         this.view.applyMany(rows)
         this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
-        notice = { type: 'events-appended', lastSeq: this.lastLocalSeq }
+        notice = { type: 'events-appended', lastSeq: this.lastLocalSeq, remote: true }
         result = {
           merged: rows.length,
           skippedDuplicates,
@@ -833,7 +833,7 @@ export class Engine {
         }
       }
 
-      notice = { type: 'replaced', lastSeq: this.lastLocalSeq }
+      notice = { type: 'replaced', lastSeq: this.lastLocalSeq, remote: true }
       result = {
         merged: normalizedNew.length,
         skippedDuplicates,

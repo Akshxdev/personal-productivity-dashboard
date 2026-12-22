@@ -98,7 +98,10 @@ describe('the legal dialog content', () => {
     expect(html).toContain('Zero tracking scripts');
     expect(html).toContain('Zero cookies');
     expect(html).toContain('Zero remote fonts');
-    expect(html).toContain('Zero server or cloud');
+    expect(html).toContain('Optional accountless E2EE Sync');
+    expect(html).toContain('off by default');
+    expect(html).toContain('Cloudflare Durable Objects');
+    expect(html).toContain('VITE_SYNC_RELAY_URL');
     expect(html).toContain('IndexedDB');
     expect(html).toContain('SQLite');
     expect(html).toContain('Cloudflare Pages');
@@ -116,7 +119,7 @@ describe('the legal dialog content', () => {
     expect(html).toContain('zero network requests');
     expect(html).toContain('preload=&quot;none&quot;');
     expect(html).toContain('Nightride FM');
-    expect(html).toContain('Your events, blocks, habits, notes and ideas are never sent');
+    expect(html).toContain('Unless you turn on Sync, your events, blocks, habits, notes and ideas are never sent');
   });
 
   it('names the copyright, MIT license and open-source components with their licenses', () => {

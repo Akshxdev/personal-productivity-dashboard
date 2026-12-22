@@ -1,10 +1,11 @@
 # PPBoard
 
-A local-first personal productivity app that runs entirely in your browser: a
+A local-first personal productivity app that runs in your browser: a
 time-blocked schedule with a backlog, notes and ideas, habits, and an event log
-that records what actually happened. There is no account, no cloud and no
-backend. Every event lives in IndexedDB on this machine, and the page works
-offline after the first load.
+that records what actually happened. There are no accounts, cookies, or tracking.
+Every event lives in IndexedDB on this machine and works offline after the first
+load, with optional accountless E2EE sync & encrypted cloud backup on
+Cloudflare Durable Objects (self-hostable via `VITE_SYNC_RELAY_URL`) at `/sync`.
 
 PPBoard runs on this dashboard origin (`<origin>` / the currently open tab). The
 paths and commands below are written relative to this origin, so they work
@@ -71,4 +72,7 @@ Safety rules:
 - Destructive per-item tools (`remove_block`, `drop_backlog_item`,
   `retire_habit`, `drop_idea`, `delete_note`) execute without a confirmation
   prompt.
-- The record is local to this machine. Nothing leaves it.
+- By default the record is local to this machine with zero network requests.
+  When optional E2EE Sync is turned on at `/sync`, only client-side encrypted
+  chunks are sent to an opaque accountless mailbox on Cloudflare Durable Objects
+  (or a self-hosted relay); encryption keys stay on your devices.

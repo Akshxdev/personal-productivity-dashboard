@@ -830,10 +830,12 @@ export function Manual() {
               <div className="manual-walk-copy">
                 <h2 id="manual-walk-storage">Storage &amp; Alerts</h2>
                 <p>
-                  Everything lives in this browser, on this device, with no account, no server and
-                  no sync. The Storage drawer holds archive .zip export and restore, Export Day /
-                  Week .ics, the browser storage protection check (Persist), and the auto-export
-                  folder for daily backups.
+                  Everything lives in this browser by default with no account and zero tracking.
+                  Optional accountless E2EE sync &amp; encrypted cloud backup (on Cloudflare Durable
+                  Objects, or self-hosted via <code>VITE_SYNC_RELAY_URL</code>) lives at{' '}
+                  <code>/sync</code>. The Storage drawer holds archive .zip export and restore,
+                  Export Day / Week .ics, the browser storage protection check (Persist), and the
+                  auto-export folder for daily backups.
                 </p>
               </div>
               <div className="manual-walk-preview">
@@ -854,11 +856,11 @@ export function Manual() {
                     <dd>Shown in the Storage drawer, with the time since it happened.</dd>
                   </div>
                   <div className="manual-fact">
-                    <dt>Alerts &amp; Home</dt>
+                    <dt>Alerts, Sync &amp; Home</dt>
                     <dd>
                       In-page reminders appear at the top of the dashboard with Dismiss, and Dismiss
-                      all when several stack up. The header carries Home beside AI Agent, Alerts,
-                      Guide and Storage.
+                      all when several stack up. Home sits beside the date on the left; Sync sits
+                      between AI Agent and Alerts ahead of Guide and Storage on the right.
                     </dd>
                   </div>
                 </dl>
@@ -874,8 +876,11 @@ export function Manual() {
                 in sessions, and the dashboard writes down what happened as it happens.
               </p>
               <p>
-                There is no account, no server and no sync. Once loaded, the page works
-                with the network unplugged.
+                Local-first by default with zero accounts and zero tracking. Once loaded, the
+                page works with the network unplugged. Optional accountless E2EE sync &amp;
+                encrypted cloud backup on Cloudflare Durable Objects (self-hostable via{' '}
+                <code>VITE_SYNC_RELAY_URL</code>) is off until you turn it on at{' '}
+                <code>/sync</code>.
               </p>
             </section>
 
@@ -964,10 +969,10 @@ export function Manual() {
                 </div>
               </dl>
               <p>
-                The header carries Home back to the landing page beside AI Agent, Alerts,
-                Guide and Storage. Alerts can show in-page reminders at the top of the
-                dashboard; press Dismiss for one reminder, or Dismiss all when several
-                reminders are stacked.
+                Home sits beside the date on the left of the header and returns to the landing
+                page. On the right, Sync sits between AI Agent and Alerts ahead of Guide and
+                Storage. Alerts can show in-page reminders at the top of the dashboard; press
+                Dismiss for one reminder, or Dismiss all when several reminders are stacked.
               </p>
               <p>
                 The events are what the dashboard keeps. On open, they are replayed into a local
@@ -975,9 +980,11 @@ export function Manual() {
                 fails its own consistency check, it is deleted and rebuilt from the events.
               </p>
               <p>
-                The data belongs to this browser profile on this device. A different
-                browser, a different profile, or a different device starts empty. There is
-                no sync and no merge.
+                By default the data belongs to this browser profile on this device: a
+                different browser, profile, or device starts empty until you import a
+                backup or turn on optional accountless E2EE sync at <code>/sync</code>.
+                Synced devices merge event logs automatically and keep concurrent offline
+                note edits as a <code>(sync conflict)</code> copy.
               </p>
               <p>
                 Alert preferences, the last export time, the backup folder and the radio
@@ -1017,9 +1024,12 @@ export function Manual() {
                   its storage until the last private tab closes, then deletes it.
                 </li>
                 <li>
-                  <strong>Another device.</strong> A second device has its own copy. What
-                  you export from this one is the only way to move data between them. There
-                  is no live copy anywhere.
+                  <strong>Another device.</strong> Without Sync enabled, a second device
+                  starts with its own empty copy — a manual export or archive restore is
+                  how data moves between them. With optional E2EE sync turned on at{' '}
+                  <code>/sync</code>, encrypted chunks are kept in an accountless mailbox
+                  on Cloudflare Durable Objects (or your self-hosted relay), and Wipe
+                  lets you either unlink just this device or delete the remote copy too.
                 </li>
                 <li>
                   <strong>Removing the browser or resetting the device.</strong> The data

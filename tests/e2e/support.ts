@@ -46,11 +46,11 @@ function fixedDateSource(epoch: number): string {
  * stamped events at the host's real hour and swept the block as "missed".
  */
 export async function freezeClock(context: BrowserContext): Promise<void> {
-  const source = fixedDateSource(FIXED_NOW.getTime());
+  const epoch = FIXED_NOW.getTime();
+  const source = fixedDateSource(epoch);
   await context.addInitScript({ content: source });
-  await context.route(/worker-[^/]+\.js(\?.*)?$/, async (route) => {
-    const response = await route.fetch();
-    const body = `${source}\n${await response.text()}`;
-    await route.fulfill({ response, body });
-  });
+  // Ask the loopback E2E server to prepend the same Date shim directly so the
+  // worker script keeps real socket provenance (Chromium's Local Network Access
+  // check rejects WebSockets opened from `route.fulfill` synthetic workers).
+  await context.setExtraHTTPHeaders({ 'x-ppd-clock-epoch': String(epoch) });
 }

@@ -120,7 +120,7 @@ describe('the standalone manual page', () => {
       'Every action is',
       'Nothing runs until you opt in.',
       'Focus synth offers five offline procedural soundscapes — brown noise, pink noise, rain, warm pad and pulse — with zero network.',
-      'Everything lives in this browser, on this device',
+      'Everything lives in this browser by default with no account and zero tracking.',
     ]) {
       expect(html, sentence).toContain(sentence);
     }
@@ -203,7 +203,8 @@ describe('the standalone manual page', () => {
     expect(html).not.toContain('Shown in the app shell and in the Storage panel');
     expect(html).toContain('Dismiss');
     expect(html).toContain('Dismiss all');
-    expect(html).toContain('Home back to the landing page');
+    expect(html).toContain('Home sits beside the date on the left');
+    expect(html).toContain('Sync sits between AI Agent and Alerts');
   });
 
   it('says the iPhone Safari seven-day deletion plainly', () => {

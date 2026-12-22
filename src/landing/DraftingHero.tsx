@@ -324,8 +324,8 @@ export function DraftingHero() {
           </span>
         </p>
         <p className="landing-lead hero-reveal">
-          A time-blocked schedule, backlog, notes and an honest event log — all on this device,
-          in this browser. No account. No cloud. No tracking.
+          A time-blocked schedule, backlog, notes and an honest event log — local-first in this
+          browser with optional accountless E2EE sync. No account. No tracking.
         </p>
         <div className="landing-actions hero-reveal">
           <a className="landing-cta motion-press" href={dashboardHref()}>

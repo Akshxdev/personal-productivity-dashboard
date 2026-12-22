@@ -186,15 +186,15 @@ function parseManifest(text: string): ArchiveManifest {
   try {
     value = JSON.parse(text);
   } catch {
-    failArchive('The archive\'s manifest.json is not JSON.');
+    failArchive('manifest.json is not valid JSON.');
   }
   if (!isRecord(value)) {
-    failArchive('The archive\'s manifest.json is not an object.');
+    failArchive('manifest.json must be an object.');
   }
 
   const { formatVersion, appVersion, exportedAt, eventCount, lastSeq, files } = value;
   if (!isCount(formatVersion) || formatVersion < 1) {
-    failArchive('The archive does not say which format it is.');
+    failArchive('Missing archive format version.');
   }
   if (formatVersion > ARCHIVE_FORMAT_VERSION) {
     failArchive(
@@ -202,31 +202,31 @@ function parseManifest(text: string): ArchiveManifest {
     );
   }
   if (typeof appVersion !== 'string' || appVersion === '') {
-    failArchive('The archive does not say which build wrote it.');
+    failArchive('Missing archive app version.');
   }
   if (typeof exportedAt !== 'string' || Number.isNaN(Date.parse(exportedAt))) {
-    failArchive('The archive does not say when it was written.');
+    failArchive('Missing archive timestamp.');
   }
   if (!isCount(eventCount)) {
-    failArchive('The archive does not say how many events it holds.');
+    failArchive('Missing archive event count.');
   }
   if (!isCount(lastSeq)) {
-    failArchive('The archive does not say which seq its log ends at.');
+    failArchive('Missing archive last seq.');
   }
   if (!isRecord(files)) {
-    failArchive('The archive does not list its files.');
+    failArchive('Missing archive file list.');
   }
 
   const parsed: Record<string, ArchiveFile> = {};
   for (const [name, entry] of Object.entries(files)) {
     if (!isRecord(entry) || !isCount(entry.bytes) || !isSha256(entry.sha256)) {
-      failArchive(`The archive's manifest is malformed for "${name}".`);
+      failArchive(`Malformed manifest entry for "${name}".`);
     }
     parsed[name] = { bytes: entry.bytes, sha256: entry.sha256 };
   }
   for (const name of REQUIRED_FILES) {
     if (!parsed[name]) {
-      failArchive(`The archive's manifest does not cover "${name}".`);
+      failArchive(`Manifest does not cover "${name}".`);
     }
   }
 
@@ -267,7 +267,7 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
     const expected = manifest.files[name]!;
     const bytes = findEntry(entries, name);
     if (!bytes) {
-      failArchive(`The archive is missing "${name}", which its manifest lists.`);
+      failArchive(`Archive missing "${name}".`);
     }
     if (bytes.length !== expected.bytes) {
       failArchive(

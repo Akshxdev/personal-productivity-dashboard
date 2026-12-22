@@ -7,11 +7,12 @@
  * `127.0.0.1:4317` is started, so a request that reaches the HTTP fallback is a
  * real failure rather than a silent pass.
  */
-import { createReadStream } from 'node:fs';
+import { createReadStream, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRelayHarness } from './relay-harness.mjs';
 
 export const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 export const dist = join(repoRoot, 'dist');
@@ -43,10 +44,20 @@ export function freePort() {
   });
 }
 
-/** Serve `dist/` and resolve with the server and the origin it listens on. */
+/** Serve `dist/` and the loopback `/api/sync/*` relay harness. */
 export function serveDist() {
+  const relay = createRelayHarness();
   const server = createServer((request, response) => {
     const raw = request.url ?? '/';
+    if (relay.isRelayPath(raw)) {
+      void relay.handleHttp(request, response).catch((error) => {
+        if (!response.headersSent) {
+          response.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        }
+        response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      });
+      return;
+    }
     const pathOnly = raw.split('?')[0] ?? '/';
     const pathname = pathOnly.startsWith('//') ? pathOnly.replace(/^\/+/, '/') : pathOnly;
     let decoded = pathname;
@@ -91,6 +102,28 @@ export function serveDist() {
       return;
     }
 
+    const clockHeader = request.headers['x-ppd-clock-epoch'];
+    const clockEpoch =
+      typeof clockHeader === 'string' && /^\d+$/.test(clockHeader) ? Number(clockHeader) : null;
+    if (clockEpoch !== null && /^\/assets\/worker-[^/]+\.js$/.test(decoded)) {
+      try {
+        const script = readFileSync(target, 'utf8');
+        const shim =
+          `(()=>{const R=Date,e=${clockEpoch};function F(...a){if(!(this instanceof F))return new R(e).toString();return a.length?new R(...a):new R(e);}` +
+          `F.prototype=R.prototype;F.now=()=>e;F.parse=R.parse.bind(R);F.UTC=R.UTC.bind(R);` +
+          `Object.defineProperty(globalThis,'Date',{configurable:true,writable:true,value:F});})();\n`;
+        response.writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        response.end(shim + script);
+        return;
+      } catch {
+        response.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
+        return;
+      }
+    }
+
     const stream = createReadStream(target);
     stream.once('error', () => {
       response.writeHead(404, { 'Content-Type': 'text/plain' }).end('not found');
@@ -104,12 +137,26 @@ export function serveDist() {
     });
   });
 
+  server.on('upgrade', (request, socket) => {
+    void relay.handleUpgrade(request, socket).catch(() => {
+      try {
+        socket.destroy();
+      } catch {
+        // Already closed.
+      }
+    });
+  });
+
+  server.once('close', () => {
+    relay.close();
+  });
+
   return new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      resolve({ server, port, url: `http://127.0.0.1:${port}/` });
+      resolve({ server, port, url: `http://127.0.0.1:${port}/`, relay });
     });
   });
 }
