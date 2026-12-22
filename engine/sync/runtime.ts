@@ -89,6 +89,14 @@ interface RelayGetResponse {
 interface RelayPostResponse {
   readonly cursor: number
   readonly duplicate: boolean
+  readonly latestCursor?: number
+}
+
+interface SyncCycleTotals {
+  readonly merged: number
+  readonly skippedDuplicates: number
+  readonly rebuilt: boolean
+  readonly readOnly: boolean
 }
 
 const textEncoder = new TextEncoder()
@@ -239,8 +247,9 @@ export class SyncRuntime {
   private applyingRemote = false
   private closed = false
 
-  private activeSyncPromise: Promise<SyncStatusSnapshot> | null = null
+  private activeSyncPromise: Promise<SyncCycleTotals> | null = null
   private resyncRequested = false
+  private lifecycleEpoch = 0
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -460,10 +469,12 @@ export class SyncRuntime {
   }
 
   private async markDeleted(reason: string): Promise<void> {
+    this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
     this.offlineError = false
     this.syncing = false
+    this.activeSyncPromise = null
     this.state = {
       ...this.state,
       enabled: false,
@@ -477,9 +488,11 @@ export class SyncRuntime {
   }
 
   private async enterRollbackWarning(reasons: readonly SyncRollbackReason[]): Promise<void> {
+    this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
     this.syncing = false
+    this.activeSyncPromise = null
     this.offlineError = false
     this.state = {
       ...this.state,
@@ -502,7 +515,10 @@ export class SyncRuntime {
     }, this.debounceMs)
   }
 
-  private async collectPendingEnvelopes(): Promise<Array<{ readonly seq: number; readonly envelope: SyncEnvelope }>> {
+  private async collectPendingEnvelopes(): Promise<{
+    pending: Array<{ readonly seq: number; readonly envelope: SyncEnvelope }>
+    observedSeq: number
+  }> {
     const generationChanged = this.engine.logGeneration !== this.lastLogGeneration
     const scanFrom =
       generationChanged || this.state.lastPushedSeq > this.engine.lastSeq
@@ -520,10 +536,10 @@ export class SyncRuntime {
       }
       pending.push({ seq: seqCursor, envelope })
     }
-    return pending
+    return { pending, observedSeq: seqCursor }
   }
 
-  private async refreshPendingCount(): Promise<number> {
+  private async refreshPendingCount(epoch: number = this.lifecycleEpoch): Promise<number> {
     if (!this.state.masterSecret || this.state.deleted) {
       if (this.state.pendingCount !== 0) {
         this.state = { ...this.state, pendingCount: 0 }
@@ -531,7 +547,8 @@ export class SyncRuntime {
       }
       return 0
     }
-    const pending = await this.collectPendingEnvelopes()
+    const { pending } = await this.collectPendingEnvelopes()
+    if (epoch !== this.lifecycleEpoch) return this.state.pendingCount
     const inFlightCount = this.state.inFlightChunk?.eventIds.length ?? 0
     const count = pending.length + inFlightCount
     if (this.state.pendingCount !== count) {
@@ -543,9 +560,12 @@ export class SyncRuntime {
 
   onLocalWrite(): void {
     if (this.applyingRemote || !this.canRunNetwork()) return
-    void this.refreshPendingCount().then(() => {
-      this.emit()
-    })
+    const epoch = this.lifecycleEpoch
+    void this.refreshPendingCount(epoch)
+      .then(() => {
+        if (epoch === this.lifecycleEpoch) this.emit()
+      })
+      .catch(() => undefined)
     this.scheduleDebouncedPush()
   }
 
@@ -553,14 +573,21 @@ export class SyncRuntime {
     if (this.applyingRemote) return
     this.lastLogGeneration = -1
     if (!this.canRunNetwork()) return
-    void this.refreshPendingCount().then(() => {
-      this.emit()
-    })
+    const epoch = this.lifecycleEpoch
+    void this.refreshPendingCount(epoch)
+      .then(() => {
+        if (epoch === this.lifecycleEpoch) this.emit()
+      })
+      .catch(() => undefined)
     this.scheduleDebouncedPush()
   }
 
   async onWipe(): Promise<void> {
+    this.lifecycleEpoch += 1
     this.clearTimers()
+    this.closeWebSocket()
+    this.syncing = false
+    this.activeSyncPromise = null
     this.lastLogGeneration = this.engine.logGeneration
     const freshDeviceId = generateDeviceId()
     this.engine.setDeviceId(freshDeviceId)
@@ -608,14 +635,26 @@ export class SyncRuntime {
   }
 
   async enableNew(): Promise<SyncEnableResult> {
+    this.lifecycleEpoch += 1
+    const epoch = this.lifecycleEpoch
     this.clearTimers()
     this.closeWebSocket()
+    this.syncing = false
+    this.activeSyncPromise = null
 
     const masterSecret = generateMasterSecret()
     const deviceId = generateDeviceId()
     const keys = await deriveSyncKeys(masterSecret)
     const recoveryPhrase = await encodeRecoveryPhrase(masterSecret)
     const masterSecretB64Url = toBase64Url(masterSecret)
+    if (epoch !== this.lifecycleEpoch) {
+      return {
+        status: this.getStatus(),
+        mailboxId: keys.mailboxId,
+        recoveryPhrase,
+        masterSecretB64Url,
+      }
+    }
 
     this.engine.setDeviceId(deviceId)
     this.keys = keys
@@ -632,7 +671,15 @@ export class SyncRuntime {
       masterSecret,
       mailboxId: keys.mailboxId,
     }
-    await this.refreshPendingCount()
+    await this.refreshPendingCount(epoch)
+    if (epoch !== this.lifecycleEpoch) {
+      return {
+        status: this.getStatus(),
+        mailboxId: keys.mailboxId,
+        recoveryPhrase,
+        masterSecretB64Url,
+      }
+    }
     await this.persist()
     this.emit(true)
 
@@ -654,8 +701,12 @@ export class SyncRuntime {
     const masterSecret = await parsePairingSecret(secretInput)
     const keys = await deriveSyncKeys(masterSecret)
 
+    this.lifecycleEpoch += 1
+    const epoch = this.lifecycleEpoch
     this.clearTimers()
     this.closeWebSocket()
+    this.syncing = false
+    this.activeSyncPromise = null
 
     const deviceId = generateDeviceId()
     this.engine.setDeviceId(deviceId)
@@ -673,7 +724,16 @@ export class SyncRuntime {
       masterSecret,
       mailboxId: keys.mailboxId,
     }
-    await this.refreshPendingCount()
+    await this.refreshPendingCount(epoch)
+    if (epoch !== this.lifecycleEpoch) {
+      return {
+        status: this.getStatus(),
+        merged: 0,
+        skippedDuplicates: 0,
+        rebuilt: false,
+        readOnly: this.engine.readOnly,
+      }
+    }
     await this.persist()
     this.emit(true)
 
@@ -712,10 +772,12 @@ export class SyncRuntime {
   }
 
   async disable(): Promise<SyncStatusSnapshot> {
+    this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
     this.offlineError = false
     this.syncing = false
+    this.activeSyncPromise = null
     this.state = {
       ...this.state,
       enabled: false,
@@ -725,7 +787,39 @@ export class SyncRuntime {
     return this.getStatus()
   }
 
+  async resume(): Promise<SyncStatusSnapshot> {
+    if (!this.state.masterSecret || !this.keys) {
+      throw new Error('Sync is not paired on this device')
+    }
+    if (this.state.deleted) {
+      throw new Error('Remote mailbox was deleted; unlink before re-enabling sync')
+    }
+    if (this.closed) {
+      return this.getStatus()
+    }
+    this.lifecycleEpoch += 1
+    this.clearTimers()
+    this.closeWebSocket()
+    this.offlineError = false
+    this.syncing = false
+    this.activeSyncPromise = null
+    this.reconnectAttempt = 0
+    this.retryAttempt = 0
+    this.state = {
+      ...this.state,
+      enabled: true,
+    }
+    await this.persist()
+    this.emit(true)
+    if (this.canRunNetwork()) {
+      this.connectWebSocket()
+      return this.syncNow()
+    }
+    return this.getStatus()
+  }
+
   async unlink(): Promise<SyncStatusSnapshot> {
+    this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
     const freshDeviceId = generateDeviceId()
@@ -735,6 +829,7 @@ export class SyncRuntime {
     this.lastLogGeneration = this.engine.logGeneration
     this.offlineError = false
     this.syncing = false
+    this.activeSyncPromise = null
     this.reconnectAttempt = 0
     this.retryAttempt = 0
     this.state = createDefaultSyncState(freshDeviceId)
@@ -747,6 +842,7 @@ export class SyncRuntime {
     if (!this.state.masterSecret || !this.keys) {
       return { remoteDeleted: false, status: this.getStatus() }
     }
+    const epoch = this.lifecycleEpoch
     const url = `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(this.keys.mailboxId)}`
     let response: Response
     try {
@@ -757,10 +853,12 @@ export class SyncRuntime {
         },
       })
     } catch (error) {
-      this.offlineError = true
-      this.state = { ...this.state, lastError: errorMessage(error) }
-      await this.persist()
-      this.emit(true)
+      if (epoch === this.lifecycleEpoch) {
+        this.offlineError = true
+        this.state = { ...this.state, lastError: errorMessage(error) }
+        await this.persist()
+        this.emit(true)
+      }
       throw new Error(`Could not delete remote mailbox: ${errorMessage(error)}`)
     }
 
@@ -770,9 +868,11 @@ export class SyncRuntime {
     }
 
     const msg = `Remote mailbox deletion failed with HTTP ${response.status}`
-    this.state = { ...this.state, lastError: msg }
-    await this.persist()
-    this.emit(true)
+    if (epoch === this.lifecycleEpoch) {
+      this.state = { ...this.state, lastError: msg }
+      await this.persist()
+      this.emit(true)
+    }
     throw new Error(msg)
   }
 
@@ -791,7 +891,11 @@ export class SyncRuntime {
     }
     if (this.activeSyncPromise) {
       this.resyncRequested = true
+      const epoch = this.lifecycleEpoch
       await this.activeSyncPromise
+      if (epoch === this.lifecycleEpoch && this.resyncRequested && this.canRunNetwork()) {
+        await this.runSyncCycle()
+      }
       return this.getStatus()
     }
     this.connectWebSocket()
@@ -799,25 +903,34 @@ export class SyncRuntime {
     return this.getStatus()
   }
 
-  private async runSyncCycle(): Promise<{
-    merged: number
-    skippedDuplicates: number
-    rebuilt: boolean
-    readOnly: boolean
-  }> {
-    let totals = {
+  private async runSyncCycle(): Promise<SyncCycleTotals> {
+    if (this.activeSyncPromise) {
+      this.resyncRequested = true
+      const epoch = this.lifecycleEpoch
+      const activeTotals = await this.activeSyncPromise
+      if (epoch !== this.lifecycleEpoch) {
+        return {
+          merged: 0,
+          skippedDuplicates: 0,
+          rebuilt: false,
+          readOnly: this.engine.readOnly,
+        }
+      }
+      if (this.resyncRequested && this.canRunNetwork()) {
+        return this.runSyncCycle()
+      }
+      return activeTotals
+    }
+
+    const epoch = this.lifecycleEpoch
+    let totals: SyncCycleTotals = {
       merged: 0,
       skippedDuplicates: 0,
       rebuilt: false,
       readOnly: this.engine.readOnly,
     }
-    if (this.activeSyncPromise) {
-      this.resyncRequested = true
-      await this.activeSyncPromise
-      return totals
-    }
 
-    const execute = async (): Promise<SyncStatusSnapshot> => {
+    const execute = async (): Promise<SyncCycleTotals> => {
       this.syncing = true
       this.offlineError = false
       this.emit()
@@ -825,7 +938,8 @@ export class SyncRuntime {
       try {
         do {
           this.resyncRequested = false
-          const pulled = await this.pullAll()
+          const pulled = await this.pullAll(epoch)
+          if (epoch !== this.lifecycleEpoch) return totals
           totals = {
             merged: totals.merged + pulled.merged,
             skippedDuplicates: totals.skippedDuplicates + pulled.skippedDuplicates,
@@ -833,13 +947,14 @@ export class SyncRuntime {
             readOnly: pulled.readOnly,
           }
           if (!this.canRunNetwork()) break
-          await this.pushAll()
-          if (!this.canRunNetwork()) break
+          await this.pushAll(epoch)
+          if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) break
         } while (this.resyncRequested && this.canRunNetwork())
 
-        if (this.canRunNetwork()) {
+        if (epoch === this.lifecycleEpoch && this.canRunNetwork()) {
           this.retryAttempt = 0
-          await this.refreshPendingCount()
+          await this.refreshPendingCount(epoch)
+          if (epoch !== this.lifecycleEpoch) return totals
           this.state = {
             ...this.state,
             lastSyncedAt: new Date(this.now()).toISOString(),
@@ -848,18 +963,23 @@ export class SyncRuntime {
           await this.persist()
         }
       } catch (error) {
+        if (epoch !== this.lifecycleEpoch) return totals
+        // Do not immediately re-enter runSyncCycle() after a failure; backoff owns retries.
+        this.resyncRequested = false
         if (this.state.deleted || this.state.rollbackReasons.length > 0) {
           // Specific terminal/warning state already persisted.
         } else if (isNetworkError(error) || !this.online) {
           this.offlineError = true
           this.state = { ...this.state, lastError: errorMessage(error) }
-          await this.refreshPendingCount()
+          await this.refreshPendingCount(epoch)
+          if (epoch !== this.lifecycleEpoch) return totals
           await this.persist()
           this.scheduleRetry()
         } else {
           this.offlineError = false
           this.state = { ...this.state, lastError: errorMessage(error) }
-          await this.refreshPendingCount()
+          await this.refreshPendingCount(epoch)
+          if (epoch !== this.lifecycleEpoch) return totals
           await this.persist()
           const retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs
           if (retryAfterMs !== undefined) {
@@ -867,37 +987,39 @@ export class SyncRuntime {
           }
         }
       } finally {
-        this.syncing = false
-        this.emit(true)
+        if (epoch === this.lifecycleEpoch) {
+          this.syncing = false
+          this.emit(true)
+        }
       }
-      return this.getStatus()
+      return totals
     }
 
-    this.activeSyncPromise = execute()
+    const promise = execute()
+    this.activeSyncPromise = promise
     try {
-      await this.activeSyncPromise
+      return await promise
     } finally {
-      this.activeSyncPromise = null
+      if (this.activeSyncPromise === promise) {
+        this.activeSyncPromise = null
+      }
     }
-    return totals
   }
 
-  private async pullAll(): Promise<{
-    merged: number
-    skippedDuplicates: number
-    rebuilt: boolean
-    readOnly: boolean
-  }> {
+  private async pullAll(epoch: number): Promise<SyncCycleTotals> {
     if (!this.keys) {
       return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
     }
     let after = this.state.pulledCursor
     let hasMore = true
-    const incomingEnvelopes: SyncEnvelope[] = []
+    let totalMerged = 0
+    let totalSkipped = 0
+    let anyRebuilt = false
     let nextWatermark = this.state.watermark
+    const expectedPeerSeq: Record<string, number> = { ...this.state.watermark.peers }
     let highestPulled = after
 
-    while (hasMore && this.canRunNetwork()) {
+    while (hasMore && epoch === this.lifecycleEpoch && this.canRunNetwork()) {
       const url = `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(this.keys.mailboxId)}/chunks?after=${after}&limit=${DEFAULT_PULL_LIMIT}`
       const response = await this.fetchFn(url, {
         method: 'GET',
@@ -905,38 +1027,70 @@ export class SyncRuntime {
           Authorization: `Bearer ${this.keys.authToken}`,
         },
       })
+      if (epoch !== this.lifecycleEpoch) {
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
+      }
 
       if (response.status === 410) {
         await this.markDeleted('Remote mailbox was deleted.')
-        return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
       }
       if (!response.ok) {
         throw new Error(`Sync pull failed with HTTP ${response.status}`)
       }
 
       const body = (await response.json()) as RelayGetResponse
+      if (epoch !== this.lifecycleEpoch) {
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
+      }
       if (body.deleted) {
         await this.markDeleted('Remote mailbox was deleted.')
-        return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
       }
 
       // 1. Check total server cursor regression against the highest cursor ever seen.
       const cursorCheck = checkRollback(nextWatermark, { serverCursor: body.cursor })
       if (!cursorCheck.ok) {
         await this.enterRollbackWarning(cursorCheck.reasons)
-        return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
       }
 
-      // 2. Check per-peer chunkSeq regression for new chunks above previous watermark.
+      // 2. Check per-peer chunkSeq regression across chunks and pages monotonically.
       const pageMaxPeers: Record<string, number> = {}
       const regressionReasons: SyncRollbackReason[] = []
+      const baseServerCursor = this.state.watermark.serverCursor
       for (const chunk of body.chunks) {
-        const prevPeerSeq = this.state.watermark.peers[chunk.deviceId]
+        const prevPeerSeq = expectedPeerSeq[chunk.deviceId]
         const isOwnSeenChunk =
-          chunk.deviceId === this.state.deviceId && chunk.cursor <= this.state.watermark.serverCursor
+          chunk.deviceId === this.state.deviceId && chunk.cursor <= baseServerCursor
         if (
           !isOwnSeenChunk &&
-          chunk.cursor > this.state.watermark.serverCursor &&
+          chunk.cursor > baseServerCursor &&
           prevPeerSeq !== undefined &&
           chunk.chunkSeq <= prevPeerSeq
         ) {
@@ -947,6 +1101,9 @@ export class SyncRuntime {
             observed: chunk.chunkSeq,
           })
         }
+        if (prevPeerSeq === undefined || chunk.chunkSeq > prevPeerSeq) {
+          expectedPeerSeq[chunk.deviceId] = chunk.chunkSeq
+        }
         const currentMax = pageMaxPeers[chunk.deviceId] ?? 0
         if (chunk.chunkSeq > currentMax) {
           pageMaxPeers[chunk.deviceId] = chunk.chunkSeq
@@ -954,10 +1111,16 @@ export class SyncRuntime {
       }
       if (regressionReasons.length > 0) {
         await this.enterRollbackWarning(regressionReasons)
-        return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
       }
 
       // 3. Decrypt all chunks in this page.
+      const pageEnvelopes: SyncEnvelope[] = []
       for (const chunk of body.chunks) {
         const isOwnAlreadyAcked =
           chunk.deviceId === this.state.deviceId && chunk.chunkSeq <= this.state.chunkSeq
@@ -976,27 +1139,78 @@ export class SyncRuntime {
             codec: chunk.codec,
           },
         })
+        if (epoch !== this.lifecycleEpoch) {
+          return {
+            merged: totalMerged,
+            skippedDuplicates: totalSkipped,
+            rebuilt: anyRebuilt,
+            readOnly: this.engine.readOnly,
+          }
+        }
         const decoded = decodeUtf8Strict(plaintextBytes)
         const parsed = JSON.parse(decoded) as unknown
         if (!Array.isArray(parsed)) {
           throw new Error('Decrypted sync chunk payload is not an event array')
         }
         for (const item of parsed) {
-          incomingEnvelopes.push(item as SyncEnvelope)
+          pageEnvelopes.push(item as SyncEnvelope)
         }
       }
 
-      // 4. Advance page cursor and watermark monotonically.
+      // 4. Commit this page locally BEFORE advancing watermark or pulledCursor.
+      if (pageEnvelopes.length > 0) {
+        this.applyingRemote = true
+        let mergeResult
+        try {
+          mergeResult = await this.engine.mergeEvents(pageEnvelopes)
+        } finally {
+          this.applyingRemote = false
+        }
+        if (epoch !== this.lifecycleEpoch) {
+          return {
+            merged: totalMerged,
+            skippedDuplicates: totalSkipped,
+            rebuilt: anyRebuilt,
+            readOnly: this.engine.readOnly,
+          }
+        }
+        totalMerged += mergeResult.merged
+        totalSkipped += mergeResult.skippedDuplicates
+        anyRebuilt = anyRebuilt || mergeResult.rebuilt
+        if (mergeResult.readOnly) {
+          return {
+            merged: totalMerged,
+            skippedDuplicates: totalSkipped,
+            rebuilt: anyRebuilt,
+            readOnly: true,
+          }
+        }
+        for (const envelope of pageEnvelopes) {
+          this.syncedIdSet.add(envelope.id)
+        }
+      }
+
+      // 5. Advance page cursor and watermark monotonically only after commit succeeded.
       nextWatermark = advanceWatermark(nextWatermark, {
         serverCursor: body.cursor,
         peers: pageMaxPeers,
       })
-      const pageEnd = body.chunks.length > 0 ? Math.max(body.nextCursor, body.chunks[body.chunks.length - 1]!.cursor) : body.nextCursor
+      const pageEnd =
+        body.chunks.length > 0
+          ? Math.max(body.nextCursor, body.chunks[body.chunks.length - 1]!.cursor)
+          : body.nextCursor
       highestPulled = Math.max(highestPulled, body.hasMore ? pageEnd : Math.max(pageEnd, body.cursor))
       after = pageEnd
       hasMore = body.hasMore && body.chunks.length > 0
 
-      // Persist progress per page so an interrupted multi-page pull resumes safely.
+      if (epoch !== this.lifecycleEpoch) {
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
+      }
       this.state = {
         ...this.state,
         watermark: nextWatermark,
@@ -1005,35 +1219,16 @@ export class SyncRuntime {
       await this.persist()
     }
 
-    if (incomingEnvelopes.length === 0) {
-      return { merged: 0, skippedDuplicates: 0, rebuilt: false, readOnly: this.engine.readOnly }
-    }
-
-    this.applyingRemote = true
-    let mergeResult
-    try {
-      mergeResult = await this.engine.mergeEvents(incomingEnvelopes)
-    } finally {
-      this.applyingRemote = false
-    }
-
-    if (!mergeResult.readOnly) {
-      for (const envelope of incomingEnvelopes) {
-        this.syncedIdSet.add(envelope.id)
-      }
-      await this.persist()
-    }
-
     return {
-      merged: mergeResult.merged,
-      skippedDuplicates: mergeResult.skippedDuplicates,
-      rebuilt: mergeResult.rebuilt,
-      readOnly: mergeResult.readOnly,
+      merged: totalMerged,
+      skippedDuplicates: totalSkipped,
+      rebuilt: anyRebuilt,
+      readOnly: this.engine.readOnly,
     }
   }
 
-  private async postInFlightChunk(chunk: InFlightChunkRecord): Promise<void> {
-    if (!this.keys) return
+  private async postInFlightChunk(chunk: InFlightChunkRecord, epoch: number): Promise<void> {
+    if (!this.keys || epoch !== this.lifecycleEpoch) return
     const url = `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(this.keys.mailboxId)}/chunks`
     const response = await this.fetchFn(url, {
       method: 'POST',
@@ -1050,6 +1245,7 @@ export class SyncRuntime {
         codec: chunk.codec,
       }),
     })
+    if (epoch !== this.lifecycleEpoch) return
 
     if (response.status === 410) {
       await this.markDeleted('Remote mailbox was deleted.')
@@ -1068,10 +1264,15 @@ export class SyncRuntime {
     }
 
     const body = (await response.json()) as RelayPostResponse
-    const check = checkRollback(this.state.watermark, { serverCursor: body.cursor })
-    if (!check.ok) {
-      await this.enterRollbackWarning(check.reasons)
-      return
+    if (epoch !== this.lifecycleEpoch) return
+
+    const observedServerCursor = body.duplicate ? body.latestCursor : body.cursor
+    if (observedServerCursor !== undefined) {
+      const check = checkRollback(this.state.watermark, { serverCursor: observedServerCursor })
+      if (!check.ok) {
+        await this.enterRollbackWarning(check.reasons)
+        return
+      }
     }
 
     for (const id of chunk.eventIds) {
@@ -1080,11 +1281,12 @@ export class SyncRuntime {
 
     const prevPulled = this.state.pulledCursor
     const nextWatermark = advanceWatermark(this.state.watermark, {
-      serverCursor: body.cursor,
+      serverCursor: observedServerCursor ?? this.state.watermark.serverCursor,
       peers: { [chunk.deviceId]: chunk.chunkSeq },
     })
-    // Fast-forward pulledCursor only if no other device slipped a chunk in between.
-    const nextPulledCursor = body.cursor === prevPulled + 1 ? body.cursor : prevPulled
+    // Fast-forward pulledCursor only on a fresh commit where no other device slipped in between.
+    const nextPulledCursor =
+      !body.duplicate && body.cursor === prevPulled + 1 ? body.cursor : prevPulled
 
     this.state = {
       ...this.state,
@@ -1096,21 +1298,22 @@ export class SyncRuntime {
     await this.persist()
   }
 
-  private async pushAll(): Promise<void> {
-    if (!this.keys) return
+  private async pushAll(epoch: number): Promise<void> {
+    if (!this.keys || epoch !== this.lifecycleEpoch) return
 
     // Always retry any durable in-flight chunk first with identical bytes/IV.
     if (this.state.inFlightChunk !== null) {
-      await this.postInFlightChunk(this.state.inFlightChunk)
-      if (!this.canRunNetwork()) return
+      await this.postInFlightChunk(this.state.inFlightChunk, epoch)
+      if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) return
     }
 
-    const pending = await this.collectPendingEnvelopes()
+    const { pending, observedSeq } = await this.collectPendingEnvelopes()
+    if (epoch !== this.lifecycleEpoch) return
     if (pending.length === 0) {
       this.state = {
         ...this.state,
-        lastPushedSeq: Math.max(this.state.lastPushedSeq, this.engine.lastSeq),
-        pendingCount: 0,
+        lastPushedSeq: Math.max(this.state.lastPushedSeq, observedSeq),
+        pendingCount: this.state.inFlightChunk?.eventIds.length ?? 0,
       }
       await this.persist()
       return
@@ -1118,7 +1321,7 @@ export class SyncRuntime {
 
     const batches = chunkEnvelopes(pending)
     for (const batch of batches) {
-      if (!this.canRunNetwork()) return
+      if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) return
       const nextChunkSeq = this.state.chunkSeq + 1
       const plaintext = textEncoder.encode(JSON.stringify(batch.map((item) => item.envelope)))
       const encrypted = await encryptChunk({
@@ -1128,6 +1331,7 @@ export class SyncRuntime {
         chunkSeq: nextChunkSeq,
         plaintext,
       })
+      if (epoch !== this.lifecycleEpoch) return
 
       const inFlight: InFlightChunkRecord = {
         ...encrypted,
@@ -1142,22 +1346,23 @@ export class SyncRuntime {
         inFlightChunk: inFlight,
       }
       await this.persist()
+      if (epoch !== this.lifecycleEpoch) return
 
-      await this.postInFlightChunk(inFlight)
-      if (!this.canRunNetwork()) return
+      await this.postInFlightChunk(inFlight, epoch)
+      if (epoch !== this.lifecycleEpoch || !this.canRunNetwork()) return
     }
 
-    this.state = {
-      ...this.state,
-      lastPushedSeq: Math.max(this.state.lastPushedSeq, this.engine.lastSeq),
-      pendingCount: 0,
-    }
-    await this.persist()
+    // Do NOT jump lastPushedSeq to this.engine.lastSeq: writes committed while
+    // network I/O was in flight must remain visible to the next push cycle.
+    await this.refreshPendingCount(epoch)
   }
 
   close(): void {
     if (this.closed) return
     this.closed = true
+    this.lifecycleEpoch += 1
+    this.syncing = false
+    this.activeSyncPromise = null
     this.clearTimers()
     this.closeWebSocket()
   }

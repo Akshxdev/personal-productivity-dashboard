@@ -134,33 +134,25 @@ function parseBearerToken(request: Request): string | null {
 
 function parseWebSocketToken(
   request: Request,
-  url: URL,
 ): { token: string | null; echoSubprotocol: string | null } {
   const protocolHeader = request.headers.get('Sec-WebSocket-Protocol')
-  if (protocolHeader) {
-    const parts = protocolHeader
-      .split(',')
-      .map((part) => part.trim())
-      .filter(Boolean)
-    const hasAppProto = parts.includes(WS_SUBPROTOCOL)
-    const authPart = parts.find((part) => part.startsWith(WS_AUTH_SUBPROTOCOL_PREFIX))
-    if (authPart) {
-      const candidate = authPart.slice(WS_AUTH_SUBPROTOCOL_PREFIX.length)
-      return {
-        token: AUTH_TOKEN_RE.test(candidate) ? candidate : null,
-        echoSubprotocol: hasAppProto ? WS_SUBPROTOCOL : null,
-      }
-    }
-    const bearer = parseBearerToken(request)
-    if (bearer) {
-      return { token: bearer, echoSubprotocol: hasAppProto ? WS_SUBPROTOCOL : null }
-    }
+  if (!protocolHeader) {
+    return { token: null, echoSubprotocol: null }
   }
-  const queryToken = url.searchParams.get('token')
-  if (queryToken && AUTH_TOKEN_RE.test(queryToken)) {
-    return { token: queryToken, echoSubprotocol: null }
+  const parts = protocolHeader
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  const hasAppProto = parts.includes(WS_SUBPROTOCOL)
+  const authPart = parts.find((part) => part.startsWith(WS_AUTH_SUBPROTOCOL_PREFIX))
+  if (!authPart) {
+    return { token: null, echoSubprotocol: null }
   }
-  return { token: parseBearerToken(request), echoSubprotocol: null }
+  const candidate = authPart.slice(WS_AUTH_SUBPROTOCOL_PREFIX.length)
+  return {
+    token: AUTH_TOKEN_RE.test(candidate) ? candidate : null,
+    echoSubprotocol: hasAppProto ? WS_SUBPROTOCOL : null,
+  }
 }
 
 interface ParsedChunkBody {
@@ -414,7 +406,7 @@ export class MailboxCore {
 
     if (route.kind === 'ws') {
       if (request.method !== 'GET') return json(405, { error: 'method_not_allowed' })
-      return this.handleWebSocket(request, url)
+      return this.handleWebSocket(request)
     }
 
     return json(404, { error: 'not_found' })
@@ -497,7 +489,7 @@ export class MailboxCore {
         existing.codec === parsed.codec &&
         Number(existing.v) === parsed.v
       ) {
-        return json(200, { cursor, duplicate: true })
+        return json(200, { cursor, duplicate: true, latestCursor: this.getLatestCursor() })
       }
       return json(409, { error: 'chunk_conflict', cursor })
     }
@@ -639,13 +631,13 @@ export class MailboxCore {
     return json(200, { deleted: true })
   }
 
-  private async handleWebSocket(request: Request, url: URL): Promise<Response> {
+  private async handleWebSocket(request: Request): Promise<Response> {
     const upgrade = request.headers.get('Upgrade')
     if (!upgrade || upgrade.toLowerCase() !== 'websocket') {
       return json(426, { error: 'expected_websocket_upgrade' })
     }
 
-    const { token, echoSubprotocol } = parseWebSocketToken(request, url)
+    const { token, echoSubprotocol } = parseWebSocketToken(request)
     const auth = await this.authenticate(token)
     if (!auth.ok) return auth.response
 

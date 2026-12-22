@@ -37,6 +37,7 @@ type SyncRpcPayload =
   | { readonly type: 'sync-export-secrets' }
   | { readonly type: 'sync-now' }
   | { readonly type: 'sync-disable' }
+  | { readonly type: 'sync-resume' }
   | { readonly type: 'sync-unlink' }
   | { readonly type: 'sync-delete-remote-and-unlink' }
   | { readonly type: 'sync-visibility'; readonly visible: boolean }
@@ -90,6 +91,10 @@ export function syncNow(port: EngineWorkerPort): Promise<SyncStatusSnapshot> {
 
 export function disableSync(port: EngineWorkerPort): Promise<SyncStatusSnapshot> {
   return sendSyncRequest<SyncStatusSnapshot>(port, { type: 'sync-disable' });
+}
+
+export function resumeSync(port: EngineWorkerPort): Promise<SyncStatusSnapshot> {
+  return sendSyncRequest<SyncStatusSnapshot>(port, { type: 'sync-resume' }, 30_000);
 }
 
 export function unlinkSync(port: EngineWorkerPort): Promise<SyncStatusSnapshot> {

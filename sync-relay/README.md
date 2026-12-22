@@ -15,10 +15,10 @@ and `/v1/...` (when self-hosted on a separate origin with
 | Method & Path | Auth | Behavior |
 |---|---|---|
 | `GET /v1/health` | None | Returns `{ "ok": true }`. |
-| `POST /v1/mailboxes/:mailboxId/chunks` | `Authorization: Bearer <authToken>` | Stores an encrypted chunk envelope (`{ v: 1, deviceId, chunkSeq, iv, ciphertext, codec: "deflate-raw" }`). First valid `POST` binds `SHA-256(authToken)` only. Idempotent on identical `(deviceId, chunkSeq)` (`200 { cursor, duplicate: true }`); rejects conflicting duplicate (`409`). Returns `201 { cursor, duplicate: false }` and broadcasts `{ type: "cursor", cursor }` to authorized WebSockets. |
+| `POST /v1/mailboxes/:mailboxId/chunks` | `Authorization: Bearer <authToken>` | Stores an encrypted chunk envelope (`{ v: 1, deviceId, chunkSeq, iv, ciphertext, codec: "deflate-raw" }`). First valid `POST` binds `SHA-256(authToken)` only. Idempotent on identical `(deviceId, chunkSeq)` (`200 { cursor, duplicate: true, latestCursor }`); rejects conflicting duplicate (`409`). Returns `201 { cursor, duplicate: false }` and broadcasts `{ type: "cursor", cursor }` to authorized WebSockets. |
 | `GET /v1/mailboxes/:mailboxId/chunks?after=<cursor>&limit=<n>` | `Authorization: Bearer <authToken>` | Returns ordered encrypted chunks after `<cursor>`: `{ chunks, cursor, nextCursor, hasMore, deleted: false }`. Returns `410` after mailbox deletion. |
 | `DELETE /v1/mailboxes/:mailboxId` | `Authorization: Bearer <authToken>` | Deletes all rows in `chunks`, marks mailbox deleted (`410` thereafter so offline devices cannot resurrect it), broadcasts `{ type: "deleted" }`, and closes connected WebSockets. |
-| `GET /v1/mailboxes/:mailboxId/ws` | `Sec-WebSocket-Protocol: ppboard-sync-v1, auth.<authToken>` (preferred) or `?token=<authToken>` | Upgrades to a hibernatable WebSocket inside the mailbox Durable Object. Emits lightweight `{ type: "cursor", cursor }` / `{ type: "deleted" }` notices only — never ciphertext. Auto-replies `ping` -> `pong` without waking the DO. |
+| `GET /v1/mailboxes/:mailboxId/ws` | `Sec-WebSocket-Protocol: ppboard-sync-v1, auth.<authToken>` | Upgrades to a hibernatable WebSocket inside the mailbox Durable Object. Emits lightweight `{ type: "cursor", cursor }` / `{ type: "deleted" }` notices only — never ciphertext. Auto-replies `ping` -> `pong` without waking the DO. |
 
 ## Security invariants
 
@@ -31,8 +31,8 @@ and `/v1/...` (when self-hosted on a separate origin with
   encrypted with AES-256-GCM using a deterministic 96-bit IV
   (`SHA-256(deviceId)[0..4] || uint64be(chunkSeq)`) and length-prefixed AAD bound
   to `{ mailboxId, deviceId, chunkSeq }`.
-- Prefer `Sec-WebSocket-Protocol` authentication so `authToken` never appears in
-  URLs or HTTP access logs.
+- WebSocket authentication uses `Sec-WebSocket-Protocol` exclusively so
+  `authToken` never appears in URLs or HTTP access logs.
 - Constant-time hex comparison protects `SHA-256(authToken)` verification.
 - Pre-initialization `GET`, `DELETE`, and `WS` never claim an empty mailbox;
   each WebSocket stores its presented `authHash` in its hibernation attachment

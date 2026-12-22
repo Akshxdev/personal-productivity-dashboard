@@ -256,6 +256,13 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
       chunkSeq: 1,
       plaintext: new TextEncoder().encode('event batch 1'),
     })
+    const env2 = await encryptChunk({
+      encKey: keys.encKey,
+      mailboxId: keys.mailboxId,
+      deviceId,
+      chunkSeq: 2,
+      plaintext: new TextEncoder().encode('event batch 2'),
+    })
     const env1Conflict = await encryptChunk({
       encKey: keys.encKey,
       mailboxId: keys.mailboxId,
@@ -268,10 +275,15 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     expect(first.status).toBe(201)
     expect(await first.json()).toEqual({ cursor: 1, duplicate: false })
 
-    // Exact replay returns original cursor with 200 duplicate: true
+    // Advance mailbox to cursor 2 so replay proves latestCursor tracks mailbox tip
+    const second = await dispatch(postChunk(keys.mailboxId, keys.authToken, env2))
+    expect(second.status).toBe(201)
+    expect(await second.json()).toEqual({ cursor: 2, duplicate: false })
+
+    // Exact replay returns original cursor + latestCursor with 200 duplicate: true
     const replay = await dispatch(postChunk(keys.mailboxId, keys.authToken, env1))
     expect(replay.status).toBe(200)
-    expect(await replay.json()).toEqual({ cursor: 1, duplicate: true })
+    expect(await replay.json()).toEqual({ cursor: 1, duplicate: true, latestCursor: 2 })
 
     // Conflicting ciphertext for same (deviceId, chunkSeq) is rejected
     const conflict = await dispatch(postChunk(keys.mailboxId, keys.authToken, env1Conflict))
@@ -382,18 +394,29 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, small(3)))).status).toBe(507)
   })
 
-  it('upgrades WebSocket via subprotocol or query token, broadcasts cursor notices only, and clears + broadcasts deleted on DELETE', async () => {
+  it('upgrades WebSocket via Sec-WebSocket-Protocol only, rejects ?token= query param, broadcasts cursor notices only, and clears + broadcasts deleted on DELETE', async () => {
     const { dispatch, db, sockets } = createTestMailboxHarness()
     const keys = await deriveSyncKeys(generateMasterSecret())
     const wrongKeys = await deriveSyncKeys(generateMasterSecret())
     const dev = generateDeviceId()
 
     // Non-upgrade WS request rejected
-    expect((await dispatch(wsConnect(keys.mailboxId, { token: keys.authToken, upgrade: false }))).status).toBe(426)
+    expect(
+      (
+        await dispatch(
+          wsConnect(keys.mailboxId, {
+            subprotocol: `ppboard-sync-v1, auth.${keys.authToken}`,
+            upgrade: false,
+          }),
+        )
+      ).status,
+    ).toBe(426)
     // Missing auth rejected
     expect((await dispatch(wsConnect(keys.mailboxId))).status).toBe(401)
+    // Query-string ?token= fallback is rejected (never leak secrets in URLs/logs)
+    expect((await dispatch(wsConnect(keys.mailboxId, { token: keys.authToken }))).status).toBe(401)
 
-    // Connect valid WS using Sec-WebSocket-Protocol (preferred — no token in URL)
+    // Connect valid WS using Sec-WebSocket-Protocol (only supported auth mechanism)
     const wsRes1 = await dispatch(
       wsConnect(keys.mailboxId, {
         subprotocol: `ppboard-sync-v1, auth.${keys.authToken}`,
@@ -403,7 +426,11 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     expect(wsRes1.headers.get('Sec-WebSocket-Protocol')).toBe('ppboard-sync-v1')
 
     // Connect second socket with wrong token before mailbox init (must NOT receive owner notices)
-    const wsResWrong = await dispatch(wsConnect(keys.mailboxId, { token: wrongKeys.authToken }))
+    const wsResWrong = await dispatch(
+      wsConnect(keys.mailboxId, {
+        subprotocol: `ppboard-sync-v1, auth.${wrongKeys.authToken}`,
+      }),
+    )
     expect(wsResWrong.status).toBe(101)
 
     const env = await encryptChunk({
@@ -422,7 +449,15 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     expect(unauthorized.sent).toEqual([])
 
     // Wrong token cannot upgrade after mailbox is bound
-    expect((await dispatch(wsConnect(keys.mailboxId, { token: wrongKeys.authToken }))).status).toBe(403)
+    expect(
+      (
+        await dispatch(
+          wsConnect(keys.mailboxId, {
+            subprotocol: `ppboard-sync-v1, auth.${wrongKeys.authToken}`,
+          }),
+        )
+      ).status,
+    ).toBe(403)
 
     // DELETE clears all chunk rows, marks deleted, broadcasts { type: 'deleted' }, closes sockets
     const del = await dispatch(deleteMailbox(keys.mailboxId, keys.authToken))
@@ -439,7 +474,15 @@ describe('sync relay worker contract (SQLite DO harness)', () => {
     // Subsequent GET / POST / WS reflect 410 mailbox_deleted (prevents zombie resurrection)
     expect((await dispatch(getChunks(keys.mailboxId, keys.authToken))).status).toBe(410)
     expect((await dispatch(postChunk(keys.mailboxId, keys.authToken, env))).status).toBe(410)
-    expect((await dispatch(wsConnect(keys.mailboxId, { token: keys.authToken }))).status).toBe(410)
+    expect(
+      (
+        await dispatch(
+          wsConnect(keys.mailboxId, {
+            subprotocol: `ppboard-sync-v1, auth.${keys.authToken}`,
+          }),
+        )
+      ).status,
+    ).toBe(410)
   })
 
   it('rejects invalid mailbox IDs, malformed JSON/query params, and DELETE on empty mailbox', async () => {
