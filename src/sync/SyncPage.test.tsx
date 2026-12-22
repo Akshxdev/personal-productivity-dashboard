@@ -991,7 +991,27 @@ describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
     expect(tipHtml).toContain('type="button"');
     expect(tipHtml).toContain('aria-label="About encrypted relay"');
     expect(tipHtml).toContain('aria-expanded="false"');
+    expect(tipHtml).not.toContain('aria-describedby=');
     expect(tipHtml).not.toContain('role="tooltip"');
+
+    const busyDialogHtml = renderToStaticMarkup(
+      <SyncConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        title='Rotate Sync Key?'
+        description="Replaces your key."
+        consequences={['Cuts off old devices.']}
+        confirmLabel="Rotate Sync Key"
+        busyLabel="Rotating…"
+        busy
+        error={null}
+        onConfirm={() => undefined}
+      />,
+    );
+    expect(busyDialogHtml).toContain('aria-busy="true"');
+    expect(busyDialogHtml).toContain('aria-disabled="true"');
+    expect(busyDialogHtml).not.toContain('disabled=""');
+    expect(busyDialogHtml).toContain('Rotating…');
 
     const dialogHtml = renderToStaticMarkup(
       <SyncConfirmDialog

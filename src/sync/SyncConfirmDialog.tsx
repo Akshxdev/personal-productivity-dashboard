@@ -52,6 +52,7 @@ export function SyncConfirmDialog({
       <AlertDialogContent
         className="sync-dialog"
         initialFocus="[data-sync-confirm-cancel]"
+        aria-busy={busy || undefined}
       >
         <div className="sync-dialog-head">
           <AlertIcon className="sync-warn-icon" />
@@ -76,15 +77,20 @@ export function SyncConfirmDialog({
           <AlertDialogClose
             className="sync-btn motion-press"
             data-sync-confirm-cancel="true"
-            disabled={busy}
+            aria-disabled={busy || undefined}
+            onClick={(event) => {
+              if (busy) event.preventDefault();
+            }}
           >
             Cancel
           </AlertDialogClose>
           <button
             type="button"
             className="sync-btn sync-btn-danger motion-press"
-            disabled={busy}
-            onClick={onConfirm}
+            aria-disabled={busy || undefined}
+            onClick={() => {
+              if (!busy) onConfirm();
+            }}
           >
             {busy ? busyLabel : confirmLabel}
           </button>

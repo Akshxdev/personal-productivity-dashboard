@@ -383,6 +383,8 @@ export function SyncPage({
     }
   }, [renaming]);
 
+  const secretsRequestIdRef = useRef(0);
+
   const loadSecrets = async (): Promise<void> => {
     if (fileMode || secrets || secretsLoading) return;
     const activePort = resolvePort();
@@ -390,17 +392,23 @@ export function SyncPage({
       setSecretsError('The data worker is unavailable in this browser.');
       return;
     }
+    const requestId = secretsRequestIdRef.current + 1;
+    secretsRequestIdRef.current = requestId;
     setSecretsLoading(true);
     setSecretsError(null);
     try {
       const exported = await exportSyncSecrets(activePort);
-      if (mountedRef.current) setSecrets(exported);
+      if (mountedRef.current && secretsRequestIdRef.current === requestId) {
+        setSecrets(exported);
+      }
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && secretsRequestIdRef.current === requestId) {
         setSecretsError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      if (mountedRef.current) setSecretsLoading(false);
+      if (mountedRef.current && secretsRequestIdRef.current === requestId) {
+        setSecretsLoading(false);
+      }
     }
   };
 
@@ -472,6 +480,8 @@ export function SyncPage({
       try {
         const result = await pairSync(activePort, capturedValue.secret);
         if (!mountedRef.current) return;
+        secretsRequestIdRef.current += 1;
+        setSecretsLoading(false);
         setStatus(result.status);
         setSecrets(null);
         setSecretsError(null);
@@ -548,6 +558,8 @@ export function SyncPage({
     try {
       const result = await enableSyncNew(activePort);
       if (!mountedRef.current) return;
+      secretsRequestIdRef.current += 1;
+      setSecretsLoading(false);
       setStatus(result.status);
       setSecrets({
         masterSecretB64Url: result.masterSecretB64Url,
@@ -580,6 +592,8 @@ export function SyncPage({
     try {
       const result = await pairSync(activePort, value);
       if (!mountedRef.current) return;
+      secretsRequestIdRef.current += 1;
+      setSecretsLoading(false);
       setStatus(result.status);
       setPairInput('');
       setSecrets(null);
@@ -662,6 +676,8 @@ export function SyncPage({
     try {
       const next = await unlinkSync(activePort);
       if (!mountedRef.current) return;
+      secretsRequestIdRef.current += 1;
+      setSecretsLoading(false);
       setStatus(next);
       setSecrets(null);
       setSecretsError(null);
@@ -688,10 +704,11 @@ export function SyncPage({
     try {
       const next = await removeSyncDevice(activePort, target.deviceId);
       if (!mountedRef.current) return;
+      const targetLabel = target.name || 'Paired device';
       setStatus(next);
       setRemoveTarget(null);
       setNotice(
-        `Removed "${target.name}". It will disconnect the next time it comes online.`,
+        `Removed "${targetLabel}". It will disconnect the next time it comes online.`,
       );
     } catch (err) {
       if (mountedRef.current) {
@@ -715,6 +732,8 @@ export function SyncPage({
     try {
       const result = await rotateSyncKey(activePort);
       if (!mountedRef.current) return;
+      secretsRequestIdRef.current += 1;
+      setSecretsLoading(false);
       setStatus(result.status);
       setSecrets({
         masterSecretB64Url: result.masterSecretB64Url,
@@ -745,6 +764,8 @@ export function SyncPage({
     void wipeAll()
       .then(() => {
         clearSnapshots();
+        secretsRequestIdRef.current += 1;
+        setSecretsLoading(false);
         setSecrets(null);
         setSecretsError(null);
         setPhraseVisible(false);
@@ -1042,7 +1063,7 @@ export function SyncPage({
                       <div className="sync-actions">
                         <button
                           type="submit"
-                          className="sync-btn sync-btn-primary motion-press"
+                          className="sync-btn motion-press"
                           disabled={busyAction !== null}
                         >
                           {busyAction === 'pair' ? 'Pairing…' : 'Pair & restore'}
@@ -1676,7 +1697,7 @@ export function SyncPage({
             setRemoveError(null);
           }
         }}
-        title={`Remove "${removeTarget?.name ?? 'device'}"?`}
+        title={`Remove "${removeTarget?.name || 'Paired device'}"?`}
         description="This removes the device from your paired device list."
         consequences={[
           'Disconnects that browser next time it comes online.',

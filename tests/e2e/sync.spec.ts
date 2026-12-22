@@ -726,8 +726,24 @@ test.describe('two-context E2EE sync gates', () => {
     });
     await expect(pageB.locator('.block-title', { hasText: /^Survives peer removal$/ })).toBeVisible();
 
-    // Context A switches to Network tab and sees Peer B immediately without edits.
-    await pageA.getByRole('tab', { name: /^Network/ }).click();
+    // Context A switches to Network tab and verifies keyboard tabs + InfoTip Escape.
+    const networkTab = pageA.getByRole('tab', { name: /^Network/ });
+    await networkTab.click();
+    await networkTab.focus();
+    await pageA.keyboard.press('ArrowRight');
+    await expect(pageA.getByRole('tab', { name: 'Pair & Backup' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await pageA.keyboard.press('ArrowLeft');
+    await expect(networkTab).toHaveAttribute('aria-selected', 'true');
+
+    const relayTipTrigger = pageA.getByRole('button', { name: 'About encrypted relay' });
+    await relayTipTrigger.focus();
+    await expect(pageA.getByRole('tooltip')).toBeVisible();
+    await pageA.keyboard.press('Escape');
+    await expect(pageA.getByRole('tooltip')).toHaveCount(0);
+
     const peerRows = pageA.locator('.sync-device-row[data-current="false"]');
     await expect(peerRows).toHaveCount(1);
 
@@ -740,10 +756,17 @@ test.describe('two-context E2EE sync gates', () => {
       'Desk Browser A',
     );
 
-    // Click Remove on Peer B -> Cancel-first alertdialog -> confirm Remove device.
+    // Click Remove on Peer B -> Cancel-first alertdialog -> Escape cancels safely, then confirm Remove device.
     const removeBtn = peerRows.first().getByRole('button', { name: /^Remove / });
     await removeBtn.click();
     const removeDialog = pageA.getByRole('alertdialog');
+    await expect(removeDialog).toBeVisible();
+    await expect(removeDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await pageA.keyboard.press('Escape');
+    await expect(removeDialog).toBeHidden();
+    await expect(pageA.locator('.sync-device-row[data-current="false"]')).toHaveCount(1);
+
+    await removeBtn.click();
     await expect(removeDialog).toBeVisible();
     await expect(removeDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
     await removeDialog.getByRole('button', { name: 'Remove device' }).click();

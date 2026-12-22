@@ -12,9 +12,11 @@ import { InfoIcon } from './SyncIcons';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-const CLOSE_DELAY_MS = 120;
+const CLOSE_DELAY_MS = 240;
 const VIEWPORT_MARGIN = 12;
 const TIP_GAP = 8;
+
+type TipMode = 'closed' | 'hover' | 'focus' | 'pinned';
 
 export interface InfoTipProps {
   /** Short plain-English topic name used in `aria-label="About <topic>"`. */
@@ -25,19 +27,18 @@ export interface InfoTipProps {
 }
 
 /**
- * Accessible hover / focus / tap toggletip (WCAG 1.4.13).
+ * Accessible hover / focus / tap toggletip (WCAG 1.4.13 + Modern Web Guidance).
  *
- * - Hovering the trigger or moving the pointer onto the panel keeps it open.
- * - Keyboard focus opens it without stealing focus.
- * - Click/tap toggles it open on touch devices and desktop alike.
- * - Escape, blur, pointer leave, or outside click dismisses cleanly.
+ * - Uses the toggletip ARIA model (`aria-expanded` on trigger, `role="tooltip"`
+ *   on the adjacent panel, never conflicting `aria-describedby`).
+ * - Hovering the trigger or moving the pointer across the bridged gap onto the
+ *   panel keeps it open without vanishing.
+ * - Keyboard focus opens it without stealing focus; Escape, blur, pointer leave,
+ *   or outside click dismisses cleanly.
  */
 export function InfoTip({ topic, children, className }: InfoTipProps) {
   const tipId = useId();
-  const [hoverOpen, setHoverOpen] = useState(false);
-  const [focusOpen, setFocusOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
+  const [mode, setMode] = useState<TipMode>('closed');
   const [coords, setCoords] = useState<CSSProperties | null>(null);
 
   const wrapRef = useRef<HTMLSpanElement | null>(null);
@@ -46,7 +47,7 @@ export function InfoTip({ topic, children, className }: InfoTipProps) {
   const pointerDownRef = useRef(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const open = !dismissed && (pinned || hoverOpen || focusOpen);
+  const open = mode !== 'closed';
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -59,7 +60,7 @@ export function InfoTip({ topic, children, className }: InfoTipProps) {
     clearCloseTimer();
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
-      setHoverOpen(false);
+      setMode((current) => (current === 'hover' ? 'closed' : current));
     }, CLOSE_DELAY_MS);
   }, [clearCloseTimer]);
 
@@ -108,16 +109,13 @@ export function InfoTip({ topic, children, className }: InfoTipProps) {
     if (!open) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      setPinned(false);
-      setHoverOpen(false);
-      setFocusOpen(false);
-      setDismissed(true);
+      clearCloseTimer();
+      setMode('closed');
     };
     const onPointerDown = (event: PointerEvent) => {
       if (wrapRef.current?.contains(event.target as Node)) return;
-      setPinned(false);
-      setHoverOpen(false);
-      setFocusOpen(false);
+      clearCloseTimer();
+      setMode('closed');
     };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown);
@@ -125,41 +123,45 @@ export function InfoTip({ topic, children, className }: InfoTipProps) {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [open]);
+  }, [open, clearCloseTimer]);
 
   const handlePointerEnter = () => {
     clearCloseTimer();
-    setDismissed(false);
-    setHoverOpen(true);
+    setMode((current) => (current === 'closed' ? 'hover' : current));
   };
 
   const handlePointerLeave = () => {
-    scheduleHoverClose();
+    if (mode === 'hover') {
+      scheduleHoverClose();
+    }
+  };
+
+  const handlePointerDown = () => {
+    pointerDownRef.current = true;
+    const clear = () => {
+      pointerDownRef.current = false;
+    };
+    window.addEventListener('pointerup', clear, { once: true });
+    window.addEventListener('pointercancel', clear, { once: true });
   };
 
   const handleFocus = () => {
     if (pointerDownRef.current) return;
-    setDismissed(false);
-    setFocusOpen(true);
+    clearCloseTimer();
+    setMode((current) => (current === 'pinned' ? 'pinned' : 'focus'));
   };
 
   const handleBlur = () => {
-    setFocusOpen(false);
-    setDismissed(false);
+    setMode((current) => (current === 'focus' ? 'closed' : current));
   };
 
   const handleClick = () => {
     pointerDownRef.current = false;
     clearCloseTimer();
-    if (open && (pinned || !hoverOpen || focusOpen)) {
-      setPinned(false);
-      setHoverOpen(false);
-      setFocusOpen(false);
-      setDismissed(true);
-    } else {
-      setDismissed(false);
-      setPinned(true);
-    }
+    // Clicking while hovered pins it open (MWG toggletip rule: hover often
+    // opens before click arrives); clicking while pinned or keyboard-focused
+    // toggles cleanly closed.
+    setMode((current) => (current === 'pinned' || current === 'focus' ? 'closed' : 'pinned'));
   };
 
   const wrapClass = className ? `sync-infotip ${className}` : 'sync-infotip';
@@ -177,16 +179,7 @@ export function InfoTip({ topic, children, className }: InfoTipProps) {
         className="sync-infotip-trigger"
         aria-label={`About ${topic}`}
         aria-expanded={open}
-        aria-describedby={open ? tipId : undefined}
-        onPointerDown={() => {
-          pointerDownRef.current = true;
-        }}
-        onPointerUp={() => {
-          pointerDownRef.current = false;
-        }}
-        onPointerCancel={() => {
-          pointerDownRef.current = false;
-        }}
+        onPointerDown={handlePointerDown}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onClick={handleClick}
