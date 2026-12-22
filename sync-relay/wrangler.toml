@@ -2,7 +2,8 @@
 #
 # Staging:    cf deploy --mode dev          (ppboard-sync-dev)
 # Production: cf deploy --mode production   (ppboard-sync-relay)
-# cf CLI reads cloudflare.config.ts (via `cf migrate`); see README.md.
+# cf CLI reads cloudflare.config.ts (generated via `cf migrate`, plus manual
+# conversion of `new_sqlite_classes` to `storage: "sqlite"`); see README.md.
 #
 # Uses SQLite-backed Durable Objects (available on Workers Free plan via
 # `new_sqlite_classes`) + WebSocket Hibernation API.
