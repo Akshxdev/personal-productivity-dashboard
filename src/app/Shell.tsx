@@ -61,7 +61,9 @@ import { shiftWeek } from '../week';
 import type { BacklogItem } from '../api';
 import { BrandMark } from '../ui/BrandMark';
 import { Icon, type IconName } from '../ui/Icon';
-import { homeHref, manualHref } from '../routes';
+import { homeHref, manualHref, syncHref } from '../routes';
+import { syncBadgeCopy } from '../sync/client';
+import { useSyncStatus } from '../sync/useSyncStatus';
 import '../ui/tokens.css';
 import '../ui/icon.css';
 import '../ui/motion.css';
@@ -920,6 +922,9 @@ export function Shell() {
   });
   const homeLink = homeHref();
   const manualLink = manualHref();
+  const syncLink = syncHref();
+  const sync = useSyncStatus();
+  const syncBadge = syncBadgeCopy(sync.status);
   // The log rows stagger in only on the genuine first arrival: the first
   // opening in this page session flips this ref after that mount commits,
   // so its stagger still plays, and every re-open mounts the LogDrawer
@@ -1246,6 +1251,15 @@ export function Shell() {
           <header className="shell-head">
             <div className="shell-head-date">
               <HeaderDate viewedDay={ws.displayedDay} today={ws.today} onToday={backToToday} />
+              <a
+                className="shell-tool shell-home-trigger motion-press"
+                href={homeLink}
+                aria-label="Home"
+                title="Home"
+              >
+                <BrandMark size={20} />
+                <span className="shell-home-label">Home</span>
+              </a>
             </div>
 
             <TabsList className="shell-tabs" aria-label="View" ref={ws.viewTabsRef}>
@@ -1311,15 +1325,18 @@ export function Shell() {
                 );
               })()}
               <div className="shell-head-controls">
-                <a
-                  className="shell-tool shell-home-trigger motion-press"
-                  href={homeLink}
-                  aria-label="Home"
-                  title="Home"
-                >
-                  <BrandMark size={20} />
-                </a>
                 <ConnectAgentDialog />
+                <a
+                  className="shell-tool shell-sync-trigger motion-press"
+                  href={syncLink}
+                  aria-label={syncBadge.ariaLabel}
+                  title={syncBadge.ariaLabel}
+                  data-status={syncBadge.state}
+                >
+                  <Icon name="sync" size={16} />
+                  <span className="shell-tool-label">Sync</span>
+                  <span className="shell-sync-dot" aria-hidden="true" />
+                </a>
                 <AlertsControl
                   enabled={pageAlerts.enabled}
                   sound={pageAlerts.sound}
@@ -1357,6 +1374,7 @@ export function Shell() {
                 >
                   <StoragePanel
                     storage={storage}
+                    syncWipe={sync.syncWipe}
                     calendarSnapshot={{
                       scope: snapshotScope,
                       canExport,

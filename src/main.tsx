@@ -5,12 +5,21 @@ import { startDataWorker } from './worker-boot';
 import { restoreWebMcpIfOptedIn } from './webmcp';
 import { installPressModality } from './app/pressModality';
 import { registerServiceWorker } from './sw-register';
-import { RETURNING_KEY } from './routes';
+import { RETURNING_KEY, syncHref } from './routes';
 import { Shell } from './app/Shell';
 
 const container = document.getElementById('root');
 if (!container) {
   throw new Error('Missing #root element');
+}
+
+/**
+ * If a user opens a `#sync=` pairing link targeting `/dashboard`, forward it
+ * straight to `/sync` so the standalone route captures and strips the secret
+ * without adding any pairing code to the Dashboard entry bundle.
+ */
+if (window.location.hash.startsWith('#sync=')) {
+  window.location.replace(`${syncHref()}${window.location.hash}`);
 }
 
 /**

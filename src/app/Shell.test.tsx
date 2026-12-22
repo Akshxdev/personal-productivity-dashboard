@@ -174,33 +174,48 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('class="shell-add-block motion-press"');
     expect(html).toContain('aria-label="Schedule task"');
     expect(html).toContain('aria-label="Home"');
+    expect(html).toContain('>Home<');
     expect(html).toContain('href="/?landing=1"');
+    expect(html).toContain('aria-label="Sync, off"');
+    expect(html).toContain('href="/sync"');
     expect(html).toContain('aria-label="Guide"');
     expect(html).toContain('href="/manual"');
     expect(html).not.toContain('aria-label="Open the manual"');
   });
 
-  it('carries the expanded AI Agent, Alerts, Guide and Storage controls in the header', () => {
+  it('places Home right of the date on the left, and Sync between AI Agent and Alerts on the right', () => {
     const html = renderShell(1280, SEEN);
 
     expect(html).toContain('aria-label="Home"');
     expect(html).toContain('aria-label="Connect AI Agent"');
+    expect(html).toContain('aria-label="Sync, off"');
     expect(html).toContain('aria-label="Alert settings"');
+    expect(html).toContain('>Home<');
     expect(html).toContain('>AI Agent<');
+    expect(html).toContain('>Sync<');
     expect(html).toContain('>Alerts<');
     expect(html).toContain('>Guide<');
     expect(html).toContain('>Storage<');
-    // Home sits directly to the left of the AI Agent trigger.
-    expect(html.indexOf('aria-label="Home"')).toBeLessThan(
-      html.indexOf('aria-label="Connect AI Agent"'),
-    );
-    // The calendar snapshot moved into Storage, so the header stays four
-    // controls and no longer carries a second export button.
-    expect(html).not.toContain('>Export .ics<');
-    expect(html).not.toContain('shell-more-trigger');
+
+    // Home sits inside the left date block, right after the viewed date.
+    const dateStart = html.indexOf('shell-head-date');
+    const tabsStart = html.indexOf('role="tablist"');
+    const homeAt = html.indexOf('aria-label="Home"');
+    expect(homeAt).toBeGreaterThan(dateStart);
+    expect(homeAt).toBeLessThan(tabsStart);
+
+    // Sync sits between AI Agent and Alerts in the top-right header controls.
     expect(html.indexOf('aria-label="Connect AI Agent"')).toBeLessThan(
+      html.indexOf('aria-label="Sync, off"'),
+    );
+    expect(html.indexOf('aria-label="Sync, off"')).toBeLessThan(
       html.indexOf('aria-label="Alert settings"'),
     );
+
+    // The calendar snapshot moved into Storage, so the header no longer
+    // carries a second export button.
+    expect(html).not.toContain('>Export .ics<');
+    expect(html).not.toContain('shell-more-trigger');
     expect(html).not.toContain('shell-export-note');
 
     // With no plan read there is nothing to say, so the banner draws nothing.
@@ -295,13 +310,17 @@ describe('Shell at the three widths', () => {
 });
 
 describe('the header links to the standalone routes', () => {
-  it('carries a Home icon link to the landing page and a Guide link to the manual', () => {
+  it('carries a Home link (BrandMark + text) to landing, Sync to /sync, and Guide to manual', () => {
     const html = renderShell(1280);
     expect(html).toContain('class="shell-tool shell-home-trigger motion-press"');
     expect(html).toContain('aria-label="Home"');
     expect(html).toContain('title="Home"');
     expect(html).toContain('href="/?landing=1"');
     expect(html).toContain('data-brand="ppboard"');
+    expect(html).toContain('<span class="shell-home-label">Home</span>');
+    expect(html).toContain('class="shell-tool shell-sync-trigger motion-press"');
+    expect(html).toContain('href="/sync"');
+    expect(html).toContain('data-icon="sync"');
     expect(html).toContain('class="shell-tool shell-guide-trigger motion-press"');
     expect(html).toContain('aria-label="Guide"');
     expect(html).toContain('href="/manual"');

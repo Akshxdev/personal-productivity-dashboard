@@ -74,9 +74,20 @@
 
 .shell-head-date {
   display: flex;
-  flex-direction: column;
-  gap: var(--ui-space-1);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
   min-inline-size: 0;
+}
+
+.shell-home-trigger {
+  flex: 0 0 auto;
+  text-decoration: none;
+}
+
+.shell-home-label {
+  font-size: var(--ui-type-meta);
+  font-weight: 500;
 }
 
 .shell-date {
@@ -798,6 +809,7 @@
 }
 
 .shell[data-viewport='narrow'] .shell-tool-label,
+.shell[data-viewport='narrow'] .shell-home-label,
 .shell[data-viewport='narrow'] .shell-add-block-word {
   position: absolute;
   inline-size: 1px;
@@ -813,7 +825,8 @@
   padding: 0;
 }
 
-.shell[data-viewport='narrow'] .shell-agent-dot {
+.shell[data-viewport='narrow'] .shell-agent-dot,
+.shell[data-viewport='narrow'] .shell-sync-dot {
   display: none;
 }
 
@@ -1847,6 +1860,42 @@
 .shell-agent-trigger[data-status='native'] .shell-agent-dot,
 .shell-agent-trigger[data-status='relay'] .shell-agent-dot {
   background: var(--ui-action);
+}
+
+.shell-sync-trigger {
+  text-decoration: none;
+}
+
+.shell-sync-dot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--ui-muted);
+}
+
+.shell-sync-trigger[data-status='synced'] .shell-sync-dot {
+  background: var(--ui-action);
+}
+
+.shell-sync-trigger[data-status='syncing'] .shell-sync-dot {
+  background: var(--ui-accent);
+  animation: motion-live-pulse var(--ui-motion-pulse) var(--ui-ease-in-out) infinite;
+}
+
+.shell-sync-trigger[data-status='offline'] .shell-sync-dot {
+  background: var(--ui-accent);
+}
+
+.shell-sync-trigger[data-status='error'] .shell-sync-dot,
+.shell-sync-trigger[data-status='rollback-warning'] .shell-sync-dot,
+.shell-sync-trigger[data-status='deleted'] .shell-sync-dot {
+  background: var(--ui-warn);
+}
+
+.shell-sync-trigger[data-status='error'],
+.shell-sync-trigger[data-status='rollback-warning'],
+.shell-sync-trigger[data-status='deleted'] {
+  border-color: color-mix(in srgb, var(--ui-warn) 45%, var(--ui-border-subtle));
 }
 
 .shell-agent-trigger[data-status='blocked'] .shell-agent-dot {
@@ -3851,7 +3900,8 @@
     transition: none;
   }
 
-  .shell-agent-dot {
+  .shell-agent-dot,
+  .shell-sync-dot {
     animation: none;
     transform: none;
   }
