@@ -1283,7 +1283,7 @@ export function SyncPage({
                             <div className="sync-qr-col">
                               <SyncQrCode value={shareUrl} />
                               <p className="sync-qr-caption">
-                                Scan with your phone camera to pair
+                                Scan with your phone to pair
                               </p>
                             </div>
                             <div className="sync-field">
@@ -1412,8 +1412,14 @@ export function SyncPage({
                           </span>
                         </dd>
                       </div>
-                      <div className="sync-fact-row">
-                        <dt>Encrypted mailbox ID</dt>
+                      <div className="sync-fact-row sync-fact-row-note">
+                        <dt className="sync-fact-term">
+                          <span>Encrypted mailbox ID</span>
+                          <span className="sync-fact-note">
+                            Opaque server-side ID for your Cloudflare Durable Object storage slot —
+                            never needed for pairing, only for inspecting self-hosted storage.
+                          </span>
+                        </dt>
                         <dd className="sync-fact-mailbox">
                           <span className="sync-fact-id">
                             <span title={status.mailboxId ?? undefined}>
@@ -1426,10 +1432,6 @@ export function SyncPage({
                                 ariaLabel="Copy mailbox ID"
                               />
                             ) : null}
-                          </span>
-                          <span className="sync-fact-note">
-                            Opaque server-side ID for your Cloudflare Durable Object storage slot —
-                            never needed for pairing, only for inspecting self-hosted storage.
                           </span>
                         </dd>
                       </div>

@@ -1246,12 +1246,25 @@
   max-inline-size: 100%;
 }
 
+.sync-fact-row-note {
+  align-items: start;
+}
+
+.sync-fact-term {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  flex: 1 1 260px;
+  min-inline-size: 0;
+}
+
 .sync-fact-row dd.sync-fact-mailbox {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--ui-space-1);
   font-family: var(--ui-sans);
+  flex: 0 0 auto;
 }
 
 .sync-fact-id {
@@ -1269,9 +1282,10 @@
   color: var(--ui-muted);
   font-family: var(--ui-sans);
   font-size: var(--ui-text-xs);
+  font-weight: 400;
   line-height: var(--ui-leading-body);
-  text-align: end;
-  max-inline-size: 48ch;
+  text-align: start;
+  max-inline-size: 46ch;
 }
 
 /* ---------- responsive ---------- */

@@ -938,7 +938,7 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     expect(expanded).toContain('aria-expanded="true"');
     expect(expanded).toContain('Fastest: paste the link or scan the QR code');
     expect(expanded).toContain('Manual: paste the link or restore from your phrase');
-    expect(expanded).toContain('Scan with your phone camera to pair');
+    expect(expanded).toContain('Scan with your phone to pair');
     expect(expanded).toContain('Pairing link');
     expect(expanded).toContain('aria-label="Copy pairing link"');
     expect(expanded).toContain('aria-label="Copy 24-word recovery phrase"');
