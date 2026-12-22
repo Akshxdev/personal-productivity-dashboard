@@ -1,4 +1,5 @@
 import type { EventInput } from '../core/events'
+import type { SyncStatusSnapshot } from '../core/sync-types'
 import type { AppendResult, BootReport, EngineNotice } from './engine'
 
 /**
@@ -38,10 +39,21 @@ export type EngineRequest =
       readonly args?: unknown
       readonly confirmed?: boolean
     }
+  | { readonly type: 'sync-status'; readonly requestId: string }
+  | { readonly type: 'sync-enable-new'; readonly requestId: string }
+  | { readonly type: 'sync-pair'; readonly requestId: string; readonly secret: string }
+  | { readonly type: 'sync-export-secrets'; readonly requestId: string }
+  | { readonly type: 'sync-now'; readonly requestId: string }
+  | { readonly type: 'sync-disable'; readonly requestId: string }
+  | { readonly type: 'sync-unlink'; readonly requestId: string }
+  | { readonly type: 'sync-delete-remote-and-unlink'; readonly requestId: string }
+  | { readonly type: 'sync-visibility'; readonly requestId: string; readonly visible: boolean }
+  | { readonly type: 'sync-online'; readonly requestId: string; readonly online: boolean }
 
 export type EngineResponse =
   | ({ readonly type: 'ready' } & BootReport)
   | EngineNotice
+  | { readonly type: 'sync-status'; readonly status: SyncStatusSnapshot }
   | {
       readonly type: 'result'
       readonly requestId: string
