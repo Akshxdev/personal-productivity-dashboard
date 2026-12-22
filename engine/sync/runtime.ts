@@ -6,6 +6,7 @@ import type {
   SyncEnableResult,
   SyncPairResult,
   SyncRollbackReason,
+  SyncRotateKeyResult,
   SyncSecretsExport,
   SyncState,
   SyncStatusSnapshot,
@@ -66,6 +67,8 @@ const MAX_CHUNK_PLAINTEXT_BYTES = 96 * 1024
 const MAX_CONTROL_CLOCK_SKEW_MS = 5 * 60_000
 /** Bounded best-effort presence send so offline/hung relays never block local unlink/wipe. */
 const DEVICE_LEFT_TIMEOUT_MS = 2_000
+/** Bounded best-effort old-mailbox DELETE after a Sync Key rotation. */
+const OLD_MAILBOX_DELETE_TIMEOUT_MS = 5_000
 
 export interface SyncWebSocketLike {
   readonly readyState: number
@@ -141,6 +144,13 @@ export type SyncControlPayload =
       readonly v: 1
       readonly deviceId: string
       readonly leftAt: string
+    }
+  | {
+      readonly kind: 'device_remove'
+      readonly v: 1
+      readonly deviceId: string
+      readonly targetDeviceId: string
+      readonly removedAt: string
     }
 
 function maxTimestamp(a: string | null | undefined, b: string): string {
@@ -219,6 +229,32 @@ function parseControlPayload(parsed: unknown, chunkDeviceId: string): SyncContro
     if (leftAt === null) return null
     return { kind: 'device_left', v: 1, deviceId: parsed.deviceId, leftAt }
   }
+  if (parsed.kind === 'device_remove') {
+    if (parsed.v !== 1) return null
+    if (
+      typeof parsed.deviceId !== 'string' ||
+      !isSafeDeviceId(parsed.deviceId) ||
+      parsed.deviceId !== chunkDeviceId
+    ) {
+      return null
+    }
+    if (
+      typeof parsed.targetDeviceId !== 'string' ||
+      !isSafeDeviceId(parsed.targetDeviceId) ||
+      parsed.targetDeviceId === parsed.deviceId
+    ) {
+      return null
+    }
+    const removedAt = parseBoundedTimestamp(parsed.removedAt)
+    if (removedAt === null) return null
+    return {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: parsed.deviceId,
+      targetDeviceId: parsed.targetDeviceId,
+      removedAt,
+    }
+  }
   return null
 }
 
@@ -273,6 +309,26 @@ function applyControlToDevices(
       lastActiveAt: maxTimestamp(existing?.lastActiveAt, seenAt),
       leftAt: null,
       ...(existing?.hasEvents !== undefined ? { hasEvents: existing.hasEvents } : {}),
+    }
+    return out
+  }
+  if (control.kind === 'device_remove') {
+    if (!isSafeDeviceId(control.targetDeviceId)) return devices as Record<string, SyncDeviceRecord>
+    const targetId = control.targetDeviceId
+    const targetExisting = Object.hasOwn(devices, targetId) ? devices[targetId] : undefined
+    const removedAt = clampControlTimestamp(control.removedAt, nowMs)
+    const base: SyncDeviceRecord = targetExisting ?? {
+      deviceId: targetId,
+      name: 'Paired device',
+      platform: 'unknown',
+      firstSeenAt: removedAt,
+      lastActiveAt: removedAt,
+      leftAt: null,
+    }
+    out[targetId] = {
+      ...base,
+      leftAt: targetExisting?.leftAt ? maxTimestamp(targetExisting.leftAt, removedAt) : removedAt,
+      lastActiveAt: maxTimestamp(targetExisting?.lastActiveAt ?? base.lastActiveAt, removedAt),
     }
     return out
   }
@@ -407,6 +463,7 @@ export function statusFromPersisted(
     lastError: persisted.lastError,
     rollbackReasons: persisted.rollbackReasons.map((r) => ({ ...r })),
     deleted: persisted.deleted,
+    ...(persisted.removedByPeer ? { removedByPeer: true } : {}),
   }
 }
 
@@ -433,6 +490,7 @@ export class SyncRuntime {
   private syncing = false
   private applyingRemote = false
   private closed = false
+  private controlInProgress = false
 
   private activeSyncPromise: Promise<SyncCycleTotals> | null = null
   private resyncRequested = false
@@ -523,6 +581,41 @@ export class SyncRuntime {
       syncedEventIds: [...this.syncedIdSet],
     }
     await this.store.save(this.state)
+  }
+
+  /**
+   * Serialize a control operation (remove device / rotate key) behind any
+   * active sync cycle and hold the active-sync gate so no concurrent cycle can
+   * allocate a racing `chunkSeq`.
+   */
+  private async withExclusiveSync<T>(work: () => Promise<T>): Promise<T> {
+    while (this.activeSyncPromise) {
+      const active = this.activeSyncPromise
+      try {
+        await active
+      } catch {
+        // The control operation re-validates state after the gate is acquired.
+      }
+    }
+    let release!: () => void
+    const gate = new Promise<SyncCycleTotals>((resolve) => {
+      release = () =>
+        resolve({
+          merged: 0,
+          skippedDuplicates: 0,
+          rebuilt: false,
+          readOnly: this.engine.readOnly,
+        })
+    })
+    this.activeSyncPromise = gate
+    this.controlInProgress = true
+    try {
+      return await work()
+    } finally {
+      this.controlInProgress = false
+      if (this.activeSyncPromise === gate) this.activeSyncPromise = null
+      release()
+    }
   }
 
   private clearTimers(): void {
@@ -752,7 +845,7 @@ export class SyncRuntime {
   }
 
   onLocalWrite(): void {
-    if (this.applyingRemote || !this.canRunNetwork()) return
+    if (this.applyingRemote || this.controlInProgress || !this.canRunNetwork()) return
     const epoch = this.lifecycleEpoch
     void this.refreshPendingCount(epoch)
       .then(() => {
@@ -763,7 +856,7 @@ export class SyncRuntime {
   }
 
   onLocalReplaced(): void {
-    if (this.applyingRemote) return
+    if (this.applyingRemote || this.controlInProgress) return
     this.lastLogGeneration = -1
     if (!this.canRunNetwork()) return
     const epoch = this.lifecycleEpoch
@@ -808,6 +901,7 @@ export class SyncRuntime {
       ...this.state,
       deviceId: freshDeviceId,
       devices: nextDevices,
+      removedByPeer: false,
       pendingHello: false,
       lastPushedSeq: 0,
       chunkSeq: 0,
@@ -1256,6 +1350,408 @@ export class SyncRuntime {
     throw new Error(msg)
   }
 
+  private assertCanRemoveDevice(targetDeviceId: string): void {
+    if (!this.state.masterSecret || !this.keys) {
+      throw new Error('Sync is not paired on this device')
+    }
+    if (this.state.deleted) {
+      throw new Error('Remote mailbox was deleted; unlink before removing devices')
+    }
+    if (!this.state.enabled) {
+      throw new Error('Sync is disabled on this device')
+    }
+    if (this.state.rollbackReasons.length > 0) {
+      throw new Error('Sync is paused while a rollback warning is active')
+    }
+    if (targetDeviceId === this.state.deviceId) {
+      throw new Error('Cannot remove the current device; use Unlink instead.')
+    }
+    if (!this.online) {
+      throw new Error('Reconnect to the relay to remove a device.')
+    }
+  }
+
+  async removeDevice(targetDeviceId: string): Promise<SyncStatusSnapshot> {
+    if (!isSafeDeviceId(targetDeviceId)) {
+      throw new Error('Invalid device ID')
+    }
+    this.assertCanRemoveDevice(targetDeviceId)
+    return this.withExclusiveSync(async () => {
+      this.assertCanRemoveDevice(targetDeviceId)
+      if (!this.keys) {
+        throw new Error('Sync is not paired on this device')
+      }
+      const keys = this.keys
+      const deviceId = this.state.deviceId
+      this.lifecycleEpoch += 1
+      const epoch = this.lifecycleEpoch
+      this.clearTimers()
+      this.closeWebSocket()
+      this.syncing = false
+      this.offlineError = false
+      this.reconnectAttempt = 0
+      this.retryAttempt = 0
+
+      const nowIso = new Date(this.now()).toISOString()
+      const existing = Object.hasOwn(this.state.devices, targetDeviceId)
+        ? this.state.devices[targetDeviceId]
+        : undefined
+      const base: SyncDeviceRecord = existing ?? {
+        deviceId: targetDeviceId,
+        name: 'Paired device',
+        platform: 'unknown',
+        firstSeenAt: nowIso,
+        lastActiveAt: nowIso,
+        leftAt: null,
+      }
+      const nextDevices: Record<string, SyncDeviceRecord> = Object.create(null)
+      Object.assign(nextDevices, this.state.devices)
+      nextDevices[targetDeviceId] = {
+        ...base,
+        leftAt: existing?.leftAt ? maxTimestamp(existing.leftAt, nowIso) : nowIso,
+        lastActiveAt: maxTimestamp(existing?.lastActiveAt ?? base.lastActiveAt, nowIso),
+      }
+      const boundedDevices = pruneDepartedDevices(nextDevices, deviceId)
+
+      const nextChunkSeq = this.state.chunkSeq + 1
+      const control: SyncControlPayload = {
+        kind: 'device_remove',
+        v: 1,
+        deviceId,
+        targetDeviceId,
+        removedAt: nowIso,
+      }
+      const plaintext = textEncoder.encode(JSON.stringify(control))
+      const encrypted = await encryptChunk({
+        encKey: keys.encKey,
+        mailboxId: keys.mailboxId,
+        deviceId,
+        chunkSeq: nextChunkSeq,
+        plaintext,
+      })
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed; device was not removed')
+      }
+
+      const inFlight: InFlightChunkRecord = {
+        ...encrypted,
+        throughLocalSeq: 0,
+        eventIds: [],
+      }
+      // Persist the optimistic removal, bumped chunkSeq, and durable in-flight
+      // control chunk BEFORE sending so a retry resends identical ciphertext.
+      this.state = {
+        ...this.state,
+        chunkSeq: nextChunkSeq,
+        devices: boundedDevices,
+        inFlightChunk: inFlight,
+      }
+      await this.persist()
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed; device was not removed')
+      }
+
+      try {
+        await this.postInFlightChunk(inFlight, epoch)
+      } catch (error) {
+        if (epoch === this.lifecycleEpoch) {
+          const network = isNetworkError(error) || !this.online
+          const message = network
+            ? 'Unable to notify the relay while offline; reconnect and try again.'
+            : `Could not notify the relay: ${errorMessage(error)}`
+          if (network) this.offlineError = true
+          this.state = { ...this.state, lastError: message }
+          await this.persist()
+          if (this.canRunNetwork() && this.online) this.connectWebSocket()
+          this.emit(true)
+          throw new Error(message)
+        }
+        throw error instanceof Error ? error : new Error(String(error))
+      }
+
+      if (this.canRunNetwork() && this.online) {
+        this.connectWebSocket()
+      }
+      this.emit(true)
+      return this.getStatus()
+    })
+  }
+
+  private async deleteRelayMailbox(keys: DerivedSyncKeys): Promise<boolean> {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    const abortTimer = controller
+      ? this.setTimeoutFn(() => controller.abort(), OLD_MAILBOX_DELETE_TIMEOUT_MS)
+      : null
+    try {
+      const response = await this.fetchFn(
+        `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${keys.authToken}`,
+          },
+          ...(controller ? { signal: controller.signal } : {}),
+        },
+      )
+      return response.ok || response.status === 404 || response.status === 410
+    } catch {
+      return false
+    } finally {
+      if (abortTimer !== null) this.clearTimeoutFn(abortTimer)
+    }
+  }
+
+  private async postEncryptedChunkToMailbox(
+    keys: DerivedSyncKeys,
+    deviceId: string,
+    chunkSeq: number,
+    plaintext: Uint8Array,
+    epoch: number,
+  ): Promise<RelayPostResponse> {
+    const encrypted = await encryptChunk({
+      encKey: keys.encKey,
+      mailboxId: keys.mailboxId,
+      deviceId,
+      chunkSeq,
+      plaintext,
+    })
+    if (epoch !== this.lifecycleEpoch) {
+      throw new Error('Sync state changed during key rotation')
+    }
+    const response = await this.fetchFn(
+      `${this.relayBaseUrl}/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/chunks`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${keys.authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          v: encrypted.v,
+          deviceId: encrypted.deviceId,
+          chunkSeq: encrypted.chunkSeq,
+          iv: encrypted.iv,
+          ciphertext: encrypted.ciphertext,
+          codec: encrypted.codec,
+        }),
+      },
+    )
+    if (epoch !== this.lifecycleEpoch) {
+      throw new Error('Sync state changed during key rotation')
+    }
+    if (response.status === 429) {
+      const retryAfterSec = Number(response.headers.get('Retry-After') ?? '5')
+      const err = new Error('Sync relay rate limit reached during key rotation.') as Error & {
+        retryAfterMs?: number
+      }
+      err.retryAfterMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 5_000
+      throw err
+    }
+    if (response.status !== 200 && response.status !== 201) {
+      throw new Error(`Sync key rotation upload failed with HTTP ${response.status}`)
+    }
+    return (await response.json()) as RelayPostResponse
+  }
+
+  async rotateKey(): Promise<SyncRotateKeyResult> {
+    if (!this.state.masterSecret || !this.keys) {
+      throw new Error('Sync is not paired on this device')
+    }
+    if (!this.online) {
+      throw new Error('Reconnect to the relay before rotating your Sync Key.')
+    }
+    if (this.state.deleted) {
+      throw new Error('Remote mailbox was deleted; unlink before rotating your Sync Key')
+    }
+
+    const result = await this.withExclusiveSync(async () => {
+      if (!this.state.masterSecret || !this.keys) {
+        throw new Error('Sync is not paired on this device')
+      }
+      if (!this.online) {
+        throw new Error('Reconnect to the relay before rotating your Sync Key.')
+      }
+      if (this.state.deleted) {
+        throw new Error('Remote mailbox was deleted; unlink before rotating your Sync Key')
+      }
+      const oldKeys = this.keys
+      const oldDeviceId = this.state.deviceId
+      const oldDeviceName = this.state.deviceName
+      const oldPlatform =
+        this.state.devices[oldDeviceId]?.platform ?? defaultDeviceInfo().platform
+
+      this.lifecycleEpoch += 1
+      const epoch = this.lifecycleEpoch
+      this.clearTimers()
+      this.closeWebSocket()
+      this.syncing = false
+      this.offlineError = false
+      this.reconnectAttempt = 0
+      this.retryAttempt = 0
+
+      const masterSecret = generateMasterSecret()
+      const keys = await deriveSyncKeys(masterSecret)
+      const deviceId = generateDeviceId()
+      const recoveryPhrase = await encodeRecoveryPhrase(masterSecret)
+      const masterSecretB64Url = toBase64Url(masterSecret)
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed during key rotation')
+      }
+
+      const allEnvelopes = await this.engine.exportSyncEnvelopes(0)
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed during key rotation')
+      }
+      const items = allEnvelopes.map((envelope, index) => ({ seq: index + 1, envelope }))
+      const nowIso = new Date(this.now()).toISOString()
+
+      let serverCursor = 0
+      let lastChunkSeq = 0
+      const uploadedIds: string[] = []
+      try {
+        const helloControl: SyncControlPayload = {
+          kind: 'device_hello',
+          v: 1,
+          deviceId,
+          name: sanitizeDeviceName(oldDeviceName) || defaultDeviceInfo().name,
+          platform: oldPlatform,
+          seenAt: nowIso,
+        }
+        lastChunkSeq += 1
+        const helloBody = await this.postEncryptedChunkToMailbox(
+          keys,
+          deviceId,
+          lastChunkSeq,
+          textEncoder.encode(JSON.stringify(helloControl)),
+          epoch,
+        )
+        const helloCursor = helloBody.duplicate
+          ? (helloBody.latestCursor ?? helloBody.cursor)
+          : helloBody.cursor
+        if (typeof helloCursor === 'number' && Number.isSafeInteger(helloCursor) && helloCursor >= 0) {
+          serverCursor = Math.max(serverCursor, helloCursor)
+        } else {
+          serverCursor = Math.max(serverCursor, lastChunkSeq)
+        }
+
+        for (const batch of chunkEnvelopes(items)) {
+          if (epoch !== this.lifecycleEpoch) {
+            throw new Error('Sync state changed during key rotation')
+          }
+          lastChunkSeq += 1
+          const plaintext = textEncoder.encode(JSON.stringify(batch.map((item) => item.envelope)))
+          const body = await this.postEncryptedChunkToMailbox(
+            keys,
+            deviceId,
+            lastChunkSeq,
+            plaintext,
+            epoch,
+          )
+          const cursor = body.duplicate ? (body.latestCursor ?? body.cursor) : body.cursor
+          if (typeof cursor === 'number' && Number.isSafeInteger(cursor) && cursor >= 0) {
+            serverCursor = Math.max(serverCursor, cursor)
+          } else {
+            serverCursor = Math.max(serverCursor, lastChunkSeq)
+          }
+          for (const item of batch) uploadedIds.push(item.envelope.id)
+        }
+      } catch (error) {
+        if (epoch === this.lifecycleEpoch) {
+          if (this.canRunNetwork() && this.online) this.connectWebSocket()
+          this.emit(true)
+          throw new Error(`Could not rotate Sync Key: ${errorMessage(error)}`)
+        }
+        throw error instanceof Error ? error : new Error(String(error))
+      }
+
+      // New mailbox holds all local events + device_hello. Commit and persist
+      // the new local state BEFORE attempting to delete the old mailbox.
+      this.engine.setDeviceId(deviceId)
+      this.keys = keys
+      this.syncedIdSet.clear()
+      for (const id of uploadedIds) this.syncedIdSet.add(id)
+      this.lastLogGeneration = this.engine.logGeneration
+      this.offlineError = false
+      this.reconnectAttempt = 0
+      this.retryAttempt = 0
+      const committedAt = new Date(this.now()).toISOString()
+      this.state = {
+        ...createDefaultSyncState(deviceId, {
+          deviceName:
+            sanitizeDeviceName(this.state.deviceName) || oldDeviceName || defaultDeviceInfo().name,
+          platform: oldPlatform,
+          now: committedAt,
+        }),
+        enabled: true,
+        deleted: false,
+        removedByPeer: false,
+        masterSecret,
+        mailboxId: keys.mailboxId,
+        pendingHello: false,
+        chunkSeq: lastChunkSeq,
+        lastPushedSeq: items.length,
+        pulledCursor: serverCursor,
+        inFlightChunk: null,
+        syncedEventIds: uploadedIds,
+        watermark: {
+          serverCursor,
+          peers: { [deviceId]: lastChunkSeq },
+        },
+        pendingCount: 0,
+        lastSyncedAt: committedAt,
+        lastError: null,
+      }
+      await this.persist()
+      if (epoch === this.lifecycleEpoch) {
+        await this.refreshPendingCount(epoch)
+      }
+
+      const oldMailboxDeleted = await this.deleteRelayMailbox(oldKeys)
+      if (epoch === this.lifecycleEpoch) {
+        if (this.canRunNetwork() && this.online) this.connectWebSocket()
+        this.emit(true)
+      }
+      return {
+        status: this.getStatus(),
+        mailboxId: keys.mailboxId,
+        recoveryPhrase,
+        masterSecretB64Url,
+        oldMailboxDeleted,
+      }
+    })
+
+    if (result.status.pendingCount > 0 && this.canRunNetwork() && this.online) {
+      await this.syncNow()
+      return { ...result, status: this.getStatus() }
+    }
+    return result
+  }
+
+  private async autoUnlinkRemovedByPeer(): Promise<void> {
+    this.lifecycleEpoch += 1
+    this.clearTimers()
+    this.closeWebSocket()
+    const freshDeviceId = generateDeviceId()
+    this.engine.setDeviceId(freshDeviceId)
+    this.keys = null
+    this.syncedIdSet.clear()
+    this.lastLogGeneration = this.engine.logGeneration
+    this.offlineError = false
+    this.syncing = false
+    this.activeSyncPromise = null
+    this.reconnectAttempt = 0
+    this.retryAttempt = 0
+    this.state = {
+      ...createDefaultSyncState(freshDeviceId, {
+        deviceName: this.state.deviceName,
+        now: new Date(this.now()).toISOString(),
+      }),
+      removedByPeer: true,
+    }
+    await this.persist()
+    this.emit(true)
+  }
+
   async syncNow(): Promise<SyncStatusSnapshot> {
     if (!this.state.enabled || !this.state.masterSecret || !this.keys) {
       return this.getStatus()
@@ -1514,6 +2010,7 @@ export class SyncRuntime {
       const pageEnvelopes: SyncEnvelope[] = []
       let workingDevices = this.state.devices
       const touchedPeerIds = new Set<string>()
+      let selfRemoved = false
       const nowMs = this.now()
       const observedAt = new Date(nowMs).toISOString()
       for (const chunk of body.chunks) {
@@ -1556,13 +2053,30 @@ export class SyncRuntime {
             touchedPeerIds.add(chunk.deviceId)
           }
         } else if (isRecord(parsed) && typeof parsed.kind === 'string') {
-          if (parsed.kind === 'device_hello' || parsed.kind === 'device_left') {
+          if (
+            parsed.kind === 'device_hello' ||
+            parsed.kind === 'device_left' ||
+            parsed.kind === 'device_remove'
+          ) {
             const control = parseControlPayload(parsed, chunk.deviceId)
             if (control) {
-              const previous = workingDevices
-              workingDevices = applyControlToDevices(workingDevices, control, nowMs)
-              if (workingDevices !== previous && control.deviceId !== this.state.deviceId) {
-                touchedPeerIds.add(control.deviceId)
+              if (
+                control.kind === 'device_remove' &&
+                control.targetDeviceId === this.state.deviceId
+              ) {
+                selfRemoved = true
+              } else {
+                const previous = workingDevices
+                workingDevices = applyControlToDevices(workingDevices, control, nowMs)
+                if (workingDevices !== previous) {
+                  const changedId =
+                    control.kind === 'device_remove'
+                      ? control.targetDeviceId
+                      : control.deviceId
+                  if (changedId !== this.state.deviceId) {
+                    touchedPeerIds.add(changedId)
+                  }
+                }
               }
             } else {
               console.warn('[sync] ignored invalid or spoofed device presence control chunk')
@@ -1666,6 +2180,15 @@ export class SyncRuntime {
         devices: boundedDevices,
       }
       await this.persist()
+      if (selfRemoved) {
+        await this.autoUnlinkRemovedByPeer()
+        return {
+          merged: totalMerged,
+          skippedDuplicates: totalSkipped,
+          rebuilt: anyRebuilt,
+          readOnly: this.engine.readOnly,
+        }
+      }
     }
 
     return {

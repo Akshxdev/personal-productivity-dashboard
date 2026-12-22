@@ -10,6 +10,7 @@ import {
   deriveSyncKeys,
   encryptChunk,
   fromBase64Url,
+  toBase64Url,
 } from '../engine/sync/crypto'
 import { isSafeDeviceId, pruneDepartedDevices } from '../engine/sync/device-info'
 import { disableWebMcpBridge, enableWebMcpBridge, WEBMCP_OPT_IN_KEY, writeWebMcpOptIn } from '../src/webmcp'
@@ -19,6 +20,7 @@ import type {
   SyncDeleteRemoteResult,
   SyncEnableResult,
   SyncPairResult,
+  SyncRotateKeyResult,
   SyncSecretsExport,
   SyncStatusSnapshot,
 } from '../core/sync-types'
@@ -934,6 +936,7 @@ describe('sync engine: review regressions', () => {
         version: 1,
         enabled: false,
         deleted: false,
+        removedByPeer: false,
         masterSecret: null,
         mailboxId: null,
         deviceId: engineB.deviceId,
@@ -1003,6 +1006,7 @@ describe('sync engine: review regressions', () => {
         version: 1,
         enabled: false,
         deleted: false,
+        removedByPeer: false,
         masterSecret: null,
         mailboxId: null,
         deviceId: engineA.deviceId,
@@ -2019,5 +2023,502 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     expect(Object.getPrototypeOf(loaded!.devices)).toBeNull()
     expect(Object.hasOwn(loaded!.devices, 'constructor')).toBe(false)
     expect(Object.hasOwn(loaded!.devices, 'toString')).toBe(false)
+  })
+})
+
+describe('sync device removal & key rotation', () => {
+  it('Peer A removes Peer B: A and C drop B; B auto-unlinks with removedByPeer and keeps all local events', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const devC = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedC = await devC.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const bId = pairedB.status.deviceId!
+    const cId = pairedC.status.deviceId!
+    await devA.waitForStatus(
+      (s) => s.peerCount === 3 && s.devices.some((d) => d.deviceId === bId),
+      'A sees B and C',
+    )
+    await devC.waitForStatus((s) => s.peerCount === 3, 'C sees A/B/C')
+
+    await devB.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'B local history' },
+    })
+    await devB.call({ type: 'sync-now' })
+    await waitFor(
+      async () => {
+        const res = await devA.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+          type: 'request',
+          method: 'GET',
+          path: '/api/day/2026-12-10',
+        })
+        return res.body.blocks.map((b) => b.title)
+      },
+      (titles) => titles.includes('B local history'),
+      'A receives B event',
+    )
+    const bStoreSizeBefore = devB.store.bySeq.size
+
+    const statusA = await devA.call<SyncStatusSnapshot>({
+      type: 'sync-remove-device',
+      targetDeviceId: bId,
+    })
+    expect(statusA.devices.some((d) => d.deviceId === bId)).toBe(false)
+    expect(statusA.peerCount).toBe(2)
+    expect(statusA.devices.some((d) => d.deviceId === cId && !d.isCurrent)).toBe(true)
+    expect((await devA.syncStore.load())?.devices[bId]?.leftAt).not.toBeNull()
+
+    const statusC = await devC.waitForStatus(
+      (s) => s.peerCount === 2 && !s.devices.some((d) => d.deviceId === bId),
+      'C drops B after device_remove',
+    )
+    expect(statusC.devices.some((d) => d.deviceId === cId && d.isCurrent)).toBe(true)
+
+    const statusB = await devB.waitForStatus(
+      (s) => s.removedByPeer === true,
+      'B auto-unlinks after peer removal',
+    )
+    expect(statusB.enabled).toBe(false)
+    expect(statusB.paired).toBe(false)
+    expect(statusB.mailboxId).toBeNull()
+    expect(statusB.removedByPeer).toBe(true)
+    expect(statusB.state).toBe('off')
+    const storedB = await devB.syncStore.load()
+    expect(storedB?.masterSecret).toBeNull()
+    expect(storedB?.enabled).toBe(false)
+    expect(storedB?.removedByPeer).toBe(true)
+
+    // Local schedule/events survive intact on B and on A (and were not wiped).
+    expect(devB.store.bySeq.size).toBe(bStoreSizeBefore)
+    const dayB = await devB.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayB.body.blocks.map((b) => b.title)).toContain('B local history')
+    const dayA = await devA.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayA.body.blocks.map((b) => b.title)).toContain('B local history')
+
+    const freshStatusB = await devB.call<SyncStatusSnapshot>({ type: 'sync-status' })
+    expect(freshStatusB.removedByPeer).toBe(true)
+  })
+
+  it('rejects spoofed, reserved-key, self-targeting, and untimestamped device_remove controls safely', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const activePeerId = pairedB.status.deviceId!
+    await devA.waitForStatus(
+      (s) => s.peerCount === 2 && s.devices.some((d) => d.deviceId === activePeerId),
+      'A sees B before spoof attempts',
+    )
+    const peerId = 'maliciouspeer001'
+    const removedAt = new Date(FIXED_NOW).toISOString()
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 1, {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: activePeerId,
+      targetDeviceId: activePeerId,
+      removedAt,
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 2, {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: peerId,
+      targetDeviceId: '__proto__',
+      removedAt,
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 3, {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: peerId,
+      targetDeviceId: 'constructor',
+      removedAt,
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 4, {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: peerId,
+      targetDeviceId: peerId,
+      removedAt,
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 5, {
+      kind: 'device_remove',
+      v: 1,
+      deviceId: peerId,
+      targetDeviceId: activePeerId,
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 6, {
+      kind: 'device_remove',
+      v: 2,
+      deviceId: peerId,
+      targetDeviceId: activePeerId,
+      removedAt,
+    })
+    const status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.state).toBe('synced')
+    expect(status.cursor).toBe(8)
+    expect(status.removedByPeer).toBeUndefined()
+    expect(status.devices.some((d) => d.deviceId === peerId)).toBe(false)
+    expect(status.devices.some((d) => d.deviceId === activePeerId && d.leftAt === null)).toBe(true)
+    expect(status.peerCount).toBe(2)
+  })
+
+  it('removeDevice and rotateKey reject invalid, unpaired, self, disabled, and offline calls cleanly', async () => {
+    const relay = new FakeRelayHub()
+    const dev = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await expect(
+      dev.call({ type: 'sync-remove-device', targetDeviceId: 'somepeer00001' }),
+    ).rejects.toThrow(/not paired/i)
+    await expect(dev.call({ type: 'sync-rotate-key' })).rejects.toThrow(/not paired/i)
+
+    const enabled = await dev.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const selfId = enabled.status.deviceId!
+    await expect(
+      dev.call({ type: 'sync-remove-device', targetDeviceId: selfId }),
+    ).rejects.toThrow('Cannot remove the current device; use Unlink instead.')
+    await expect(
+      dev.call({ type: 'sync-remove-device', targetDeviceId: '__proto__' }),
+    ).rejects.toThrow(/Invalid device ID/i)
+
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const bId = pairedB.status.deviceId!
+    await dev.call({ type: 'sync-online', online: false })
+    await expect(
+      dev.call({ type: 'sync-remove-device', targetDeviceId: bId }),
+    ).rejects.toThrow('Reconnect to the relay to remove a device.')
+    await expect(dev.call({ type: 'sync-rotate-key' })).rejects.toThrow(
+      'Reconnect to the relay before rotating your Sync Key.',
+    )
+    await dev.call({ type: 'sync-online', online: true })
+    await dev.call({ type: 'sync-disable' })
+    await expect(
+      dev.call({ type: 'sync-remove-device', targetDeviceId: bId }),
+    ).rejects.toThrow(/disabled/i)
+  })
+
+  it('rotateKey uploads all local events + device_hello to a new mailbox, deletes old mailbox, and lets a new peer restore history', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Before enable' },
+    })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const oldMailboxId = enabled.mailboxId
+    const oldDeviceId = enabled.status.deviceId!
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 600, endMin: 660, title: 'After enable' },
+    })
+    await devA.call({ type: 'sync-now' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    await devA.waitForStatus((s) => s.peerCount === 2, 'A sees B before rotation')
+    await devB.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 660, endMin: 720, title: 'From B before rotation' },
+    })
+    await devB.call({ type: 'sync-now' })
+    await waitFor(
+      async () => {
+        const res = await devA.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+          type: 'request',
+          method: 'GET',
+          path: '/api/day/2026-12-10',
+        })
+        return res.body.blocks.map((b) => b.title)
+      },
+      (titles) => titles.includes('From B before rotation'),
+      'A pulls B event before rotation',
+    )
+    await devA.call({ type: 'sync-now' })
+    const oldSecret = (await devA.syncStore.load())!.masterSecret
+    expect(oldSecret).not.toBeNull()
+
+    const rotated = await devA.call<SyncRotateKeyResult>({ type: 'sync-rotate-key' })
+    expect(rotated.oldMailboxDeleted).toBe(true)
+    expect(rotated.mailboxId).not.toBe(oldMailboxId)
+    expect(rotated.recoveryPhrase.split(' ')).toHaveLength(24)
+    expect(rotated.status.state).toBe('synced')
+    expect(rotated.status.enabled).toBe(true)
+    expect(rotated.status.paired).toBe(true)
+    expect(rotated.status.mailboxId).toBe(rotated.mailboxId)
+    expect(rotated.status.deviceId).not.toBe(oldDeviceId)
+    expect(rotated.status.pendingCount).toBe(0)
+    expect(rotated.status.lastError).toBeNull()
+    expect(rotated.status.devices).toHaveLength(1)
+    expect(rotated.status.devices[0]).toMatchObject({
+      deviceId: rotated.status.deviceId,
+      isCurrent: true,
+    })
+
+    const afterStore = await devA.syncStore.load()
+    expect(afterStore?.mailboxId).toBe(rotated.mailboxId)
+    expect(afterStore?.deviceId).toBe(rotated.status.deviceId)
+    expect(afterStore?.enabled).toBe(true)
+    expect(afterStore?.deleted).toBe(false)
+    expect(afterStore?.removedByPeer).toBe(false)
+    expect(afterStore?.masterSecret).not.toBeNull()
+    expect(toBase64Url(afterStore!.masterSecret!)).toBe(rotated.masterSecretB64Url)
+    expect(toBase64Url(oldSecret!)).toBe(enabled.masterSecretB64Url)
+    expect(afterStore?.lastPushedSeq).toBe(3)
+    expect(afterStore?.chunkSeq).toBe(2)
+    expect(afterStore?.inFlightChunk).toBeNull()
+
+    const newDb = relay.getMailboxDb(rotated.mailboxId)
+    expect(newDb).not.toBeNull()
+    expect((newDb!.prepare('SELECT COUNT(*) AS n FROM chunks').get() as { n: number }).n).toBe(
+      afterStore!.chunkSeq,
+    )
+    const newRaw = JSON.stringify(newDb!.prepare('SELECT * FROM chunks').all())
+    for (const title of ['Before enable', 'After enable', 'From B before rotation']) {
+      expect(newRaw).not.toContain(title)
+    }
+    const oldDb = relay.getMailboxDb(oldMailboxId)!
+    expect((oldDb.prepare('SELECT COUNT(*) AS n FROM chunks').get() as { n: number }).n).toBe(0)
+    const oldDeleted = oldDb
+      .prepare("SELECT value FROM meta WHERE key = 'deleted'")
+      .get() as { value?: string } | undefined
+    expect(oldDeleted?.value).toBe('1')
+
+    const deletedB = await devB.waitForStatus(
+      (s) => s.state === 'deleted' && s.deleted === true,
+      'B sees old mailbox deleted',
+    )
+    expect(deletedB.enabled).toBe(false)
+    relay.resetCallLog()
+    await devB.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 720, endMin: 780, title: 'Must not sync after rotation' },
+    })
+    await devB.call({ type: 'sync-now' })
+    await sleep(40)
+    expect(relay.fetchCalls).toHaveLength(0)
+
+    const devC = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedC = await devC.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: rotated.recoveryPhrase,
+    })
+    expect(pairedC.status.mailboxId).toBe(rotated.mailboxId)
+    expect(pairedC.merged).toBe(3)
+    const dayC = await devC.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayC.body.blocks.map((b) => b.title).sort()).toEqual([
+      'After enable',
+      'Before enable',
+      'From B before rotation',
+    ])
+  })
+
+  it('rotateKey failure safety: upload failure keeps old mailbox/pairing intact; old mailbox DELETE failure reports false and still rotates', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Keep old mailbox' },
+    })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const oldMailboxId = enabled.mailboxId
+    const oldDeviceId = enabled.status.deviceId!
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    await devA.waitForStatus((s) => s.peerCount === 2, 'A sees B before failed rotation')
+
+    let newPosts = 0
+    relay.interceptFetch = async (req, next) => {
+      if (req.method === 'POST' && req.url.includes('/chunks') && !req.url.includes(oldMailboxId)) {
+        newPosts += 1
+        if (newPosts === 2) {
+          return new Response(JSON.stringify({ error: 'simulated_upload_failure' }), {
+            status: 503,
+          })
+        }
+      }
+      return next()
+    }
+    await expect(devA.call({ type: 'sync-rotate-key' })).rejects.toThrow(
+      /Could not rotate Sync Key/i,
+    )
+    relay.interceptFetch = null
+    expect(newPosts).toBe(2)
+
+    const oldDb = relay.getMailboxDb(oldMailboxId)!
+    expect(
+      (oldDb.prepare('SELECT COUNT(*) AS n FROM chunks').get() as { n: number }).n,
+    ).toBeGreaterThanOrEqual(1)
+    const oldDeleted = oldDb
+      .prepare("SELECT value FROM meta WHERE key = 'deleted'")
+      .get() as { value?: string } | undefined
+    expect(oldDeleted).toBeUndefined()
+
+    const afterFailStore = await devA.syncStore.load()
+    expect(afterFailStore?.mailboxId).toBe(oldMailboxId)
+    expect(afterFailStore?.deviceId).toBe(oldDeviceId)
+    expect(afterFailStore?.enabled).toBe(true)
+    expect(afterFailStore?.masterSecret).not.toBeNull()
+    expect(toBase64Url(afterFailStore!.masterSecret!)).toBe(enabled.masterSecretB64Url)
+    const statusAfterFail = await devA.call<SyncStatusSnapshot>({ type: 'sync-status' })
+    expect(statusAfterFail.paired).toBe(true)
+    expect(statusAfterFail.enabled).toBe(true)
+    expect(statusAfterFail.mailboxId).toBe(oldMailboxId)
+    expect(statusAfterFail.deviceId).toBe(oldDeviceId)
+
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: {
+        day: '2026-12-10',
+        startMin: 600,
+        endMin: 660,
+        title: 'After failed rotation still old',
+      },
+    })
+    await devA.call({ type: 'sync-now' })
+    await devB.call({ type: 'sync-now' })
+    const dayB = await devB.call<HttpReply<{ blocks: Array<{ title: string }> }>>({
+      type: 'request',
+      method: 'GET',
+      path: '/api/day/2026-12-10',
+    })
+    expect(dayB.body.blocks.map((b) => b.title)).toContain('After failed rotation still old')
+    expect(dayB.body.blocks.map((b) => b.title)).toContain('Keep old mailbox')
+
+    relay.interceptFetch = async (req, next) => {
+      if (req.method === 'DELETE' && req.url.includes(oldMailboxId)) {
+        return new Response(JSON.stringify({ error: 'delete_failed' }), { status: 500 })
+      }
+      return next()
+    }
+    const rotated = await devA.call<SyncRotateKeyResult>({ type: 'sync-rotate-key' })
+    relay.interceptFetch = null
+    expect(rotated.oldMailboxDeleted).toBe(false)
+    expect(rotated.status.mailboxId).toBe(rotated.mailboxId)
+    expect(rotated.status.state).toBe('synced')
+    expect(rotated.status.enabled).toBe(true)
+    const newDb = relay.getMailboxDb(rotated.mailboxId)
+    expect(newDb).not.toBeNull()
+    expect(
+      (newDb!.prepare('SELECT COUNT(*) AS n FROM chunks').get() as { n: number }).n,
+    ).toBeGreaterThanOrEqual(2)
+    expect(
+      (oldDb.prepare('SELECT COUNT(*) AS n FROM chunks').get() as { n: number }).n,
+    ).toBeGreaterThanOrEqual(1)
+  })
+
+  it('re-pairing or enabling new sync clears removedByPeer back to false and legacy records default it false', async () => {
+    const legacy = {
+      version: 1,
+      enabled: false,
+      deleted: false,
+      masterSecret: null,
+      mailboxId: null,
+      deviceId: 'legacydevice0001',
+      deviceName: 'Legacy',
+      pendingHello: false,
+      devices: {},
+      lastPushedSeq: 0,
+      chunkSeq: 0,
+      watermark: { serverCursor: 0, peers: {} },
+      pulledCursor: 0,
+      inFlightChunk: null,
+      syncedEventIds: [],
+      pendingCount: 0,
+      lastSyncedAt: null,
+      lastError: null,
+      rollbackReasons: [],
+    }
+    const legacyLoaded = await new MemorySyncStore(
+      legacy as unknown as PersistedSyncState,
+    ).load()
+    expect(legacyLoaded?.removedByPeer).toBe(false)
+    const trueLoaded = await new MemorySyncStore({
+      ...legacy,
+      removedByPeer: true,
+    } as unknown as PersistedSyncState).load()
+    expect(trueLoaded?.removedByPeer).toBe(true)
+
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const bId = pairedB.status.deviceId!
+    await devA.waitForStatus((s) => s.peerCount === 2, 'A sees B')
+    await devA.call({ type: 'sync-remove-device', targetDeviceId: bId })
+    const removedB = await devB.waitForStatus(
+      (s) => s.removedByPeer === true,
+      'B removedByPeer',
+    )
+    expect(removedB.removedByPeer).toBe(true)
+
+    const repaired = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    expect(repaired.status.removedByPeer).toBeUndefined()
+    expect((await devB.syncStore.load())?.removedByPeer).toBe(false)
+
+    const bId2 = repaired.status.deviceId!
+    await devA.waitForStatus(
+      (s) => s.devices.some((d) => d.deviceId === bId2),
+      'A sees repaired B',
+    )
+    await devA.call({ type: 'sync-remove-device', targetDeviceId: bId2 })
+    await devB.waitForStatus(
+      (s) => s.removedByPeer === true && s.deviceId === null,
+      'B removed again',
+    )
+    const enabledAgain = await devB.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    expect(enabledAgain.status.removedByPeer).toBeUndefined()
+    expect((await devB.syncStore.load())?.removedByPeer).toBe(false)
   })
 })
