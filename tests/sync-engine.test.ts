@@ -11,6 +11,8 @@ import {
   fromBase64Url,
 } from '../engine/sync/crypto'
 import { disableWebMcpBridge, enableWebMcpBridge, WEBMCP_OPT_IN_KEY, writeWebMcpOptIn } from '../src/webmcp'
+import { buildArchive, readArchive } from '../src/storage/archive'
+import type { EventRow } from '../core/events'
 import type {
   SyncDeleteRemoteResult,
   SyncEnableResult,
@@ -200,21 +202,21 @@ async function waitFor<T>(
   throw new Error(`timed out waiting for ${label}; last=${JSON.stringify(last)}`)
 }
 
-async function postEncryptedChunk(
+async function postEncryptedRawChunk(
   relay: FakeRelayHub,
   secretB64Url: string,
   deviceId: string,
   chunkSeq: number,
-  payload: unknown,
+  plaintext: string | Uint8Array,
 ): Promise<void> {
   const keys = await deriveSyncKeys(fromBase64Url(secretB64Url))
-  const plaintext = new TextEncoder().encode(JSON.stringify(payload))
+  const bytes = typeof plaintext === 'string' ? new TextEncoder().encode(plaintext) : plaintext
   const encrypted = await encryptChunk({
     encKey: keys.encKey,
     mailboxId: keys.mailboxId,
     deviceId,
     chunkSeq,
-    plaintext,
+    plaintext: bytes,
   })
   const response = await relay.fetch(
     `${relay.origin}/api/sync/v1/mailboxes/${encodeURIComponent(keys.mailboxId)}/chunks`,
@@ -228,6 +230,16 @@ async function postEncryptedChunk(
     },
   )
   expect(response.status).toBe(201)
+}
+
+async function postEncryptedChunk(
+  relay: FakeRelayHub,
+  secretB64Url: string,
+  deviceId: string,
+  chunkSeq: number,
+  payload: unknown,
+): Promise<void> {
+  await postEncryptedRawChunk(relay, secretB64Url, deviceId, chunkSeq, JSON.stringify(payload))
 }
 
 /** Deterministic fake timer harness for testing debounce & exponential backoff without real sleeps. */
@@ -307,8 +319,8 @@ describe('sync engine: strict opt-in', () => {
 
     await rig.call({ type: 'sync-visibility', visible: true })
     await rig.call({ type: 'sync-online', online: true })
+    await rig.call<SyncStatusSnapshot>({ type: 'sync-status' })
 
-    await sleep(30)
     expect(relay.fetchCalls).toHaveLength(0)
     expect(relay.wsCalls).toHaveLength(0)
     expect(rig.store.bySeq.size).toBe(2)
@@ -749,7 +761,7 @@ describe('sync engine: disable, unlink, fresh deviceId & bounded backoff', () =>
       body: { day: '2026-12-10', startMin: 600, endMin: 660, title: 'Written while disabled' },
     })
     await dev.call({ type: 'sync-now' })
-    await sleep(30)
+    await dev.call<SyncStatusSnapshot>({ type: 'sync-status' })
     expect(relay.fetchCalls).toHaveLength(0)
 
     // Unlink -> clears keys/pairing, leaves local data intact, rotates deviceId
@@ -1206,9 +1218,11 @@ describe('sync device presence: friendly naming helpers', () => {
     expect(defaultDeviceInfo()).toEqual({ name: 'Browser', platform: 'unknown' })
   })
 
-  it('sanitizes control characters, whitespace, length, and empty names', () => {
+  it('sanitizes C0/C1, bidi/format control characters, whitespace, length, and empty names', () => {
     expect(sanitizeDeviceName('  Work\t\nLaptop\u0000  ')).toBe('Work Laptop')
     expect(sanitizeDeviceName('  \u0000 \u007f ')).toBe('')
+    expect(sanitizeDeviceName('A\u0085B\u200BC\u202ED\u2066E\uFEFF')).toBe('ABCDE')
+    expect(sanitizeDeviceName('\u0080\u009f\u200B\u202E\u2066\uFEFF')).toBe('')
     expect(sanitizeDeviceName('X'.repeat(100))).toHaveLength(64)
   })
 })
@@ -1346,6 +1360,21 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     expect((await devB.syncStore.load())?.pendingHello).toBe(false)
   })
 
+  it('makes an unpaired rename observable without inventing devices or peers and carries the name into enable', async () => {
+    const relay = new FakeRelayHub()
+    const dev = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const renamed = await dev.call<SyncStatusSnapshot>({
+      type: 'sync-rename-device',
+      name: 'Prepair Laptop',
+    })
+    expect(renamed.deviceName).toBe('Prepair Laptop')
+    expect(renamed.devices).toEqual([])
+    expect(renamed.peerCount).toBe(0)
+    expect(renamed.paired).toBe(false)
+    const enabled = await dev.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    expect(enabled.status.deviceName).toBe('Prepair Laptop')
+  })
+
   it('shows a pre-upgrade peer sending event chunks without device_hello as Paired device', async () => {
     const relay = new FakeRelayHub()
     const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
@@ -1438,7 +1467,7 @@ describe('sync device presence: hello/left, naming & resilience', () => {
 
     relay.resetCallLog()
     await devA.call({ type: 'sync-disable' })
-    await sleep(30)
+    await devA.call<SyncStatusSnapshot>({ type: 'sync-status' })
     expect(relay.fetchCalls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
     const devC = await bootWorkerRig({ relay, debounceMs: 60_000 })
@@ -1461,10 +1490,77 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     expect(relay.fetchCalls.filter((c) => c.method === 'POST')).toHaveLength(0)
   })
 
+  it('does not send device_left when disabled and still wipes locally when the presence POST fails', async () => {
+    const relay = new FakeRelayHub()
+    const devDisabled = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devDisabled.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    await devDisabled.call({ type: 'sync-disable' })
+    relay.resetCallLog()
+    const disabledUnlink = await devDisabled.call<SyncStatusSnapshot>({ type: 'sync-unlink' })
+    expect(disabledUnlink.paired).toBe(false)
+    expect(disabledUnlink.state).toBe('off')
+    expect((await devDisabled.syncStore.load())?.masterSecret).toBeNull()
+    expect(relay.fetchCalls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
+    const devFailing = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    await devFailing.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 540, endMin: 600, title: 'Survives failed left' },
+    })
+    await devFailing.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    relay.nextFetchError = new TypeError('relay down during device_left')
+    const failedUnlink = await devFailing.call<SyncStatusSnapshot>({ type: 'sync-unlink' })
+    expect(failedUnlink.paired).toBe(false)
+    expect(failedUnlink.state).toBe('off')
+    expect(devFailing.store.bySeq.size).toBe(1)
+    expect((await devFailing.syncStore.load())?.masterSecret).toBeNull()
+  })
+
+  it('emits best-effort device_left for the old deviceId on local wipe while enabled/online', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const oldBId = pairedB.status.deviceId!
+    await devA.waitForStatus(
+      (s) => s.peerCount === 2 && s.devices.some((d) => d.deviceId === oldBId),
+      'A sees B before wipe',
+    )
+
+    await devB.call({ type: 'wipe' })
+    const afterWipeB = await devB.call<SyncStatusSnapshot>({ type: 'sync-status' })
+    expect(afterWipeB.deviceId).not.toBe(oldBId)
+    expect(afterWipeB.paired).toBe(true)
+    const afterWipeA = await devA.waitForStatus(
+      (s) => !s.devices.some((d) => d.deviceId === oldBId),
+      'A drops old B after wipe device_left',
+    )
+    expect(afterWipeA.peerCount).toBe(1)
+    expect(afterWipeA.devices).toHaveLength(1)
+  })
+
   it('ignores spoofed deviceId and malformed control payloads without breaking event sync', async () => {
     const relay = new FakeRelayHub()
     const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
     const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const devB = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const pairedB = await devB.call<SyncPairResult>({
+      type: 'sync-pair',
+      secret: enabled.masterSecretB64Url,
+    })
+    const activePeerId = pairedB.status.deviceId!
+    await devA.waitForStatus(
+      (s) =>
+        s.peerCount === 2 &&
+        s.devices.some((d) => d.deviceId === activePeerId && d.leftAt === null),
+      'A sees active B before spoof attempts',
+    )
     const peerId = 'maliciouspeer001'
     const seenAt = new Date(FIXED_NOW).toISOString()
     await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 1, {
@@ -1494,7 +1590,7 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 4, {
       kind: 'device_left',
       v: 1,
-      deviceId: 'otherdevice0001',
+      deviceId: activePeerId,
       leftAt: seenAt,
     })
     const cleanId = 'cleanpeer00001'
@@ -1515,9 +1611,15 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     ])
     const status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
     expect(status.state).toBe('synced')
-    expect(status.cursor).toBe(6)
+    expect(status.cursor).toBe(7)
     expect(status.devices.some((d) => d.deviceId === peerId)).toBe(false)
     expect(status.devices.some((d) => d.name === 'Spoofed')).toBe(false)
+    expect(
+      status.devices.some(
+        (d) => d.deviceId === activePeerId && d.leftAt === null && d.isCurrent === false,
+      ),
+    ).toBe(true)
+    expect(status.peerCount).toBe(3)
     expect(status.devices.some((d) => d.deviceId === cleanId && d.name === 'Paired device')).toBe(
       true,
     )
@@ -1527,6 +1629,118 @@ describe('sync device presence: hello/left, naming & resilience', () => {
       path: '/api/day/2026-12-10',
     })
     expect(day.body.blocks.some((b) => b.title === 'Survives malformed control')).toBe(true)
+  })
+
+  it('rethrows corrupted JSON event chunks instead of silently skipping and advancing the cursor', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    await postEncryptedRawChunk(
+      relay,
+      enabled.masterSecretB64Url,
+      'badjsonpeer0001',
+      1,
+      '{not valid json',
+    )
+    const status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.state).toBe('error')
+    expect(status.lastError).toBeTruthy()
+    expect(status.cursor).toBe(1)
+    expect((await devA.syncStore.load())?.pulledCursor).toBe(1)
+  })
+
+  it('clamps future seenAt to now + 5 minutes and never regresses lastActiveAt', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const peerId = 'futureclock0001'
+    const clamped = new Date(FIXED_NOW + 5 * 60_000).toISOString()
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 1, {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: peerId,
+      name: 'Future Clock',
+      platform: 'desktop',
+      seenAt: '2099-01-01T00:00:00.000Z',
+    })
+    let status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.devices.find((d) => d.deviceId === peerId)).toMatchObject({
+      lastActiveAt: clamped,
+      firstSeenAt: clamped,
+    })
+
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 2, [
+      {
+        id: '01900000-0000-7000-8000-000000000203',
+        ts: new Date(FIXED_NOW).toISOString(),
+        kind: 'block.created',
+        payload: JSON.stringify({
+          dayKey: '2026-12-10',
+          blockId: 'future-peer-block',
+          startMin: 600,
+          endMin: 660,
+          title: 'Later event does not regress activity',
+        }),
+        schema: 1,
+      },
+    ])
+    status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.devices.find((d) => d.deviceId === peerId)?.lastActiveAt).toBe(clamped)
+  })
+
+  it('does not let a stale device_hello resurrect a left peer', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    const peerId = 'stalehello0001'
+    const t0 = FIXED_NOW
+    const t1 = FIXED_NOW + 1_000
+    const t2 = FIXED_NOW + 2_000
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 1, {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: peerId,
+      name: 'Stale Peer',
+      platform: 'desktop',
+      seenAt: new Date(t0).toISOString(),
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 2, {
+      kind: 'device_left',
+      v: 1,
+      deviceId: peerId,
+      leftAt: new Date(t1).toISOString(),
+    })
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 3, {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: peerId,
+      name: 'Stale Resurrection',
+      platform: 'desktop',
+      seenAt: new Date(t0).toISOString(),
+    })
+    let status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.devices.some((d) => d.deviceId === peerId)).toBe(false)
+    expect(status.peerCount).toBe(1)
+    const persisted = await devA.syncStore.load()
+    expect(persisted?.devices[peerId]).toMatchObject({
+      name: 'Stale Peer',
+      leftAt: new Date(t1).toISOString(),
+    })
+
+    await postEncryptedChunk(relay, enabled.masterSecretB64Url, peerId, 4, {
+      kind: 'device_hello',
+      v: 1,
+      deviceId: peerId,
+      name: 'Returned Peer',
+      platform: 'desktop',
+      seenAt: new Date(t2).toISOString(),
+    })
+    status = await devA.call<SyncStatusSnapshot>({ type: 'sync-now' })
+    expect(status.devices.find((d) => d.deviceId === peerId)).toMatchObject({
+      name: 'Returned Peer',
+      leftAt: null,
+    })
+    expect(status.peerCount).toBe(2)
   })
 
   it('never routes control chunks into events, Activity Log, SQLite replay, or archive data', async () => {
@@ -1580,6 +1794,20 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     expect(sqliteText).not.toContain('ChunkProbeName')
     expect(sqliteText).not.toContain('device_hello')
     expect(sqliteText).not.toContain('device_left')
+
+    const archiveBytes = await buildArchive({
+      events: snapshot.body.events as EventRow[],
+      stateBytes: snapshot.body.bytes,
+      exportedAt: new Date(FIXED_NOW),
+    })
+    const archiveText = new TextDecoder().decode(archiveBytes)
+    expect(archiveText).not.toContain('ChunkProbeName')
+    expect(archiveText).not.toContain('device_hello')
+    expect(archiveText).not.toContain('device_left')
+    const parsedArchive = await readArchive(archiveBytes)
+    expect(parsedArchive.manifest.eventCount).toBe(1)
+    expect(parsedArchive.events).toHaveLength(1)
+    expect(parsedArchive.events[0]!.kind).toBe('block.created')
   })
 
   it('normalizes legacy persisted state missing deviceName/devices without losing state', async () => {
@@ -1628,7 +1856,57 @@ describe('sync device presence: hello/left, naming & resilience', () => {
     })
   })
 
-  it('enable, pair, rename, and unlink preserve monotonic cursor and per-peer watermarks', async () => {
+  it('keeps malformed persisted leftAt marked left, filters short legacy watermark peers, and preserves lastSyncedAt verbatim', async () => {
+    const raw = {
+      version: 1,
+      enabled: true,
+      deleted: false,
+      masterSecret: new Uint8Array(32).fill(5),
+      mailboxId: 'mailbox_legacy_abcdefghijklmnop',
+      deviceId: 'legacydevice0001',
+      deviceName: 'Legacy device',
+      pendingHello: false,
+      devices: {
+        legacydevice0001: {
+          deviceId: 'legacydevice0001',
+          name: 'Legacy device',
+          platform: 'desktop',
+          firstSeenAt: '2026-12-10T09:00:00.000Z',
+          lastActiveAt: '2026-12-10T09:00:00.000Z',
+          leftAt: null,
+        },
+        peerleft000001: {
+          deviceId: 'peerleft000001',
+          name: 'Left peer',
+          platform: 'mobile',
+          firstSeenAt: '2026-12-10T09:00:00.000Z',
+          lastActiveAt: '2026-12-10T09:00:00.000Z',
+          leftAt: 'not-a-timestamp',
+        },
+      },
+      lastPushedSeq: 0,
+      chunkSeq: 0,
+      watermark: {
+        serverCursor: 0,
+        peers: { short: 1, '  abc  ': 2, peerleft000001: 3 },
+      },
+      pulledCursor: 0,
+      inFlightChunk: null,
+      syncedEventIds: [],
+      pendingCount: 0,
+      lastSyncedAt: 'legacy timestamp kept verbatim',
+      lastError: null,
+      rollbackReasons: [],
+    }
+    const loaded = await new MemorySyncStore(raw as unknown as PersistedSyncState).load()
+    expect(loaded).not.toBeNull()
+    expect(loaded!.lastSyncedAt).toBe('legacy timestamp kept verbatim')
+    expect(loaded!.watermark.peers).toEqual({ peerleft000001: 3 })
+    expect(loaded!.devices.peerleft000001?.leftAt).toBe(new Date(FIXED_NOW).toISOString())
+    expect(loaded!.devices.peerleft000001?.leftAt).not.toBeNull()
+  })
+
+  it('enable, pair, and rename preserve monotonic cursor and per-peer watermarks', async () => {
     const relay = new FakeRelayHub()
     const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
     const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })

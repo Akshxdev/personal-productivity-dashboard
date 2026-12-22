@@ -3,7 +3,13 @@ import type {
   SyncDeviceRecord,
   SyncRollbackReason,
 } from '../../core/sync-types'
-import { defaultDeviceInfo, sanitizeDeviceName } from './device-info'
+import {
+  MIN_DEVICE_ID_LENGTH,
+  defaultDeviceInfo,
+  parseBoundedTimestamp,
+  parseDevicePlatform,
+  sanitizeDeviceName,
+} from './device-info'
 import { requested, runTransaction } from '../idb-transaction'
 
 /**
@@ -37,8 +43,6 @@ export interface InFlightChunkRecord {
   readonly throughLocalSeq: number
   /** Event UUIDs carried inside this chunk. */
   readonly eventIds: readonly string[]
-  /** Present when this durable chunk carries an encrypted presence control object. */
-  readonly controlKind?: 'device_hello' | 'device_left'
 }
 
 export interface PersistedSyncState {
@@ -173,24 +177,11 @@ function cloneState(state: PersistedSyncState): PersistedSyncState {
   }
 }
 
-function parseDevicePlatform(value: unknown): SyncDevicePlatform {
-  return value === 'desktop' || value === 'mobile' || value === 'tablet' || value === 'unknown'
-    ? value
-    : 'unknown'
-}
-
-function parseRecordTimestamp(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 64) return null
-  const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) return null
-  return new Date(ms).toISOString()
-}
-
 export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const record = raw as Record<string, unknown>
   const deviceId =
-    typeof record.deviceId === 'string' && record.deviceId.trim().length >= 8
+    typeof record.deviceId === 'string' && record.deviceId.trim().length >= MIN_DEVICE_ID_LENGTH
       ? record.deviceId.trim()
       : newLocalDeviceId()
 
@@ -212,6 +203,7 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
   const peers: Record<string, number> = {}
   if (rawWatermark && typeof rawWatermark.peers === 'object' && rawWatermark.peers !== null && !Array.isArray(rawWatermark.peers)) {
     for (const [peerId, seq] of Object.entries(rawWatermark.peers as Record<string, unknown>)) {
+      if (peerId.trim().length < MIN_DEVICE_ID_LENGTH) continue
       if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
         peers[peerId] = seq
       }
@@ -244,9 +236,6 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
         ciphertext: c.ciphertext,
         throughLocalSeq: c.throughLocalSeq,
         eventIds: c.eventIds.filter((id): id is string => typeof id === 'string'),
-        ...(c.controlKind === 'device_hello' || c.controlKind === 'device_left'
-          ? { controlKind: c.controlKind }
-          : {}),
       }
     }
   }
@@ -286,9 +275,12 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
     }
   }
 
-  const lastSyncedAt = parseRecordTimestamp(record.lastSyncedAt)
+  const lastSyncedAt =
+    typeof record.lastSyncedAt === 'string' && record.lastSyncedAt.length > 0
+      ? record.lastSyncedAt
+      : null
   const info = defaultDeviceInfo()
-  const baseTime = lastSyncedAt ?? new Date().toISOString()
+  const baseTime = parseBoundedTimestamp(record.lastSyncedAt) ?? new Date().toISOString()
 
   const devices: Record<string, SyncDeviceRecord> = {}
   if (typeof record.devices === 'object' && record.devices !== null && !Array.isArray(record.devices)) {
@@ -297,16 +289,19 @@ export function normalizePersistedSyncState(raw: unknown): PersistedSyncState | 
       const d = value as Record<string, unknown>
       const explicitId = typeof d.deviceId === 'string' ? d.deviceId.trim() : ''
       const fallbackId = key.trim()
-      const id = explicitId.length >= 8 ? explicitId : fallbackId
-      if (id.length < 8) continue
+      const id = explicitId.length >= MIN_DEVICE_ID_LENGTH ? explicitId : fallbackId
+      if (id.length < MIN_DEVICE_ID_LENGTH) continue
       const name = sanitizeDeviceName(typeof d.name === 'string' ? d.name : '')
-      const firstSeenAt = parseRecordTimestamp(d.firstSeenAt) ?? baseTime
-      const lastActiveAt = parseRecordTimestamp(d.lastActiveAt) ?? firstSeenAt
-      const leftAt = d.leftAt === null || d.leftAt === undefined ? null : parseRecordTimestamp(d.leftAt)
+      const firstSeenAt = parseBoundedTimestamp(d.firstSeenAt) ?? baseTime
+      const lastActiveAt = parseBoundedTimestamp(d.lastActiveAt) ?? firstSeenAt
+      const leftAt =
+        d.leftAt === null || d.leftAt === undefined
+          ? null
+          : (parseBoundedTimestamp(d.leftAt) ?? baseTime)
       devices[id] = {
         deviceId: id,
         name: name || 'Paired device',
-        platform: parseDevicePlatform(d.platform),
+        platform: parseDevicePlatform(d.platform) ?? 'unknown',
         firstSeenAt,
         lastActiveAt,
         leftAt,
@@ -389,8 +384,9 @@ export interface SyncDeviceStatusFields {
  */
 export function deviceStatusFromPersisted(persisted: PersistedSyncState): SyncDeviceStatusFields {
   const paired = persisted.masterSecret !== null
-  if (!paired) return { deviceName: null, devices: [], peerCount: 0 }
   const ownStored = persisted.devices[persisted.deviceId]
+  const visibleDeviceName = persisted.deviceName || ownStored?.name || null
+  if (!paired) return { deviceName: visibleDeviceName, devices: [], peerCount: 0 }
   const base = persisted.lastSyncedAt ?? ''
   const own: SyncDeviceRecord = {
     deviceId: persisted.deviceId,

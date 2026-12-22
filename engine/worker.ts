@@ -511,7 +511,12 @@ export function startWorker(
           }
           const freshDeviceId = newLocalDeviceId()
           running.setDeviceId(freshDeviceId)
-          await persistSyncState(createDefaultSyncState(freshDeviceId))
+          await persistSyncState(
+            createDefaultSyncState(freshDeviceId, {
+              deviceName: syncState.deviceName,
+              now: new Date(workerOptions.now ? workerOptions.now() : Date.now()).toISOString(),
+            }),
+          )
           const status = offStatusOf(syncState)
           emitSyncStatus(status)
           post({ type: 'result', requestId: request.requestId, value: status })

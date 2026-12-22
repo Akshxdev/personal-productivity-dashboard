@@ -14,8 +14,26 @@ export interface DefaultDeviceInfo {
   readonly platform: SyncDevicePlatform
 }
 
-const MAX_DEVICE_NAME_LENGTH = 64
-const DEVICE_NAME_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+export const MIN_DEVICE_ID_LENGTH = 8
+export const MAX_DEVICE_NAME_LENGTH = 64
+const MAX_TIMESTAMP_LENGTH = 64
+const DEVICE_NAME_CONTROL_RE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g
+
+export function parseDevicePlatform(value: unknown): SyncDevicePlatform | null {
+  return value === 'desktop' || value === 'mobile' || value === 'tablet' || value === 'unknown'
+    ? value
+    : null
+}
+
+export function parseBoundedTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_TIMESTAMP_LENGTH) {
+    return null
+  }
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return null
+  return new Date(ms).toISOString()
+}
 
 function browserFrom(ua: string, brands: string): string | null {
   if (/\bEdg(?:e|A|iOS)?\//.test(ua) || /Microsoft Edge/i.test(brands)) return 'Edge'
