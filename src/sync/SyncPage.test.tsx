@@ -1,9 +1,31 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
-import type { SyncSecretsExport, SyncStatusSnapshot } from '../../core/sync-types';
-import { SyncPage } from './SyncPage';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  SyncDeviceRecord,
+  SyncSecretsExport,
+  SyncState,
+  SyncStatusSnapshot,
+} from '../../core/sync-types';
+import {
+  SyncPage,
+  formatRelativeTime,
+  graphSummaryText,
+  isImeComposing,
+  peerPresence,
+  queueSummaryText,
+  submitDeviceRename,
+  validateDeviceName,
+} from './SyncPage';
 import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing-link';
 import { EMPTY_SYNC_STATUS, resumeSync, syncBadgeCopy } from './client';
+import {
+  CopyButton,
+  copyValue,
+  legacyCopyText,
+  nextCopyMessage,
+  resetCopyAnnouncer,
+} from './CopyButton';
+import { SyncGraph, buildGraphModel, connectedDevices } from './SyncGraph';
 import type { EngineWorkerPort } from '../api';
 
 const PAIRED_STATUS: SyncStatusSnapshot = {
@@ -84,8 +106,7 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('>2<');
     expect(html).toContain('Observed cursor');
     expect(html).toContain('>42<');
-    expect(html).toContain('Known devices');
-    expect(html).toContain('>3<');
+    expect(html).not.toContain('Known devices');
     expect(html).toContain('device_0…abcdef');
     expect(html).toContain('mailbox_…456789');
     expect(html).toContain('Sync now');
@@ -114,7 +135,8 @@ describe('SyncPage standalone route', () => {
       />,
     );
     expect(offline).toContain('Offline');
-    expect(offline).toContain('4 pending');
+    expect(offline).toContain('4 changes waiting to sync');
+    expect(offline).not.toContain('4 pending');
 
     const errored = renderToStaticMarkup(
       <SyncPage
@@ -229,5 +251,653 @@ describe('pairing link capture and immediate URL stripping', () => {
     expect(buildSyncShareUrl('https://ppboard.pages.dev/', 'C'.repeat(43))).toBe(
       `https://ppboard.pages.dev/sync#sync=${'C'.repeat(43)}`,
     );
+  });
+});
+
+const PEER_NAMES = [
+  'Phone',
+  'Tablet',
+  'Work Laptop',
+  'Home Desktop',
+  'Study iPad',
+  'Travel Phone',
+  'Spare Laptop',
+] as const;
+
+function makeDevice(
+  deviceId: string,
+  name: string,
+  index: number,
+  overrides: Partial<SyncDeviceRecord> = {},
+): SyncDeviceRecord {
+  return {
+    deviceId,
+    name,
+    platform: index % 2 === 0 ? 'desktop' : 'mobile',
+    firstSeenAt: '2026-12-20T10:00:00.000Z',
+    lastActiveAt: '2026-12-22T10:14:00.000Z',
+    leftAt: null,
+    ...overrides,
+  };
+}
+
+const MULTI_DEVICE_STATUS: SyncStatusSnapshot = {
+  ...PAIRED_STATUS,
+  devices: [
+    makeDevice('device_0123456789abcdef', 'Chrome on Linux', 0, { isCurrent: true }),
+    ...PEER_NAMES.map((name, index) =>
+      makeDevice(`peer_${index + 1}_0123456789abcdef`, name, index + 1),
+    ),
+    makeDevice('peer_left_0123456789abcdef', 'Old Phone', 1, {
+      leftAt: '2026-12-21T10:00:00.000Z',
+    }),
+  ],
+  peerCount: 8,
+};
+
+function fakeResultPort(
+  sent: unknown[],
+  respond: (request: { requestId: string; type?: string; name?: string }) => unknown,
+  options: { readonly error?: string } = {},
+): EngineWorkerPort {
+  const listeners: Array<(event: MessageEvent) => void> = [];
+  return {
+    postMessage(message: unknown) {
+      sent.push(message);
+      const request = message as { requestId: string; type?: string; name?: string };
+      queueMicrotask(() => {
+        const data = options.error
+          ? { type: 'error', requestId: request.requestId, error: options.error }
+          : { type: 'result', requestId: request.requestId, value: respond(request) };
+        for (const listener of listeners) {
+          listener({ data } as MessageEvent);
+        }
+      });
+    },
+    addEventListener(_type, listener) {
+      listeners.push(listener as (event: MessageEvent) => void);
+    },
+  };
+}
+
+describe('SyncGraph topology and semantic hooks', () => {
+  it('derives active devices, synthesizes this device, and prefers the status name', () => {
+    expect(connectedDevices(EMPTY_SYNC_STATUS)).toEqual([]);
+
+    const synthetic = connectedDevices(PAIRED_STATUS);
+    expect(synthetic).toHaveLength(1);
+    expect(synthetic[0]).toMatchObject({
+      deviceId: PAIRED_STATUS.deviceId,
+      name: 'Chrome on Linux',
+      isCurrent: true,
+    });
+
+    const active = connectedDevices(MULTI_DEVICE_STATUS);
+    expect(active).toHaveLength(1 + PEER_NAMES.length);
+    expect(active.map((device) => device.deviceId)).not.toContain('peer_left_0123456789abcdef');
+    expect(active.filter((device) => device.isCurrent)).toHaveLength(1);
+
+    const renamed = connectedDevices({
+      ...PAIRED_STATUS,
+      deviceName: 'Renamed Laptop',
+      devices: [
+        makeDevice(PAIRED_STATUS.deviceId!, 'Stale Name', 0, { isCurrent: true }),
+        ...PAIRED_STATUS.devices,
+      ],
+    });
+    expect(renamed[0]?.name).toBe('Renamed Laptop');
+
+    const unnamed = connectedDevices({
+      ...PAIRED_STATUS,
+      deviceName: '   ',
+      devices: [],
+    });
+    expect(unnamed[0]?.name).toBe('This device');
+  });
+
+  it('caps visible peer nodes at six and reports overflow counts', () => {
+    const model = buildGraphModel(MULTI_DEVICE_STATUS);
+    expect(model.current?.deviceId).toBe(PAIRED_STATUS.deviceId);
+    expect(model.peers).toHaveLength(6);
+    expect(model.totalPeers).toBe(7);
+    expect(model.overflow).toBe(1);
+    expect(model.peers.map((peer) => peer.name)).toEqual(PEER_NAMES.slice(0, 6));
+  });
+
+  it('renders an aria-hidden desktop hub-and-spoke SVG with cubic edges and stable data attributes', () => {
+    const html = renderToStaticMarkup(<SyncGraph status={MULTI_DEVICE_STATUS} />);
+    expect(html).toContain('data-sync-layout="desktop"');
+    expect(html).toContain('data-sync-graph="true"');
+    expect(html).toContain('data-sync-state="synced"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('data-sync-relay="true"');
+    expect(html).toContain('data-sync-edge="device_0123456789abcdef"');
+    expect(html.match(/data-sync-edge="/g)).toHaveLength(7);
+    expect(html.match(/data-sync-edge="[^"]+" data-current="true"/g)).toHaveLength(1);
+    expect(html.match(/data-sync-edge="[^"]+" data-current="false"/g)).toHaveLength(6);
+    expect(html.match(/data-sync-node="/g)).toHaveLength(7);
+    expect(html.match(/data-sync-node="[^"]+" data-current="true"/g)).toHaveLength(1);
+    expect(html.match(/data-sync-node="[^"]+" data-current="false"/g)).toHaveLength(6);
+    expect(html.match(/d="M [^"]+ C /g)).toHaveLength(7);
+    expect(html).toContain('Encrypted relay');
+    expect(html).toContain('+1 more');
+    // The seventh peer stays in the list below, not on the graph stage.
+    expect(html).not.toContain('Spare Laptop');
+    expect(html).not.toContain('Old Phone');
+  });
+
+  it('renders the compact mobile geometry directly through forceCompact', () => {
+    const html = renderToStaticMarkup(<SyncGraph status={MULTI_DEVICE_STATUS} forceCompact />);
+    expect(html).toContain('data-sync-layout="compact"');
+    expect(html).toContain('data-layout="compact"');
+    expect(html).toMatch(/viewBox="0 0 360 \d+"/);
+    expect(html.match(/data-sync-edge="/g)).toHaveLength(7);
+    expect(html).toContain('data-sync-edge="device_0123456789abcdef" data-current="true"');
+    expect(html).toContain('data-sync-edge="peer_1_0123456789abcdef" data-current="false"');
+    expect(html.match(/data-sync-node="/g)).toHaveLength(7);
+    expect(html).toContain('+1 more');
+    expect(html.match(/\(This device\)/g)).toHaveLength(1);
+
+    const empty = renderToStaticMarkup(
+      <SyncGraph status={PAIRED_STATUS} forceCompact />,
+    );
+    expect(empty).toContain('No other devices paired yet');
+    expect(empty).toContain('data-layout="compact"');
+  });
+
+  it('shows the empty graph and carries each sync state onto the SVG', () => {
+    const empty = renderToStaticMarkup(<SyncGraph status={PAIRED_STATUS} />);
+    expect(empty).toContain('No other devices paired yet');
+    expect(empty.match(/data-sync-node="/g)).toHaveLength(1);
+
+    for (const state of [
+      'off',
+      'syncing',
+      'synced',
+      'offline',
+      'error',
+      'rollback-warning',
+      'deleted',
+    ] satisfies SyncState[]) {
+      const html = renderToStaticMarkup(
+        <SyncGraph status={{ ...PAIRED_STATUS, state }} />,
+      );
+      expect(html).toContain(`data-sync-state="${state}"`);
+    }
+  });
+});
+
+describe('plain-English status helpers', () => {
+  const now = Date.parse('2026-12-23T12:00:00.000Z');
+
+  it('formats relative last-synced and last-active times deterministically', () => {
+    expect(formatRelativeTime(null, now)).toBe('Never');
+    expect(formatRelativeTime('not-a-date', now)).toBe('Never');
+    expect(formatRelativeTime('2026-12-23T11:59:35.000Z', now)).toBe('Just now');
+    expect(formatRelativeTime('2026-12-23T11:58:30.000Z', now)).toBe('1 min ago');
+    expect(formatRelativeTime('2026-12-23T11:45:00.000Z', now)).toBe('15 min ago');
+    expect(formatRelativeTime('2026-12-23T11:00:00.000Z', now)).toBe('1 hr ago');
+    expect(formatRelativeTime('2026-12-23T09:30:00.000Z', now)).toBe('2 hrs ago');
+    expect(formatRelativeTime('2026-12-22T12:00:00.000Z', now)).toBe('1 day ago');
+    expect(formatRelativeTime('2026-12-20T12:00:00.000Z', now)).toBe('3 days ago');
+    const older = formatRelativeTime('2026-12-10T12:00:00.000Z', now);
+    expect(older).toMatch(/2026/);
+    expect(older).toMatch(/(Dec|12)/);
+    expect(older).toMatch(/\d{1,2}:\d{2}/);
+    expect(older).not.toMatch(/days? ago/);
+    expect(formatRelativeTime('garbage', now)).toBe('Never');
+  });
+
+  it('labels remote peers honestly without echoing this browser live sync presence', () => {
+    expect(peerPresence('2026-12-23T11:58:00.000Z', now)).toEqual({
+      key: 'active',
+      word: 'Active',
+    });
+    expect(peerPresence('2026-12-23T11:55:00.000Z', now)).toEqual({
+      key: 'active',
+      word: 'Active',
+    });
+    expect(peerPresence('2026-12-23T11:54:59.000Z', now)).toEqual({
+      key: 'paired',
+      word: 'Paired',
+    });
+    expect(peerPresence('2026-12-20T12:00:00.000Z', now)).toEqual({
+      key: 'paired',
+      word: 'Paired',
+    });
+    expect(peerPresence(null, now)).toEqual({ key: 'paired', word: 'Paired' });
+    expect(peerPresence('not-a-date', now)).toEqual({ key: 'paired', word: 'Paired' });
+  });
+
+  it('writes exact topology summaries for zero, one, and many peers plus offline/paused states', () => {
+    const peer = makeDevice('peer_1_0123456789abcdef', 'Phone', 1);
+    expect(graphSummaryText(PAIRED_STATUS)).toBe(
+      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
+    );
+    expect(graphSummaryText({ ...PAIRED_STATUS, devices: [peer] })).toBe(
+      'Your device and 1 paired device connected through 1 blind encrypted relay.',
+    );
+    expect(graphSummaryText(MULTI_DEVICE_STATUS)).toBe(
+      'Your device and 7 paired devices connected through 1 blind encrypted relay.',
+    );
+    expect(graphSummaryText({ ...PAIRED_STATUS, state: 'offline' })).toContain(
+      'Offline — changes stay queued locally.',
+    );
+    expect(
+      graphSummaryText({ ...PAIRED_STATUS, state: 'idle', enabled: false }),
+    ).toContain('Sync is paused.');
+  });
+
+  it('summarizes the pending queue in plain English even when offline', () => {
+    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 0 })).toBe('All caught up');
+    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 1 })).toBe(
+      '1 change waiting to sync',
+    );
+    expect(queueSummaryText({ ...PAIRED_STATUS, pendingCount: 2 })).toBe(
+      '2 changes waiting to sync',
+    );
+    expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 4 })).toBe(
+      '4 changes waiting to sync',
+    );
+    expect(queueSummaryText({ ...PAIRED_STATUS, state: 'offline', pendingCount: 0 })).toBe(
+      'All caught up',
+    );
+  });
+});
+
+describe('SyncPage hub layout, state coverage, and progressive disclosure', () => {
+  const now = Date.parse('2026-12-22T11:15:00.000Z');
+
+  it('places the graph before the plain-English status bar and keeps technical details collapsed', () => {
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        now={now}
+      />,
+    );
+    const graphAt = html.indexOf('data-sync-graph="true"');
+    const statusAt = html.indexOf('aria-labelledby="sync-status-title"');
+    expect(graphAt).toBeGreaterThan(0);
+    expect(graphAt).toBeLessThan(statusAt);
+
+    expect(html).toContain('Live sync network');
+    expect(html).toContain('Sync status');
+    expect(html).toContain('Last synced <strong>1 hr ago</strong>');
+    expect(html).toContain('2 changes waiting to sync');
+    expect(html).toContain('Encrypted data is up to date with the relay.');
+
+    const graphSectionAt = html.indexOf('<section class="sync-graph-section"');
+    const graphSectionEnd = html.indexOf('</section>', graphSectionAt);
+    const graphSection = html.slice(graphSectionAt, graphSectionEnd);
+    expect(graphSection).toContain(
+      'Your device connected through 1 blind encrypted relay; no other devices paired yet.',
+    );
+
+    const detailsAt = html.indexOf('<details class="sync-details">');
+    expect(detailsAt).toBeGreaterThan(statusAt);
+    const detailsHtml = html.slice(detailsAt);
+    expect(detailsHtml).toMatch(/^<details class="sync-details">/);
+    expect(detailsHtml).toContain('<summary class="sync-details-summary">');
+    expect(detailsHtml).toContain('Technical details');
+    expect(detailsHtml).toContain('Device ID');
+    expect(detailsHtml).toContain('Encrypted mailbox ID');
+    expect(detailsHtml).toContain('Opaque server-side ID for your Cloudflare Durable Object');
+    expect(detailsHtml).toContain('Observed cursor');
+    expect(detailsHtml).toContain('>42<');
+    expect(detailsHtml).toContain('Pending queue');
+    expect(detailsHtml).toContain('>2<');
+    expect(detailsHtml).not.toContain('Known devices');
+    expect(html).not.toContain('Known devices');
+    expect(detailsHtml).toContain('aria-label="Copy mailbox ID"');
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+  });
+
+  it('renders connected devices, relative activity, and a current-device rename trigger without retired devices', () => {
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={MULTI_DEVICE_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        now={Date.parse('2026-12-22T10:16:00.000Z')}
+      />,
+    );
+    expect(html).toContain('aria-label="Connected devices"');
+    for (const name of PEER_NAMES) {
+      expect(html).toContain(name);
+    }
+    expect(html).toContain('Chrome on Linux');
+    expect(html).not.toContain('Old Phone');
+    expect(html).toContain('(This device)');
+    expect(html).toContain('Last active: 2 min ago');
+    expect(html).toContain('Your device and 7 paired devices connected through 1 blind encrypted relay.');
+    expect(html).toContain('>Rename</button>');
+    expect(html).not.toContain('id="sync-device-rename"');
+  });
+
+  it('shows live sync presence only on this device and honest Active/Paired labels on remote peers', () => {
+    const presenceStatus: SyncStatusSnapshot = {
+      ...PAIRED_STATUS,
+      devices: [
+        makeDevice('device_0123456789abcdef', 'Chrome on Linux', 0, {
+          isCurrent: true,
+          lastActiveAt: '2026-12-23T11:59:00.000Z',
+        }),
+        makeDevice('peer_stale_0123456789abcdef', 'Stale Phone', 1, {
+          lastActiveAt: '2026-12-20T11:59:00.000Z',
+        }),
+        makeDevice('peer_fresh_0123456789abcdef', 'Fresh Tablet', 1, {
+          lastActiveAt: '2026-12-23T11:59:00.000Z',
+        }),
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={presenceStatus}
+        initialLoading={false}
+        now={Date.parse('2026-12-23T12:00:00.000Z')}
+      />,
+    );
+    expect(html).toContain('Synced');
+    const rowParts = html.split('<li class="sync-device-row"').slice(1);
+    const rowFor = (name: string): string =>
+      rowParts.find((part) => part.split('</li>')[0]?.includes(name))?.split('</li>')[0] ?? '';
+
+    const currentRow = rowFor('Chrome on Linux');
+    expect(currentRow).toContain('(This device)');
+    expect(currentRow).toContain('In sync');
+    expect(currentRow).toContain('data-state="synced"');
+
+    const staleRow = rowFor('Stale Phone');
+    expect(staleRow).toContain('Last active: 3 days ago');
+    expect(staleRow).toContain('Paired');
+    expect(staleRow).not.toContain('In sync');
+    expect(staleRow).toContain('data-state="paired"');
+
+    const freshRow = rowFor('Fresh Tablet');
+    expect(freshRow).toContain('Active');
+    expect(freshRow).not.toContain('In sync');
+    expect(freshRow).toContain('data-state="active"');
+  });
+
+  it('keeps pairing details progressive, with two guided paths, unique-key explainer, and loss warning', () => {
+    const collapsed = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialLoading={false}
+      />,
+    );
+    expect(collapsed).toContain('Pair another device');
+    expect(collapsed).not.toContain('Hide pairing details');
+    expect(collapsed).not.toContain('Fastest: paste the link or scan the QR code');
+    expect(collapsed).not.toContain('Permanent loss warning');
+    expect(collapsed.match(/class="sync-copy-tip"/g)).toHaveLength(1);
+
+    const expanded = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+      />,
+    );
+    expect(expanded).toContain('Hide pairing details');
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain('Fastest: paste the link or scan the QR code');
+    expect(expanded).toContain('Manual: paste the link or restore from your phrase');
+    expect(expanded).toContain('Scan with your phone camera to pair');
+    expect(expanded).toContain('Pairing link');
+    expect(expanded).toContain('aria-label="Copy pairing link"');
+    expect(expanded).toContain('aria-label="Copy 24-word recovery phrase"');
+    expect(expanded).toContain('BIP-39');
+    expect(expanded).toContain('2^256');
+    expect(expanded).toContain('unique and secret to you');
+    expect(expanded).toContain('Permanent loss warning');
+    expect(expanded).toContain('cannot be recovered by anyone');
+    // Live regions live outside buttons: 1 mailbox + link + phrase.
+    expect(expanded.match(/class="sync-copy-tip"/g)).toHaveLength(3);
+    expect(expanded).not.toContain('data-testid="recovery-phrase"');
+
+    const revealed = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        initialPhraseVisible
+      />,
+    );
+    expect(revealed).toContain('Hide recovery phrase');
+    expect(revealed).toContain('data-testid="recovery-phrase"');
+    expect(revealed).toContain(SECRETS.recoveryPhrase);
+  });
+
+  it('covers syncing, idle paused/ready, and error status states truthfully', () => {
+    const syncing = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'syncing', pendingCount: 1 }}
+        initialLoading={false}
+      />,
+    );
+    expect(syncing).toContain('data-sync-state="syncing"');
+    expect(syncing).toContain('Syncing…');
+    expect(syncing).toContain('1 change waiting to sync');
+    expect(syncing).toContain('Syncing encrypted changes with the relay…');
+    expect(syncing).toMatch(/disabled=""[^>]*>Syncing…<\/button>/);
+
+    const paused = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'idle', enabled: false }}
+        initialLoading={false}
+      />,
+    );
+    expect(paused).toContain('data-sync-state="idle"');
+    expect(paused).toContain('Paused');
+    expect(paused).toContain('Sync is paused. Local data and pairing keys stay untouched.');
+    expect(paused).toContain('>Resume sync</button>');
+    expect(paused).not.toContain('Disable without wiping');
+
+    const ready = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'idle', enabled: true }}
+        initialLoading={false}
+      />,
+    );
+    expect(ready).toContain('Ready');
+    expect(ready).toContain('Sync is ready.');
+    expect(ready).toContain('Disable without wiping');
+
+    const errored = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'error', lastError: 'HTTP 503' }}
+        initialLoading={false}
+      />,
+    );
+    expect(errored).toContain('data-sync-state="error"');
+    expect(errored).toContain('Sync error');
+    expect(errored).toContain('Last error: HTTP 503');
+    expect(errored).toContain('Local data stays safe');
+  });
+
+  it('keeps rollback and deleted safety actions available', () => {
+    const rollback = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{
+          ...PAIRED_STATUS,
+          state: 'rollback-warning',
+          rollbackReasons: [
+            { kind: 'cursor_regression', expected: 42, observed: 10 },
+          ],
+        }}
+        initialLoading={false}
+      />,
+    );
+    expect(rollback).toContain('data-sync-state="rollback-warning"');
+    expect(rollback).toContain('Automatic sync is paused to protect your data.');
+    expect(rollback).toContain('>Unlink this device</button>');
+    expect(rollback).toContain('Wipe / Unlink…');
+
+    const deleted = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'deleted', deleted: true }}
+        initialLoading={false}
+      />,
+    );
+    expect(deleted).toContain('data-sync-state="deleted"');
+    expect(deleted).toContain('cleared records cannot resurrect automatically');
+    expect(deleted).toContain('>Unlink this device</button>');
+  });
+});
+
+describe('CopyButton behavior and accessible markup', () => {
+  beforeEach(() => {
+    resetCopyAnnouncer();
+  });
+
+  it('renders a polite live region outside an enabled button and swaps feedback text', () => {
+    const html = renderToStaticMarkup(
+      <CopyButton text="secret" label="Copy link" ariaLabel="Copy pairing link" />,
+    );
+    expect(html).toContain('type="button"');
+    expect(html).toContain('aria-label="Copy pairing link"');
+    expect(html).toContain('Copy link');
+    expect(html).toContain('data-copied="false"');
+    expect(html).toContain('class="sync-copy-tip"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('data-visible="false"');
+    expect(html).toContain('data-error="false"');
+    expect(html).not.toContain('disabled');
+    expect(html.indexOf('</button>')).toBeLessThan(html.indexOf('role="status"'));
+  });
+
+  it('appends U+00A0 when the same announcement repeats back-to-back', () => {
+    expect(nextCopyMessage('Copied')).toBe('Copied');
+    expect(nextCopyMessage('Copied')).toBe('Copied\u00A0');
+    expect(nextCopyMessage('Copied')).toBe('Copied');
+    expect(nextCopyMessage('Copy failed')).toBe('Copy failed');
+    resetCopyAnnouncer();
+    expect(nextCopyMessage('Copied')).toBe('Copied');
+  });
+
+  it('uses the async clipboard first and does not touch the legacy path', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const legacyCopy = vi.fn().mockReturnValue(true);
+    const outcome = await copyValue('payload', { clipboard: { writeText }, legacyCopy });
+    expect(writeText).toHaveBeenCalledWith('payload');
+    expect(legacyCopy).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ ok: true, message: 'Copied', fallbackText: null });
+  });
+
+  it('falls back synchronously when the Clipboard API rejects or is absent', async () => {
+    const legacyCopy = vi.fn().mockReturnValue(true);
+    const rejected = await copyValue('payload', {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      legacyCopy,
+    });
+    expect(legacyCopy).toHaveBeenCalledWith('payload');
+    expect(rejected).toEqual({ ok: true, message: 'Copied', fallbackText: null });
+
+    const absent = vi.fn().mockReturnValue(true);
+    const missing = await copyValue('payload', { clipboard: undefined, legacyCopy: absent });
+    expect(absent).toHaveBeenCalledWith('payload');
+    expect(missing.ok).toBe(true);
+  });
+
+  it('reveals the selectable textarea fallback when both copy paths fail', async () => {
+    const outcome = await copyValue('recovery words', {
+      clipboard: undefined,
+      legacyCopy: () => false,
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      message: 'Copy failed',
+      fallbackText: 'recovery words',
+    });
+  });
+
+  it('treats a missing document in legacyCopyText as an honest failure', () => {
+    expect(legacyCopyText('payload')).toBe(false);
+  });
+});
+
+describe('device rename validation and worker submission', () => {
+  it('validates empty, long, control-character, and valid names', () => {
+    expect(validateDeviceName('')).toBe('Enter a device name.');
+    expect(validateDeviceName('   ')).toBe('Enter a device name.');
+    expect(validateDeviceName('a'.repeat(65))).toBe(
+      'Keep the device name to 64 characters or fewer.',
+    );
+    expect(validateDeviceName('Laptop\u0000')).toBe(
+      'Device name cannot contain control characters.',
+    );
+    expect(validateDeviceName('a'.repeat(64))).toBeNull();
+    expect(validateDeviceName('  Study Laptop  ')).toBeNull();
+  });
+
+  it('detects IME composition on Enter and legacy keyCode 229', () => {
+    expect(isImeComposing({ isComposing: true })).toBe(true);
+    expect(isImeComposing({ nativeEvent: { isComposing: true } })).toBe(true);
+    expect(isImeComposing({ keyCode: 229 })).toBe(true);
+    expect(isImeComposing({ isComposing: false, keyCode: 13 })).toBe(false);
+    expect(isImeComposing({})).toBe(false);
+  });
+
+  it('sends sync-rename-device with a trimmed name through the worker port', async () => {
+    const sent: unknown[] = [];
+    const port = fakeResultPort(sent, (request) => ({
+      ...PAIRED_STATUS,
+      deviceName: request.name,
+    }));
+    const result = await submitDeviceRename(port, '  Study Laptop  ');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: 'sync-rename-device', name: 'Study Laptop' });
+    expect(result).toEqual({
+      ok: true,
+      status: expect.objectContaining({ deviceName: 'Study Laptop' }),
+      name: 'Study Laptop',
+    });
+  });
+
+  it('short-circuits invalid names before posting and reports a missing worker', async () => {
+    const sent: unknown[] = [];
+    const port = fakeResultPort(sent, () => PAIRED_STATUS);
+
+    const empty = await submitDeviceRename(port, '   ');
+    expect(empty).toEqual({ ok: false, error: 'Enter a device name.' });
+    expect(sent).toHaveLength(0);
+
+    const missing = await submitDeviceRename(null, 'Study Laptop');
+    expect(missing).toEqual({
+      ok: false,
+      error: 'The data worker is unavailable in this browser.',
+    });
+  });
+
+  it('surfaces worker rename failures as an inline error string', async () => {
+    const sent: unknown[] = [];
+    const port = fakeResultPort(sent, () => PAIRED_STATUS, {
+      error: 'rename rejected by worker',
+    });
+    const result = await submitDeviceRename(port, 'Study Laptop');
+    expect(sent).toHaveLength(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain('rename rejected by worker');
+    }
   });
 });
