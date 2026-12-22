@@ -1,0 +1,344 @@
+import type { SyncRollbackReason } from '../../core/sync-types'
+import { requested, runTransaction } from '../idb-transaction'
+
+/**
+ * Durable device-local sync state storage.
+ *
+ * Lives in a dedicated IndexedDB database (`ppd-sync`, v1, store `state`) so:
+ * - It never enters `ppd` (`events`, `checkpoints`), `events.jsonl`, or `.zip` archives.
+ * - It never collides with `ppd-meta` v1 (`src/storage/folder.ts`).
+ * - Importing this tiny file inside `engine/worker.ts` pulls in zero crypto,
+ *   compression, BIP-39, HTTP, or WebSocket code when Sync is off.
+ */
+
+export const SYNC_DB_NAME = 'ppd-sync'
+export const SYNC_DB_VERSION = 1
+export const SYNC_STATE_STORE = 'state'
+const STATE_KEY = 'config'
+
+export interface SyncWatermarkState {
+  readonly serverCursor: number
+  readonly peers: Readonly<Record<string, number>>
+}
+
+export interface InFlightChunkRecord {
+  readonly v: 1
+  readonly deviceId: string
+  readonly chunkSeq: number
+  readonly iv: string
+  readonly ciphertext: string
+  readonly codec: 'deflate-raw'
+  /** Highest local journal seq included in this chunk at creation time. */
+  readonly throughLocalSeq: number
+  /** Event UUIDs carried inside this chunk. */
+  readonly eventIds: readonly string[]
+}
+
+export interface PersistedSyncState {
+  readonly version: 1
+  readonly enabled: boolean
+  readonly deleted: boolean
+  /** 32-byte CSPRNG Sync Key. Never written to events.jsonl or .zip backups. */
+  readonly masterSecret: Uint8Array | null
+  /** Derived opaque mailbox identifier cached for offline status display. */
+  readonly mailboxId: string | null
+  /** Stable per-pairing 128-bit hex device ID (regenerated on re-pair / wipe). */
+  readonly deviceId: string
+  /** Highest local journal seq known to be synced or scanned. */
+  readonly lastPushedSeq: number
+  /** Last assigned outbound chunk sequence number for this deviceId. */
+  readonly chunkSeq: number
+  /** Monotonic high-water mark observed from the relay (for rollback detection). */
+  readonly watermark: SyncWatermarkState
+  /** Highest server cursor completely pulled and merged locally (for `?after=`). */
+  readonly pulledCursor: number
+  /** Persisted outbound chunk awaiting 200/201 acknowledgment for idempotent retry. */
+  readonly inFlightChunk: InFlightChunkRecord | null
+  /** Event UUIDs already acknowledged on or pulled from the relay. */
+  readonly syncedEventIds: readonly string[]
+  /** Cached count of local events pending upload. */
+  readonly pendingCount: number
+  /** ISO-8601 UTC timestamp of the last successful sync cycle. */
+  readonly lastSyncedAt: string | null
+  /** Last human-readable error message, if any. */
+  readonly lastError: string | null
+  /** Rollback or truncation diagnostics, if detected. */
+  readonly rollbackReasons: readonly SyncRollbackReason[]
+}
+
+export interface SyncStore {
+  load(): Promise<PersistedSyncState | null>
+  save(state: PersistedSyncState): Promise<void>
+  clear(): Promise<void>
+  close(): void
+}
+
+/** Generate a fresh 128-bit hex device ID without importing `engine/sync/crypto.ts`. */
+export function newLocalDeviceId(): string {
+  const bytes = new Uint8Array(16)
+  globalThis.crypto.getRandomValues(bytes)
+  let out = ''
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    out += bytes[i]!.toString(16).padStart(2, '0')
+  }
+  return out
+}
+
+export function createDefaultSyncState(deviceId: string = newLocalDeviceId()): PersistedSyncState {
+  return {
+    version: 1,
+    enabled: false,
+    deleted: false,
+    masterSecret: null,
+    mailboxId: null,
+    deviceId,
+    lastPushedSeq: 0,
+    chunkSeq: 0,
+    watermark: { serverCursor: 0, peers: {} },
+    pulledCursor: 0,
+    inFlightChunk: null,
+    syncedEventIds: [],
+    pendingCount: 0,
+    lastSyncedAt: null,
+    lastError: null,
+    rollbackReasons: [],
+  }
+}
+
+function cloneState(state: PersistedSyncState): PersistedSyncState {
+  return {
+    ...state,
+    masterSecret: state.masterSecret ? new Uint8Array(state.masterSecret) : null,
+    watermark: {
+      serverCursor: state.watermark.serverCursor,
+      peers: { ...state.watermark.peers },
+    },
+    inFlightChunk: state.inFlightChunk
+      ? {
+          ...state.inFlightChunk,
+          eventIds: [...state.inFlightChunk.eventIds],
+        }
+      : null,
+    syncedEventIds: [...state.syncedEventIds],
+    rollbackReasons: state.rollbackReasons.map((reason) => ({ ...reason })),
+  }
+}
+
+function normalizeLoadedState(raw: unknown): PersistedSyncState | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const deviceId =
+    typeof record.deviceId === 'string' && record.deviceId.trim().length >= 8
+      ? record.deviceId.trim()
+      : newLocalDeviceId()
+
+  let masterSecret: Uint8Array | null = null
+  if (record.masterSecret instanceof Uint8Array && record.masterSecret.byteLength === 32) {
+    masterSecret = new Uint8Array(record.masterSecret)
+  } else if (record.masterSecret instanceof ArrayBuffer && record.masterSecret.byteLength === 32) {
+    masterSecret = new Uint8Array(record.masterSecret.slice(0))
+  }
+
+  const rawWatermark =
+    typeof record.watermark === 'object' && record.watermark !== null && !Array.isArray(record.watermark)
+      ? (record.watermark as Record<string, unknown>)
+      : null
+  const serverCursor =
+    rawWatermark && typeof rawWatermark.serverCursor === 'number' && Number.isSafeInteger(rawWatermark.serverCursor) && rawWatermark.serverCursor >= 0
+      ? rawWatermark.serverCursor
+      : 0
+  const peers: Record<string, number> = {}
+  if (rawWatermark && typeof rawWatermark.peers === 'object' && rawWatermark.peers !== null && !Array.isArray(rawWatermark.peers)) {
+    for (const [peerId, seq] of Object.entries(rawWatermark.peers as Record<string, unknown>)) {
+      if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) {
+        peers[peerId] = seq
+      }
+    }
+  }
+
+  let inFlightChunk: InFlightChunkRecord | null = null
+  if (typeof record.inFlightChunk === 'object' && record.inFlightChunk !== null && !Array.isArray(record.inFlightChunk)) {
+    const c = record.inFlightChunk as Record<string, unknown>
+    if (
+      c.v === 1 &&
+      c.codec === 'deflate-raw' &&
+      typeof c.deviceId === 'string' &&
+      typeof c.chunkSeq === 'number' &&
+      Number.isSafeInteger(c.chunkSeq) &&
+      c.chunkSeq >= 1 &&
+      typeof c.iv === 'string' &&
+      typeof c.ciphertext === 'string' &&
+      typeof c.throughLocalSeq === 'number' &&
+      Number.isSafeInteger(c.throughLocalSeq) &&
+      c.throughLocalSeq >= 0 &&
+      Array.isArray(c.eventIds)
+    ) {
+      inFlightChunk = {
+        v: 1,
+        codec: 'deflate-raw',
+        deviceId: c.deviceId,
+        chunkSeq: c.chunkSeq,
+        iv: c.iv,
+        ciphertext: c.ciphertext,
+        throughLocalSeq: c.throughLocalSeq,
+        eventIds: c.eventIds.filter((id): id is string => typeof id === 'string'),
+      }
+    }
+  }
+
+  const syncedEventIds = Array.isArray(record.syncedEventIds)
+    ? record.syncedEventIds.filter((id): id is string => typeof id === 'string')
+    : []
+
+  const rollbackReasons: SyncRollbackReason[] = []
+  if (Array.isArray(record.rollbackReasons)) {
+    for (const item of record.rollbackReasons) {
+      if (typeof item !== 'object' || item === null) continue
+      const r = item as Record<string, unknown>
+      if (
+        r.kind === 'cursor_regression' &&
+        typeof r.expected === 'number' &&
+        typeof r.observed === 'number'
+      ) {
+        rollbackReasons.push({
+          kind: 'cursor_regression',
+          expected: r.expected,
+          observed: r.observed,
+        })
+      } else if (
+        r.kind === 'peer_seq_regression' &&
+        typeof r.deviceId === 'string' &&
+        typeof r.expected === 'number' &&
+        typeof r.observed === 'number'
+      ) {
+        rollbackReasons.push({
+          kind: 'peer_seq_regression',
+          deviceId: r.deviceId,
+          expected: r.expected,
+          observed: r.observed,
+        })
+      }
+    }
+  }
+
+  return {
+    version: 1,
+    enabled: record.enabled === true && masterSecret !== null,
+    deleted: record.deleted === true,
+    masterSecret,
+    mailboxId: typeof record.mailboxId === 'string' && record.mailboxId.length > 0 ? record.mailboxId : null,
+    deviceId,
+    lastPushedSeq:
+      typeof record.lastPushedSeq === 'number' && Number.isSafeInteger(record.lastPushedSeq) && record.lastPushedSeq >= 0
+        ? record.lastPushedSeq
+        : 0,
+    chunkSeq:
+      typeof record.chunkSeq === 'number' && Number.isSafeInteger(record.chunkSeq) && record.chunkSeq >= 0
+        ? record.chunkSeq
+        : 0,
+    watermark: { serverCursor, peers },
+    pulledCursor:
+      typeof record.pulledCursor === 'number' && Number.isSafeInteger(record.pulledCursor) && record.pulledCursor >= 0
+        ? record.pulledCursor
+        : serverCursor,
+    inFlightChunk,
+    syncedEventIds,
+    pendingCount:
+      typeof record.pendingCount === 'number' && Number.isSafeInteger(record.pendingCount) && record.pendingCount >= 0
+        ? record.pendingCount
+        : 0,
+    lastSyncedAt: typeof record.lastSyncedAt === 'string' ? record.lastSyncedAt : null,
+    lastError: typeof record.lastError === 'string' ? record.lastError : null,
+    rollbackReasons,
+  }
+}
+
+export class IdbSyncStore implements SyncStore {
+  private constructor(private readonly db: IDBDatabase) {}
+
+  static open(
+    factory: IDBFactory | undefined = globalThis.indexedDB,
+    name: string = SYNC_DB_NAME,
+  ): Promise<IdbSyncStore> {
+    return new Promise((resolve, reject) => {
+      if (!factory) {
+        reject(new Error('IndexedDB is not available in this context'))
+        return
+      }
+      const request = factory.open(name, SYNC_DB_VERSION)
+      request.onupgradeneeded = () => {
+        const db = request.result
+        if (!db.objectStoreNames.contains(SYNC_STATE_STORE)) {
+          db.createObjectStore(SYNC_STATE_STORE)
+        }
+      }
+      request.onsuccess = () => resolve(new IdbSyncStore(request.result))
+      request.onerror = () => reject(request.error ?? new Error('could not open sync IndexedDB'))
+      request.onblocked = () => reject(new Error('sync IndexedDB upgrade is blocked by another tab'))
+    })
+  }
+
+  async load(): Promise<PersistedSyncState | null> {
+    const transaction = this.db.transaction([SYNC_STATE_STORE], 'readonly')
+    const raw = await runTransaction(transaction, async () =>
+      requested(transaction.objectStore(SYNC_STATE_STORE).get(STATE_KEY)),
+    )
+    return normalizeLoadedState(raw)
+  }
+
+  async save(state: PersistedSyncState): Promise<void> {
+    const copy = cloneState(state)
+    const transaction = this.db.transaction([SYNC_STATE_STORE], 'readwrite', {
+      durability: 'strict',
+    })
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(SYNC_STATE_STORE).put(copy, STATE_KEY)
+    })
+  }
+
+  async clear(): Promise<void> {
+    const transaction = this.db.transaction([SYNC_STATE_STORE], 'readwrite', {
+      durability: 'strict',
+    })
+    await runTransaction(transaction, async () => {
+      transaction.objectStore(SYNC_STATE_STORE).delete(STATE_KEY)
+    })
+  }
+
+  close(): void {
+    this.db.close()
+  }
+}
+
+/** Open the dedicated `ppd-sync` IndexedDB store. Rejects if IndexedDB is refused. */
+export function openSyncStore(
+  factory: IDBFactory | undefined = globalThis.indexedDB,
+  name: string = SYNC_DB_NAME,
+): Promise<IdbSyncStore> {
+  return IdbSyncStore.open(factory, name)
+}
+
+/** In-memory SyncStore for tests and degraded environments without IndexedDB. */
+export class MemorySyncStore implements SyncStore {
+  private value: PersistedSyncState | null
+
+  constructor(initial: PersistedSyncState | null = null) {
+    this.value = initial ? cloneState(initial) : null
+  }
+
+  async load(): Promise<PersistedSyncState | null> {
+    return this.value ? cloneState(this.value) : null
+  }
+
+  async save(state: PersistedSyncState): Promise<void> {
+    this.value = cloneState(state)
+  }
+
+  async clear(): Promise<void> {
+    this.value = null
+  }
+
+  close(): void {
+    // Nothing to close.
+  }
+}
