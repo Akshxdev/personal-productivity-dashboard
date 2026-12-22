@@ -1,7 +1,8 @@
 # PPBoard Zero-Knowledge E2EE Sync Relay
 #
-# Staging:    npx wrangler deploy --env dev          (ppboard-sync-dev)
-# Production: npx wrangler deploy --env production   (ppboard-sync-relay)
+# Staging:    cf deploy --mode dev          (ppboard-sync-dev)
+# Production: cf deploy --mode production   (ppboard-sync-relay)
+# cf CLI reads cloudflare.config.ts (via `cf migrate`); see README.md.
 #
 # Uses SQLite-backed Durable Objects (available on Workers Free plan via
 # `new_sqlite_classes`) + WebSocket Hibernation API.
