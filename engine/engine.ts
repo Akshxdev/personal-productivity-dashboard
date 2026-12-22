@@ -2,9 +2,21 @@ import {
   SUPPORTED_SCHEMA,
   assertEventInput,
   assertEventRow,
+  assertSyncEnvelope,
   eventRow,
+  extractHlc,
+  toSyncEnvelope,
 } from '../core/events'
-import type { EventInput, EventRow } from '../core/events'
+import type { EventInput, EventRow, SyncEnvelope } from '../core/events'
+import {
+  compareEventOrder,
+  createHlc,
+  formatHlc,
+  parseHlc,
+  receiveHlc,
+  tickHlc,
+} from '../core/hlc'
+import type { HlcTimestamp } from '../core/hlc'
 import { uuidv7 } from '../core/ids'
 import { VIEW_SCHEMA_VERSION } from '../core/schema'
 import { CorruptCheckpointError, EngineError, ReadOnlyError } from './errors'
@@ -64,11 +76,22 @@ export interface EngineOptions {
   readonly checkpointEveryWrites?: number
   /** 0 disables the idle checkpoint (used by tests). */
   readonly checkpointIdleMs?: number
+  /** Stable local device id used in HLC and sync envelopes (ADR 0010). */
+  readonly deviceId?: string
 }
 
 export interface AppendResult {
   readonly seqs: readonly number[]
   readonly lastSeq: number
+}
+
+export interface MergeResult {
+  readonly merged: number
+  readonly skippedDuplicates: number
+  readonly rebuilt: boolean
+  readonly lastSeq: number
+  readonly readOnly: boolean
+  readonly hlc: HlcTimestamp
 }
 
 /**
@@ -227,6 +250,8 @@ export class Engine {
   private readonly notify: ((notice: EngineNotice) => void) | undefined
   private readonly checkpointEveryWrites: number
   private readonly checkpointIdleMs: number
+  private readonly deviceIdValue: string
+  private hlcValue: HlcTimestamp
 
   private constructor(
     private readonly journal: Journal,
@@ -242,6 +267,11 @@ export class Engine {
     this.checkpointEveryWrites =
       options.checkpointEveryWrites ?? CHECKPOINT_EVERY_WRITES
     this.checkpointIdleMs = options.checkpointIdleMs ?? CHECKPOINT_IDLE_MS
+    this.deviceIdValue =
+      typeof options.deviceId === 'string' && options.deviceId.trim().length > 0
+        ? options.deviceId.trim()
+        : this.makeId(this.clock())
+    this.hlcValue = createHlc(this.deviceIdValue, 0, 0)
     this.reportValue = {
       lastSeq: this.lastLocalSeq,
       schema: SUPPORTED_SCHEMA,
@@ -310,6 +340,7 @@ export class Engine {
       warnings.push(problem.reason)
       engine.enterReadOnly(problem.reason)
     }
+    engine.syncHlcFromView()
 
     engine.reportValue = {
       lastSeq: await journal.lastSeq(),
@@ -341,6 +372,14 @@ export class Engine {
 
   get supportedSchema(): number {
     return SUPPORTED_SCHEMA
+  }
+
+  get deviceId(): string {
+    return this.deviceIdValue
+  }
+
+  get hlc(): HlcTimestamp {
+    return this.hlcValue
   }
 
   get readOnly(): boolean {
@@ -498,6 +537,7 @@ export class Engine {
         this.writesSinceCheckpoint = 0
         const previous = this.view
         this.view = staged
+        this.syncHlcFromView()
         swapped = true
         try {
           previous.close()
@@ -570,6 +610,225 @@ export class Engine {
       lastSeq = this.lastLocalSeq
     })
     return { events, bytes, lastSeq }
+  }
+
+  /**
+   * Read committed events after `afterSeq` as immutable cross-device sync
+   * envelopes (ADR 0010). Local journal `seq` is never exposed as a remote key.
+   */
+  async exportSyncEnvelopes(afterSeq: number = 0): Promise<SyncEnvelope[]> {
+    if (this.closed) throw new EngineError('engine is closed')
+    let envelopes: SyncEnvelope[] = []
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
+      if (!this.readOnlyFlag) await this.catchUp()
+      envelopes = this.viewEvents(afterSeq).map((row) => toSyncEnvelope(row))
+    })
+    return envelopes
+  }
+
+  /**
+   * Merge immutable sync envelopes from another device into the local journal
+   * under the exclusive write lock (ADR 0010).
+   *
+   * - Deduplicates by UUIDv7 `id`.
+   * - Ignores any remote `seq` and assigns fresh local contiguous `seq` values.
+   * - Advances the local HLC past every received HLC timestamp.
+   * - If any envelope carries `schema > SUPPORTED_SCHEMA`, enters read-only
+   *   mode without applying unreadable events.
+   * - If any newly merged event predates the local tail, invalidates the
+   *   checkpoint, rebuilds the view deterministically in `(hlc, id)` order
+   *   (falling back to `(ts, id)` for legacy events), and broadcasts `replaced`
+   *   so sibling tabs reload cleanly.
+   */
+  async mergeEvents(envelopes: readonly SyncEnvelope[]): Promise<MergeResult> {
+    if (this.closed) throw new EngineError('engine is closed')
+
+    let notice: EngineNotice | null = null
+    let result: MergeResult = {
+      merged: 0,
+      skippedDuplicates: 0,
+      rebuilt: false,
+      lastSeq: this.lastLocalSeq,
+      readOnly: this.readOnlyFlag,
+      hlc: this.hlcValue,
+    }
+
+    await this.locks.request(WRITE_LOCK, { mode: 'exclusive' }, async () => {
+      if (this.closed) throw new EngineError('engine is closed')
+      if (!this.readOnlyFlag) await this.catchUp()
+      if (this.closed) throw new EngineError('engine is closed')
+
+      for (const envelope of envelopes) assertSyncEnvelope(envelope)
+
+      const newer = envelopes.find((env) => env.schema > SUPPORTED_SCHEMA)
+      if (newer) {
+        this.enterReadOnly(
+          `event ${newer.id} uses schema ${newer.schema}, newer than supported ${SUPPORTED_SCHEMA}`,
+        )
+        result = {
+          merged: 0,
+          skippedDuplicates: 0,
+          rebuilt: false,
+          lastSeq: this.lastLocalSeq,
+          readOnly: true,
+          hlc: this.hlcValue,
+        }
+        return
+      }
+
+      if (this.readOnlyFlag) {
+        throw new ReadOnlyError(this.readOnlyReasonValue ?? 'the tab is read-only')
+      }
+
+      const nowMs = this.clock()
+      const existingRows = this.view.eventsAfter(0)
+      const existingIds = new Set(existingRows.map((row) => row.id))
+      const seenIncoming = new Set<string>()
+      const newEnvelopes: SyncEnvelope[] = []
+      let skippedDuplicates = 0
+
+      for (const envelope of envelopes) {
+        const rawHlc = extractHlc(envelope)
+        if (rawHlc !== undefined) {
+          const parsed = parseHlc(rawHlc)
+          if (parsed !== null) {
+            this.hlcValue = receiveHlc(this.hlcValue, parsed, nowMs)
+          }
+        }
+        if (existingIds.has(envelope.id) || seenIncoming.has(envelope.id)) {
+          skippedDuplicates += 1
+          continue
+        }
+        seenIncoming.add(envelope.id)
+        newEnvelopes.push(envelope)
+      }
+
+      if (newEnvelopes.length === 0) {
+        result = {
+          merged: 0,
+          skippedDuplicates,
+          rebuilt: false,
+          lastSeq: this.lastLocalSeq,
+          readOnly: false,
+          hlc: this.hlcValue,
+        }
+        return
+      }
+
+      const comparable = (item: { readonly id: string; readonly ts: string; readonly payload: string; readonly hlc?: string | undefined }) => ({
+        id: item.id,
+        ts: item.ts,
+        hlc: extractHlc(item),
+      })
+
+      const normalizedNew = newEnvelopes.map((env) => this.normalizeEnvelopePayload(env))
+      normalizedNew.sort((a, b) => compareEventOrder(comparable(a), comparable(b)))
+
+      const localTail =
+        existingRows.length > 0 ? existingRows[existingRows.length - 1] : undefined
+      const predatesTail =
+        localTail !== undefined &&
+        compareEventOrder(comparable(normalizedNew[0]!), comparable(localTail)) < 0
+
+      if (!predatesTail) {
+        const startSeq = this.lastLocalSeq + 1
+        const rows: EventRow[] = normalizedNew.map((env, index) => ({
+          seq: startSeq + index,
+          id: env.id,
+          ts: env.ts,
+          kind: env.kind,
+          payload: env.payload,
+          schema: env.schema,
+          ...(env.hlc !== undefined ? { hlc: env.hlc } : {}),
+          ...(env.deviceId !== undefined ? { deviceId: env.deviceId } : {}),
+          ...(env.originSeq !== undefined ? { originSeq: env.originSeq } : {}),
+        }))
+        for (const row of rows) {
+          assertEventRow(row)
+          this.view.validate(row)
+        }
+        await this.journal.append(rows, 'strict')
+        this.lastLocalSeq = rows[rows.length - 1]!.seq
+        this.view.applyMany(rows)
+        this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
+        notice = { type: 'events-appended', lastSeq: this.lastLocalSeq }
+        result = {
+          merged: rows.length,
+          skippedDuplicates,
+          rebuilt: false,
+          lastSeq: this.lastLocalSeq,
+          readOnly: false,
+          hlc: this.hlcValue,
+        }
+        return
+      }
+
+      const combined: SyncEnvelope[] = [
+        ...existingRows.map((row) => toSyncEnvelope(row)),
+        ...normalizedNew,
+      ]
+      combined.sort((a, b) => compareEventOrder(comparable(a), comparable(b)))
+      const rows: EventRow[] = combined.map((env, index) => ({
+        seq: index + 1,
+        id: env.id,
+        ts: env.ts,
+        kind: env.kind,
+        payload: env.payload,
+        schema: env.schema,
+        ...(env.hlc !== undefined ? { hlc: env.hlc } : {}),
+        ...(env.deviceId !== undefined ? { deviceId: env.deviceId } : {}),
+        ...(env.originSeq !== undefined ? { originSeq: env.originSeq } : {}),
+      }))
+
+      const staged = await View.open()
+      let swapped = false
+      try {
+        for (let offset = 0; offset < rows.length; offset += BULK_BATCH) {
+          const chunk = rows.slice(offset, offset + BULK_BATCH)
+          for (const row of chunk) {
+            assertEventRow(row)
+            staged.validate(row)
+          }
+          staged.applyMany(chunk)
+        }
+        this.clearIdleCheckpoint()
+        await this.journal.replaceAll(rows, 'strict')
+        this.lastLocalSeq = rows[rows.length - 1]!.seq
+        this.logGenerationValue += 1
+        this.writesSinceCheckpoint = 0
+        this.reportValue = { ...this.reportValue, lastSeq: this.lastLocalSeq }
+        const previous = this.view
+        this.view = staged
+        swapped = true
+        try {
+          previous.close()
+        } catch {
+          // Replaced view is gone either way.
+        }
+      } finally {
+        if (!swapped) {
+          try {
+            staged.close()
+          } catch {
+            // Stage never committed.
+          }
+        }
+      }
+
+      notice = { type: 'replaced', lastSeq: this.lastLocalSeq }
+      result = {
+        merged: normalizedNew.length,
+        skippedDuplicates,
+        rebuilt: true,
+        lastSeq: this.lastLocalSeq,
+        readOnly: false,
+        hlc: this.hlcValue,
+      }
+    })
+
+    if (notice !== null) this.post(notice)
+    return result
   }
 
   /**
@@ -775,13 +1034,46 @@ export class Engine {
       const chunk = snapshot.slice(offset, offset + batchSize)
       const madeAt = this.clock()
       const ts = new Date(madeAt).toISOString()
-      const rows = chunk.map((input, index) =>
-        eventRow(input, next + index, {
-          id: this.makeId(madeAt),
-          ts,
-          schema: SUPPORTED_SCHEMA,
-        }),
-      )
+      const rows = chunk.map((input, index) => {
+        const seq = next + index
+        let hlcString: string
+        if (input.hlc !== undefined) {
+          const parsed = parseHlc(input.hlc)
+          if (parsed !== null) {
+            this.hlcValue = receiveHlc(this.hlcValue, parsed, madeAt)
+            hlcString = input.hlc
+          } else {
+            this.hlcValue = tickHlc(this.hlcValue, madeAt)
+            hlcString = formatHlc(this.hlcValue)
+          }
+        } else {
+          this.hlcValue = tickHlc(this.hlcValue, madeAt)
+          hlcString = formatHlc(this.hlcValue)
+        }
+        const deviceId = input.deviceId ?? this.deviceIdValue
+        const originSeq = input.originSeq ?? seq
+        const payload = {
+          ...input.payload,
+          ...(input.payload.hlc === undefined ? { hlc: hlcString } : {}),
+          ...(input.payload.deviceId === undefined ? { deviceId } : {}),
+          ...(input.payload.originSeq === undefined ? { originSeq } : {}),
+        }
+        return eventRow(
+          {
+            ...input,
+            hlc: hlcString,
+            deviceId,
+            originSeq,
+            payload,
+          },
+          seq,
+          {
+            id: this.makeId(madeAt),
+            ts,
+            schema: SUPPORTED_SCHEMA,
+          },
+        )
+      })
       for (const row of rows) {
         // The row is what will be committed: check it, not the input it came
         // from, right before the commit.
@@ -825,6 +1117,9 @@ export class Engine {
         ...(input.id !== undefined ? { id: input.id } : {}),
         ...(input.ts !== undefined ? { ts: input.ts } : {}),
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
+        ...(input.hlc !== undefined ? { hlc: input.hlc } : {}),
+        ...(input.deviceId !== undefined ? { deviceId: input.deviceId } : {}),
+        ...(input.originSeq !== undefined ? { originSeq: input.originSeq } : {}),
         kind: input.kind,
         payload: structuredClone(input.payload),
       })
@@ -986,8 +1281,48 @@ export class Engine {
     }
     if (usable.length > 0) {
       this.lastLocalSeq = usable[usable.length - 1]!.seq
+      this.syncHlcFromRows(usable)
     }
     return problem
+  }
+
+  private syncHlcFromView(): void {
+    this.syncHlcFromRows(this.view.eventsAfter(0))
+  }
+
+  private syncHlcFromRows(rows: readonly EventRow[]): void {
+    const nowMs = this.clock()
+    for (const row of rows) {
+      const rawHlc = extractHlc(row)
+      if (rawHlc === undefined) continue
+      const parsed = parseHlc(rawHlc)
+      if (parsed === null) continue
+      this.hlcValue = receiveHlc(this.hlcValue, parsed, nowMs)
+    }
+  }
+
+  private normalizeEnvelopePayload(envelope: SyncEnvelope): SyncEnvelope {
+    const needsMeta =
+      envelope.hlc !== undefined ||
+      envelope.deviceId !== undefined ||
+      envelope.originSeq !== undefined
+    if (!needsMeta) return envelope
+    const parsed = JSON.parse(envelope.payload) as Record<string, unknown>
+    let changed = false
+    if (envelope.hlc !== undefined && parsed.hlc === undefined) {
+      parsed.hlc = envelope.hlc
+      changed = true
+    }
+    if (envelope.deviceId !== undefined && parsed.deviceId === undefined) {
+      parsed.deviceId = envelope.deviceId
+      changed = true
+    }
+    if (envelope.originSeq !== undefined && parsed.originSeq === undefined) {
+      parsed.originSeq = envelope.originSeq
+      changed = true
+    }
+    if (!changed) return envelope
+    return { ...envelope, payload: JSON.stringify(parsed) }
   }
 
   private failReadOnly(problem: ReplayProblem): never {
