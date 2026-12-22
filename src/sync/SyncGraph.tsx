@@ -380,13 +380,13 @@ export function SyncGraph({ status, forceCompact, timestampRef }: SyncGraphProps
   // Desktop: current device on the left, blind relay in the centre, up to six
   // peer cards stacked on the right.
   const hubX = 352;
-  const hubR = 40;
+  const hubR = 34;
   const nodeW = 164;
   const stackH =
     peers.length > 0 ? peers.length * ROW_HEIGHT + (peers.length - 1) * ROW_GAP : 0;
   const extra = hasOverflow ? 22 + 8 : 0;
   const contentH = stackH + extra;
-  const height = Math.max(340, contentH + 56);
+  const height = Math.max(248, contentH + 40);
   const top = (height - contentH) / 2;
   const hubY = height / 2;
   const currentY = hubY - ROW_HEIGHT / 2;

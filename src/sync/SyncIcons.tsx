@@ -96,6 +96,24 @@ export function ShieldIcon(props: MarkProps) {
   );
 }
 
+export function InfoIcon(props: MarkProps) {
+  return (
+    <Mark {...props}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 7.5v3.5" />
+      <circle cx="8" cy="5.2" r="0.65" fill="currentColor" stroke="none" />
+    </Mark>
+  );
+}
+
+export function CloseIcon(props: MarkProps) {
+  return (
+    <Mark {...props}>
+      <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+    </Mark>
+  );
+}
+
 export function DesktopIcon(props: MarkProps) {
   return (
     <Mark {...props}>

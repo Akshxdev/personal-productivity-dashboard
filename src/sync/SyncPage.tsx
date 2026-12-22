@@ -1,5 +1,10 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { SyncSecretsExport, SyncStatusSnapshot } from '../../core/sync-types';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
+import type {
+  SyncDeviceRecord,
+  SyncSecretsExport,
+  SyncStatusSnapshot,
+} from '../../core/sync-types';
 import type { EngineWorkerPort } from '../api';
 import { wipeAll } from '../api';
 import { clearSnapshots } from '../cache';
@@ -25,21 +30,19 @@ import {
   unlinkSync,
 } from './client';
 import { CopyButton } from './CopyButton';
-import { SyncGraph, connectedDevices } from './SyncGraph';
-import {
-  AlertIcon,
-  DeviceIcon,
-  KeyIcon,
-  LinkIcon,
-  LockIcon,
-  ShieldIcon,
-} from './SyncIcons';
-import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing-link';
+import { InfoTip } from './InfoTip';
 import { revealRecoveryWords } from './motion';
+import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing-link';
 import { encodeQr, qrSvgPath } from './qr';
+import { removeSyncDevice, rotateSyncKey } from './sync-actions';
+import { SyncConfirmDialog } from './SyncConfirmDialog';
+import { SyncGraph, connectedDevices } from './SyncGraph';
+import { AlertIcon, CloseIcon, DeviceIcon, KeyIcon, LinkIcon } from './SyncIcons';
 import './SyncPage.css';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+export type SyncTabId = 'network' | 'pair' | 'manage';
 
 export interface SyncPageProps {
   /** Override worker port for tests. */
@@ -54,6 +57,8 @@ export interface SyncPageProps {
   readonly initialSecrets?: SyncSecretsExport | null;
   /** Initial loading flag for tests / SSR. */
   readonly initialLoading?: boolean;
+  /** Initial active tab for paired view (tests / SSR). */
+  readonly initialTab?: SyncTabId;
   /** Initial reveal flag for the 24-word recovery phrase (tests / SSR). */
   readonly initialPhraseVisible?: boolean;
   /** Render clock in epoch ms for deterministic relative times (tests / SSR). */
@@ -132,11 +137,11 @@ export function formatRelativeTime(
   return formatWhen(iso) ?? 'Never';
 }
 
-/** Plain-English queue summary used in the status bar. */
+/** Plain-English queue summary used in the status strip. */
 export function queueSummaryText(status: SyncStatusSnapshot): string {
   if (status.pendingCount <= 0) return 'All caught up';
-  if (status.pendingCount === 1) return '1 change waiting to sync';
-  return `${status.pendingCount} changes waiting to sync`;
+  if (status.pendingCount === 1) return '1 waiting';
+  return `${status.pendingCount} waiting`;
 }
 
 const PEER_ACTIVE_WINDOW_MS = 5 * 60 * 1000;
@@ -163,37 +168,13 @@ export function graphSummaryText(status: SyncStatusSnapshot): string {
   const peerCount = connectedDevices(status).filter((device) => !device.isCurrent).length;
   const topology =
     peerCount === 0
-      ? 'Your device connected through 1 blind encrypted relay; no other devices paired yet.'
+      ? 'This device and 1 encrypted relay. No other devices paired yet.'
       : peerCount === 1
-        ? 'Your device and 1 paired device connected through 1 blind encrypted relay.'
-        : `Your device and ${peerCount} paired devices connected through 1 blind encrypted relay.`;
-  if (status.state === 'offline') return `${topology} Offline — changes stay queued locally.`;
-  if (status.state === 'idle' && !status.enabled) return `${topology} Sync is paused.`;
+        ? 'This device and 1 paired device via 1 encrypted relay.'
+        : `This device and ${peerCount} paired devices via 1 encrypted relay.`;
+  if (status.state === 'offline') return `${topology} Offline — queued locally.`;
+  if (status.state === 'idle' && !status.enabled) return `${topology} Paused.`;
   return topology;
-}
-
-function statusSummaryText(status: SyncStatusSnapshot): string {
-  switch (status.state) {
-    case 'synced':
-      return 'Encrypted data is up to date with the relay.';
-    case 'syncing':
-      return 'Syncing encrypted changes with the relay…';
-    case 'offline':
-      return 'Offline — changes stay queued and sync automatically when you reconnect.';
-    case 'error':
-      return 'The last sync attempt failed. Local data stays safe; check your connection and try Sync now.';
-    case 'rollback-warning':
-      return 'Automatic sync is paused to protect your data.';
-    case 'deleted':
-      return 'Sync is stopped because the mailbox was deleted on another device.';
-    case 'idle':
-      return status.enabled
-        ? 'Sync is ready.'
-        : 'Sync is paused. Local data and pairing keys stay untouched.';
-    case 'off':
-    default:
-      return 'Sync is off. This browser stays local-only and makes no network requests.';
-  }
 }
 
 function presenceFor(status: SyncStatusSnapshot): { readonly key: string; readonly word: string } {
@@ -302,6 +283,23 @@ function SyncQrCode({ value }: { readonly value: string }) {
   );
 }
 
+function IosStorageNote() {
+  return (
+    <p className="sync-ios-note">
+      <DeviceIcon platform="mobile" className="sync-ios-icon" />{' '}
+      <span>
+        On iOS Safari, use <strong>Share → Add to Home Screen</strong> to avoid 7-day tab
+        eviction.
+      </span>{' '}
+      <InfoTip topic="iOS Safari storage">
+        Safari may clear regular browser tab storage after 7 days without a visit. Installing to
+        your Home Screen keeps local data durable, and your 24-word recovery phrase restores
+        from encrypted backup anytime.
+      </InfoTip>
+    </p>
+  );
+}
+
 export function SyncPage({
   port: portOverride,
   protocol,
@@ -309,6 +307,7 @@ export function SyncPage({
   initialStatus,
   initialSecrets = null,
   initialLoading,
+  initialTab = 'network',
   initialPhraseVisible = false,
   now,
 }: SyncPageProps = {}) {
@@ -324,13 +323,15 @@ export function SyncPage({
     if (initialLoading !== undefined) return initialLoading;
     return initialStatus === undefined;
   });
+  const [activeTab, setActiveTab] = useState<SyncTabId>(initialTab);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [pairInput, setPairInput] = useState('');
   const [secrets, setSecrets] = useState<SyncSecretsExport | null>(initialSecrets);
-  const [pairingVisible, setPairingVisible] = useState<boolean>(initialSecrets !== null);
+  const [secretsLoading, setSecretsLoading] = useState(false);
+  const [secretsError, setSecretsError] = useState<string | null>(null);
   const [phraseVisible, setPhraseVisible] = useState<boolean>(initialPhraseVisible);
   const phraseBoxRef = useRef<HTMLDivElement | null>(null);
   const prevPhraseVisibleRef = useRef<boolean>(initialPhraseVisible);
@@ -343,6 +344,11 @@ export function SyncPage({
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameComposingRef = useRef(false);
   const focusRenameAfterCloseRef = useRef(false);
+
+  const [removeTarget, setRemoveTarget] = useState<SyncDeviceRecord | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
 
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeBusy, setWipeBusy] = useState(false);
@@ -364,7 +370,7 @@ export function SyncPage({
     prevPhraseVisibleRef.current = phraseVisible;
     if (!phraseVisible || wasVisible) return undefined;
     return revealRecoveryWords(phraseBoxRef.current);
-  }, [phraseVisible]);
+  }, [phraseVisible, activeTab]);
 
   useEffect(() => {
     if (renaming) {
@@ -376,6 +382,33 @@ export function SyncPage({
       renameButtonRef.current?.focus();
     }
   }, [renaming]);
+
+  const loadSecrets = async (): Promise<void> => {
+    if (fileMode || secrets || secretsLoading) return;
+    const activePort = resolvePort();
+    if (!activePort) {
+      setSecretsError('The data worker is unavailable in this browser.');
+      return;
+    }
+    setSecretsLoading(true);
+    setSecretsError(null);
+    try {
+      const exported = await exportSyncSecrets(activePort);
+      if (mountedRef.current) setSecrets(exported);
+    } catch (err) {
+      if (mountedRef.current) {
+        setSecretsError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (mountedRef.current) setSecretsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!fileMode && !loading && status.paired && activeTab === 'pair' && !secrets && !secretsError) {
+      void loadSecrets();
+    }
+  }, [activeTab, fileMode, loading, secrets, secretsError, status.paired]);
 
   useEffect(() => {
     // Capture & strip `#sync=` (or accidental `?sync=`) immediately on load.
@@ -393,12 +426,21 @@ export function SyncPage({
     const activePort = resolvePort();
     if (!activePort) {
       setLoading(false);
-      setError('The data worker is unavailable in this browser. Sync is paused while local mode remains accessible.');
+      setError(
+        'The data worker is unavailable in this browser. Sync is paused while local mode remains accessible.',
+      );
       return;
     }
 
     const unsubscribe = subscribeSyncStatus(activePort, (next) => {
-      if (mountedRef.current) setStatus(next);
+      if (!mountedRef.current) return;
+      setStatus(next);
+      if (!next.paired) {
+        setSecrets(null);
+        setPhraseVisible(false);
+        setRemoveTarget(null);
+        setRotateOpen(false);
+      }
     });
 
     const onVisibility = (): void => {
@@ -426,11 +468,15 @@ export function SyncPage({
       if (!capturedValue.secret) return;
       setBusyAction('pairing');
       setError(capturedValue.error);
-      setNotice('Pairing with the link provided. Your secret has been stripped from the address bar.');
+      setNotice('Pairing with link. Secret stripped from the address bar.');
       try {
         const result = await pairSync(activePort, capturedValue.secret);
         if (!mountedRef.current) return;
         setStatus(result.status);
+        setSecrets(null);
+        setSecretsError(null);
+        setPhraseVisible(false);
+        setActiveTab('network');
         setNotice(
           result.merged > 0
             ? `Paired and merged ${result.merged} ${result.merged === 1 ? 'event' : 'events'}.`
@@ -508,8 +554,9 @@ export function SyncPage({
         recoveryPhrase: result.recoveryPhrase,
         mailboxId: result.mailboxId,
       });
-      setPairingVisible(true);
+      setSecretsError(null);
       setPhraseVisible(false);
+      setActiveTab('pair');
       setNotice('Sync enabled. Save your 24-word recovery phrase before closing this page.');
     } catch (err) {
       if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
@@ -535,6 +582,10 @@ export function SyncPage({
       if (!mountedRef.current) return;
       setStatus(result.status);
       setPairInput('');
+      setSecrets(null);
+      setSecretsError(null);
+      setPhraseVisible(false);
+      setActiveTab('network');
       setNotice(
         result.merged > 0
           ? `Paired and merged ${result.merged} ${result.merged === 1 ? 'event' : 'events'}.`
@@ -545,32 +596,6 @@ export function SyncPage({
           'A newer event schema was received. This tab switched to read-only mode to keep your data safe.',
         );
       }
-    } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (mountedRef.current) setBusyAction(null);
-    }
-  };
-
-  const handleTogglePairing = async (): Promise<void> => {
-    if (pairingVisible) {
-      setPairingVisible(false);
-      setPhraseVisible(false);
-      return;
-    }
-    if (secrets) {
-      setPairingVisible(true);
-      return;
-    }
-    const activePort = resolvePort();
-    if (!activePort || busyAction) return;
-    setBusyAction('export');
-    setError(null);
-    try {
-      const exported = await exportSyncSecrets(activePort);
-      if (!mountedRef.current) return;
-      setSecrets(exported);
-      setPairingVisible(true);
     } catch (err) {
       if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -639,11 +664,76 @@ export function SyncPage({
       if (!mountedRef.current) return;
       setStatus(next);
       setSecrets(null);
-      setPairingVisible(false);
+      setSecretsError(null);
       setPhraseVisible(false);
+      setActiveTab('network');
       setNotice('This device was unlinked. Local events remain intact in this browser.');
     } catch (err) {
       if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (mountedRef.current) setBusyAction(null);
+    }
+  };
+
+  const handleConfirmRemove = async (): Promise<void> => {
+    const target = removeTarget;
+    if (!target || busyAction) return;
+    const activePort = resolvePort();
+    if (!activePort) {
+      setRemoveError('The data worker is unavailable in this browser.');
+      return;
+    }
+    setBusyAction('remove');
+    setRemoveError(null);
+    try {
+      const next = await removeSyncDevice(activePort, target.deviceId);
+      if (!mountedRef.current) return;
+      setStatus(next);
+      setRemoveTarget(null);
+      setNotice(
+        `Removed "${target.name}". It will disconnect the next time it comes online.`,
+      );
+    } catch (err) {
+      if (mountedRef.current) {
+        setRemoveError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (mountedRef.current) setBusyAction(null);
+    }
+  };
+
+  const handleConfirmRotate = async (): Promise<void> => {
+    if (busyAction) return;
+    const activePort = resolvePort();
+    if (!activePort) {
+      setRotateError('The data worker is unavailable in this browser.');
+      return;
+    }
+    setBusyAction('rotate');
+    setRotateError(null);
+    setError(null);
+    try {
+      const result = await rotateSyncKey(activePort);
+      if (!mountedRef.current) return;
+      setStatus(result.status);
+      setSecrets({
+        masterSecretB64Url: result.masterSecretB64Url,
+        recoveryPhrase: result.recoveryPhrase,
+        mailboxId: result.mailboxId,
+      });
+      setSecretsError(null);
+      setPhraseVisible(false);
+      setRotateOpen(false);
+      setActiveTab('pair');
+      setNotice(
+        result.oldMailboxDeleted
+          ? 'Sync Key rotated. Save your new 24-word phrase and re-pair your other devices.'
+          : 'Sync Key rotated. Your new mailbox is active, but deleting the old mailbox could not be confirmed.',
+      );
+    } catch (err) {
+      if (mountedRef.current) {
+        setRotateError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       if (mountedRef.current) setBusyAction(null);
     }
@@ -656,7 +746,7 @@ export function SyncPage({
       .then(() => {
         clearSnapshots();
         setSecrets(null);
-        setPairingVisible(false);
+        setSecretsError(null);
         setPhraseVisible(false);
         setWipeOpen(false);
         setNotice('Local data wiped.');
@@ -736,7 +826,6 @@ export function SyncPage({
   const renderNow = now ?? Date.now();
   const lastSyncedRelative = formatRelativeTime(status.lastSyncedAt, renderNow);
   const queueText = queueSummaryText(status);
-  const summaryText = statusSummaryText(status);
   const graphSummary = graphSummaryText(status);
 
   return (
@@ -757,71 +846,13 @@ export function SyncPage({
       </header>
 
       <main className="sync-main">
-        <header className="sync-head">
-          <div className="sync-title-wrap">
-            <Icon name="sync" size={20} />
-            <h1 className="sync-title">Sync &amp; encrypted backup</h1>
-          </div>
-          <p className="sync-subtitle">
-            Keep your schedule, backlog, habits, notes, and activity log in sync across devices
-            without an account, email, or password.
-          </p>
-        </header>
-
         {fileMode ? (
-          <section className="sync-panel sync-panel-warn" aria-labelledby="sync-file-title">
-            <div className="sync-status-top">
-              <span className="sync-badge" data-state={badge.key} role="status" aria-live="polite">
-                <span className="sync-badge-dot" aria-hidden="true" />
-                {badge.label}
-              </span>
-            </div>
-            <div className="sync-panel-head">
-              <h2 className="sync-panel-title" id="sync-file-title">
-                <AlertIcon className="sync-warn-icon" /> Sync is unavailable from a local file
-                (file://)
-              </h2>
-              <p className="sync-body">
-                Browsers treat <code>file://</code> pages as an opaque origin, which blocks
-                WebCrypto sync keys, ES-module worker networking, and same-origin relay
-                connections.
-              </p>
-            </div>
-            <p className="sync-hint">
-              Your local dashboard still opens normally. To enable cross-device sync or encrypted
-              cloud backup, open PPBoard over <code>https://</code> (or <code>localhost</code> for
-              local testing).
-            </p>
-            <div className="sync-actions">
-              <a className="sync-btn sync-btn-primary motion-press" href={dashboardLink}>
-                Open Dashboard
-              </a>
-              <a className="sync-btn motion-press" href={manualLink}>
-                Read the Guide
-              </a>
-            </div>
-          </section>
-        ) : (
           <>
-            {error ? (
-              <p className="sync-error-line" role="alert">
-                {error}
-              </p>
-            ) : null}
-
-            {notice ? (
-              <p className="sync-success-line" role="status">
-                {notice}
-              </p>
-            ) : null}
-
-            {loading ? (
-              <section
-                className="sync-status-panel"
-                aria-busy="true"
-                aria-label="Loading sync status"
-              >
-                <div className="sync-status-top">
+            <header className="sync-status-strip">
+              <div className="sync-strip-main">
+                <div className="sync-title-line">
+                  <Icon name="sync" size={20} />
+                  <h1 className="sync-title">Sync</h1>
                   <span
                     className="sync-badge"
                     data-state={badge.key}
@@ -832,36 +863,119 @@ export function SyncPage({
                     {badge.label}
                   </span>
                 </div>
-                <p className="sync-status-summary" role="status">
-                  Checking local sync state…
-                </p>
-              </section>
+              </div>
+            </header>
+
+            <section className="sync-panel sync-panel-warn" aria-labelledby="sync-file-title">
+              <h2 className="sync-panel-title" id="sync-file-title">
+                <AlertIcon className="sync-warn-icon" /> Sync is unavailable from a local file
+                (file://)
+              </h2>
+              <p className="sync-body">
+                Browsers treat <code>file://</code> pages as an opaque origin, blocking WebCrypto
+                keys, ES-module worker networking, and same-origin relay connections.
+              </p>
+              <p className="sync-hint">
+                Open PPBoard over <code>https://</code> (or <code>localhost</code>) to enable
+                cross-device sync.
+              </p>
+              <div className="sync-actions">
+                <a className="sync-btn sync-btn-primary motion-press" href={dashboardLink}>
+                  Open Dashboard
+                </a>
+                <a className="sync-btn motion-press" href={manualLink}>
+                  Read the Guide
+                </a>
+              </div>
+            </section>
+
+            <IosStorageNote />
+          </>
+        ) : (
+          <>
+            {loading ? (
+              <>
+                <header className="sync-status-strip" aria-busy="true" aria-label="Loading sync status">
+                  <div className="sync-strip-main">
+                    <div className="sync-title-line">
+                      <Icon name="sync" size={20} />
+                      <h1 className="sync-title">Sync</h1>
+                      <span
+                        className="sync-badge"
+                        data-state={badge.key}
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="sync-badge-dot" aria-hidden="true" />
+                        {badge.label}
+                      </span>
+                    </div>
+                    <p className="sync-strip-meta" role="status">
+                      Checking local sync state…
+                    </p>
+                  </div>
+                </header>
+              </>
             ) : null}
 
             {!loading && !status.paired ? (
               <>
-                <section className="sync-status-panel" aria-labelledby="sync-status-title">
-                  <div className="sync-status-top">
-                    <h2 className="sync-status-heading" id="sync-status-title">
-                      Sync status
-                    </h2>
-                    <span
-                      className="sync-badge"
-                      data-state={badge.key}
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <span className="sync-badge-dot" aria-hidden="true" />
-                      {badge.label}
-                    </span>
-                  </div>
-                  <p className="sync-status-summary">{summaryText}</p>
-                  {status.lastError ? (
-                    <p className="sync-error-line" role="alert">
-                      Last error: {status.lastError}
+                <header className="sync-status-strip">
+                  <div className="sync-strip-main">
+                    <div className="sync-title-line">
+                      <Icon name="sync" size={20} />
+                      <h1 className="sync-title">Sync</h1>
+                      <span
+                        className="sync-badge"
+                        data-state={badge.key}
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="sync-badge-dot" aria-hidden="true" />
+                        {badge.label}
+                      </span>
+                    </div>
+                    <p className="sync-strip-meta">
+                      Local-only by default. Opt in for accountless, end-to-end encrypted sync.
                     </p>
-                  ) : null}
-                </section>
+                  </div>
+                </header>
+
+                {status.removedByPeer ? (
+                  <p className="sync-alert-banner" role="status">
+                    <AlertIcon className="sync-warn-icon" />
+                    <span>
+                      This device was removed from sync by another device. Your local schedule and
+                      notes are still here. Pair again or start a new sync mailbox below.
+                    </span>
+                  </p>
+                ) : null}
+
+                {error ? (
+                  <p className="sync-error-line" role="alert">
+                    {error}
+                  </p>
+                ) : null}
+
+                {notice ? (
+                  <div className="sync-success-line" role="status">
+                    <span>{notice}</span>
+                    <button
+                      type="button"
+                      className="sync-banner-dismiss"
+                      aria-label="Dismiss notice"
+                      onClick={() => setNotice(null)}
+                    >
+                      <CloseIcon className="sync-dismiss-icon" />
+                    </button>
+                  </div>
+                ) : null}
+
+                {status.lastError ? (
+                  <p className="sync-error-line" role="alert">
+                    Last error: {status.lastError}
+                  </p>
+                ) : null}
 
                 <div className="sync-setup-grid">
                   <section
@@ -870,26 +984,25 @@ export function SyncPage({
                   >
                     <div className="sync-panel-head">
                       <h2 className="sync-panel-title" id="sync-disclosure-title">
-                        <ShieldIcon className="sync-title-icon" /> Optional encrypted cloud backup
-                        (zero accounts)
+                        Start encrypted sync
                       </h2>
-                      <p className="sync-body">
-                        When you turn on Sync, this browser generates a 256-bit Sync Key and stores
-                        only end-to-end encrypted chunks in an opaque mailbox on Cloudflare Durable
-                        Objects (or your self-hosted relay).
+                      <p className="sync-hint">
+                        Generates a random 256-bit key in this browser.
                       </p>
                     </div>
                     <ul className="sync-list">
-                      <li>No accounts, emails, passwords, cookies, or telemetry.</li>
-                      <li>
-                        Your encryption key never leaves your devices except inside a pairing link
-                        or your 24-word recovery phrase.
+                      <li>No account, email, password, or telemetry.</li>
+                      <li className="sync-list-tip">
+                        <span>
+                          End-to-end encrypted on Cloudflare Durable Objects (or self-hosted
+                          relay).
+                        </span>
+                        <InfoTip topic="encrypted relay">
+                          The relay stores ciphertext only and cannot read your data. It can still
+                          see your IP address, chunk sizes, and sync timing.
+                        </InfoTip>
                       </li>
-                      <li>
-                        What the relay still sees: network IP address, ciphertext chunk sizes, and
-                        sync timing.
-                      </li>
-                      <li>Default local-only usage stays 100% network-free until you opt in below.</li>
+                      <li>Zero network traffic until you turn it on.</li>
                     </ul>
                     <div className="sync-actions">
                       <button
@@ -906,12 +1019,10 @@ export function SyncPage({
                   <section className="sync-panel" aria-labelledby="sync-pair-existing-title">
                     <div className="sync-panel-head">
                       <h2 className="sync-panel-title" id="sync-pair-existing-title">
-                        <KeyIcon className="sync-title-icon" /> Pair an existing device or restore
-                        from backup
+                        Pair existing device
                       </h2>
                       <p className="sync-hint">
-                        Paste a <code>#sync=</code> pairing link, your 24-word recovery phrase, or
-                        a raw 43-character Sync Key.
+                        Paste a <code>#sync=</code> link, 24-word phrase, or 43-character key.
                       </p>
                     </div>
                     <form className="sync-field" onSubmit={(e) => void handlePairSubmit(e)}>
@@ -940,55 +1051,39 @@ export function SyncPage({
                     </form>
                   </section>
                 </div>
+
+                <IosStorageNote />
               </>
             ) : null}
 
             {!loading && status.paired ? (
               <>
-                <section className="sync-graph-section" aria-labelledby="sync-graph-title">
-                  <div className="sync-graph-head">
-                    <h2 className="sync-panel-title" id="sync-graph-title">
-                      <LockIcon className="sync-title-icon" /> Live sync network
-                    </h2>
-                    <p className="sync-graph-note">{graphSummary}</p>
+                <header className="sync-status-strip" aria-label="Sync status">
+                  <div className="sync-strip-main">
+                    <div className="sync-title-line">
+                      <Icon name="sync" size={20} />
+                      <h1 className="sync-title">Sync</h1>
+                      <span
+                        className="sync-badge"
+                        data-state={badge.key}
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="sync-badge-dot" aria-hidden="true" />
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div className="sync-strip-meta">
+                      <span className="sync-meta-item">{queueText}</span>
+                      <span className="sync-meta-sep" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="sync-meta-item" ref={timestampRef}>
+                        Last synced <strong>{lastSyncedRelative}</strong>
+                      </span>
+                    </div>
                   </div>
-                  <div className="sync-graph-plate">
-                    <SyncGraph status={status} timestampRef={timestampRef} />
-                  </div>
-                </section>
-
-                <section className="sync-status-panel" aria-labelledby="sync-status-title">
-                  <div className="sync-status-top">
-                    <h2 className="sync-status-heading" id="sync-status-title">
-                      Sync status
-                    </h2>
-                    <span
-                      className="sync-badge"
-                      data-state={badge.key}
-                      role="status"
-                      aria-live="polite"
-                    >
-                      <span className="sync-badge-dot" aria-hidden="true" />
-                      {badge.label}
-                    </span>
-                    <span className="sync-queue">{queueText}</span>
-                  </div>
-                  <p className="sync-status-summary">{summaryText}</p>
-                  {status.lastError && status.state !== 'rollback-warning' ? (
-                    <p className="sync-error-line" role="alert">
-                      Last error: {status.lastError}
-                    </p>
-                  ) : null}
-                  <div className="sync-status-meta">
-                    <span className="sync-meta-item" ref={timestampRef}>
-                      Last synced <strong>{lastSyncedRelative}</strong>
-                    </span>
-                    <span className="sync-presence" data-state={presence.key}>
-                      <span className="sync-presence-dot" aria-hidden="true" />
-                      {presence.word}
-                    </span>
-                  </div>
-                  <div className="sync-actions sync-status-actions">
+                  <div className="sync-strip-action">
                     <button
                       type="button"
                       className="sync-btn sync-btn-primary motion-press"
@@ -1005,63 +1100,60 @@ export function SyncPage({
                         ? 'Syncing…'
                         : 'Sync now'}
                     </button>
-                    {status.enabled ? (
-                      <button
-                        type="button"
-                        className="sync-btn motion-press"
-                        onClick={() => void handleDisable()}
-                        disabled={busyAction !== null}
-                      >
-                        Disable without wiping
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="sync-btn motion-press"
-                        onClick={() => void handleResume()}
-                        disabled={busyAction !== null}
-                      >
-                        Resume sync
-                      </button>
-                    )}
+                  </div>
+                </header>
+
+                {error ? (
+                  <p className="sync-error-line" role="alert">
+                    {error}
+                  </p>
+                ) : null}
+
+                {notice ? (
+                  <div className="sync-success-line" role="status">
+                    <span>{notice}</span>
                     <button
                       type="button"
-                      className="sync-btn sync-btn-danger motion-press"
-                      onClick={() => setWipeOpen(true)}
-                      disabled={busyAction !== null}
+                      className="sync-banner-dismiss"
+                      aria-label="Dismiss notice"
+                      onClick={() => setNotice(null)}
                     >
-                      Wipe / Unlink…
+                      <CloseIcon className="sync-dismiss-icon" />
                     </button>
                   </div>
-                </section>
+                ) : null}
+
+                {status.lastError && status.state !== 'rollback-warning' ? (
+                  <p className="sync-error-line" role="alert">
+                    Last error: {status.lastError}
+                  </p>
+                ) : null}
 
                 {status.state === 'rollback-warning' ? (
                   <section
-                    className="sync-panel sync-panel-warn"
+                    className="sync-alert-banner sync-alert-block"
                     aria-labelledby="sync-rollback-title"
                   >
-                    <div className="sync-panel-head">
-                      <h2 className="sync-panel-title" id="sync-rollback-title">
-                        <AlertIcon className="sync-warn-icon" /> Sync paused: relay rollback
-                        detected
+                    <div className="sync-alert-copy">
+                      <h2 className="sync-alert-title" id="sync-rollback-title">
+                        <AlertIcon className="sync-warn-icon" /> Relay rollback detected — sync
+                        paused
                       </h2>
-                      <p className="sync-body">
-                        The relay reported an older cursor or device sequence than this browser
-                        previously observed. Automatic syncing is paused to protect your data from
-                        truncation or replay attacks.
+                      <p className="sync-alert-text">
+                        The relay reported an older cursor or sequence than previously observed.
                       </p>
+                      {status.rollbackReasons.length > 0 ? (
+                        <ul className="sync-list">
+                          {status.rollbackReasons.map((reason, idx) => (
+                            <li key={`${reason.kind}-${idx}`}>{formatRollbackReason(reason)}</li>
+                          ))}
+                        </ul>
+                      ) : null}
                     </div>
-                    {status.rollbackReasons.length > 0 ? (
-                      <ul className="sync-list">
-                        {status.rollbackReasons.map((reason, idx) => (
-                          <li key={`${reason.kind}-${idx}`}>{formatRollbackReason(reason)}</li>
-                        ))}
-                      </ul>
-                    ) : null}
                     <div className="sync-actions">
                       <button
                         type="button"
-                        className="sync-btn motion-press"
+                        className="sync-btn sync-btn-sm motion-press"
                         onClick={() => void handleUnlinkOnly()}
                         disabled={busyAction !== null}
                       >
@@ -1069,7 +1161,7 @@ export function SyncPage({
                       </button>
                       <button
                         type="button"
-                        className="sync-btn sync-btn-danger motion-press"
+                        className="sync-btn sync-btn-danger sync-btn-sm motion-press"
                         onClick={() => setWipeOpen(true)}
                         disabled={busyAction !== null}
                       >
@@ -1081,23 +1173,22 @@ export function SyncPage({
 
                 {status.state === 'deleted' ? (
                   <section
-                    className="sync-panel sync-panel-warn"
+                    className="sync-alert-banner sync-alert-block"
                     aria-labelledby="sync-deleted-title"
                   >
-                    <div className="sync-panel-head">
-                      <h2 className="sync-panel-title" id="sync-deleted-title">
+                    <div className="sync-alert-copy">
+                      <h2 className="sync-alert-title" id="sync-deleted-title">
                         <AlertIcon className="sync-warn-icon" /> Encrypted mailbox deleted on
                         another device
                       </h2>
-                      <p className="sync-body">
-                        Another paired device permanently deleted the synced copy. Sync is stopped
-                        so cleared records cannot resurrect automatically.
+                      <p className="sync-alert-text">
+                        Sync is stopped so cleared records cannot resurrect.
                       </p>
                     </div>
                     <div className="sync-actions">
                       <button
                         type="button"
-                        className="sync-btn sync-btn-primary motion-press"
+                        className="sync-btn sync-btn-primary sync-btn-sm motion-press"
                         onClick={() => void handleUnlinkOnly()}
                         disabled={busyAction !== null}
                       >
@@ -1105,7 +1196,7 @@ export function SyncPage({
                       </button>
                       <button
                         type="button"
-                        className="sync-btn sync-btn-danger motion-press"
+                        className="sync-btn sync-btn-danger sync-btn-sm motion-press"
                         onClick={() => setWipeOpen(true)}
                         disabled={busyAction !== null}
                       >
@@ -1115,181 +1206,236 @@ export function SyncPage({
                   </section>
                 ) : null}
 
-                <section className="sync-panel" aria-labelledby="sync-devices-title">
-                  <div className="sync-panel-head">
-                    <h2 className="sync-panel-title" id="sync-devices-title">
-                      Connected devices
-                    </h2>
-                    <p className="sync-hint">
-                      Devices paired to this encrypted mailbox. Names are only visible to paired
-                      devices.
-                    </p>
-                  </div>
-                  {devices.length > 0 ? (
-                    <ul className="sync-devices" aria-label="Connected devices">
-                      {devices.map((device) => {
-                        const isCurrent = Boolean(device.isCurrent);
-                        const lastActive = formatRelativeTime(
-                          device.lastActiveAt || (isCurrent ? status.lastSyncedAt : null),
-                          renderNow,
-                        );
-                        const name = device.name || 'This device';
-                        const rowPresence = isCurrent
-                          ? presence
-                          : peerPresence(device.lastActiveAt, renderNow);
-                        return (
-                          <li
-                            key={device.deviceId}
-                            className="sync-device-row"
-                            data-current={isCurrent ? 'true' : 'false'}
-                          >
-                            <span className="sync-device-icon" aria-hidden="true">
-                              <DeviceIcon platform={device.platform} />
-                            </span>
-                            <div className="sync-device-main">
-                              <div className="sync-device-title-line">
-                                <span className="sync-device-name">{name}</span>
-                                {isCurrent ? (
-                                  <span className="sync-device-tag">(This device)</span>
-                                ) : null}
-                                <span className="sync-device-presence" data-state={rowPresence.key}>
-                                  <span className="sync-presence-dot" aria-hidden="true" />
-                                  {rowPresence.word}
-                                </span>
-                              </div>
-                              <p className="sync-device-meta">Last active: {lastActive}</p>
-                              {isCurrent && renaming ? (
-                                <form className="sync-rename-form" onSubmit={handleRenameSubmit}>
-                                  <label className="sync-label" htmlFor="sync-device-rename">
-                                    Device name
-                                  </label>
-                                  <div className="sync-rename-row">
-                                    <input
-                                      id="sync-device-rename"
-                                      ref={renameInputRef}
-                                      className="sync-input"
-                                      type="text"
-                                      value={renameValue}
-                                      maxLength={64}
-                                      autoComplete="off"
-                                      spellCheck={false}
-                                      onChange={(event) => {
-                                        setRenameValue(event.target.value);
-                                        if (renameError) setRenameError(null);
-                                      }}
-                                      onCompositionStart={() => {
-                                        renameComposingRef.current = true;
-                                      }}
-                                      onCompositionEnd={() => {
-                                        renameComposingRef.current = false;
-                                      }}
-                                      onKeyDown={handleRenameKeyDown}
-                                      aria-invalid={renameError ? 'true' : undefined}
-                                      aria-describedby={
-                                        renameError ? 'sync-rename-error' : undefined
-                                      }
-                                      disabled={busyAction === 'rename'}
-                                    />
+                <Tabs<SyncTabId>
+                  className="sync-tabs-root"
+                  value={activeTab}
+                  onValueChange={(next) => {
+                    if (next === 'network' || next === 'pair' || next === 'manage') {
+                      setActiveTab(next);
+                    }
+                  }}
+                >
+                  <TabsList className="sync-tabs" aria-label="Sync sections">
+                    <TabsTab className="sync-tab" value="network">
+                      <span>Network</span>
+                      <span className="sync-tab-count">{devices.length}</span>
+                    </TabsTab>
+                    <TabsTab className="sync-tab" value="pair">
+                      Pair &amp; Backup
+                    </TabsTab>
+                    <TabsTab className="sync-tab" value="manage">
+                      Manage
+                    </TabsTab>
+                  </TabsList>
+
+                  <TabsPanel className="sync-tabpanel" value="network">
+                    <div className="sync-network-grid">
+                      <section className="sync-graph-pane" aria-labelledby="sync-graph-title">
+                        <div className="sync-pane-head">
+                          <div className="sync-pane-head-row">
+                            <h2 className="sync-pane-title" id="sync-graph-title">
+                              Topology
+                            </h2>
+                            <InfoTip topic="encrypted relay">
+                              A zero-knowledge Cloudflare Durable Object stores ciphertext only.
+                              It still sees your network IP address, chunk sizes, and sync timing.
+                            </InfoTip>
+                          </div>
+                          <p className="sync-pane-caption">{graphSummary}</p>
+                        </div>
+                        <div className="sync-graph-plate">
+                          <SyncGraph status={status} timestampRef={timestampRef} />
+                        </div>
+                      </section>
+
+                      <section className="sync-devices-pane" aria-labelledby="sync-devices-title">
+                        <div className="sync-pane-head sync-pane-head-row">
+                          <h2 className="sync-pane-title" id="sync-devices-title">
+                            Connected devices
+                          </h2>
+                          <InfoTip topic="connected devices">
+                            All paired devices are equal peers. Remove disconnects an honest
+                            device next time it connects while keeping its local data — use Rotate
+                            Sync Key if a device was lost or stolen.
+                          </InfoTip>
+                        </div>
+
+                        {devices.length > 0 ? (
+                          <ul className="sync-devices" aria-label="Connected devices">
+                            {devices.map((device) => {
+                              const isCurrent = Boolean(device.isCurrent);
+                              const lastActive = formatRelativeTime(
+                                device.lastActiveAt || (isCurrent ? status.lastSyncedAt : null),
+                                renderNow,
+                              );
+                              const name = device.name || 'This device';
+                              const rowPresence = isCurrent
+                                ? presence
+                                : peerPresence(device.lastActiveAt, renderNow);
+                              return (
+                                <li
+                                  key={device.deviceId}
+                                  className="sync-device-row"
+                                  data-current={isCurrent ? 'true' : 'false'}
+                                >
+                                  <span className="sync-device-icon" aria-hidden="true">
+                                    <DeviceIcon platform={device.platform} />
+                                  </span>
+                                  <div className="sync-device-main">
+                                    <div className="sync-device-title-line">
+                                      <span className="sync-device-name">{name}</span>
+                                      {isCurrent ? (
+                                        <span className="sync-device-tag">(This device)</span>
+                                      ) : null}
+                                      <span
+                                        className="sync-device-presence"
+                                        data-state={rowPresence.key}
+                                      >
+                                        <span className="sync-presence-dot" aria-hidden="true" />
+                                        {rowPresence.word}
+                                      </span>
+                                    </div>
+                                    <p className="sync-device-meta">Last active: {lastActive}</p>
+                                    {isCurrent && renaming ? (
+                                      <form className="sync-rename-form" onSubmit={handleRenameSubmit}>
+                                        <label className="sync-label" htmlFor="sync-device-rename">
+                                          Device name
+                                        </label>
+                                        <div className="sync-rename-row">
+                                          <input
+                                            id="sync-device-rename"
+                                            ref={renameInputRef}
+                                            className="sync-input"
+                                            type="text"
+                                            value={renameValue}
+                                            maxLength={64}
+                                            autoComplete="off"
+                                            spellCheck={false}
+                                            onChange={(event) => {
+                                              setRenameValue(event.target.value);
+                                              if (renameError) setRenameError(null);
+                                            }}
+                                            onCompositionStart={() => {
+                                              renameComposingRef.current = true;
+                                            }}
+                                            onCompositionEnd={() => {
+                                              renameComposingRef.current = false;
+                                            }}
+                                            onKeyDown={handleRenameKeyDown}
+                                            aria-invalid={renameError ? 'true' : undefined}
+                                            aria-describedby={
+                                              renameError ? 'sync-rename-error' : undefined
+                                            }
+                                            disabled={busyAction === 'rename'}
+                                          />
+                                          <button
+                                            type="submit"
+                                            className="sync-btn sync-btn-primary sync-btn-sm motion-press"
+                                            disabled={busyAction !== null}
+                                          >
+                                            {busyAction === 'rename' ? 'Saving…' : 'Save'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="sync-btn sync-btn-sm motion-press"
+                                            onClick={() => closeRename()}
+                                            disabled={busyAction === 'rename'}
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                        {renameError ? (
+                                          <p
+                                            className="sync-inline-error"
+                                            id="sync-rename-error"
+                                            role="alert"
+                                          >
+                                            {renameError}
+                                          </p>
+                                        ) : null}
+                                      </form>
+                                    ) : null}
+                                  </div>
+                                  {isCurrent && !renaming ? (
                                     <button
-                                      type="submit"
-                                      className="sync-btn sync-btn-primary sync-btn-sm motion-press"
+                                      ref={renameButtonRef}
+                                      type="button"
+                                      className="sync-btn sync-btn-sm sync-row-action motion-press"
+                                      onClick={openRename}
                                       disabled={busyAction !== null}
                                     >
-                                      {busyAction === 'rename' ? 'Saving…' : 'Save'}
+                                      Rename
                                     </button>
+                                  ) : null}
+                                  {!isCurrent ? (
                                     <button
                                       type="button"
-                                      className="sync-btn sync-btn-sm motion-press"
-                                      onClick={() => closeRename()}
-                                      disabled={busyAction === 'rename'}
+                                      className="sync-btn sync-btn-sm sync-row-action motion-press"
+                                      aria-label={`Remove ${name}`}
+                                      onClick={() => {
+                                        setRemoveError(null);
+                                        setRemoveTarget(device);
+                                      }}
+                                      disabled={busyAction !== null}
                                     >
-                                      Cancel
+                                      Remove
                                     </button>
-                                  </div>
-                                  {renameError ? (
-                                    <p
-                                      className="sync-inline-error"
-                                      id="sync-rename-error"
-                                      role="alert"
-                                    >
-                                      {renameError}
-                                    </p>
                                   ) : null}
-                                </form>
-                              ) : null}
-                            </div>
-                            {isCurrent && !renaming ? (
-                              <button
-                                ref={renameButtonRef}
-                                type="button"
-                                className="sync-btn sync-btn-sm sync-rename-open motion-press"
-                                onClick={openRename}
-                                disabled={busyAction !== null}
-                              >
-                                Rename
-                              </button>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <p className="sync-hint">No paired devices reported yet.</p>
-                  )}
-                </section>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="sync-hint">No paired devices reported yet.</p>
+                        )}
+                      </section>
+                    </div>
+                  </TabsPanel>
 
-                <section className="sync-panel" aria-labelledby="sync-pair-device-title">
-                  <div className="sync-panel-head">
-                    <h2 className="sync-panel-title" id="sync-pair-device-title">
-                      <LinkIcon className="sync-title-icon" /> Pair another device &amp; recovery
-                      phrase
-                    </h2>
-                    <p className="sync-hint">
-                      Anyone with this link, QR code, or 24-word phrase can read and write your
-                      encrypted mailbox. Keep it private and avoid screenshots.
-                    </p>
-                  </div>
-                  <div className="sync-actions">
-                    <button
-                      type="button"
-                      className="sync-btn motion-press"
-                      onClick={() => void handleTogglePairing()}
-                      disabled={busyAction !== null}
-                      aria-expanded={pairingVisible}
-                    >
-                      {pairingVisible ? 'Hide pairing details' : 'Pair another device'}
-                    </button>
-                  </div>
+                  <TabsPanel className="sync-tabpanel" value="pair">
+                    {secretsLoading ? (
+                      <p className="sync-hint" role="status">
+                        Loading pairing details…
+                      </p>
+                    ) : null}
 
-                  {pairingVisible && secrets ? (
-                    <div className="sync-pair-body">
-                      <ol className="sync-paths">
-                        <li className="sync-path">
-                          <div className="sync-path-head">
-                            <span className="sync-path-num" aria-hidden="true">
-                              1
-                            </span>
-                            <h3 className="sync-path-title">
-                              Fastest: paste the link or scan the QR code
-                            </h3>
+                    {secretsError ? (
+                      <div className="sync-error-row" role="alert">
+                        <span>Could not load pairing details: {secretsError}</span>
+                        <button
+                          type="button"
+                          className="sync-btn sync-btn-sm motion-press"
+                          onClick={() => {
+                            setSecretsError(null);
+                            void loadSecrets();
+                          }}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {secrets ? (
+                      <div className="sync-pair-grid">
+                        <section className="sync-pair-pane" aria-labelledby="sync-pair-pane-title">
+                          <div className="sync-pane-head sync-pane-head-row">
+                            <h2 className="sync-pane-title" id="sync-pair-pane-title">
+                              <LinkIcon className="sync-title-icon" /> Pair another device
+                            </h2>
                           </div>
-                          <p className="sync-path-text">
-                            On your other device, copy the pairing link below and paste it straight
-                            into the browser address bar — or scan the QR code with your phone
-                            camera. PPBoard opens <code>/sync</code>, captures the key, strips it
-                            from the URL, and pairs automatically.
-                          </p>
-                          <div className="sync-pair-grid">
-                            <div className="sync-qr-col">
-                              <SyncQrCode value={shareUrl} />
-                              <p className="sync-qr-caption">
-                                Scan with your phone to pair
-                              </p>
-                            </div>
-                            <div className="sync-field">
-                              <label className="sync-label" htmlFor="sync-share-link">
-                                Pairing link
-                              </label>
+                          <div className="sync-qr-block">
+                            <SyncQrCode value={shareUrl} />
+                            <div className="sync-field sync-link-field">
+                              <div className="sync-label-row">
+                                <label className="sync-label" htmlFor="sync-share-link">
+                                  Pairing link
+                                </label>
+                                <InfoTip topic="pairing links">
+                                  The secret stays in the #sync= URL fragment (never sent over
+                                  HTTP) and is stripped immediately on load. For manual entry, open
+                                  Sync → Pair existing device → Pair &amp; restore.
+                                </InfoTip>
+                              </div>
                               <div className="sync-copy-row">
                                 <input
                                   id="sync-share-link"
@@ -1305,37 +1451,28 @@ export function SyncPage({
                                 />
                               </div>
                               <p className="sync-hint">
-                                The secret stays in the <code>#sync=</code> fragment (never sent
-                                over HTTP) and is stripped from the address bar immediately when
-                                opened.
+                                Scan with phone or paste straight into another browser&apos;s
+                                address bar.
                               </p>
                             </div>
                           </div>
-                        </li>
-                        <li className="sync-path">
-                          <div className="sync-path-head">
-                            <span className="sync-path-num" aria-hidden="true">
-                              2
-                            </span>
-                            <h3 className="sync-path-title">
-                              Manual: paste the link or restore from your phrase
-                            </h3>
+                        </section>
+
+                        <section
+                          className="sync-pair-pane"
+                          aria-labelledby="sync-recovery-pane-title"
+                        >
+                          <div className="sync-pane-head sync-pane-head-row">
+                            <h2 className="sync-pane-title" id="sync-recovery-pane-title">
+                              <KeyIcon className="sync-title-icon" /> 24-word recovery phrase
+                            </h2>
+                            <InfoTip topic="24-word recovery phrase">
+                              Encodes your random 256-bit Sync Key (2^256 possibilities). The
+                              BIP-39 word list is public, but your sequence of 24 words is unique
+                              and secret.
+                            </InfoTip>
                           </div>
-                          <p className="sync-path-text">
-                            On your other device, open{' '}
-                            <strong>Sync → Pair an existing device</strong>, paste the link or your
-                            24-word recovery phrase, and click <strong>Pair &amp; restore</strong>.
-                          </p>
-                        </li>
-                      </ol>
 
-                      <hr className="sync-divider" />
-
-                      <div className="sync-recovery">
-                        <div className="sync-recovery-head">
-                          <h3 className="sync-subhead">
-                            <KeyIcon className="sync-title-icon" /> 24-word recovery phrase
-                          </h3>
                           <div className="sync-actions">
                             <button
                               type="button"
@@ -1353,118 +1490,225 @@ export function SyncPage({
                               ariaLabel="Copy 24-word recovery phrase"
                             />
                           </div>
-                        </div>
-                        {phraseVisible ? (
-                          <div
-                            className="sync-phrase-box"
-                            data-testid="recovery-phrase"
-                            ref={phraseBoxRef}
-                          >
-                            {secrets.recoveryPhrase
-                              .trim()
-                              .split(/\s+/)
-                              .map((word, index, words) => (
-                                <Fragment key={`${index}-${word}`}>
-                                  <span className="sync-phrase-word">{word}</span>
-                                  {index < words.length - 1 ? ' ' : ''}
-                                </Fragment>
-                              ))}
+
+                          {phraseVisible ? (
+                            <div
+                              className="sync-phrase-box"
+                              data-testid="recovery-phrase"
+                              ref={phraseBoxRef}
+                            >
+                              {secrets.recoveryPhrase
+                                .trim()
+                                .split(/\s+/)
+                                .map((word, index, words) => (
+                                  <Fragment key={`${index}-${word}`}>
+                                    <span className="sync-phrase-word">{word}</span>
+                                    {index < words.length - 1 ? ' ' : ''}
+                                  </Fragment>
+                                ))}
+                            </div>
+                          ) : (
+                            <p className="sync-hint">
+                              Store this phrase offline. Anyone with it can read and write your
+                              synced data.
+                            </p>
+                          )}
+
+                          <div className="sync-warning-box" role="note">
+                            <AlertIcon className="sync-warning-icon" />
+                            <p>
+                              If you lose every paired device and this phrase, your backup cannot
+                              be recovered.
+                            </p>
                           </div>
-                        ) : null}
-                        <p className="sync-hint sync-bip39-note">
-                          <strong>
-                            Every mailbox generates its own random 256-bit Sync Key
-                          </strong>{' '}
-                          (one of 2^256 possibilities). The 24 words only encode your key with the
-                          public BIP-39 dictionary — the word list is public, but your sequence of
-                          24 words is unique and secret to you.
-                        </p>
+                        </section>
                       </div>
+                    ) : !secretsLoading && !secretsError ? (
+                      <p className="sync-hint">Pairing details are unavailable right now.</p>
+                    ) : null}
 
-                      <div className="sync-warning-box" role="note">
-                        <AlertIcon className="sync-warning-icon" />
-                        <p>
-                          <strong>Permanent loss warning:</strong> If you lose every paired device
-                          and lose this 24-word recovery phrase, your encrypted backup cannot be
-                          recovered by anyone. There is no password reset or support recovery.
-                        </p>
-                      </div>
+                    <footer className="sync-tab-footer">
+                      <IosStorageNote />
+                    </footer>
+                  </TabsPanel>
+
+                  <TabsPanel className="sync-tabpanel" value="manage">
+                    <div className="sync-manage-grid">
+                      <section className="sync-manage-pane" aria-labelledby="sync-controls-title">
+                        <h2 className="sync-pane-title" id="sync-controls-title">
+                          Sync controls
+                        </h2>
+                        <div className="sync-control-list">
+                          <div className="sync-control-row">
+                            <div className="sync-control-copy">
+                              <span className="sync-control-name">
+                                {status.enabled ? 'Pause sync' : 'Resume sync'}
+                              </span>
+                              <span className="sync-hint">
+                                {status.enabled
+                                  ? 'Stops network syncing while keeping local data and keys.'
+                                  : 'Reconnects and resumes syncing queued changes.'}
+                              </span>
+                            </div>
+                            {status.enabled ? (
+                              <button
+                                type="button"
+                                className="sync-btn sync-btn-sm motion-press"
+                                onClick={() => void handleDisable()}
+                                disabled={busyAction !== null}
+                              >
+                                Disable without wiping
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="sync-btn sync-btn-sm motion-press"
+                                onClick={() => void handleResume()}
+                                disabled={busyAction !== null}
+                              >
+                                Resume sync
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="sync-control-row">
+                            <div className="sync-control-copy">
+                              <span className="sync-control-name sync-label-row">
+                                <span>Rotate Sync Key</span>
+                                <InfoTip topic="rotating your Sync Key">
+                                  Creates a fresh 256-bit key and encrypted mailbox, uploads your
+                                  local data first, then deletes the old mailbox to lock out lost
+                                  or stolen devices.
+                                </InfoTip>
+                              </span>
+                              <span className="sync-hint">Lock out a lost or stolen device.</span>
+                            </div>
+                            <button
+                              type="button"
+                              className="sync-btn sync-btn-danger sync-btn-sm motion-press"
+                              onClick={() => {
+                                setRotateError(null);
+                                setRotateOpen(true);
+                              }}
+                              disabled={busyAction !== null}
+                            >
+                              Rotate Sync Key…
+                            </button>
+                          </div>
+
+                          <div className="sync-control-row">
+                            <div className="sync-control-copy">
+                              <span className="sync-control-name">Unlink or wipe</span>
+                              <span className="sync-hint">
+                                Disconnect this browser or permanently delete synced data.
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="sync-btn sync-btn-danger sync-btn-sm motion-press"
+                              onClick={() => setWipeOpen(true)}
+                              disabled={busyAction !== null}
+                            >
+                              Wipe / Unlink…
+                            </button>
+                          </div>
+                        </div>
+                      </section>
+
+                      <section className="sync-manage-pane" aria-labelledby="sync-tech-title">
+                        <h2 className="sync-pane-title" id="sync-tech-title">
+                          Technical details
+                        </h2>
+                        <dl className="sync-facts">
+                          <div className="sync-fact-row">
+                            <dt>Device ID</dt>
+                            <dd>
+                              <span title={status.deviceId ?? undefined}>
+                                {truncateId(status.deviceId)}
+                              </span>
+                            </dd>
+                          </div>
+                          <div className="sync-fact-row">
+                            <dt className="sync-label-row">
+                              <span>Encrypted mailbox ID</span>
+                              <InfoTip topic="encrypted mailbox ID">
+                                Opaque server-side Durable Object slot ID for self-hosted
+                                debugging. Never needed for pairing.
+                              </InfoTip>
+                            </dt>
+                            <dd className="sync-fact-mailbox">
+                              <span title={status.mailboxId ?? undefined}>
+                                {truncateId(status.mailboxId)}
+                              </span>
+                              {status.mailboxId ? (
+                                <CopyButton
+                                  text={status.mailboxId}
+                                  label="Copy"
+                                  ariaLabel="Copy mailbox ID"
+                                />
+                              ) : null}
+                            </dd>
+                          </div>
+                          <div className="sync-fact-row">
+                            <dt>Observed cursor</dt>
+                            <dd>{status.cursor}</dd>
+                          </div>
+                          <div className="sync-fact-row">
+                            <dt>Pending queue</dt>
+                            <dd>{status.pendingCount}</dd>
+                          </div>
+                        </dl>
+                      </section>
                     </div>
-                  ) : null}
-                </section>
-
-                <details className="sync-details">
-                  <summary className="sync-details-summary">
-                    <span className="sync-details-title">Technical details</span>
-                    <span className="sync-details-hint">IDs, cursor, and queue</span>
-                  </summary>
-                  <div className="sync-details-body">
-                    <p className="sync-hint">
-                      For debugging and self-hosted relay inspection — none of these are needed to
-                      pair a device.
-                    </p>
-                    <dl className="sync-facts">
-                      <div className="sync-fact-row">
-                        <dt>Device ID</dt>
-                        <dd>
-                          <span title={status.deviceId ?? undefined}>
-                            {truncateId(status.deviceId)}
-                          </span>
-                        </dd>
-                      </div>
-                      <div className="sync-fact-row sync-fact-row-note">
-                        <dt className="sync-fact-term">
-                          <span>Encrypted mailbox ID</span>
-                          <span className="sync-fact-note">
-                            Opaque server-side ID for your Cloudflare Durable Object storage slot —
-                            never needed for pairing, only for inspecting self-hosted storage.
-                          </span>
-                        </dt>
-                        <dd className="sync-fact-mailbox">
-                          <span className="sync-fact-id">
-                            <span title={status.mailboxId ?? undefined}>
-                              {truncateId(status.mailboxId)}
-                            </span>
-                            {status.mailboxId ? (
-                              <CopyButton
-                                text={status.mailboxId}
-                                label="Copy"
-                                ariaLabel="Copy mailbox ID"
-                              />
-                            ) : null}
-                          </span>
-                        </dd>
-                      </div>
-                      <div className="sync-fact-row">
-                        <dt>Observed cursor</dt>
-                        <dd>{status.cursor}</dd>
-                      </div>
-                      <div className="sync-fact-row">
-                        <dt>Pending queue</dt>
-                        <dd>{status.pendingCount}</dd>
-                      </div>
-                    </dl>
-                  </div>
-                </details>
+                  </TabsPanel>
+                </Tabs>
               </>
             ) : null}
           </>
         )}
-
-        <section className="sync-panel sync-panel-tip" aria-labelledby="sync-ios-title">
-          <div className="sync-panel-head">
-            <h2 className="sync-panel-title" id="sync-ios-title">
-              <DeviceIcon platform="mobile" className="sync-title-icon" /> iOS Safari storage tip
-            </h2>
-            <p className="sync-body">
-              On iPhone and iPad, Safari may evict regular browser tab storage after 7 days
-              without a visit. Use <strong>Share → Add to Home Screen</strong> to keep local
-              storage more durable, and keep your 24-word recovery phrase offline so you can
-              always restore from your encrypted backup.
-            </p>
-          </div>
-        </section>
       </main>
+
+      <SyncConfirmDialog
+        open={removeTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) {
+            setRemoveTarget(null);
+            setRemoveError(null);
+          }
+        }}
+        title={`Remove "${removeTarget?.name ?? 'device'}"?`}
+        description="This removes the device from your paired device list."
+        consequences={[
+          'Disconnects that browser next time it comes online.',
+          'Keeps its existing local schedule and notes untouched.',
+          'If the device was lost or stolen, use Rotate Sync Key instead.',
+        ]}
+        confirmLabel="Remove device"
+        busyLabel="Removing…"
+        busy={busyAction === 'remove'}
+        error={removeError}
+        onConfirm={() => void handleConfirmRemove()}
+      />
+
+      <SyncConfirmDialog
+        open={rotateOpen}
+        onOpenChange={(next) => {
+          setRotateOpen(next);
+          if (!next) setRotateError(null);
+        }}
+        title="Rotate Sync Key?"
+        description="This replaces your encryption key and encrypted mailbox."
+        consequences={[
+          'Generates a brand-new 256-bit Sync Key and encrypted mailbox.',
+          'Uploads your local data to the new mailbox first.',
+          'Deletes the old mailbox, immediately cutting off every other paired device until you re-pair them.',
+        ]}
+        confirmLabel="Rotate Sync Key"
+        busyLabel="Rotating…"
+        busy={busyAction === 'rotate'}
+        error={rotateError}
+        onConfirm={() => void handleConfirmRotate()}
+      />
 
       <WipeConfirmDialog
         open={wipeOpen}
