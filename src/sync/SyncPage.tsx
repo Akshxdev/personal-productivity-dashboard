@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { SyncSecretsExport, SyncStatusSnapshot } from '../../core/sync-types';
 import type { EngineWorkerPort } from '../api';
 import { wipeAll } from '../api';
@@ -35,6 +35,7 @@ import {
   ShieldIcon,
 } from './SyncIcons';
 import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing-link';
+import { revealRecoveryWords } from './motion';
 import { encodeQr, qrSvgPath } from './qr';
 import './SyncPage.css';
 
@@ -327,6 +328,9 @@ export function SyncPage({
   const [secrets, setSecrets] = useState<SyncSecretsExport | null>(initialSecrets);
   const [pairingVisible, setPairingVisible] = useState<boolean>(initialSecrets !== null);
   const [phraseVisible, setPhraseVisible] = useState<boolean>(initialPhraseVisible);
+  const phraseBoxRef = useRef<HTMLDivElement | null>(null);
+  const prevPhraseVisibleRef = useRef<boolean>(initialPhraseVisible);
+  const timestampRef = useRef<HTMLSpanElement | null>(null);
 
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
@@ -350,6 +354,13 @@ export function SyncPage({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const wasVisible = prevPhraseVisibleRef.current;
+    prevPhraseVisibleRef.current = phraseVisible;
+    if (!phraseVisible || wasVisible) return undefined;
+    return revealRecoveryWords(phraseBoxRef.current);
+  }, [phraseVisible]);
 
   useEffect(() => {
     if (renaming) {
@@ -938,7 +949,7 @@ export function SyncPage({
                     <p className="sync-graph-note">{graphSummary}</p>
                   </div>
                   <div className="sync-graph-plate">
-                    <SyncGraph status={status} />
+                    <SyncGraph status={status} timestampRef={timestampRef} />
                   </div>
                 </section>
 
@@ -965,7 +976,7 @@ export function SyncPage({
                     </p>
                   ) : null}
                   <div className="sync-status-meta">
-                    <span className="sync-meta-item">
+                    <span className="sync-meta-item sync-last-synced" ref={timestampRef}>
                       Last synced <strong>{lastSyncedRelative}</strong>
                     </span>
                     <span className="sync-presence" data-state={presence.key}>
@@ -1340,8 +1351,20 @@ export function SyncPage({
                           </div>
                         </div>
                         {phraseVisible ? (
-                          <div className="sync-phrase-box" data-testid="recovery-phrase">
-                            {secrets.recoveryPhrase}
+                          <div
+                            className="sync-phrase-box"
+                            data-testid="recovery-phrase"
+                            ref={phraseBoxRef}
+                          >
+                            {secrets.recoveryPhrase
+                              .trim()
+                              .split(/\s+/)
+                              .map((word, index, words) => (
+                                <Fragment key={`${index}-${word}`}>
+                                  <span className="sync-phrase-word">{word}</span>
+                                  {index < words.length - 1 ? ' ' : ''}
+                                </Fragment>
+                              ))}
                           </div>
                         ) : null}
                         <p className="sync-hint sync-bip39-note">

@@ -141,6 +141,7 @@
   font-weight: 600;
   line-height: var(--ui-leading-tight);
   color: var(--ui-ink);
+  text-wrap: balance;
 }
 
 .sync-subtitle {
@@ -149,6 +150,7 @@
   font-size: var(--ui-text-md);
   line-height: var(--ui-leading-reading);
   max-inline-size: var(--ui-measure);
+  text-wrap: pretty;
 }
 
 /* ---------- panels ---------- */
@@ -510,6 +512,9 @@
   color: var(--ui-muted);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-body);
+  max-inline-size: var(--ui-measure);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .sync-graph-plate {
@@ -540,6 +545,7 @@
   block-size: auto;
   max-inline-size: 100%;
   font-family: var(--ui-sans);
+  pointer-events: none;
 }
 
 .sync-graph-edge {
@@ -548,13 +554,23 @@
   vector-effect: non-scaling-stroke;
 }
 
+.sync-graph-node-body {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 .sync-graph-node-box {
   fill: var(--ui-raised);
   stroke: var(--ui-line-strong);
   stroke-width: 1;
 }
 
-.sync-graph-node-current .sync-graph-node-box {
+.sync-graph-node-current .sync-graph-node-body {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.sync-graph-node-box {
   fill: var(--ui-panel);
   stroke: var(--ui-line-strong);
 }
@@ -581,6 +597,14 @@
 
 .sync-graph-node-state {
   fill: var(--ui-muted);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.sync-graph-packet {
+  fill: var(--ui-accent);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sync-graph-hub-ring {
@@ -588,6 +612,8 @@
   stroke: var(--ui-line-strong);
   stroke-width: 1;
   stroke-dasharray: 2 4;
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
 .sync-graph-hub-core {
@@ -1076,9 +1102,19 @@
   color: var(--ui-ink);
   font-family: var(--ui-mono);
   font-size: var(--ui-text-sm);
-  line-height: var(--ui-leading-reading);
+  line-height: 1.9;
   overflow-wrap: anywhere;
   user-select: all;
+}
+
+.sync-phrase-word {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  line-height: 1.35;
+  vertical-align: baseline;
 }
 
 .sync-bip39-note {

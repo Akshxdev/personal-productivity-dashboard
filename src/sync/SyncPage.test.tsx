@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -26,7 +29,19 @@ import {
   resetCopyAnnouncer,
 } from './CopyButton';
 import { SyncGraph, buildGraphModel, connectedDevices } from './SyncGraph';
+import {
+  animatePairHandshake,
+  playSyncedSettle,
+  prefersReducedMotion,
+  revealRecoveryWords,
+  startSyncPulse,
+} from './motion';
 import type { EngineWorkerPort } from '../api';
+
+function recoveryPhraseText(html: string): string {
+  const match = /data-testid="recovery-phrase"[^>]*>([\s\S]*?)<\/div>/.exec(html);
+  return (match?.[1] ?? '').replace(/<[^>]+>/g, '');
+}
 
 const PAIRED_STATUS: SyncStatusSnapshot = {
   state: 'synced',
@@ -121,7 +136,8 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('Pairing link');
     expect(html).not.toContain('One-time pairing link');
     expect(html).toContain('data-testid="recovery-phrase"');
-    expect(html).toContain(SECRETS.recoveryPhrase);
+    expect(html.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(html)).toBe(SECRETS.recoveryPhrase);
     expect(html).toContain('Permanent loss warning');
     expect(html).toContain('cannot be recovered by anyone');
   });
@@ -427,6 +443,79 @@ describe('SyncGraph topology and semantic hooks', () => {
   });
 });
 
+describe('sync motion helpers and animejs-only boundary', () => {
+  it('keeps the 24-word recovery phrase exactly space-separated with data-testid', () => {
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        initialPhraseVisible
+      />,
+    );
+    expect(html).toContain('data-testid="recovery-phrase"');
+    expect(html.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(html)).toBe(SECRETS.recoveryPhrase);
+    expect(SECRETS.recoveryPhrase.split(' ')).toHaveLength(24);
+  });
+
+  it('renders packet markers hidden by default inside the aria-hidden SVG', () => {
+    const html = renderToStaticMarkup(<SyncGraph status={MULTI_DEVICE_STATUS} />);
+    expect(html.match(/class="sync-graph-packet"/g)).toHaveLength(7);
+    expect(html).toContain(
+      'class="sync-graph-packet" data-sync-packet="device_0123456789abcdef"',
+    );
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it('returns idempotent no-op cleanups without a browser DOM', () => {
+    const cleanups = [
+      animatePairHandshake(null, ['peer_1_0123456789abcdef']),
+      animatePairHandshake(undefined, []),
+      startSyncPulse(null, 'device_0123456789abcdef'),
+      startSyncPulse(undefined, null),
+      playSyncedSettle(null, null),
+      playSyncedSettle(undefined, undefined),
+      revealRecoveryWords(null),
+      revealRecoveryWords(undefined),
+    ];
+    for (const cleanup of cleanups) {
+      expect(typeof cleanup).toBe('function');
+      expect(() => cleanup()).not.toThrow();
+      expect(() => cleanup()).not.toThrow();
+    }
+  });
+
+  it('reads prefers-reduced-motion and tolerates missing matchMedia', () => {
+    try {
+      expect(prefersReducedMotion()).toBe(false);
+
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+      expect(prefersReducedMotion()).toBe(true);
+
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+      expect(prefersReducedMotion()).toBe(false);
+
+      vi.stubGlobal('window', {});
+      expect(prefersReducedMotion()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never imports gsap or @gsap/react under src/sync', () => {
+    const dir = fileURLToPath(new URL('.', import.meta.url));
+    const files = readdirSync(dir).filter((name) => /\.(ts|tsx)$/.test(name));
+    const gsapImport = /(?:from\s+|import\s*\(\s*)['"](?:gsap|@gsap\/react)['"]/;
+    const offenders = files.filter((name) =>
+      gsapImport.test(readFileSync(join(dir, name), 'utf8')),
+    );
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('plain-English status helpers', () => {
   const now = Date.parse('2026-12-23T12:00:00.000Z');
 
@@ -677,7 +766,8 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     );
     expect(revealed).toContain('Hide recovery phrase');
     expect(revealed).toContain('data-testid="recovery-phrase"');
-    expect(revealed).toContain(SECRETS.recoveryPhrase);
+    expect(revealed.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(revealed)).toBe(SECRETS.recoveryPhrase);
   });
 
   it('covers syncing, idle paused/ready, and error status states truthfully', () => {
