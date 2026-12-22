@@ -951,7 +951,7 @@ export function rebuildIdeas(db) {
             'idea_tags_changed',
             'idea_reordered'
           )
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all();
 
@@ -992,7 +992,26 @@ export function rebuildIdeas(db) {
       if (type === 'idea_reordered') {
         const order = validateReorder(payload);
         if (!order.ok) continue;
-        order.value.forEach((id, index) => updateOrder.run(index, at, id));
+        const existingRows = db
+          .prepare('SELECT id FROM ideas ORDER BY created_at, id')
+          .all()
+          .map((row) => String(row.id));
+        const existingSet = new Set(existingRows);
+        /** @type {string[]} */
+        const ordered = [];
+        const seen = new Set();
+        for (const id of order.value) {
+          if (existingSet.has(id) && !seen.has(id)) {
+            ordered.push(id);
+            seen.add(id);
+          }
+        }
+        // Any ideas created concurrently offline and absent from this snapshot
+        // append deterministically at the end sorted by (created_at, id).
+        for (const id of existingRows) {
+          if (!seen.has(id)) ordered.push(id);
+        }
+        ordered.forEach((id, index) => updateOrder.run(index, at, id));
         replayed += 1;
         continue;
       }
@@ -1007,7 +1026,7 @@ export function rebuildIdeas(db) {
         if (!body.ok) continue;
 
         db.prepare(
-          `INSERT OR REPLACE INTO ideas
+          `INSERT OR IGNORE INTO ideas
              (id, title, body, status, action_taken, q_order, tags, drop_reason,
               created_at, updated_at, dropped_at)
            VALUES (?, ?, ?, 'open', '', ?, '[]', NULL, ?, ?, NULL)`,

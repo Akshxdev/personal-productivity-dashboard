@@ -106,32 +106,38 @@ describe('explicit Off days are event-sourced and reversible', () => {
     expect(events(database, 'day_unmarked_off')).toHaveLength(1);
   });
 
-  it('lets the latest event by (at, rowid) win when timestamps tie', () => {
+  it('lets the latest event by (hlc/at, id) win when timestamps tie', () => {
     const database = freshDb();
     const stamp = NOW.toISOString();
+    const insert = database.prepare(
+      'INSERT INTO events (id, at, day, type, payload) VALUES (?, ?, ?, ?, ?)',
+    );
 
-    appendEvent(database, {
-      at: stamp,
-      day: DAY,
-      type: 'day_marked_off',
-      payload: { day: DAY },
-    });
+    insert.run(
+      '01900000-0000-7000-8000-000000000001',
+      stamp,
+      DAY,
+      'day_marked_off',
+      JSON.stringify({ day: DAY }),
+    );
     expect(isDayMarkedOff(database, DAY)).toBe(true);
 
-    appendEvent(database, {
-      at: stamp,
-      day: DAY,
-      type: 'day_unmarked_off',
-      payload: { day: DAY },
-    });
+    insert.run(
+      '01900000-0000-7000-8000-000000000002',
+      stamp,
+      DAY,
+      'day_unmarked_off',
+      JSON.stringify({ day: DAY }),
+    );
     expect(isDayMarkedOff(database, DAY)).toBe(false);
 
-    appendEvent(database, {
-      at: stamp,
-      day: DAY,
-      type: 'day_marked_off',
-      payload: { day: DAY },
-    });
+    insert.run(
+      '01900000-0000-7000-8000-000000000003',
+      stamp,
+      DAY,
+      'day_marked_off',
+      JSON.stringify({ day: DAY }),
+    );
     expect(isDayMarkedOff(database, DAY)).toBe(true);
 
     const other = addDays(DAY, 1);

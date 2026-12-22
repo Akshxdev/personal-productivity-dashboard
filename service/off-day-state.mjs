@@ -3,7 +3,7 @@ import { isDayKey } from './day.mjs';
 /**
  * The read side of explicit Off days. An Off day is a fact in the event log,
  * never a mutable flag: `day_marked_off` marks it and `day_unmarked_off`
- * resumes it. The newest event by `(at, rowid)` wins, exactly as every other
+ * resumes it. The newest event by `(hlc/at, id)` wins, exactly as every other
  * derived fact in the system reads the log.
  *
  * This small module holds only the event reads and the refusal sentence every
@@ -48,7 +48,7 @@ export function isDayMarkedOff(db, dayKey) {
       `SELECT type
          FROM events
         WHERE day = ? AND type IN (?, ?)
-        ORDER BY at, rowid`,
+        ORDER BY COALESCE(hlc, at), id`,
     )
     .all(dayKey, DAY_MARKED_OFF, DAY_UNMARKED_OFF);
 
@@ -61,7 +61,7 @@ export function isDayMarkedOff(db, dayKey) {
 
 /**
  * Every day in `[fromDay, toDay]` whose latest Off-day fact marks it Off.
- * Ordered replay by `(at, rowid)` gives the same answer on every SQLite
+ * Ordered replay by `(hlc/at, id)` gives the same answer on every SQLite
  * driver, and a later resume removes the day from the set.
  *
  * @param {import('node:sqlite').DatabaseSync} db
@@ -79,7 +79,7 @@ export function markedOffDays(db, fromDay, toDay) {
       `SELECT day, type
          FROM events
         WHERE day >= ? AND day <= ? AND type IN (?, ?)
-        ORDER BY at, rowid`,
+        ORDER BY COALESCE(hlc, at), id`,
     )
     .all(fromDay, toDay, DAY_MARKED_OFF, DAY_UNMARKED_OFF);
 

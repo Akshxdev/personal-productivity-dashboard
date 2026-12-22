@@ -184,7 +184,7 @@ function findUrgentByKey(db, interruptId) {
          FROM events
         WHERE type = 'block_created'
           AND payload LIKE '%"interruptId"%'
-        ORDER BY rowid DESC`,
+        ORDER BY COALESCE(hlc, at) DESC, id DESC`,
     )
     .all();
 

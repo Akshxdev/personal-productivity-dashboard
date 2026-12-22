@@ -639,7 +639,7 @@ export function restoreBlock(db, id, now = new Date()) {
     .prepare(
       `SELECT day, type, payload FROM events
         WHERE type IN ('block_removed', 'block_restored')
-        ORDER BY at, rowid`,
+        ORDER BY COALESCE(hlc, at), id`,
     )
     .all();
 
@@ -761,7 +761,7 @@ export function rebuildDay(db, dayKey) {
         `SELECT day, type, payload
            FROM events
           WHERE day = ?
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all(day);
 

@@ -1,3 +1,9 @@
+import {
+  checkboxKey as sharedCheckboxKey,
+  normalizeCheckLabel as sharedNormalizeCheckLabel,
+  setCheckboxInText as sharedSetCheckboxInText,
+} from '../service/note-markdown.mjs';
+
 /**
  * The note grammar (ADR 0003): a note is markdown text rendered by a small
  * renderer, not a rich-text document. This module is pure — the same functions
@@ -69,17 +75,7 @@ export function safeHref(raw: string): string | null {
 
 /** Collapse a label the way the tick key does, so whitespace edits keep a tick. */
 export function normalizeCheckLabel(label: string): string {
-  return label.trim().replace(/\s+/g, ' ');
-}
-
-/** FNV-1a, base 36. Short, stable, and no dependency needed for a local key. */
-function hashLabel(value: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(36);
+  return sharedNormalizeCheckLabel(label);
 }
 
 /**
@@ -90,11 +86,8 @@ function hashLabel(value: string): string {
  * elsewhere in the text.
  */
 export function checkboxKey(label: string, occurrence: number): string {
-  const count = Number.isInteger(occurrence) && occurrence > 0 ? occurrence : 0;
-  return `${hashLabel(normalizeCheckLabel(label))}-${count}`;
+  return sharedCheckboxKey(label, occurrence);
 }
-
-const CHECKBOX_LINE = /^(\s*[-*]\s+\[)([ xX])(\]\s*)(.*)$/;
 
 /**
  * Flip one checkbox line in the text itself.
@@ -106,28 +99,7 @@ const CHECKBOX_LINE = /^(\s*[-*]\s+\[)([ xX])(\]\s*)(.*)$/;
  * same line. A key that is not in the text changes nothing.
  */
 export function setCheckboxInText(markdown: string, key: string, checked: boolean): string {
-  if (typeof markdown !== 'string' || markdown.length === 0) return markdown;
-
-  const lines = markdown.split('\n');
-  const occurrences = new Map<string, number>();
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    const match = CHECKBOX_LINE.exec(line);
-    if (!match) continue;
-
-    const label = (match[4] ?? '').trim();
-    const normalized = normalizeCheckLabel(label);
-    const occurrence = occurrences.get(normalized) ?? 0;
-    occurrences.set(normalized, occurrence + 1);
-    if (checkboxKey(label, occurrence) !== key) continue;
-
-    const mark = checked ? 'x' : ' ';
-    lines[index] = `${match[1] ?? ''}${mark}${match[3] ?? ''}${match[4] ?? ''}`;
-    return lines.join('\n');
-  }
-
-  return markdown;
+  return sharedSetCheckboxInText(markdown, key, checked);
 }
 
 /**

@@ -26,7 +26,7 @@ export {
 
 /**
  * Off days are explicit, reversible facts in the event log. A day is Off
- * exactly when its newest `(at, rowid)` Off-day event is `day_marked_off`;
+ * exactly when its newest `(hlc/at, id)` Off-day event is `day_marked_off`;
  * `day_unmarked_off` resumes it. There is no projection table to rebuild: the
  * events are the state, so a replay always restores the exact answer.
  *

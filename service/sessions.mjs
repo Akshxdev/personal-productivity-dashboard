@@ -399,18 +399,157 @@ export function stopSession(db, blockId, now = new Date()) {
 }
 
 /**
+ * Pair `session_started` and `session_stopped` events in memory so overlapping
+ * completed sessions from offline devices never erase each other through the
+ * `one_open_session` unique index (ADR 0010).
+ *
+ * When two or more sessions remain genuinely open (no matching
+ * `session_stopped`), the most recently started session stays open and each
+ * earlier open session is auto-closed at the winning session's `started_at`.
+ *
+ * @param {Array<{ id?: unknown, at?: unknown, hlc?: unknown, day: unknown, type: unknown, payload: unknown }>} events
+ * @returns {{
+ *   sessions: Array<{ id: string, blockId: string, day: string, startedAt: string, stoppedAt: string | null }>,
+ *   autoClosed: Array<{
+ *     sessionId: string,
+ *     blockId: string,
+ *     day: string,
+ *     startedAt: string,
+ *     closedAt: string,
+ *     supersededBySessionId: string,
+ *     supersededByBlockId: string,
+ *   }>,
+ * }}
+ */
+function pairSessions(events) {
+  /** @type {Map<string, { id: string, blockId: string, day: string, startedAt: string, stoppedAt: string | null, startMs: number, eventOrder: string, eventId: string }>} */
+  const byId = new Map();
+
+  for (const event of events) {
+    const type = String(event.type);
+    const eventDay = String(event.day);
+    /** @type {Record<string, unknown>} */
+    let payload;
+    try {
+      payload = JSON.parse(String(event.payload));
+    } catch {
+      // A malformed event cannot be replayed; the rest of the log still can.
+      continue;
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+
+    const sessionId = payload.sessionId;
+    const blockId = payload.blockId;
+    if (typeof sessionId !== 'string' || typeof blockId !== 'string') continue;
+    // The row's day comes from the event row, never from the payload.
+    if (!isDayKey(eventDay)) continue;
+
+    if (type === 'session_started') {
+      const startedAt = payload.startedAt;
+      if (typeof startedAt !== 'string') continue;
+      const startMs = Date.parse(startedAt);
+      if (!Number.isFinite(startMs)) continue;
+      if (byId.has(sessionId)) continue;
+      byId.set(sessionId, {
+        id: sessionId,
+        blockId,
+        day: eventDay,
+        startedAt,
+        stoppedAt: null,
+        startMs,
+        eventOrder: typeof event.hlc === 'string' && event.hlc.length > 0
+          ? event.hlc
+          : String(event.at ?? startedAt),
+        eventId: String(event.id ?? sessionId),
+      });
+      continue;
+    }
+
+    const stoppedAt = payload.stoppedAt;
+    if (typeof stoppedAt !== 'string' || !Number.isFinite(Date.parse(stoppedAt))) continue;
+    const existing = byId.get(sessionId);
+    if (!existing || existing.stoppedAt !== null) continue;
+    existing.stoppedAt = stoppedAt;
+  }
+
+  const openSessions = [...byId.values()]
+    .filter((session) => session.stoppedAt === null)
+    .sort((left, right) => {
+      if (left.startMs !== right.startMs) return left.startMs - right.startMs;
+      if (left.eventOrder !== right.eventOrder) {
+        return left.eventOrder < right.eventOrder ? -1 : 1;
+      }
+      if (left.id === right.id) return 0;
+      return left.id < right.id ? -1 : 1;
+    });
+
+  /** @type {Array<{ sessionId: string, blockId: string, day: string, startedAt: string, closedAt: string, supersededBySessionId: string, supersededByBlockId: string }>} */
+  const autoClosed = [];
+  if (openSessions.length > 1) {
+    const winner = openSessions[openSessions.length - 1];
+    for (let index = 0; index < openSessions.length - 1; index += 1) {
+      const earlier = openSessions[index];
+      if (!earlier || !winner) continue;
+      earlier.stoppedAt = winner.startedAt;
+      autoClosed.push({
+        sessionId: earlier.id,
+        blockId: earlier.blockId,
+        day: earlier.day,
+        startedAt: earlier.startedAt,
+        closedAt: winner.startedAt,
+        supersededBySessionId: winner.id,
+        supersededByBlockId: winner.blockId,
+      });
+    }
+  }
+
+  const sessions = [...byId.values()].map((session) => ({
+    id: session.id,
+    blockId: session.blockId,
+    day: session.day,
+    startedAt: session.startedAt,
+    stoppedAt: session.stoppedAt,
+  }));
+
+  return { sessions, autoClosed };
+}
+
+/**
+ * Inspect the event log for genuinely concurrent open sessions that
+ * `rebuildSessions` auto-closes to satisfy `one_open_session` (ADR 0010).
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @param {string} [dayKey]
+ */
+export function findAutoClosedSessions(db, dayKey) {
+  const events = db
+    .prepare(
+      `SELECT id, at, hlc, day, type, payload
+         FROM events
+        WHERE type IN ('session_started', 'session_stopped')
+        ORDER BY COALESCE(hlc, at), id`,
+    )
+    .all();
+  const { autoClosed } = pairSessions(events);
+  if (typeof dayKey === 'string') {
+    return autoClosed.filter((entry) => entry.day === dayKey);
+  }
+  return autoClosed;
+}
+
+/**
  * Rebuild the whole sessions projection from the event log alone. The
  * projection is a cache (ADR 0001): emptying it and calling this must produce
  * the same rows — the stopped ones and the open one — so a corrupted view is a
  * rebuild rather than a loss.
  *
- * `session_started` opens a row with the day the event states, which is the day
- * the session belongs to. `session_stopped` closes the row with its own
- * timestamp. An event that names no session, or names one that was never
- * started, cannot be replayed and is skipped; the rest of the log still can.
+ * Pairs `session_started` and `session_stopped` in memory before writing so
+ * overlapping completed sessions preserve all worked minutes, and when two
+ * sessions are genuinely open concurrently keeps the most recently started
+ * active while closing the earlier one at that instant.
  *
  * @param {import('node:sqlite').DatabaseSync} db
- * @returns {{ ok: true, value: number }}
+ * @returns {{ ok: true, value: number, autoClosed: ReturnType<typeof findAutoClosedSessions> }}
  */
 export function rebuildSessions(db) {
   return transact(db, () => {
@@ -418,58 +557,27 @@ export function rebuildSessions(db) {
 
     const events = db
       .prepare(
-        `SELECT day, type, payload
+        `SELECT id, at, hlc, day, type, payload
            FROM events
           WHERE type IN ('session_started', 'session_stopped')
-          ORDER BY at, rowid`,
+          ORDER BY COALESCE(hlc, at), id`,
       )
       .all();
 
-    const open = db.prepare(
-      `INSERT OR REPLACE INTO sessions (id, block_id, day, started_at, stopped_at)
-       VALUES (?, ?, ?, ?, NULL)`,
-    );
-    const close = db.prepare(
-      'UPDATE sessions SET stopped_at = ? WHERE id = ? AND stopped_at IS NULL',
+    const { sessions, autoClosed } = pairSessions(events);
+
+    const insert = db.prepare(
+      `INSERT INTO sessions (id, block_id, day, started_at, stopped_at)
+       VALUES (?, ?, ?, ?, ?)`,
     );
 
     let replayed = 0;
-
-    for (const event of events) {
-      const type = String(event.type);
-      const eventDay = String(event.day);
-      /** @type {Record<string, unknown>} */
-      let payload;
-      try {
-        payload = JSON.parse(String(event.payload));
-      } catch {
-        // A malformed event cannot be replayed; the rest of the log still can.
-        continue;
-      }
-      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
-
-      const sessionId = payload.sessionId;
-      const blockId = payload.blockId;
-      if (typeof sessionId !== 'string' || typeof blockId !== 'string') continue;
-      // The row's day comes from the event row, never from the payload.
-      if (!isDayKey(eventDay)) continue;
-
-      if (type === 'session_started') {
-        const startedAt = payload.startedAt;
-        if (typeof startedAt !== 'string') continue;
-        // The log orders by `at`, but the row states the moment itself.
-        if (!Number.isFinite(Date.parse(startedAt))) continue;
-        open.run(sessionId, blockId, eventDay, startedAt);
-        replayed += 1;
-        continue;
-      }
-
-      const stoppedAt = payload.stoppedAt;
-      if (typeof stoppedAt !== 'string' || !Number.isFinite(Date.parse(stoppedAt))) continue;
-      const result = close.run(stoppedAt, sessionId);
-      if (Number(result.changes) > 0) replayed += 1;
+    for (const session of sessions) {
+      insert.run(session.id, session.blockId, session.day, session.startedAt, session.stoppedAt);
+      replayed += 1;
+      if (session.stoppedAt !== null) replayed += 1;
     }
 
-    return { ok: /** @type {true} */ (true), value: replayed };
+    return { ok: /** @type {true} */ (true), value: replayed, autoClosed };
   });
 }

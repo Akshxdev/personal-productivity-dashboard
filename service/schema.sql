@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS events (
   -- Unused. An annotation is its own `event_annotated` event (ADR 0001), not
   -- a column written on the row it describes: a row in this table is immutable
   -- once appended. The column is kept so older databases need no migration.
-  annotation TEXT
+  annotation TEXT,
+  -- Optional canonical HLC timestamp (ADR 0010). Nullable for legacy events
+  -- and direct single-device service writes; replay sorts by COALESCE(hlc, at), id.
+  hlc TEXT
 );
 
 CREATE INDEX IF NOT EXISTS events_day_at ON events (day, at);
