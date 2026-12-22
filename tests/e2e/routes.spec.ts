@@ -163,7 +163,7 @@ test.describe('landing, manual and dashboard routes', () => {
       await page.locator('.shell-sync-trigger').click();
       await expect(page).toHaveURL(/\/sync$/);
       await expect(page.locator('.sync-page')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Sync & encrypted backup' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: 'Sync' })).toBeVisible();
 
       await page.goto('/?landing=1');
       await expect(page.locator('.landing')).toBeVisible();

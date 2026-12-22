@@ -251,6 +251,10 @@
 
 .sync-error-line,
 .sync-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2) var(--ui-space-3);
   margin: 0;
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-warn);
@@ -263,11 +267,7 @@
 }
 
 .sync-error-row {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-2) var(--ui-space-3);
 }
 
 .sync-success-line {
@@ -1189,6 +1189,13 @@
   line-height: var(--ui-leading-tight);
 }
 
+.sync-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
 .sync-facts {
   display: flex;
   flex-direction: column;
@@ -1307,7 +1314,7 @@
 
 .sync-copy-tip {
   display: inline-block;
-  min-inline-size: 5ch;
+  min-inline-size: 11ch;
   opacity: 0;
   transition: opacity var(--ui-motion-fast) var(--ui-ease-out);
   color: var(--ui-action);

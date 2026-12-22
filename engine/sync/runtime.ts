@@ -649,7 +649,7 @@ export class SyncRuntime {
   }
 
   private scheduleReconnect(): void {
-    if (!this.canRunNetwork() || !this.online) return
+    if (this.controlInProgress || !this.canRunNetwork() || !this.online) return
     if (this.reconnectTimer !== null) return
     const delay = Math.min(
       this.maxBackoffMs,
@@ -658,13 +658,13 @@ export class SyncRuntime {
     this.reconnectAttempt += 1
     this.reconnectTimer = this.setTimeoutFn(() => {
       this.reconnectTimer = null
-      if (!this.canRunNetwork() || !this.online) return
+      if (this.controlInProgress || !this.canRunNetwork() || !this.online) return
       this.connectWebSocket()
     }, delay)
   }
 
   private scheduleRetry(overrideMs?: number): void {
-    if (!this.canRunNetwork() || !this.online) return
+    if (this.controlInProgress || !this.canRunNetwork() || !this.online) return
     if (this.retryTimer !== null) return
     const delay =
       overrideMs !== undefined
@@ -676,16 +676,19 @@ export class SyncRuntime {
     this.retryAttempt += 1
     this.retryTimer = this.setTimeoutFn(() => {
       this.retryTimer = null
-      if (!this.canRunNetwork() || !this.online) return
+      if (this.controlInProgress || !this.canRunNetwork() || !this.online) return
       void this.syncNow().catch(() => undefined)
     }, delay)
   }
 
-  private connectWebSocket(): void {
-    if (!this.canRunNetwork() || !this.online || !this.keys) return
+  private connectWebSocket(allowDuringControl = false): void {
+    if ((!allowDuringControl && this.controlInProgress) || !this.canRunNetwork() || !this.online || !this.keys) {
+      return
+    }
     if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return
 
-    const url = buildWebSocketUrl(this.relayBaseUrl, this.keys.mailboxId)
+    const mailboxId = this.keys.mailboxId
+    const url = buildWebSocketUrl(this.relayBaseUrl, mailboxId)
     if (!url) return
 
     let socket: SyncWebSocketLike
@@ -697,12 +700,12 @@ export class SyncRuntime {
     }
 
     const onOpen = (): void => {
-      if (this.ws !== socket) return
+      if (this.ws !== socket || this.keys?.mailboxId !== mailboxId) return
       this.reconnectAttempt = 0
     }
 
     const onMessage = (event: { data: unknown }): void => {
-      if (this.ws !== socket) return
+      if (this.ws !== socket || this.keys?.mailboxId !== mailboxId) return
       if (typeof event.data !== 'string') return
       let parsed: unknown
       try {
@@ -730,7 +733,7 @@ export class SyncRuntime {
     const onClose = (): void => {
       if (this.ws !== socket) return
       this.closeWebSocket()
-      if (this.canRunNetwork() && this.online) {
+      if (this.keys?.mailboxId === mailboxId && !this.controlInProgress && this.canRunNetwork() && this.online) {
         this.scheduleReconnect()
       }
     }
@@ -914,7 +917,7 @@ export class SyncRuntime {
   }
 
   async setVisibility(visible: boolean): Promise<SyncStatusSnapshot> {
-    if (visible && this.canRunNetwork()) {
+    if (visible && !this.controlInProgress && this.canRunNetwork()) {
       this.connectWebSocket()
       return this.syncNow()
     }
@@ -934,7 +937,7 @@ export class SyncRuntime {
     this.offlineError = false
     this.reconnectAttempt = 0
     this.retryAttempt = 0
-    if (this.canRunNetwork()) {
+    if (!this.controlInProgress && this.canRunNetwork()) {
       this.connectWebSocket()
       return this.syncNow()
     }
@@ -1358,12 +1361,18 @@ export class SyncRuntime {
   private async resumeControlNetwork(epoch: number): Promise<void> {
     if (epoch !== this.lifecycleEpoch) return
     if (!this.canRunNetwork()) return
-    if (this.online) this.connectWebSocket()
+    if (this.online) this.connectWebSocket(true)
     await this.refreshPendingCount(epoch).catch(() => undefined)
     if (epoch !== this.lifecycleEpoch) return
     this.emit(true)
     if (this.state.pendingCount > 0 || this.state.inFlightChunk !== null) {
-      this.scheduleRetry()
+      const wasControl = this.controlInProgress
+      this.controlInProgress = false
+      try {
+        this.scheduleRetry()
+      } finally {
+        this.controlInProgress = wasControl
+      }
     }
   }
 
@@ -1531,7 +1540,7 @@ export class SyncRuntime {
       await this.refreshPendingCount(epoch).catch(() => undefined)
       if (epoch === this.lifecycleEpoch) {
         if (this.canRunNetwork() && this.online) {
-          this.connectWebSocket()
+          this.connectWebSocket(true)
         }
         this.emit(true)
       }
@@ -1759,6 +1768,7 @@ export class SyncRuntime {
         throw new Error('Sync state changed during key rotation')
       }
 
+      this.closeWebSocket()
       this.engine.setDeviceId(deviceId)
       this.keys = keys
       this.syncedIdSet.clear()
@@ -1783,7 +1793,7 @@ export class SyncRuntime {
 
       const oldMailboxDeleted = await this.deleteRelayMailbox(oldKeys)
       if (epoch === this.lifecycleEpoch) {
-        if (this.canRunNetwork() && this.online) this.connectWebSocket()
+        if (this.canRunNetwork() && this.online) this.connectWebSocket(true)
         this.emit(true)
       }
       return {

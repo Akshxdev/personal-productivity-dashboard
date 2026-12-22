@@ -349,6 +349,9 @@ export function SyncPage({
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
   const [rotateError, setRotateError] = useState<string | null>(null);
+  const [unlinkOpen, setUnlinkOpen] = useState(false);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
+  const [pairError, setPairError] = useState<string | null>(null);
 
   const [wipeOpen, setWipeOpen] = useState(false);
   const [wipeBusy, setWipeBusy] = useState(false);
@@ -444,10 +447,14 @@ export function SyncPage({
       if (!mountedRef.current) return;
       setStatus(next);
       if (!next.paired) {
+        secretsRequestIdRef.current += 1;
+        setSecretsLoading(false);
         setSecrets(null);
+        setSecretsError(null);
         setPhraseVisible(false);
         setRemoveTarget(null);
         setRotateOpen(false);
+        setUnlinkOpen(false);
       }
     });
 
@@ -553,6 +560,7 @@ export function SyncPage({
     const activePort = resolvePort();
     if (!activePort || busyAction) return;
     setBusyAction('enable');
+    setPairError(null);
     setError(null);
     setNotice(null);
     try {
@@ -583,10 +591,13 @@ export function SyncPage({
     const value = pairInput.trim();
     if (!activePort || busyAction) return;
     if (!value) {
-      setError('Paste a #sync= pairing link, 24-word recovery phrase, or 43-character Sync Key.');
+      setPairError(
+        'Paste a #sync= pairing link, 24-word recovery phrase, or 43-character Sync Key.',
+      );
       return;
     }
     setBusyAction('pair');
+    setPairError(null);
     setError(null);
     setNotice(null);
     try {
@@ -596,6 +607,7 @@ export function SyncPage({
       setSecretsLoading(false);
       setStatus(result.status);
       setPairInput('');
+      setPairError(null);
       setSecrets(null);
       setSecretsError(null);
       setPhraseVisible(false);
@@ -611,7 +623,9 @@ export function SyncPage({
         );
       }
     } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current) {
+        setPairError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       if (mountedRef.current) setBusyAction(null);
     }
@@ -673,6 +687,7 @@ export function SyncPage({
     if (!activePort || busyAction) return;
     setBusyAction('unlink');
     setError(null);
+    setUnlinkError(null);
     try {
       const next = await unlinkSync(activePort);
       if (!mountedRef.current) return;
@@ -682,10 +697,19 @@ export function SyncPage({
       setSecrets(null);
       setSecretsError(null);
       setPhraseVisible(false);
+      setUnlinkOpen(false);
+      setPairError(null);
       setActiveTab('network');
       setNotice('This device was unlinked. Local events remain intact in this browser.');
     } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (mountedRef.current) {
+        if (unlinkOpen) {
+          setUnlinkError(message);
+        } else {
+          setError(message);
+        }
+      }
     } finally {
       if (mountedRef.current) setBusyAction(null);
     }
@@ -973,9 +997,17 @@ export function SyncPage({
                 ) : null}
 
                 {error ? (
-                  <p className="sync-error-line" role="alert">
-                    {error}
-                  </p>
+                  <div className="sync-error-line" role="alert">
+                    <span>{error}</span>
+                    <button
+                      type="button"
+                      className="sync-banner-dismiss"
+                      aria-label="Dismiss error"
+                      onClick={() => setError(null)}
+                    >
+                      <CloseIcon className="sync-dismiss-icon" />
+                    </button>
+                  </div>
                 ) : null}
 
                 {notice ? (
@@ -1054,12 +1086,22 @@ export function SyncPage({
                         id="sync-pair-input"
                         className="sync-textarea"
                         value={pairInput}
-                        onChange={(e) => setPairInput(e.target.value)}
+                        onChange={(e) => {
+                          setPairInput(e.target.value);
+                          if (pairError) setPairError(null);
+                        }}
                         placeholder="https://…/sync#sync=… or word1 word2 … word24"
                         autoComplete="off"
                         spellCheck={false}
+                        aria-invalid={pairError ? 'true' : undefined}
+                        aria-describedby={pairError ? 'sync-pair-error' : undefined}
                         disabled={busyAction !== null}
                       />
+                      {pairError ? (
+                        <p id="sync-pair-error" className="sync-inline-error" role="alert">
+                          {pairError}
+                        </p>
+                      ) : null}
                       <div className="sync-actions">
                         <button
                           type="submit"
@@ -1105,29 +1147,50 @@ export function SyncPage({
                     </div>
                   </div>
                   <div className="sync-strip-action">
-                    <button
-                      type="button"
-                      className="sync-btn sync-btn-primary motion-press"
-                      onClick={() => void handleSyncNow()}
-                      disabled={
-                        busyAction !== null ||
-                        !status.enabled ||
-                        status.state === 'syncing' ||
-                        status.state === 'rollback-warning' ||
-                        status.state === 'deleted'
-                      }
-                    >
-                      {busyAction === 'sync' || status.state === 'syncing'
-                        ? 'Syncing…'
-                        : 'Sync now'}
-                    </button>
+                    {!status.enabled &&
+                    status.state !== 'rollback-warning' &&
+                    status.state !== 'deleted' ? (
+                      <button
+                        type="button"
+                        className="sync-btn sync-btn-primary motion-press"
+                        onClick={() => void handleResume()}
+                        disabled={busyAction !== null}
+                      >
+                        {busyAction === 'resume' ? 'Resuming…' : 'Resume sync'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="sync-btn sync-btn-primary motion-press"
+                        onClick={() => void handleSyncNow()}
+                        disabled={
+                          busyAction !== null ||
+                          !status.enabled ||
+                          status.state === 'syncing' ||
+                          status.state === 'rollback-warning' ||
+                          status.state === 'deleted'
+                        }
+                      >
+                        {busyAction === 'sync' || status.state === 'syncing'
+                          ? 'Syncing…'
+                          : 'Sync now'}
+                      </button>
+                    )}
                   </div>
                 </header>
 
                 {error ? (
-                  <p className="sync-error-line" role="alert">
-                    {error}
-                  </p>
+                  <div className="sync-error-line" role="alert">
+                    <span>{error}</span>
+                    <button
+                      type="button"
+                      className="sync-banner-dismiss"
+                      aria-label="Dismiss error"
+                      onClick={() => setError(null)}
+                    >
+                      <CloseIcon className="sync-dismiss-icon" />
+                    </button>
+                  </div>
                 ) : null}
 
                 {notice ? (
@@ -1597,12 +1660,15 @@ export function SyncPage({
                               <span className="sync-control-name sync-label-row">
                                 <span>Rotate Sync Key</span>
                                 <InfoTip topic="rotating your Sync Key">
-                                  Creates a fresh 256-bit key and encrypted mailbox, uploads your
-                                  local data first, then deletes the old mailbox to lock out lost
-                                  or stolen devices.
+                                  Generates a brand-new 256-bit Sync Key, 24-word recovery phrase,
+                                  and encrypted mailbox. Uploads this browser&apos;s local data
+                                  first, then deletes the old mailbox — disconnecting every other
+                                  device until you re-pair them with the new phrase or QR.
                                 </InfoTip>
                               </span>
-                              <span className="sync-hint">Lock out a lost or stolen device.</span>
+                              <span className="sync-hint">
+                                Replaces your 24-word phrase and disconnects all other devices.
+                              </span>
                             </div>
                             <button
                               type="button"
@@ -1621,17 +1687,30 @@ export function SyncPage({
                             <div className="sync-control-copy">
                               <span className="sync-control-name">Unlink or wipe</span>
                               <span className="sync-hint">
-                                Disconnect this browser or permanently delete synced data.
+                                Disconnect this browser without losing local data, or wipe data.
                               </span>
                             </div>
-                            <button
-                              type="button"
-                              className="sync-btn sync-btn-danger sync-btn-sm motion-press"
-                              onClick={() => setWipeOpen(true)}
-                              disabled={busyAction !== null}
-                            >
-                              Wipe / Unlink…
-                            </button>
+                            <div className="sync-control-actions">
+                              <button
+                                type="button"
+                                className="sync-btn sync-btn-sm motion-press"
+                                onClick={() => {
+                                  setUnlinkError(null);
+                                  setUnlinkOpen(true);
+                                }}
+                                disabled={busyAction !== null}
+                              >
+                                Unlink this device
+                              </button>
+                              <button
+                                type="button"
+                                className="sync-btn sync-btn-danger sync-btn-sm motion-press"
+                                onClick={() => setWipeOpen(true)}
+                                disabled={busyAction !== null}
+                              >
+                                Wipe / Unlink…
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </section>
@@ -1718,17 +1797,37 @@ export function SyncPage({
           if (!next) setRotateError(null);
         }}
         title="Rotate Sync Key?"
-        description="This replaces your encryption key and encrypted mailbox."
+        description="This replaces your 256-bit Sync Key, 24-word recovery phrase, and encrypted mailbox."
         consequences={[
-          'Generates a brand-new 256-bit Sync Key and encrypted mailbox.',
-          'Uploads your local data to the new mailbox first.',
-          'Deletes the old mailbox, immediately cutting off every other paired device until you re-pair them.',
+          'Generates a brand-new 256-bit Sync Key and 24-word recovery phrase (your old phrase stops working).',
+          'Uploads this browser’s local data to a new encrypted mailbox first.',
+          'Deletes the old mailbox and disconnects every other paired device — you will need to save the new phrase and re-pair each device.',
         ]}
         confirmLabel="Rotate Sync Key"
         busyLabel="Rotating…"
         busy={busyAction === 'rotate'}
         error={rotateError}
         onConfirm={() => void handleConfirmRotate()}
+      />
+
+      <SyncConfirmDialog
+        open={unlinkOpen}
+        onOpenChange={(next) => {
+          setUnlinkOpen(next);
+          if (!next) setUnlinkError(null);
+        }}
+        title="Unlink this device?"
+        description="This disconnects this browser from your encrypted sync mailbox."
+        consequences={[
+          'Keeps your local schedule, backlog, and notes untouched in this browser.',
+          'Stops syncing future changes until you pair or enable sync again.',
+          'Other paired devices stay connected to the existing mailbox.',
+        ]}
+        confirmLabel="Unlink this device"
+        busyLabel="Unlinking…"
+        busy={busyAction === 'unlink'}
+        error={unlinkError}
+        onConfirm={() => void handleUnlinkOnly()}
       />
 
       <WipeConfirmDialog

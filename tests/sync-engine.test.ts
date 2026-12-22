@@ -2869,4 +2869,49 @@ describe('sync device removal & key rotation', () => {
     expect(statusB.state).toBe('deleted')
     expect((await devB.syncStore.load())?.devices[cId]?.leftAt).toBeNull()
   })
+
+  it('rotateKey ignores mid-rotation visibility/online reconnects so deleting the old mailbox cannot mark the new state deleted', async () => {
+    const relay = new FakeRelayHub()
+    const devA = await bootWorkerRig({ relay, debounceMs: 60_000 })
+    const enabled = await devA.call<SyncEnableResult>({ type: 'sync-enable-new' })
+    await devA.call({
+      type: 'request',
+      method: 'POST',
+      path: '/api/blocks',
+      body: { day: '2026-12-10', startMin: 600, endMin: 660, title: 'Rotation WS guard' },
+    })
+    await devA.call({ type: 'sync-now' })
+
+    let triggeredVisibility = false
+    relay.interceptFetch = async (req, next) => {
+      if (
+        !triggeredVisibility &&
+        req.method === 'POST' &&
+        req.url.includes('/chunks') &&
+        !req.url.includes(enabled.mailboxId)
+      ) {
+        triggeredVisibility = true
+        await devA.call({ type: 'sync-visibility', visible: true })
+        await devA.call({ type: 'sync-online', online: true })
+      }
+      return next()
+    }
+
+    try {
+      const rotated = await devA.call<SyncRotateKeyResult>({ type: 'sync-rotate-key' })
+      expect(triggeredVisibility).toBe(true)
+      expect(rotated.oldMailboxDeleted).toBe(true)
+      expect(rotated.status.deleted).toBe(false)
+      expect(rotated.status.state).toBe('synced')
+      expect(rotated.status.mailboxId).toBe(rotated.mailboxId)
+      expect(rotated.mailboxId).not.toBe(enabled.mailboxId)
+
+      const afterStatus = await devA.call<SyncStatusSnapshot>({ type: 'sync-status' })
+      expect(afterStatus.deleted).toBe(false)
+      expect(afterStatus.state).toBe('synced')
+      expect(afterStatus.mailboxId).toBe(rotated.mailboxId)
+    } finally {
+      relay.interceptFetch = null
+    }
+  })
 })

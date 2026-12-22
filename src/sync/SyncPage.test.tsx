@@ -1059,6 +1059,18 @@ describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
     expect(paused).toContain('Paused');
     expect(paused).toContain('>Resume sync</button>');
     expect(paused).not.toContain('Disable without wiping');
+    expect(paused).not.toContain('>Sync now</button>');
+
+    const pausedNetwork = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        initialStatus={{ ...PAIRED_STATUS, state: 'idle', enabled: false }}
+        initialLoading={false}
+        initialTab="network"
+      />,
+    );
+    expect(pausedNetwork).toContain('>Resume sync</button>');
+    expect(pausedNetwork).not.toContain('>Sync now</button>');
 
     const ready = renderToStaticMarkup(
       <SyncPage
@@ -1071,6 +1083,8 @@ describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
     expect(ready).toContain('Ready');
     expect(ready).toContain('Disable without wiping');
     expect(ready).toContain('Rotate Sync Key…');
+    expect(ready).toContain('>Unlink this device</button>');
+    expect(ready).toContain('Wipe / Unlink…');
 
     const errored = renderToStaticMarkup(
       <SyncPage
