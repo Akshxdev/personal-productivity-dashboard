@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -26,7 +29,19 @@ import {
   resetCopyAnnouncer,
 } from './CopyButton';
 import { SyncGraph, buildGraphModel, connectedDevices } from './SyncGraph';
+import {
+  animatePairHandshake,
+  playSyncedSettle,
+  prefersReducedMotion,
+  revealRecoveryWords,
+  startSyncPulse,
+} from './motion';
 import type { EngineWorkerPort } from '../api';
+
+function recoveryPhraseText(html: string): string {
+  const match = /data-testid="recovery-phrase"[^>]*>([\s\S]*?)<\/div>/.exec(html);
+  return (match?.[1] ?? '').replace(/<[^>]+>/g, '');
+}
 
 const PAIRED_STATUS: SyncStatusSnapshot = {
   state: 'synced',
@@ -121,7 +136,8 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('Pairing link');
     expect(html).not.toContain('One-time pairing link');
     expect(html).toContain('data-testid="recovery-phrase"');
-    expect(html).toContain(SECRETS.recoveryPhrase);
+    expect(html.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(html)).toBe(SECRETS.recoveryPhrase);
     expect(html).toContain('Permanent loss warning');
     expect(html).toContain('cannot be recovered by anyone');
   });
@@ -427,6 +443,276 @@ describe('SyncGraph topology and semantic hooks', () => {
   });
 });
 
+type StubStyle = Record<string, string> & {
+  removeProperty(name: string): void;
+  setProperty(name: string, value: string): void;
+  getPropertyValue(name: string): string;
+};
+
+function makeStubStyle(): StubStyle {
+  const store: Record<string, string> = {};
+  return new Proxy(store, {
+    get(target, prop) {
+      if (prop === 'removeProperty') {
+        return (name: string) => {
+          delete target[name];
+        };
+      }
+      if (prop === 'setProperty') {
+        return (name: string, value: string) => {
+          target[name] = value;
+        };
+      }
+      if (prop === 'getPropertyValue') {
+        return (name: string) => target[name] ?? '';
+      }
+      return typeof prop === 'string' ? (target[prop] ?? '') : undefined;
+    },
+    set(target, prop, value) {
+      if (typeof prop === 'string') target[prop] = String(value);
+      return true;
+    },
+    has() {
+      return true;
+    },
+  }) as unknown as StubStyle;
+}
+
+interface StubElement {
+  readonly nodeType: number;
+  readonly style: StubStyle;
+  readonly textContent: string;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  querySelector(selector: string): StubElement | null;
+  querySelectorAll(selector: string): readonly StubElement[];
+  getTotalLength(): number;
+  getPointAtLength(distance: number): { x: number; y: number };
+}
+
+function makeStubElement(
+  attributes: Record<string, string> = {},
+  textContent: string = '',
+): StubElement {
+  const attrs = new Map(Object.entries(attributes));
+  const element: StubElement = {
+    nodeType: 1,
+    style: makeStubStyle(),
+    textContent,
+    getAttribute: (name) => attrs.get(name) ?? null,
+    setAttribute: (name, value) => {
+      attrs.set(name, String(value));
+    },
+    removeAttribute: (name) => {
+      attrs.delete(name);
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getTotalLength: () => 100,
+    getPointAtLength: (distance) => ({ x: distance, y: distance / 2 }),
+  };
+  return element;
+}
+
+function makeStubSvg(
+  queries: Record<string, readonly StubElement[]>,
+  attributes: Record<string, string> = {},
+): StubElement {
+  const base = makeStubElement(attributes);
+  return {
+    ...base,
+    querySelector: (selector: string) => queries[selector]?.[0] ?? null,
+    querySelectorAll: (selector: string) => queries[selector] ?? [],
+  };
+}
+
+describe('sync motion helpers and animejs-only boundary', () => {
+  it('keeps the 24-word recovery phrase exactly space-separated with data-testid', () => {
+    const html = renderToStaticMarkup(
+      <SyncPage
+        protocol="https:"
+        origin="https://ppboard.pages.dev"
+        initialStatus={PAIRED_STATUS}
+        initialSecrets={SECRETS}
+        initialLoading={false}
+        initialPhraseVisible
+      />,
+    );
+    expect(html).toContain('data-testid="recovery-phrase"');
+    expect(html.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(html)).toBe(SECRETS.recoveryPhrase);
+    expect(SECRETS.recoveryPhrase.split(' ')).toHaveLength(24);
+  });
+
+  it('renders packet markers fixed at cx=0 cy=0 and hidden by CSS while idle', () => {
+    const html = renderToStaticMarkup(<SyncGraph status={MULTI_DEVICE_STATUS} />);
+    expect(html.match(/class="sync-graph-packet"/g)).toHaveLength(7);
+    expect(
+      html.match(/class="sync-graph-packet"[^>]*cx="0" cy="0"/g),
+    ).toHaveLength(7);
+    expect(html).toContain(
+      'class="sync-graph-packet" data-sync-packet="device_0123456789abcdef"',
+    );
+    // Markers carry their own aria-hidden and the CSS hidden contract.
+    expect(html.match(/class="sync-graph-packet"[^>]*aria-hidden="true"/g)).toHaveLength(7);
+    const dir = fileURLToPath(new URL('.', import.meta.url));
+    const css = readFileSync(join(dir, 'SyncPage.css'), 'utf8');
+    const packetRule = /\.sync-graph-packet\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(packetRule).toContain('opacity: 0');
+    expect(packetRule).toContain('pointer-events: none');
+  });
+
+  it('returns idempotent no-op cleanups without a browser DOM', () => {
+    const cleanups = [
+      animatePairHandshake(null, ['peer_1_0123456789abcdef']),
+      animatePairHandshake(undefined, []),
+      startSyncPulse(null, 'device_0123456789abcdef'),
+      startSyncPulse(undefined, null),
+      playSyncedSettle(null, null),
+      playSyncedSettle(undefined, undefined),
+      revealRecoveryWords(null),
+      revealRecoveryWords(undefined),
+    ];
+    for (const cleanup of cleanups) {
+      expect(typeof cleanup).toBe('function');
+      expect(() => cleanup()).not.toThrow();
+      expect(() => cleanup()).not.toThrow();
+    }
+  });
+
+  it('reads prefers-reduced-motion and tolerates missing matchMedia', () => {
+    try {
+      expect(prefersReducedMotion()).toBe(false);
+
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+      expect(prefersReducedMotion()).toBe(true);
+
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+      expect(prefersReducedMotion()).toBe(false);
+
+      vi.stubGlobal('window', {});
+      expect(prefersReducedMotion()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never imports gsap or @gsap/react anywhere under src/sync', () => {
+    const root = fileURLToPath(new URL('.', import.meta.url));
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        if (statSync(full).isDirectory()) walk(full);
+        else if (/\.(ts|tsx|js|jsx|mjs)$/.test(name)) files.push(full);
+      }
+    };
+    walk(root);
+    const esmImport = /\b(?:from|import)\s*\(?\s*['"]@?gsap(?:\/[^'"]*)?['"]/;
+    const cjsRequire = /\brequire\s*\(\s*['"]@?gsap(?:\/[^'"]*)?['"]/;
+    const offenders = files.filter((file) => {
+      const source = readFileSync(file, 'utf8');
+      return esmImport.test(source) || cjsRequire.test(source);
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it('returns a no-op cleanup and starts no loop under reduced motion', () => {
+    const addEventListener = vi.fn();
+    const removeEventListener = vi.fn();
+    const getTotalLength = vi.fn(() => 120);
+    const packet = makeStubElement({ 'data-sync-packet': 'device_1' });
+    const edge = makeStubElement({ 'data-sync-edge': 'device_1' });
+    edge.getTotalLength = getTotalLength;
+    const svg = makeStubSvg({
+      'circle.sync-graph-packet': [packet],
+      'path.sync-graph-edge[data-sync-edge]': [edge],
+    });
+    try {
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+      vi.stubGlobal('document', {
+        hidden: false,
+        addEventListener,
+        removeEventListener,
+      });
+      const cleanup = startSyncPulse(svg as unknown as SVGSVGElement, 'device_1');
+      expect(typeof cleanup).toBe('function');
+      expect(addEventListener).not.toHaveBeenCalled();
+      expect(getTotalLength).not.toHaveBeenCalled();
+      expect(() => cleanup()).not.toThrow();
+      expect(() => cleanup()).not.toThrow();
+      expect(packet.style.transform).toBe('');
+      expect(packet.style.opacity).toBe('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('runs revealRecoveryWords and animatePairHandshake cleanly on a DOM stub and restores styles', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('getComputedStyle', () => ({
+      strokeLinecap: 'butt',
+      vectorEffect: 'none',
+      getPropertyValue: () => '',
+    }));
+    try {
+      vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+      vi.stubGlobal('document', {
+        hidden: false,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      });
+
+      const wordA = makeStubElement({}, 'abandon');
+      const wordB = makeStubElement({}, 'ability');
+      const container = makeStubSvg({
+        '.sync-phrase-word': [wordA, wordB],
+      });
+      const revealCleanup = revealRecoveryWords(container as unknown as HTMLElement);
+      expect(wordA.style.opacity).toBe('0');
+      expect(wordA.style.transform).toContain('translateY');
+      expect(() => revealCleanup()).not.toThrow();
+      expect(() => revealCleanup()).not.toThrow();
+      expect(wordA.style.opacity).toBe('');
+      expect(wordA.style.transform).toBe('');
+      expect(wordB.style.opacity).toBe('');
+      expect(wordB.style.transform).toBe('');
+
+      const body = makeStubElement();
+      const node = makeStubSvg(
+        { '.sync-graph-node-body': [body] },
+        { 'data-sync-node': 'peer_1' },
+      );
+      const edge = makeStubElement({ 'data-sync-edge': 'peer_1' });
+      const hubRing = makeStubElement();
+      const graph = makeStubSvg({
+        '[data-sync-node]': [node],
+        'path[data-sync-edge]': [edge],
+        '.sync-graph-hub-ring': [hubRing],
+      });
+      const handshakeCleanup = animatePairHandshake(
+        graph as unknown as SVGSVGElement,
+        ['peer_1'],
+      );
+      expect(edge.getAttribute('draw')).toBe('0 0');
+      expect(() => handshakeCleanup()).not.toThrow();
+      expect(() => handshakeCleanup()).not.toThrow();
+      expect(edge.getAttribute('draw')).toBeNull();
+      expect(edge.getAttribute('pathLength')).toBeNull();
+      expect(edge.getAttribute('stroke-dasharray')).toBeNull();
+      expect(edge.getAttribute('stroke-dashoffset')).toBeNull();
+      expect(node.style.opacity).toBe('');
+      expect(body.style.transform).toBe('');
+      expect(hubRing.style.transform).toBe('');
+      expect(hubRing.style.opacity).toBe('');
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('plain-English status helpers', () => {
   const now = Date.parse('2026-12-23T12:00:00.000Z');
 
@@ -677,7 +963,8 @@ describe('SyncPage hub layout, state coverage, and progressive disclosure', () =
     );
     expect(revealed).toContain('Hide recovery phrase');
     expect(revealed).toContain('data-testid="recovery-phrase"');
-    expect(revealed).toContain(SECRETS.recoveryPhrase);
+    expect(revealed.match(/class="sync-phrase-word"/g)).toHaveLength(24);
+    expect(recoveryPhraseText(revealed)).toBe(SECRETS.recoveryPhrase);
   });
 
   it('covers syncing, idle paused/ready, and error status states truthfully', () => {

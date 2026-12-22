@@ -141,6 +141,7 @@
   font-weight: 600;
   line-height: var(--ui-leading-tight);
   color: var(--ui-ink);
+  text-wrap: balance;
 }
 
 .sync-subtitle {
@@ -149,6 +150,7 @@
   font-size: var(--ui-text-md);
   line-height: var(--ui-leading-reading);
   max-inline-size: var(--ui-measure);
+  text-wrap: pretty;
 }
 
 /* ---------- panels ---------- */
@@ -510,6 +512,9 @@
   color: var(--ui-muted);
   font-size: var(--ui-text-xs);
   line-height: var(--ui-leading-body);
+  max-inline-size: var(--ui-measure);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 
 .sync-graph-plate {
@@ -540,6 +545,7 @@
   block-size: auto;
   max-inline-size: 100%;
   font-family: var(--ui-sans);
+  pointer-events: none;
 }
 
 .sync-graph-edge {
@@ -556,7 +562,7 @@
 
 .sync-graph-node-current .sync-graph-node-box {
   fill: var(--ui-panel);
-  stroke: var(--ui-line-strong);
+  stroke: color-mix(in srgb, var(--ui-accent) 65%, var(--ui-line-strong));
 }
 
 .sync-graph-node-icon {
@@ -581,6 +587,12 @@
 
 .sync-graph-node-state {
   fill: var(--ui-muted);
+}
+
+.sync-graph-packet {
+  fill: var(--ui-accent);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .sync-graph-hub-ring {
@@ -1081,6 +1093,16 @@
   user-select: all;
 }
 
+.sync-phrase-word {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--ui-hairline);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-raised);
+  line-height: var(--ui-leading-tight);
+  vertical-align: baseline;
+}
+
 .sync-bip39-note {
   max-inline-size: var(--ui-measure);
 }
@@ -1318,10 +1340,30 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .sync-graph-node-body,
+  .sync-graph-node-state,
+  .sync-graph-hub-ring {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .sync-graph-svg[data-sync-state='syncing'] .sync-graph-packet {
+    will-change: transform;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sync-btn,
   .sync-copy-tip,
   .sync-details-summary::before {
     transition: none;
+  }
+
+  .sync-graph-node-body,
+  .sync-graph-node-state,
+  .sync-graph-hub-ring {
+    transform: none;
+    will-change: auto;
   }
 }

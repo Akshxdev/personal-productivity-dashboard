@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SyncDeviceRecord, SyncStatusSnapshot } from '../../core/sync-types';
 import { DeviceIcon, LockIcon } from './SyncIcons';
+import { animatePairHandshake, playSyncedSettle, startSyncPulse } from './motion';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * Lightweight hub-and-spoke SVG sync topology. Zero graph libraries: just
@@ -116,40 +119,42 @@ function DeviceNode({ device, x, y, width, height, showTag }: DeviceNodeProps) {
       data-current={device.isCurrent ? 'true' : 'false'}
       transform={`translate(${x} ${y})`}
     >
-      <rect
-        className="sync-graph-node-box"
-        x={0}
-        y={0}
-        width={width}
-        height={height}
-        rx={10}
-      />
-      <DeviceIcon
-        platform={device.platform}
-        x={11}
-        y={(height - 14) / 2}
-        width={14}
-        height={14}
-        className="sync-graph-node-icon"
-      />
-      <text
-        className="sync-graph-node-name"
-        x={32}
-        y={showTag ? 17 : height / 2 + 4}
-      >
-        {truncateLabel(device.name, maxChars)}
-      </text>
-      {showTag ? (
-        <text className="sync-graph-node-tag" x={32} y={32.5}>
-          (This device)
+      <g className="sync-graph-node-body">
+        <rect
+          className="sync-graph-node-box"
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          rx={10}
+        />
+        <DeviceIcon
+          platform={device.platform}
+          x={11}
+          y={(height - 14) / 2}
+          width={14}
+          height={14}
+          className="sync-graph-node-icon"
+        />
+        <text
+          className="sync-graph-node-name"
+          x={32}
+          y={showTag ? 17 : height / 2 + 4}
+        >
+          {truncateLabel(device.name, maxChars)}
         </text>
-      ) : null}
-      <circle
-        className="sync-graph-node-state"
-        cx={width - 13}
-        cy={height / 2}
-        r={3.5}
-      />
+        {showTag ? (
+          <text className="sync-graph-node-tag" x={32} y={32.5}>
+            (This device)
+          </text>
+        ) : null}
+        <circle
+          className="sync-graph-node-state"
+          cx={width - 13}
+          cy={height / 2}
+          r={3.5}
+        />
+      </g>
     </g>
   );
 }
@@ -180,17 +185,90 @@ function RelayHub({ cx, cy, r }: { readonly cx: number; readonly cy: number; rea
   );
 }
 
+function GraphPackets({
+  current,
+  peers,
+}: {
+  readonly current: SyncDeviceRecord | null;
+  readonly peers: readonly SyncDeviceRecord[];
+}) {
+  return (
+    <g className="sync-graph-packets">
+      {current ? (
+        <circle
+          className="sync-graph-packet"
+          data-sync-packet={current.deviceId}
+          cx={0}
+          cy={0}
+          r={2.6}
+          aria-hidden="true"
+        />
+      ) : null}
+      {peers.map((peer) => (
+        <circle
+          key={peer.deviceId}
+          className="sync-graph-packet"
+          data-sync-packet={peer.deviceId}
+          cx={0}
+          cy={0}
+          r={2.6}
+          aria-hidden="true"
+        />
+      ))}
+    </g>
+  );
+}
+
 export interface SyncGraphProps {
   readonly status: SyncStatusSnapshot;
   /** Force the compact (<= 640px) geometry for SSR/tests without matchMedia. */
   readonly forceCompact?: boolean;
+  /** Optional ref to the `Last synced` text for the syncing -> synced settle. */
+  readonly timestampRef?: { readonly current: HTMLElement | null };
 }
 
-export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
+export function SyncGraph({ status, forceCompact, timestampRef }: SyncGraphProps) {
   const matchMediaCompact = useCompactLayout();
   const compact = forceCompact ?? matchMediaCompact;
   const { current, peers, overflow } = buildGraphModel(status);
   const hasOverflow = overflow > 0;
+  const currentDeviceId = current?.deviceId ?? status.deviceId ?? null;
+  const peerKey = peers.map((peer) => peer.deviceId).join('\u001f');
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const prevPeerIdsRef = useRef<Set<string> | null>(null);
+  const prevStateRef = useRef<SyncStatusSnapshot['state'] | null>(null);
+
+  // Focal handshake only when a genuinely new peer joins after initial mount.
+  // Layout effect applies the draw start state before the first animated frame.
+  useIsoLayoutEffect(() => {
+    const currentIds = peerKey ? peerKey.split('\u001f') : [];
+    const previous = prevPeerIdsRef.current;
+    prevPeerIdsRef.current = new Set(currentIds);
+    if (previous === null) return undefined;
+    const joined = currentIds.filter((id) => !previous.has(id));
+    if (joined.length === 0) return undefined;
+    return animatePairHandshake(svgRef.current, joined);
+  }, [peerKey]);
+
+  // State indication: a directional packet pulse only while syncing, and a
+  // single quiet settle immediately after syncing -> synced. First paint stays
+  // still (and repeated renders at the same state never re-trigger motion).
+  const currentDeviceIdRef = useRef<string | null>(currentDeviceId);
+  currentDeviceIdRef.current = currentDeviceId;
+
+  useEffect(() => {
+    const previous = prevStateRef.current;
+    prevStateRef.current = status.state;
+    if (previous === null || previous === status.state) return undefined;
+    if (status.state === 'syncing') {
+      return startSyncPulse(svgRef.current, currentDeviceIdRef.current);
+    }
+    if (previous === 'syncing' && status.state === 'synced') {
+      return playSyncedSettle(svgRef.current, timestampRef?.current ?? null);
+    }
+    return undefined;
+  }, [status.state, timestampRef]);
 
   if (compact) {
     const hubX = 180;
@@ -213,6 +291,7 @@ export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
     return (
       <figure className="sync-graph" data-sync-layout="compact">
         <svg
+          ref={svgRef}
           className="sync-graph-svg"
           viewBox={`0 0 360 ${height}`}
           width="100%"
@@ -277,6 +356,8 @@ export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
             />
           ))}
 
+          <GraphPackets current={current} peers={peers} />
+
           {empty ? (
             <text className="sync-graph-empty" x={180} y={250} textAnchor="middle">
               No other devices paired yet
@@ -315,6 +396,7 @@ export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
   return (
     <figure className="sync-graph" data-sync-layout="desktop">
       <svg
+        ref={svgRef}
         className="sync-graph-svg"
         viewBox={`0 0 720 ${height}`}
         width="100%"
@@ -375,6 +457,8 @@ export function SyncGraph({ status, forceCompact }: SyncGraphProps) {
             showTag={false}
           />
         ))}
+
+        <GraphPackets current={current} peers={peers} />
 
         {peers.length === 0 ? (
           <text className="sync-graph-empty" x={540} y={hubY + 4} textAnchor="middle">
