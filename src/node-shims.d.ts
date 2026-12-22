@@ -30,3 +30,18 @@ declare module 'node:path' {
 declare module 'node:url' {
   export function fileURLToPath(url: string | URL): string;
 }
+
+declare module 'node:sqlite' {
+  export type SQLInputValue = string | number | bigint | Uint8Array | null;
+  export interface StatementSync {
+    all(...params: SQLInputValue[]): Record<string, unknown>[];
+    get(...params: SQLInputValue[]): Record<string, unknown> | undefined;
+    run(...params: SQLInputValue[]): { changes: number; lastInsertRowid?: number | bigint };
+  }
+  export class DatabaseSync {
+    constructor(location: string);
+    prepare(sql: string): StatementSync;
+    exec(sql: string): void;
+    close(): void;
+  }
+}
