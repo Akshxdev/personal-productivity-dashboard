@@ -977,89 +977,55 @@ export function useWorkspace() {
 
   // Every commit this tab makes is also pushed to the page, after the worker
   // has applied it. The log grew; whoever reads it (the archive, an open note)
-  // re-reads.
   useEffect(() => {
-    const worker = window.__ppdWorker as
-      | (NonNullable<typeof window.__ppdWorker> & {
-          removeEventListener?: (
-            type: 'message',
-            listener: (event: MessageEvent) => void,
-          ) => void;
-        })
-      | undefined;
-    if (!worker) return;
-
-    const onMessage = (event: MessageEvent): void => {
-      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
-      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      setLogRevision((revision) => revision + 1);
-    };
-    worker.addEventListener('message', onMessage);
-    return () => worker.removeEventListener?.('message', onMessage);
-  }, []);
-
-  // The other half of a multi-tab page: another tab's committed write reaches
-  // the journal and the `ppd` channel, but this tab's view has not replayed it
-  // and its reads do not catch up on their own. Refresh every surface once for
-  // a burst of notices: the day, the week's unconfirmed copy, the month rail and
-  // the backlog (the queue is a projection of the same log).
-  useEffect(() => {
-    if (typeof BroadcastChannel === 'undefined') return;
-    let channel: BroadcastChannel;
-    try {
-      channel = new BroadcastChannel('ppd');
-    } catch {
-      return;
-    }
-
     const notice = createRemoteNotice({
-      refreshLog: () => setLogRevision((revision) => revision + 1),
+      refreshLog: () => setLogRevision((r) => r + 1),
       reloadDay: reload,
       refreshWeek: () => {
-        // Mark the week unconfirmed until that re-read answers, so a local
-        // guess is never shown or cached as the service's answer.
         weekSeq.current += 1;
         weekUnconfirmedSeq.current = weekSeq.current;
         setWeekStatus('unconfirmed');
-        setWeekReload((count) => count + 1);
+        setWeekReload((c) => c + 1);
       },
-      refreshMonth: () => setMonthReload((count) => count + 1),
-      refreshBacklog: () => setBacklogReload((count) => count + 1),
-      // The standing rails project the same log, so they refresh on the same
-      // notice: habits (a tick elsewhere) and ideas (an edit or a pick
-      // elsewhere). Without these, another tab's tick or idea edit stayed
-      // stale here, and a write made from the stale copy could overwrite it.
-      refreshHabits: () => setHabitsReload((count) => count + 1),
-      refreshIdeas: () => setIdeasReload((count) => count + 1),
+      refreshMonth: () => setMonthReload((c) => c + 1),
+      refreshBacklog: () => setBacklogReload((c) => c + 1),
+      refreshHabits: () => setHabitsReload((c) => c + 1),
+      refreshIdeas: () => setIdeasReload((c) => c + 1),
     });
-
-    const onMessage = (event: MessageEvent): void => {
-      const message = event.data as { type?: unknown; lastSeq?: unknown } | null;
-      if (message?.type !== 'events-appended' || typeof message.lastSeq !== 'number') return;
-      notice.notice(message.lastSeq);
+    const onMsg = (e: MessageEvent, w?: boolean): void => {
+      const m = e.data as { type?: unknown; lastSeq?: unknown; remote?: unknown } | null;
+      const t = m?.type;
+      const s = m?.lastSeq;
+      if (t === 'events-appended' && typeof s === 'number') {
+        if (!w || m?.remote) notice.notice(s);
+        else setLogRevision((r) => r + 1);
+      } else if (t === 'replaced' || (!w && t === 'wiped')) {
+        if (!w || m?.remote) clearSnapshots();
+        if (m?.remote && typeof s === 'number') notice.notice(s);
+        else if (!w) globalThis.location?.reload();
+      }
     };
-
-    // A wipe or an import in another tab does not replay a tail: those swap
-    // or erase the whole record, so this tab's view and its cached snapshots
-    // describe a log that no longer exists. The engine posts them on the
-    // `ppd` channel at commit time — before the importing tab's main thread
-    // replies, and even if that tab then closes — so handling them here is
-    // what keeps a closed-tab race from stranding this tab on the old
-    // record. Reload the page itself, snapshots cleared first, exactly as
-    // the importing tab reloads; a day re-read would draw the old grid.
-    const onReplaced = (event: MessageEvent): void => {
-      const message = event.data as { type?: unknown } | null;
-      if (message?.type !== 'wiped' && message?.type !== 'replaced') return;
-      clearSnapshots();
-      globalThis.location?.reload();
-    };
-
-    channel.addEventListener('message', onMessage);
-    channel.addEventListener('message', onReplaced);
+    const onWorker = (e: MessageEvent) => onMsg(e, true);
+    const onChannel = (e: MessageEvent) => onMsg(e);
+    const w = window.__ppdWorker as
+      | (NonNullable<typeof window.__ppdWorker> & {
+          removeEventListener?: (type: 'message', listener: (event: MessageEvent) => void) => void;
+        })
+      | undefined;
+    w?.addEventListener('message', onWorker);
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel('ppd');
+        ch.addEventListener('message', onChannel);
+      }
+    } catch {
+      ch = null;
+    }
     return () => {
-      channel.removeEventListener('message', onMessage);
-      channel.removeEventListener('message', onReplaced);
-      channel.close();
+      w?.removeEventListener?.('message', onWorker);
+      ch?.removeEventListener('message', onChannel);
+      ch?.close();
       notice.dispose();
     };
   }, [reload]);

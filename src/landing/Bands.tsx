@@ -332,8 +332,8 @@ export function PrivacyBand() {
           Privacy you can trace, line by line
         </h2>
         <p className="band-lead">
-          No account, no analytics, no backend. The record stays on this machine, and the only
-          copy that can leave is the backup you choose to download.
+          No account, no analytics, no tracking. Everything stays in this browser unless you
+          download a backup or opt into accountless E2EE sync.
         </p>
       </div>
 
@@ -360,8 +360,8 @@ export function PrivacyBand() {
           </div>
           <ul className="proof-list">
             <li>No tracking script, no remote font</li>
-            <li>No cloud database or account</li>
-            <li>No background network requests</li>
+            <li>No account; optional E2EE sync is off by default</li>
+            <li>No background network requests when Sync is off</li>
           </ul>
         </article>
 

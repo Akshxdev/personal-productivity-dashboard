@@ -63,47 +63,37 @@ const FOLDER_SENTENCE: Record<StorageEngine['folder'], string> = {
   asking: 'Waiting for folder permission…',
 };
 
-/** A local timestamp, to the minute: enough to tell two exports apart. */
-export function formatWhen(iso: string | null): string | null {
+function parseIsoDate(iso: string | null): Date | null {
   if (iso === null) return null;
   const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(at);
+  return Number.isNaN(at.getTime()) ? null : at;
+}
+
+const fmt = (at: Date, opts: Intl.DateTimeFormatOptions): string =>
+  new Intl.DateTimeFormat(undefined, opts).format(at);
+
+/** A local timestamp, to the minute: enough to tell two exports apart. */
+export function formatWhen(iso: string | null): string | null {
+  const at = parseIsoDate(iso);
+  return at && fmt(at, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 /** A check timestamp with seconds, so two clicks in one minute still differ. */
 export function formatCheckTime(iso: string | null): string | null {
-  if (iso === null) return null;
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
-  return new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).format(at);
+  const at = parseIsoDate(iso);
+  return at && fmt(at, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 }
 
 /** The span a log covers, so an import can be compared with what it replaces. */
 export function formatSpan(first: string | null, last: string | null): string {
   if (first === null || last === null) return 'no events yet';
-  const from = new Date(first);
-  const to = new Date(last);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 'unreadable dates';
-  const day = new Intl.DateTimeFormat(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-  const firstDay = day.format(from);
-  const lastDay = day.format(to);
-  return firstDay === lastDay ? firstDay : `${firstDay} → ${lastDay}`;
+  const from = parseIsoDate(first);
+  const to = parseIsoDate(last);
+  if (!from || !to) return 'unreadable dates';
+  const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const a = day.format(from);
+  const b = day.format(to);
+  return a === b ? a : `${a} → ${b}`;
 }
 
 export interface SyncWipeControl {
@@ -197,7 +187,7 @@ export function StoragePanel({ storage, syncWipe, calendarSnapshot }: StoragePan
       <p className="storage-lede">
         {syncWipe?.paired
           ? 'Stored locally and backed up end-to-end encrypted via Sync.'
-          : 'Stored locally in this browser with no account, server, or cloud sync.'}
+          : 'Stored locally. Optional accountless E2EE Sync is off.'}
       </p>
 
       <section className="storage-block storage-where" aria-labelledby="storage-where">

@@ -134,7 +134,7 @@ test.describe('landing, manual and dashboard routes', () => {
   test.describe('with service worker enabled', () => {
     test.use({ serviceWorkers: 'allow' });
 
-    test('service worker precaches clean-URL redirects without breaking /dashboard or /manual navigation', async ({
+    test('service worker precaches clean-URL redirects without breaking /dashboard, /manual or /sync navigation', async ({
       page,
       context,
     }) => {
@@ -159,6 +159,11 @@ test.describe('landing, manual and dashboard routes', () => {
       await page.locator('.landing-cta').click();
       await expect(page).toHaveURL(/\/dashboard$/);
       await expect(page.locator('.shell')).toBeVisible();
+
+      await page.locator('.shell-sync-trigger').click();
+      await expect(page).toHaveURL(/\/sync$/);
+      await expect(page.locator('.sync-page')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Sync & encrypted backup' })).toBeVisible();
 
       await page.goto('/?landing=1');
       await expect(page.locator('.landing')).toBeVisible();

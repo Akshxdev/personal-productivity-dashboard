@@ -60,32 +60,42 @@ export const LEGAL_SECTIONS: readonly LegalSection[] = [
       <>
         <p>
           Zero accounts. Zero telemetry or analytics. Zero tracking scripts. Zero
-          cookies. Zero remote fonts. Zero server or cloud storage of your data.
-          All events, blocks, habits, ideas, and notes stay locally in your
-          browser&rsquo;s IndexedDB and in-browser SQLite WASM worker. Exports are
-          created only when you ask for them and are saved only where you
-          choose.
+          cookies. Zero remote fonts. All events, blocks, habits, ideas, and notes
+          stay locally in your browser&rsquo;s IndexedDB and in-browser SQLite
+          WASM worker by default. Exports are created only when you ask for them
+          and are saved only where you choose.
+        </p>
+        <p>
+          <strong>Optional accountless E2EE Sync &amp; encrypted backup.</strong>{' '}
+          Sync is off by default and makes zero network requests until you turn it
+          on at <code>/sync</code>. When enabled, your browser encrypts event
+          chunks client-side (AES-256-GCM with keys derived locally via HKDF) and
+          stores only opaque ciphertext in an accountless mailbox on Cloudflare
+          Durable Objects (or your self-hosted relay via{' '}
+          <code>VITE_SYNC_RELAY_URL</code>). The relay never sees your encryption
+          key or plaintext events, though like any network endpoint it still sees
+          standard transient metadata such as IP address, chunk sizes, and sync
+          timing.
         </p>
         <p>
           <strong>Cloudflare Pages edge delivery.</strong> The static files for
           PPBoard are served by Cloudflare Pages. Cloudflare may process standard
           transient network metadata such as your IP address and user-agent to
           deliver the files, under Cloudflare&rsquo;s privacy policy. PPBoard never
-          receives, logs, or stores that data, and there is no account, backend,
-          or analytics on top of it.
+          receives, logs, or stores that data, and there is no account or
+          analytics on top of it.
         </p>
         <p>
           Optional WebMCP integration activates only when you opt in and connects
           solely to a local relay on your device (<code>127.0.0.1</code>) while a
-          dashboard tab is open. Nothing is sent to a remote service.
+          dashboard tab is open. It does not send data to a remote service.
         </p>
         <p>
           Built-in Focus Synth soundscapes are generated on-device with the Web
-          Audio API and make zero network requests. Audio is the only optional
-          network feature: choosing Nightride FM and pressing Play requests that
-          public stream directly from Nightride FM (
-          <code>preload=&quot;none&quot;</code>). Your events, blocks, habits, notes
-          and ideas are never sent anywhere.
+          Audio API and make zero network requests. Choosing Nightride FM and
+          pressing Play requests that public stream directly from Nightride FM (
+          <code>preload=&quot;none&quot;</code>). Unless you turn on Sync, your
+          events, blocks, habits, notes and ideas are never sent anywhere.
         </p>
       </>
     ),

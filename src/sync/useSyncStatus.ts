@@ -10,21 +10,23 @@ import { EMPTY_SYNC_STATUS, sendSyncRequest, subscribeSyncStatus } from './clien
  */
 export function useSyncStatus() {
   const [status, setStatus] = useState<SyncStatusSnapshot>(EMPTY_SYNC_STATUS);
+  const call = (m: Parameters<typeof sendSyncRequest>[1], ms?: number) => {
+    const p = getDefaultWorkerPort();
+    return p ? sendSyncRequest(p, m, ms) : Promise.resolve(null);
+  };
 
   useEffect(() => {
     const p = getDefaultWorkerPort();
     if (!p) return;
     let on = true;
-    const send = (m: Parameters<typeof sendSyncRequest>[1]) =>
-      void sendSyncRequest<SyncStatusSnapshot>(p, m).catch(() => undefined);
     const off = subscribeSyncStatus(p, (n) => on && setStatus(n));
-    void sendSyncRequest<SyncStatusSnapshot>(p, { type: 'sync-status' })
-      .then((s) => on && s && setStatus(s))
-      .catch(() => undefined);
+    void call({ type: 'sync-status' }).then((s) => on && s && setStatus(s as SyncStatusSnapshot)).catch(() => undefined);
+    const fire = (m: Parameters<typeof sendSyncRequest>[1]) => () =>
+      void call(m).catch(() => undefined);
     const evs: [EventTarget, string, EventListener][] = [
-      [document, 'visibilitychange', () => send({ type: 'sync-visibility', visible: document.visibilityState === 'visible' })],
-      [window, 'online', () => send({ type: 'sync-online', online: true })],
-      [window, 'offline', () => send({ type: 'sync-online', online: false })],
+      [document, 'visibilitychange', () => fire({ type: 'sync-visibility', visible: document.visibilityState === 'visible' })()],
+      [window, 'online', fire({ type: 'sync-online', online: true })],
+      [window, 'offline', fire({ type: 'sync-online', online: false })],
     ];
     evs.forEach(([t, e, fn]) => t.addEventListener(e, fn));
     return () => {
@@ -33,11 +35,6 @@ export function useSyncStatus() {
       evs.forEach(([t, e, fn]) => t.removeEventListener(e, fn));
     };
   }, []);
-
-  const call = (m: Parameters<typeof sendSyncRequest>[1], ms?: number) => {
-    const p = getDefaultWorkerPort();
-    return p ? sendSyncRequest(p, m, ms) : Promise.resolve(null);
-  };
 
   return {
     status,

@@ -17,6 +17,9 @@
  *   end record     signature 0x06054b50, 22 bytes, at the very end
  */
 
+const TRUNC = 'Archive truncated: ';
+const MALF = 'Archive malformed: ';
+
 /** A refused archive. The message is a sentence a person can act on. */
 function failZip(m: string): never {
   throw new ZipError(m);
@@ -234,9 +237,7 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     }
   }
   if (end < 0) {
-    failZip(
-      'The archive is truncated, or this is not a .zip file at all: it has no end record.',
-    );
+    failZip(`${TRUNC}no end record (not a .zip file).`);
   }
 
   const entryCount = view.getUint16(end + 10, true);
@@ -250,14 +251,10 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     );
   }
   if (end + END_RECORD_BYTES + commentLength !== bytes.length) {
-    failZip(
-      'The archive is truncated: bytes are missing after its end record.',
-    );
+    failZip(`${TRUNC}bytes missing after end record.`);
   }
   if (centralOffset + centralSize > end) {
-    failZip(
-      'The archive is truncated: its central directory is not all here.',
-    );
+    failZip(`${TRUNC}incomplete central directory.`);
   }
 
   const entries: ZipEntry[] = [];
@@ -267,10 +264,10 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
   let cursor = centralOffset;
   for (let index = 0; index < entryCount; index += 1) {
     if (cursor + CENTRAL_HEADER_BYTES > end) {
-      failZip('The archive is truncated inside its central directory.');
+      failZip(`${TRUNC}central directory entry cut short.`);
     }
     if (view.getUint32(cursor, true) !== CENTRAL_SIGNATURE) {
-      failZip('The archive is malformed: a directory entry is missing.');
+      failZip(`${MALF}missing directory entry.`);
     }
 
     const method = view.getUint16(cursor + 10, true);
@@ -284,17 +281,17 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
 
     const nameStart = cursor + CENTRAL_HEADER_BYTES;
     if (nameStart + nameLength > end) {
-      failZip('The archive is truncated inside a file name.');
+      failZip(`${TRUNC}file name cut short.`);
     }
     const name = readName(bytes, nameStart, nameLength);
     cursor = nameStart + nameLength + extraLength + entryCommentLength;
 
     if (isUnsafeEntryName(name)) {
-      failZip('The archive contains an unsafe file path and cannot be read.');
+      failZip(`${MALF}unsafe file path.`);
     }
 
     if (seenNames.has(name)) {
-      failZip(`The archive lists "${name}" more than once.`);
+      failZip(`${MALF}duplicate "${name}".`);
     }
     seenNames.add(name);
 
@@ -305,30 +302,28 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     }
 
     if (localOffset + LOCAL_HEADER_BYTES > bytes.length) {
-      failZip(`The archive is truncated: "${name}" has no header.`);
+      failZip(`${TRUNC}"${name}" has no header.`);
     }
     if (view.getUint32(localOffset, true) !== LOCAL_SIGNATURE) {
-      failZip(`The archive is malformed: "${name}" has no header.`);
+      failZip(`${MALF}"${name}" has no header.`);
     }
     const localNameLength = view.getUint16(localOffset + 26, true);
     const localExtraLength = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + LOCAL_HEADER_BYTES + localNameLength + localExtraLength;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > bytes.length) {
-      failZip(`The archive is truncated: "${name}" is cut short.`);
+      failZip(`${TRUNC}"${name}" cut short.`);
     }
     for (const range of seenRanges) {
       if (localOffset < range.end && range.start < dataEnd) {
-        failZip(
-          `The archive is malformed: "${name}" overlaps the bytes of another entry.`,
-        );
+        failZip(`${MALF}"${name}" overlaps another entry.`);
       }
     }
     seenRanges.push({ start: localOffset, end: dataEnd });
     if (
       readName(bytes, localOffset + LOCAL_HEADER_BYTES, localNameLength) !== name
     ) {
-      failZip(`The archive is malformed: "${name}" does not match its header.`);
+      failZip(`${MALF}"${name}" mismatches its header.`);
     }
     if (compressedSize !== uncompressedSize) {
       failZip(`"${name}" claims a size its stored bytes cannot have.`);

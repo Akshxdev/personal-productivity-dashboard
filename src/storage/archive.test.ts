@@ -216,6 +216,6 @@ describe('refusing an archive that cannot be trusted', () => {
       MANIFEST_FILE,
       new TextEncoder().encode('{ not json'),
     );
-    await expect(readArchive(broken)).rejects.toThrow(/not JSON/);
+    await expect(readArchive(broken)).rejects.toThrow(/not valid JSON/);
   });
 });

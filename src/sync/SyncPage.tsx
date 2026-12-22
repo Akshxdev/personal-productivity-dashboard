@@ -229,30 +229,56 @@ export function SyncPage({
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
 
-    void (async () => {
+    const applyCapturedPairing = async (captured: {
+      secret: string | null;
+      error: string | null;
+    }): Promise<void> => {
+      if (captured.error) {
+        setError(captured.error);
+      }
+      if (!captured.secret) return;
+      setBusyAction('pairing');
+      setError(captured.error);
+      setNotice('Pairing with the link provided. Your secret has been stripped from the address bar.');
       try {
-        if (captured.error) {
-          setError(captured.error);
-        }
-        if (captured.secret) {
-          setBusyAction('pairing');
-          setNotice('Pairing with the link provided. Your secret has been stripped from the address bar.');
-          const result = await pairSync(activePort, captured.secret);
-          if (!mountedRef.current) return;
-          setStatus(result.status);
-          setNotice(
-            result.merged > 0
-              ? `Paired and merged ${result.merged} ${result.merged === 1 ? 'event' : 'events'}.`
-              : 'Device paired. Encrypted sync is active.',
+        const result = await pairSync(activePort, captured.secret);
+        if (!mountedRef.current) return;
+        setStatus(result.status);
+        setNotice(
+          result.merged > 0
+            ? `Paired and merged ${result.merged} ${result.merged === 1 ? 'event' : 'events'}.`
+            : 'Device paired. Encrypted sync is active.',
+        );
+        if (result.readOnly) {
+          setError(
+            'A newer event schema was received. This tab switched to read-only mode to keep your data safe.',
           );
-          if (result.readOnly) {
-            setError(
-              'A newer event schema was received. This tab switched to read-only mode to keep your data safe.',
-            );
-          }
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (mountedRef.current) {
           setLoading(false);
           setBusyAction(null);
-          return;
+        }
+      }
+    };
+
+    const onHashChange = (): void => {
+      const next = captureAndStripPairingFromLocation();
+      if (next.secret || next.error) {
+        void applyCapturedPairing(next);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+
+    void (async () => {
+      try {
+        if (captured.secret || captured.error) {
+          await applyCapturedPairing(captured);
+          if (captured.secret) return;
         }
         if (initialStatus === undefined) {
           const initial = await getSyncStatus(activePort);
@@ -272,6 +298,7 @@ export function SyncPage({
 
     return () => {
       unsubscribe();
+      window.removeEventListener('hashchange', onHashChange);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
