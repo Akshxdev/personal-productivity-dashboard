@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SyncSecretsExport, SyncStatusSnapshot } from '../../core/sync-types';
 import type { EngineWorkerPort } from '../api';
 import { wipeAll } from '../api';
@@ -38,6 +38,8 @@ import { buildSyncShareUrl, captureAndStripPairingFromLocation } from './pairing
 import { revealRecoveryWords } from './motion';
 import { encodeQr, qrSvgPath } from './qr';
 import './SyncPage.css';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export interface SyncPageProps {
   /** Override worker port for tests. */
@@ -355,7 +357,7 @@ export function SyncPage({
     };
   }, []);
 
-  useEffect(() => {
+  useIsoLayoutEffect(() => {
     const wasVisible = prevPhraseVisibleRef.current;
     prevPhraseVisibleRef.current = phraseVisible;
     if (!phraseVisible || wasVisible) return undefined;
@@ -976,7 +978,7 @@ export function SyncPage({
                     </p>
                   ) : null}
                   <div className="sync-status-meta">
-                    <span className="sync-meta-item sync-last-synced" ref={timestampRef}>
+                    <span className="sync-meta-item" ref={timestampRef}>
                       Last synced <strong>{lastSyncedRelative}</strong>
                     </span>
                     <span className="sync-presence" data-state={presence.key}>

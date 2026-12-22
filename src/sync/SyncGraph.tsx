@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SyncDeviceRecord, SyncStatusSnapshot } from '../../core/sync-types';
 import { DeviceIcon, LockIcon } from './SyncIcons';
 import { animatePairHandshake, playSyncedSettle, startSyncPulse } from './motion';
+
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * Lightweight hub-and-spoke SVG sync topology. Zero graph libraries: just
@@ -183,6 +185,40 @@ function RelayHub({ cx, cy, r }: { readonly cx: number; readonly cy: number; rea
   );
 }
 
+function GraphPackets({
+  current,
+  peers,
+}: {
+  readonly current: SyncDeviceRecord | null;
+  readonly peers: readonly SyncDeviceRecord[];
+}) {
+  return (
+    <g className="sync-graph-packets">
+      {current ? (
+        <circle
+          className="sync-graph-packet"
+          data-sync-packet={current.deviceId}
+          cx={0}
+          cy={0}
+          r={2.6}
+          aria-hidden="true"
+        />
+      ) : null}
+      {peers.map((peer) => (
+        <circle
+          key={peer.deviceId}
+          className="sync-graph-packet"
+          data-sync-packet={peer.deviceId}
+          cx={0}
+          cy={0}
+          r={2.6}
+          aria-hidden="true"
+        />
+      ))}
+    </g>
+  );
+}
+
 export interface SyncGraphProps {
   readonly status: SyncStatusSnapshot;
   /** Force the compact (<= 640px) geometry for SSR/tests without matchMedia. */
@@ -204,7 +240,8 @@ export function SyncGraph({ status, forceCompact, timestampRef }: SyncGraphProps
   const prevStateRef = useRef<SyncStatusSnapshot['state'] | null>(null);
 
   // Focal handshake only when a genuinely new peer joins after initial mount.
-  useEffect(() => {
+  // Layout effect applies the draw start state before the first animated frame.
+  useIsoLayoutEffect(() => {
     const currentIds = peerKey ? peerKey.split('\u001f') : [];
     const previous = prevPeerIdsRef.current;
     prevPeerIdsRef.current = new Set(currentIds);
@@ -319,29 +356,7 @@ export function SyncGraph({ status, forceCompact, timestampRef }: SyncGraphProps
             />
           ))}
 
-          <g className="sync-graph-packets">
-            {current ? (
-              <circle
-                className="sync-graph-packet"
-                data-sync-packet={current.deviceId}
-                cx={0}
-                cy={0}
-                r={2.6}
-                aria-hidden="true"
-              />
-            ) : null}
-            {peers.map((peer) => (
-              <circle
-                key={peer.deviceId}
-                className="sync-graph-packet"
-                data-sync-packet={peer.deviceId}
-                cx={0}
-                cy={0}
-                r={2.6}
-                aria-hidden="true"
-              />
-            ))}
-          </g>
+          <GraphPackets current={current} peers={peers} />
 
           {empty ? (
             <text className="sync-graph-empty" x={180} y={250} textAnchor="middle">
@@ -443,29 +458,7 @@ export function SyncGraph({ status, forceCompact, timestampRef }: SyncGraphProps
           />
         ))}
 
-        <g className="sync-graph-packets">
-          {current ? (
-            <circle
-              className="sync-graph-packet"
-              data-sync-packet={current.deviceId}
-              cx={0}
-              cy={0}
-              r={2.6}
-              aria-hidden="true"
-            />
-          ) : null}
-          {peers.map((peer) => (
-            <circle
-              key={peer.deviceId}
-              className="sync-graph-packet"
-              data-sync-packet={peer.deviceId}
-              cx={0}
-              cy={0}
-              r={2.6}
-              aria-hidden="true"
-            />
-          ))}
-        </g>
+        <GraphPackets current={current} peers={peers} />
 
         {peers.length === 0 ? (
           <text className="sync-graph-empty" x={540} y={hubY + 4} textAnchor="middle">

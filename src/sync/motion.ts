@@ -21,6 +21,35 @@ import {
 
 export type MotionCleanup = () => void;
 
+/**
+ * Authored `/sync` choreography scale, centralised here. `src/ui/tokens.css`
+ * is intentionally untouched so the frozen dashboard bundle stays at 299,994
+ * B gzip; the shorter feedback beats match the token scale (140–280ms) while
+ * the focal link-up draw gets the one longer authored beat (520ms).
+ */
+const MOTION_TIMING = {
+  handshakeDraw: 520,
+  handshakeRing: 420,
+  handshakeNode: 360,
+  handshakeDelay: 70,
+  handshakeReduced: 180,
+  settleRing: 360,
+  settleNode: 320,
+  settleText: 280,
+  settleDelay: 40,
+  settleReduced: 220,
+  pulseDuration: 1180,
+  pulseStagger: 90,
+  pulseLoopDelay: 280,
+  phraseDuration: 240,
+  phraseReducedDuration: 180,
+  phraseStagger: 10,
+  phraseLift: 4,
+  easeExpoOut: 'outExpo',
+  easeInOutSine: 'inOutSine',
+  easeOutQuad: 'outQuad',
+} as const;
+
 const NOOP: MotionCleanup = () => {};
 
 function hasDom(): boolean {
@@ -33,6 +62,15 @@ export function prefersReducedMotion(): boolean {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
+}
+
+function safeCancel(animation: { cancel?: () => unknown } | null | undefined): void {
+  if (!animation || typeof animation.cancel !== 'function') return;
+  try {
+    animation.cancel();
+  } catch {
+    // ignore cancellation errors
+  }
 }
 
 function findMatch<T extends Element>(
@@ -60,10 +98,12 @@ function clearMotionStyle(element: Element | null | undefined): void {
 function resetDrawable(edge: Element | null | undefined): void {
   if (!edge) return;
   edge.removeAttribute('pathLength');
+  edge.removeAttribute('draw');
   edge.removeAttribute('stroke-dasharray');
   edge.removeAttribute('stroke-dashoffset');
   const styled = edge as SVGElement;
   if (styled.style) {
+    styled.style.removeProperty('draw');
     styled.style.removeProperty('stroke-dasharray');
     styled.style.removeProperty('stroke-dashoffset');
     styled.style.removeProperty('stroke-linecap');
@@ -122,7 +162,7 @@ export function animatePairHandshake(
 
   try {
     timeline = createTimeline({
-      defaults: { ease: 'outExpo' },
+      defaults: { ease: MOTION_TIMING.easeExpoOut },
       onComplete: () => {
         restore();
       },
@@ -131,10 +171,18 @@ export function animatePairHandshake(
     if (reduced) {
       // Reduced motion: brief opacity settle only, no spatial movement or draw.
       for (const target of targets) {
-        timeline.add(target.body ?? target.node, { opacity: [0.72, 1], duration: 180 }, 0);
+        timeline.add(
+          target.body ?? target.node,
+          { opacity: [0.72, 1], duration: MOTION_TIMING.handshakeReduced },
+          0,
+        );
       }
       if (hubRing) {
-        timeline.add(hubRing, { opacity: [0.72, 1], duration: 180 }, 0);
+        timeline.add(
+          hubRing,
+          { opacity: [0.72, 1], duration: MOTION_TIMING.handshakeReduced },
+          0,
+        );
       }
     } else {
       for (const edge of edges) {
@@ -146,7 +194,15 @@ export function animatePairHandshake(
           }
           created.setAttribute('draw', '0 0');
           drawables.push(created);
-          timeline.add(created, { draw: '0 1', duration: 520, ease: 'outExpo' }, 0);
+          timeline.add(
+            created,
+            {
+              draw: '0 1',
+              duration: MOTION_TIMING.handshakeDraw,
+              ease: MOTION_TIMING.easeExpoOut,
+            },
+            0,
+          );
         } catch {
           resetDrawable(edge);
         }
@@ -155,24 +211,33 @@ export function animatePairHandshake(
       if (hubRing) {
         timeline.add(
           hubRing,
-          { scale: [1, 1.05, 1], opacity: [1, 0.72, 1], duration: 420, ease: 'inOutSine' },
-          70,
+          {
+            scale: [1, 1.05, 1],
+            opacity: [1, 0.72, 1],
+            duration: MOTION_TIMING.handshakeRing,
+            ease: MOTION_TIMING.easeInOutSine,
+          },
+          MOTION_TIMING.handshakeDelay,
         );
       }
 
       for (const target of targets) {
-        timeline.add(target.node, { opacity: [0.7, 1], duration: 360 }, 70);
+        timeline.add(
+          target.node,
+          { opacity: [0.7, 1], duration: MOTION_TIMING.handshakeNode },
+          MOTION_TIMING.handshakeDelay,
+        );
         if (target.body) {
-          timeline.add(target.body, { scale: [0.94, 1], duration: 360 }, 70);
+          timeline.add(
+            target.body,
+            { scale: [0.94, 1], duration: MOTION_TIMING.handshakeNode },
+            MOTION_TIMING.handshakeDelay,
+          );
         }
       }
     }
   } catch {
-    try {
-      timeline?.cancel();
-    } catch {
-      // ignore cancellation errors
-    }
+    safeCancel(timeline);
     restore();
     return NOOP;
   }
@@ -180,11 +245,7 @@ export function animatePairHandshake(
   return () => {
     if (cleaned) return;
     cleaned = true;
-    try {
-      timeline?.cancel();
-    } catch {
-      // ignore cancellation errors
-    }
+    safeCancel(timeline);
     restore();
   };
 }
@@ -192,7 +253,9 @@ export function animatePairHandshake(
 /**
  * State indication: smooth directional packet pulses along the active
  * channels toward/from the relay hub. Only runs while `state === 'syncing'`;
- * the returned cleanup stops every loop and hides/resets the packets.
+ * the returned cleanup stops every loop, detaches visibility pausing, and
+ * hides/resets the packets. Packet movement is compositor-only
+ * (`transform: translate(...)`) while the circles stay fixed at `cx=0 cy=0`.
  */
 export function startSyncPulse(
   svg: SVGSVGElement | null | undefined,
@@ -220,8 +283,6 @@ export function startSyncPulse(
   const resetPackets = (): void => {
     for (const packet of packets) {
       clearMotionStyle(packet);
-      packet.setAttribute('cx', '0');
-      packet.setAttribute('cy', '0');
     }
   };
 
@@ -256,8 +317,7 @@ export function startSyncPulse(
         const safe = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
         try {
           const point = edge.getPointAtLength(safe * length);
-          packet.setAttribute('cx', point.x.toFixed(2));
-          packet.setAttribute('cy', point.y.toFixed(2));
+          packet.style.transform = `translate(${point.x.toFixed(2)}px, ${point.y.toFixed(2)}px)`;
         } catch {
           // Geometry unavailable; leave the packet hidden.
         }
@@ -269,37 +329,53 @@ export function startSyncPulse(
 
       const animation = animate(state, {
         progress: 1,
-        duration: 1180,
-        delay: index * 90,
+        duration: MOTION_TIMING.pulseDuration,
+        delay: index * MOTION_TIMING.pulseStagger,
         loop: true,
-        loopDelay: 280,
-        ease: 'inOutSine',
+        loopDelay: MOTION_TIMING.pulseLoopDelay,
+        ease: MOTION_TIMING.easeInOutSine,
         onUpdate: () => place(state.progress),
       });
       animations.push(animation);
     });
   } catch {
-    for (const animation of animations) {
-      try {
-        animation.cancel();
-      } catch {
-        // ignore cancellation errors
-      }
-    }
+    for (const animation of animations) safeCancel(animation);
     resetPackets();
     return NOOP;
+  }
+
+  const setPaused = (paused: boolean): void => {
+    for (const animation of animations) {
+      try {
+        if (paused) animation.pause();
+        else animation.resume();
+      } catch {
+        // ignore pause/resume errors
+      }
+    }
+  };
+  const onVisibilityChange = (): void => {
+    if (!cleaned) setPaused(document.hidden === true);
+  };
+
+  let detachVisibility: MotionCleanup = NOOP;
+  if (typeof document !== 'undefined') {
+    onVisibilityChange();
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      detachVisibility = () => {
+        if (typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
+      };
+    }
   }
 
   return () => {
     if (cleaned) return;
     cleaned = true;
-    for (const animation of animations) {
-      try {
-        animation.cancel();
-      } catch {
-        // ignore cancellation errors
-      }
-    }
+    detachVisibility();
+    for (const animation of animations) safeCancel(animation);
     resetPackets();
   };
 }
@@ -340,7 +416,7 @@ export function playSyncedSettle(
 
   try {
     timeline = createTimeline({
-      defaults: { ease: 'outQuad' },
+      defaults: { ease: MOTION_TIMING.easeOutQuad },
       onComplete: () => {
         restore();
       },
@@ -348,39 +424,61 @@ export function playSyncedSettle(
 
     if (reduced) {
       if (hubRing) {
-        timeline.add(hubRing, { opacity: [0.68, 1], duration: 220 }, 0);
-      }
-      if (currentState) {
-        timeline.add(currentState, { opacity: [0.68, 1], duration: 220 }, 0);
-      }
-      if (timestampEl) {
-        timeline.add(timestampEl, { opacity: [0.62, 1], duration: 280 }, 0);
-      }
-    } else {
-      if (hubRing) {
         timeline.add(
           hubRing,
-          { scale: [1, 1.07, 1], opacity: [1, 0.72, 1], duration: 360, ease: 'inOutSine' },
+          { opacity: [0.68, 1], duration: MOTION_TIMING.settleReduced },
           0,
         );
       }
       if (currentState) {
         timeline.add(
           currentState,
-          { scale: [1, 1.16, 1], opacity: [1, 0.7, 1], duration: 320, ease: 'inOutSine' },
+          { opacity: [0.68, 1], duration: MOTION_TIMING.settleReduced },
           0,
         );
       }
       if (timestampEl) {
-        timeline.add(timestampEl, { opacity: [0.45, 1], duration: 280 }, 40);
+        timeline.add(
+          timestampEl,
+          { opacity: [0.62, 1], duration: MOTION_TIMING.settleText },
+          0,
+        );
+      }
+    } else {
+      if (hubRing) {
+        timeline.add(
+          hubRing,
+          {
+            scale: [1, 1.07, 1],
+            opacity: [1, 0.72, 1],
+            duration: MOTION_TIMING.settleRing,
+            ease: MOTION_TIMING.easeInOutSine,
+          },
+          0,
+        );
+      }
+      if (currentState) {
+        timeline.add(
+          currentState,
+          {
+            scale: [1, 1.16, 1],
+            opacity: [1, 0.7, 1],
+            duration: MOTION_TIMING.settleNode,
+            ease: MOTION_TIMING.easeInOutSine,
+          },
+          0,
+        );
+      }
+      if (timestampEl) {
+        timeline.add(
+          timestampEl,
+          { opacity: [0.45, 1], duration: MOTION_TIMING.settleText },
+          MOTION_TIMING.settleDelay,
+        );
       }
     }
   } catch {
-    try {
-      timeline?.cancel();
-    } catch {
-      // ignore cancellation errors
-    }
+    safeCancel(timeline);
     restore();
     return NOOP;
   }
@@ -388,11 +486,7 @@ export function playSyncedSettle(
   return () => {
     if (cleaned) return;
     cleaned = true;
-    try {
-      timeline?.cancel();
-    } catch {
-      // ignore cancellation errors
-    }
+    safeCancel(timeline);
     restore();
   };
 }
@@ -401,7 +495,7 @@ export function playSyncedSettle(
  * Explicit user action: reveal the 24-word recovery phrase with a gentle
  * word-by-word stagger (`stagger(10)`, 24 words => last delay 230ms).
  * Reduced motion uses a clean opacity fade only. Final state is always
- * opacity 1; cleanup restores static visible words.
+ * opacity 1; completion and cleanup both restore static visible words.
  */
 export function revealRecoveryWords(
   container: HTMLElement | null | undefined,
@@ -424,19 +518,29 @@ export function revealRecoveryWords(
   };
 
   try {
+    // Apply the initial frame synchronously (called from useLayoutEffect) so
+    // the first painted frame is already the start state, never a flash.
+    for (const word of words) {
+      word.style.opacity = '0';
+      if (reduced) word.style.removeProperty('transform');
+      else word.style.transform = `translateY(${MOTION_TIMING.phraseLift}px)`;
+    }
+
     animation = reduced
       ? animate(words, {
           opacity: [0, 1],
-          duration: 180,
-          delay: stagger(10),
-          ease: 'outQuad',
+          duration: MOTION_TIMING.phraseReducedDuration,
+          delay: stagger(MOTION_TIMING.phraseStagger),
+          ease: MOTION_TIMING.easeOutQuad,
+          onComplete: restore,
         })
       : animate(words, {
           opacity: [0, 1],
-          translateY: [4, 0],
-          duration: 240,
-          delay: stagger(10),
-          ease: 'outQuad',
+          translateY: [MOTION_TIMING.phraseLift, 0],
+          duration: MOTION_TIMING.phraseDuration,
+          delay: stagger(MOTION_TIMING.phraseStagger),
+          ease: MOTION_TIMING.easeOutQuad,
+          onComplete: restore,
         });
   } catch {
     restore();
@@ -446,11 +550,7 @@ export function revealRecoveryWords(
   return () => {
     if (cleaned) return;
     cleaned = true;
-    try {
-      animation?.cancel();
-    } catch {
-      // ignore cancellation errors
-    }
+    safeCancel(animation);
     restore();
   };
 }
