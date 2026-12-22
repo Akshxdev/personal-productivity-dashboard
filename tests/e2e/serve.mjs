@@ -68,7 +68,7 @@ export function serveDist() {
       response.writeHead(308, { Location: `${decoded.slice(0, -5)}${query}` }).end();
       return;
     }
-    // Cloudflare Pages clean URLs: `/dashboard`, `/manual`, and
+    // Cloudflare Pages clean URLs: `/dashboard`, `/manual`, `/sync`, and
     // `/webmcp-relay/widget` serve their `.html` files while `file://` keeps
     // the explicit `.html` links.
     const clean = decoded.length > 1 ? decoded.replace(/\/+$/, '') : decoded;
@@ -79,9 +79,11 @@ export function serveDist() {
           ? 'dashboard.html'
           : clean === '/manual'
             ? 'manual.html'
-            : clean === '/webmcp-relay/widget'
-              ? 'webmcp-relay/widget.html'
-              : decoded;
+            : clean === '/sync'
+              ? 'sync.html'
+              : clean === '/webmcp-relay/widget'
+                ? 'webmcp-relay/widget.html'
+                : decoded;
     const target = normalize(join(dist, mapped));
     const inside = target === dist || target.startsWith(`${dist}${sep}`);
     if (!inside) {

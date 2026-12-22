@@ -18,6 +18,9 @@
  */
 
 /** A refused archive. The message is a sentence a person can act on. */
+function failZip(m: string): never {
+  throw new ZipError(m);
+}
 export class ZipError extends Error {
   constructor(message: string) {
     super(message);
@@ -113,11 +116,11 @@ export function createZip(
   let centralBytes = 0;
 
   for (const entry of entries) {
-    if (entry.name === '') throw new ZipError('A file in the archive has no name.');
+    if (entry.name === '') failZip('A file in the archive has no name.');
     const name = encoder.encode(entry.name);
     const bytes = entry.bytes;
     if (localBytes + LOCAL_HEADER_BYTES + name.length + bytes.length > MAX_ARCHIVE_BYTES) {
-      throw new ZipError('The archive would be larger than 4 GB, which ZIP cannot write.');
+      failZip('The archive would be larger than 4 GB, which ZIP cannot write.');
     }
     names.push(name);
     contents.push(bytes);
@@ -127,7 +130,7 @@ export function createZip(
   }
 
   if (entries.length > 0xffff) {
-    throw new ZipError('The archive would hold more than 65,535 files.');
+    failZip('The archive would hold more than 65,535 files.');
   }
 
   const total = localBytes + centralBytes + END_RECORD_BYTES;
@@ -216,7 +219,7 @@ function isUnsafeEntryName(name: string): boolean {
  */
 export function readZip(bytes: Uint8Array): ZipEntry[] {
   if (bytes.length < END_RECORD_BYTES) {
-    throw new ZipError('The file is too short to be a .zip archive.');
+    failZip('The file is too short to be a .zip archive.');
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -231,7 +234,7 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     }
   }
   if (end < 0) {
-    throw new ZipError(
+    failZip(
       'The archive is truncated, or this is not a .zip file at all: it has no end record.',
     );
   }
@@ -242,17 +245,17 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
   const commentLength = view.getUint16(end + 20, true);
 
   if (entryCount > MAX_ZIP_ENTRIES) {
-    throw new ZipError(
+    failZip(
       `The archive holds ${entryCount} files, more than the ${MAX_ZIP_ENTRIES} this build reads.`,
     );
   }
   if (end + END_RECORD_BYTES + commentLength !== bytes.length) {
-    throw new ZipError(
+    failZip(
       'The archive is truncated: bytes are missing after its end record.',
     );
   }
   if (centralOffset + centralSize > end) {
-    throw new ZipError(
+    failZip(
       'The archive is truncated: its central directory is not all here.',
     );
   }
@@ -264,10 +267,10 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
   let cursor = centralOffset;
   for (let index = 0; index < entryCount; index += 1) {
     if (cursor + CENTRAL_HEADER_BYTES > end) {
-      throw new ZipError('The archive is truncated inside its central directory.');
+      failZip('The archive is truncated inside its central directory.');
     }
     if (view.getUint32(cursor, true) !== CENTRAL_SIGNATURE) {
-      throw new ZipError('The archive is malformed: a directory entry is missing.');
+      failZip('The archive is malformed: a directory entry is missing.');
     }
 
     const method = view.getUint16(cursor + 10, true);
@@ -281,42 +284,42 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
 
     const nameStart = cursor + CENTRAL_HEADER_BYTES;
     if (nameStart + nameLength > end) {
-      throw new ZipError('The archive is truncated inside a file name.');
+      failZip('The archive is truncated inside a file name.');
     }
     const name = readName(bytes, nameStart, nameLength);
     cursor = nameStart + nameLength + extraLength + entryCommentLength;
 
     if (isUnsafeEntryName(name)) {
-      throw new ZipError('The archive contains an unsafe file path and cannot be read.');
+      failZip('The archive contains an unsafe file path and cannot be read.');
     }
 
     if (seenNames.has(name)) {
-      throw new ZipError(`The archive lists "${name}" more than once.`);
+      failZip(`The archive lists "${name}" more than once.`);
     }
     seenNames.add(name);
 
     if (method !== 0) {
-      throw new ZipError(
+      failZip(
         `"${name}" is compressed with method ${method}. This build only reads stored files.`,
       );
     }
 
     if (localOffset + LOCAL_HEADER_BYTES > bytes.length) {
-      throw new ZipError(`The archive is truncated: "${name}" has no header.`);
+      failZip(`The archive is truncated: "${name}" has no header.`);
     }
     if (view.getUint32(localOffset, true) !== LOCAL_SIGNATURE) {
-      throw new ZipError(`The archive is malformed: "${name}" has no header.`);
+      failZip(`The archive is malformed: "${name}" has no header.`);
     }
     const localNameLength = view.getUint16(localOffset + 26, true);
     const localExtraLength = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + LOCAL_HEADER_BYTES + localNameLength + localExtraLength;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > bytes.length) {
-      throw new ZipError(`The archive is truncated: "${name}" is cut short.`);
+      failZip(`The archive is truncated: "${name}" is cut short.`);
     }
     for (const range of seenRanges) {
       if (localOffset < range.end && range.start < dataEnd) {
-        throw new ZipError(
+        failZip(
           `The archive is malformed: "${name}" overlaps the bytes of another entry.`,
         );
       }
@@ -325,15 +328,15 @@ export function readZip(bytes: Uint8Array): ZipEntry[] {
     if (
       readName(bytes, localOffset + LOCAL_HEADER_BYTES, localNameLength) !== name
     ) {
-      throw new ZipError(`The archive is malformed: "${name}" does not match its header.`);
+      failZip(`The archive is malformed: "${name}" does not match its header.`);
     }
     if (compressedSize !== uncompressedSize) {
-      throw new ZipError(`"${name}" claims a size its stored bytes cannot have.`);
+      failZip(`"${name}" claims a size its stored bytes cannot have.`);
     }
 
     const data = bytes.slice(dataStart, dataEnd);
     if (crc32(data) !== crc) {
-      throw new ZipError(`"${name}" is corrupted: its checksum does not match.`);
+      failZip(`"${name}" is corrupted: its checksum does not match.`);
     }
     entries.push({ name, bytes: data });
   }

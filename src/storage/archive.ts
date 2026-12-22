@@ -40,6 +40,9 @@ const REQUIRED_FILES = [EVENTS_FILE, STATE_FILE] as const;
 const SQLITE_MAGIC = [0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, 0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00];
 
 /** A refused archive. The message is the reason, in a sentence. */
+function failArchive(m: string): never {
+  throw new ArchiveError(m);
+}
 export class ArchiveError extends Error {
   constructor(message: string) {
     super(message);
@@ -91,7 +94,7 @@ function toHex(digest: ArrayBuffer): string {
 async function sha256(bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) {
-    throw new ArchiveError(
+    failArchive(
       'This browser cannot hash a file, so it cannot write an archive it can verify.',
     );
   }
@@ -183,47 +186,47 @@ function parseManifest(text: string): ArchiveManifest {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new ArchiveError('The archive\'s manifest.json is not JSON.');
+    failArchive('The archive\'s manifest.json is not JSON.');
   }
   if (!isRecord(value)) {
-    throw new ArchiveError('The archive\'s manifest.json is not an object.');
+    failArchive('The archive\'s manifest.json is not an object.');
   }
 
   const { formatVersion, appVersion, exportedAt, eventCount, lastSeq, files } = value;
   if (!isCount(formatVersion) || formatVersion < 1) {
-    throw new ArchiveError('The archive does not say which format it is.');
+    failArchive('The archive does not say which format it is.');
   }
   if (formatVersion > ARCHIVE_FORMAT_VERSION) {
-    throw new ArchiveError(
+    failArchive(
       `The archive was written in format ${formatVersion}; this build reads format ${ARCHIVE_FORMAT_VERSION}. Update the page before importing it.`,
     );
   }
   if (typeof appVersion !== 'string' || appVersion === '') {
-    throw new ArchiveError('The archive does not say which build wrote it.');
+    failArchive('The archive does not say which build wrote it.');
   }
   if (typeof exportedAt !== 'string' || Number.isNaN(Date.parse(exportedAt))) {
-    throw new ArchiveError('The archive does not say when it was written.');
+    failArchive('The archive does not say when it was written.');
   }
   if (!isCount(eventCount)) {
-    throw new ArchiveError('The archive does not say how many events it holds.');
+    failArchive('The archive does not say how many events it holds.');
   }
   if (!isCount(lastSeq)) {
-    throw new ArchiveError('The archive does not say which seq its log ends at.');
+    failArchive('The archive does not say which seq its log ends at.');
   }
   if (!isRecord(files)) {
-    throw new ArchiveError('The archive does not list its files.');
+    failArchive('The archive does not list its files.');
   }
 
   const parsed: Record<string, ArchiveFile> = {};
   for (const [name, entry] of Object.entries(files)) {
     if (!isRecord(entry) || !isCount(entry.bytes) || !isSha256(entry.sha256)) {
-      throw new ArchiveError(`The archive's manifest is malformed for "${name}".`);
+      failArchive(`The archive's manifest is malformed for "${name}".`);
     }
     parsed[name] = { bytes: entry.bytes, sha256: entry.sha256 };
   }
   for (const name of REQUIRED_FILES) {
     if (!parsed[name]) {
-      throw new ArchiveError(`The archive's manifest does not cover "${name}".`);
+      failArchive(`The archive's manifest does not cover "${name}".`);
     }
   }
 
@@ -248,13 +251,13 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
   try {
     entries = readZip(file);
   } catch (error) {
-    if (error instanceof ZipError) throw new ArchiveError(error.message);
+    if (error instanceof ZipError) failArchive(error.message);
     throw error;
   }
 
   const manifestBytes = findEntry(entries, MANIFEST_FILE);
   if (!manifestBytes) {
-    throw new ArchiveError(
+    failArchive(
       'This file is not an archive from this page: it has no manifest.json.',
     );
   }
@@ -264,15 +267,15 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
     const expected = manifest.files[name]!;
     const bytes = findEntry(entries, name);
     if (!bytes) {
-      throw new ArchiveError(`The archive is missing "${name}", which its manifest lists.`);
+      failArchive(`The archive is missing "${name}", which its manifest lists.`);
     }
     if (bytes.length !== expected.bytes) {
-      throw new ArchiveError(
+      failArchive(
         `"${name}" is ${bytes.length} bytes, but the manifest says ${expected.bytes}.`,
       );
     }
     if ((await sha256(bytes)) !== expected.sha256) {
-      throw new ArchiveError(
+      failArchive(
         `"${name}" does not match the hash in the manifest, so the file was changed after it was written.`,
       );
     }
@@ -288,27 +291,27 @@ export async function readArchive(file: Uint8Array): Promise<ArchiveContents> {
     events = parseEventsJsonl(eventsBytes);
   } catch (error) {
     if (error instanceof ArchiveError) throw error;
-    throw new ArchiveError(error instanceof Error ? error.message : String(error));
+    failArchive(error instanceof Error ? error.message : String(error));
   }
 
   if (manifest.eventCount !== events.length) {
-    throw new ArchiveError(
+    failArchive(
       `The manifest counts ${manifest.eventCount} events, but events.jsonl holds ${events.length}.`,
     );
   }
   const lastSeq = events.length === 0 ? 0 : events[events.length - 1]!.seq;
   if (manifest.lastSeq !== lastSeq) {
-    throw new ArchiveError(
+    failArchive(
       `The manifest ends the log at seq ${manifest.lastSeq}, but events.jsonl ends at ${lastSeq}.`,
     );
   }
 
   if (stateBytes.length < SQLITE_MAGIC.length) {
-    throw new ArchiveError('state.sqlite is too short to be a database.');
+    failArchive('state.sqlite is too short to be a database.');
   }
   for (let index = 0; index < SQLITE_MAGIC.length; index += 1) {
     if (stateBytes[index] !== SQLITE_MAGIC[index]) {
-      throw new ArchiveError('state.sqlite is not a SQLite 3 database.');
+      failArchive('state.sqlite is not a SQLite 3 database.');
     }
   }
 

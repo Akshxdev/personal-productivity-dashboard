@@ -24,6 +24,10 @@ export function manualHref(protocol: string = currentProtocol()): string {
   return isFileProtocol(protocol) ? './manual.html' : '/manual';
 }
 
+export function syncHref(protocol: string = currentProtocol()): string {
+  return isFileProtocol(protocol) ? './sync.html' : '/sync';
+}
+
 export function homeHref(protocol: string = currentProtocol()): string {
   return isFileProtocol(protocol) ? './index.html?landing=1' : '/?landing=1';
 }

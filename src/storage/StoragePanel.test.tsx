@@ -544,6 +544,61 @@ describe('the wipe', () => {
     );
     expect(failed).toContain('Wipe failed: database locked');
   });
+
+  it('offers two explicit Cancel-first modes when Sync is paired (default: unlink local only)', () => {
+    const noop = async () => undefined;
+    const defaultHtml = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ wipeTyped: 'wipe', wipeReady: true })}
+        syncWipe={{
+          paired: true,
+          onUnlink: noop,
+          onDeleteRemoteAndUnlink: noop,
+        }}
+      />,
+    );
+    expect(defaultHtml).toContain('Unlink or wipe synced data?');
+    expect(defaultHtml).toContain('id="storage-wipe-cancel"');
+    expect(defaultHtml).toContain('Unlink this device &amp; wipe local data');
+    expect(defaultHtml).toContain('Wipe synced copy &amp; all devices');
+    expect(defaultHtml).toMatch(/checked=""[^>]*value="unlink-local"|value="unlink-local"[^>]*checked=""/);
+    expect(defaultHtml).toContain('Unlink &amp; wipe');
+    expect(defaultHtml).not.toContain('id="storage-remote-wipe-confirm"');
+
+    // Selecting remote wipe requires typing `wipe` inside the dialog.
+    const remoteHtml = renderToStaticMarkup(
+      <WipeConfirmDialog
+        open
+        onOpenChange={() => undefined}
+        storage={engine({ wipeTyped: 'wipe', wipeReady: true })}
+        defaultMode="wipe-all"
+        syncWipe={{
+          paired: true,
+          onUnlink: noop,
+          onDeleteRemoteAndUnlink: noop,
+        }}
+      />,
+    );
+    expect(remoteHtml).toMatch(/checked=""[^>]*value="wipe-all"|value="wipe-all"[^>]*checked=""/);
+    expect(remoteHtml).toContain('id="storage-remote-wipe-confirm"');
+    expect(remoteHtml).toMatch(
+      /<button[^>]*disabled=""[^>]*>Wipe everywhere<\/button>/,
+    );
+  });
+
+  it('updates the Storage lede copy honestly when Sync is paired', () => {
+    const noop = async () => undefined;
+    const html = renderToStaticMarkup(
+      <StoragePanel
+        storage={engine()}
+        syncWipe={{ paired: true, onUnlink: noop, onDeleteRemoteAndUnlink: noop }}
+      />,
+    );
+    expect(html).toContain('backed up end-to-end encrypted via Sync');
+    expect(html).not.toContain('no account, server, or cloud sync');
+  });
 });
 
 describe('the sentences the panel formats', () => {

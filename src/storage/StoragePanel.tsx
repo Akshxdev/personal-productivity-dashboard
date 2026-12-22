@@ -43,6 +43,9 @@ const PERSIST_BADGE: Record<StorageEngine['persist'], string> = {
   asking: 'Checking…',
 };
 
+const BTN_Q = 'storage-action storage-action-quiet';
+const BTN_P = 'storage-action storage-action-primary';
+const BTN_D = 'storage-action storage-action-danger';
 const PERSIST_HELP =
   'Browsers decide silently without a popup — bookmarking this page usually enables protection. Export backups regularly.';
 
@@ -103,8 +106,16 @@ export function formatSpan(first: string | null, last: string | null): string {
   return firstDay === lastDay ? firstDay : `${firstDay} → ${lastDay}`;
 }
 
+export interface SyncWipeControl {
+  readonly paired: boolean;
+  readonly onUnlink: () => Promise<void>;
+  readonly onDeleteRemoteAndUnlink: () => Promise<void>;
+}
+
 export interface StoragePanelProps {
   readonly storage: StorageEngine;
+  /** Optional sync actions when this device is paired to an Encrypted mailbox. */
+  readonly syncWipe?: SyncWipeControl;
   /** The current view's calendar snapshot, when the shell offers one. */
   readonly calendarSnapshot?: {
     readonly scope: 'day' | 'week' | null;
@@ -114,7 +125,7 @@ export interface StoragePanelProps {
   };
 }
 
-export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
+export function StoragePanel({ storage, syncWipe, calendarSnapshot }: StoragePanelProps) {
   const facts = storage.facts;
   const persistStatusRef = useRef<HTMLSpanElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -184,7 +195,9 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
   return (
     <div className="storage-panel" data-testid="storage-panel">
       <p className="storage-lede">
-        Stored locally in this browser with no account, server, or cloud sync.
+        {syncWipe?.paired
+          ? 'Stored locally and backed up end-to-end encrypted via Sync.'
+          : 'Stored locally in this browser with no account, server, or cloud sync.'}
       </p>
 
       <section className="storage-block storage-where" aria-labelledby="storage-where">
@@ -265,7 +278,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         <div className="storage-actions">
           <button
             type="button"
-            className="storage-action storage-action-primary"
+            className={BTN_P}
             onClick={storage.runExport}
             disabled={storage.exportBusy}
             ref={exportNowRef}
@@ -387,7 +400,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
               )}
               <button
                 type="button"
-                className="storage-action storage-action-quiet"
+                className={BTN_Q}
                 onClick={storage.chooseFolder}
                 disabled={storage.folder === 'asking'}
               >
@@ -410,14 +423,14 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
             <div className="storage-actions">
               <button
                 type="button"
-                className="storage-action storage-action-primary"
+                className={BTN_P}
                 onClick={storage.runExport}
               >
                 Export now
               </button>
               <button
                 type="button"
-                className="storage-action storage-action-quiet"
+                className={BTN_Q}
                 onClick={() => {
                   storage.snooze();
                   exportNowRef.current?.focus();
@@ -491,7 +504,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
             <div className="storage-actions">
               <button
                 type="button"
-                className="storage-action storage-action-danger"
+                className={BTN_D}
                 onClick={storage.confirmImport}
                 disabled={storage.importBusy}
               >
@@ -499,7 +512,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
               </button>
               <button
                 type="button"
-                className="storage-action storage-action-quiet"
+                className={BTN_Q}
                 onClick={() => {
                   storage.cancelImport();
                   fileInputRef.current?.focus();
@@ -535,7 +548,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         <div className="storage-actions">
           <button
             type="button"
-            className="storage-action storage-action-quiet"
+            className={BTN_Q}
             onClick={storage.runExport}
             disabled={storage.exportBusy}
           >
@@ -564,7 +577,7 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
         <div className="storage-actions">
           <button
             type="button"
-            className="storage-action storage-action-danger"
+            className={BTN_D}
             onClick={() => setWipeOpen(true)}
             disabled={!storage.wipeReady || storage.wipeBusy}
           >
@@ -580,60 +593,171 @@ export function StoragePanel({ storage, calendarSnapshot }: StoragePanelProps) {
           if (!storage.wipeBusy) setWipeOpen(next);
         }}
         storage={storage}
+        {...(syncWipe ? { syncWipe } : {})}
       />
     </div>
   );
 }
 
+export type WipeMode = 'unlink-local' | 'wipe-all';
+
+export type WipeDialogStorage = Pick<
+  StorageEngine,
+  'facts' | 'wipeBusy' | 'wipeError' | 'wipe'
+>;
+
 export function WipeConfirmDialog({
   open,
   onOpenChange,
   storage,
+  syncWipe,
+  defaultMode = 'unlink-local',
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly storage: StorageEngine;
+  readonly storage: WipeDialogStorage;
+  readonly syncWipe?: SyncWipeControl;
+  readonly defaultMode?: WipeMode;
 }) {
   const facts = storage.facts;
+  const syncPaired = Boolean(syncWipe?.paired);
+  const [mode, setMode] = useState<WipeMode>(defaultMode);
+  const [remoteConfirm, setRemoteConfirm] = useState('');
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMode(defaultMode);
+      setRemoteConfirm('');
+      setSyncError(null);
+    }
+  }, [open, defaultMode]);
+
+  const busy = storage.wipeBusy || syncBusy;
+  const remoteReady = remoteConfirm === WIPE_WORD;
+  const confirmDisabled = busy || (syncPaired && mode === 'wipe-all' && !remoteReady);
+  const errorMessage = syncError ?? storage.wipeError;
+
+  const handleConfirm = async (): Promise<void> => {
+    if (confirmDisabled) return;
+    if (!syncPaired || !syncWipe) {
+      storage.wipe();
+      return;
+    }
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      if (mode === 'wipe-all') {
+        await syncWipe.onDeleteRemoteAndUnlink();
+      } else {
+        await syncWipe.onUnlink();
+      }
+      storage.wipe();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => onOpenChange(next)}
-      dismissible={!storage.wipeBusy}
+      dismissible={!busy}
     >
       <DialogBackdrop className="storage-dialog-backdrop" />
       <DialogContent
         className="storage-dialog"
         initialFocus="#storage-wipe-cancel"
       >
-        <DialogTitle className="storage-dialog-title">Delete all local data?</DialogTitle>
+        <DialogTitle className="storage-dialog-title">
+          {syncPaired ? 'Unlink or wipe synced data?' : 'Delete all local data?'}
+        </DialogTitle>
         <DialogDescription className="storage-dialog-desc">
-          Permanently deletes{' '}
-          {facts === null
-            ? 'all local data stored in this browser'
-            : eventCountLabel(facts.eventCount)}
-          . There is no undo.
+          {syncPaired
+            ? 'Choose how to wipe this paired device.'
+            : `Permanently deletes ${
+                facts === null
+                  ? 'all local data stored in this browser'
+                  : eventCountLabel(facts.eventCount)
+              }. There is no undo.`}
         </DialogDescription>
-        {storage.wipeError === null ? null : (
+        {syncPaired ? (
+          <fieldset className="storage-wipe-modes" disabled={busy}>
+            <legend className="visually-hidden">Wipe mode</legend>
+            {(
+              [
+                ['unlink-local', 'Unlink this device & wipe local data', 'Keeps remote mailbox.', ''],
+                ['wipe-all', 'Wipe synced copy & all devices', 'Deletes remote mailbox.', ' storage-wipe-option-danger'],
+              ] as const
+            ).map(([value, title, desc, extra]) => (
+              <label
+                key={value}
+                className={`storage-wipe-option${extra}`}
+                data-selected={mode === value ? 'true' : undefined}
+              >
+                <input
+                  type="radio"
+                  name="storage-wipe-mode"
+                  value={value}
+                  checked={mode === value}
+                  onChange={() => {
+                    setMode(value);
+                    setSyncError(null);
+                  }}
+                />
+                <span className="storage-wipe-option-copy">
+                  <span className="storage-wipe-option-title">{title}</span>
+                  <span className="storage-wipe-option-desc">{desc}</span>
+                </span>
+              </label>
+            ))}
+            {mode === 'wipe-all' ? (
+              <label className="storage-file storage-confirm" htmlFor="storage-remote-wipe-confirm">
+                <span className="storage-file-label">
+                  Type <code>{WIPE_WORD}</code> to confirm
+                </span>
+                <input
+                  id="storage-remote-wipe-confirm"
+                  type="text"
+                  value={remoteConfirm}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy}
+                  onChange={(event) => setRemoteConfirm(event.target.value)}
+                />
+              </label>
+            ) : null}
+          </fieldset>
+        ) : null}
+        {errorMessage === null ? null : (
           <p className="storage-error" role="alert">
-            Wipe failed: {storage.wipeError}
+            {syncError !== null ? `${syncError} Nothing was wiped.` : `Wipe failed: ${errorMessage}`}
           </p>
         )}
         <div className="storage-actions storage-dialog-actions">
           <DialogClose
             id="storage-wipe-cancel"
-            className="storage-action storage-action-quiet"
-            disabled={storage.wipeBusy}
+            className={BTN_Q}
+            disabled={busy}
           >
             Cancel
           </DialogClose>
           <button
             type="button"
-            className="storage-action storage-action-danger"
-            onClick={storage.wipe}
-            disabled={storage.wipeBusy}
+            className={BTN_D}
+            onClick={() => void handleConfirm()}
+            disabled={confirmDisabled}
           >
-            {storage.wipeBusy ? 'Wiping…' : 'Delete everything permanently'}
+            {busy
+              ? 'Wiping…'
+              : syncPaired
+                ? mode === 'wipe-all'
+                  ? 'Wipe everywhere'
+                  : 'Unlink & wipe'
+                : 'Delete everything permanently'}
           </button>
         </div>
       </DialogContent>
@@ -680,7 +804,7 @@ export function StorageBanners({ storage }: StoragePanelProps) {
           </button>
           <button
             type="button"
-            className="storage-action storage-action-quiet"
+            className={BTN_Q}
             onClick={() => {
               storage.chooseFolder();
               focusTrigger();
@@ -704,14 +828,14 @@ export function StorageBanners({ storage }: StoragePanelProps) {
       <span className="storage-banner-actions">
         <button
           type="button"
-          className="storage-action storage-action-primary"
+          className={BTN_P}
           onClick={storage.runExport}
         >
           Export now
         </button>
         <button
           type="button"
-          className="storage-action storage-action-quiet"
+          className={BTN_Q}
           onClick={() => {
             storage.snooze();
             focusTrigger();
