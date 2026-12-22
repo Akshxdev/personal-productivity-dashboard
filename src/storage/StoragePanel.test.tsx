@@ -8,6 +8,7 @@ import {
   formatCheckTime,
   formatSpan,
   formatWhen,
+  wipeAlertText,
 } from './StoragePanel';
 import { EMPTY_PREFERENCES } from './preferences';
 import type { StorageEngine } from './useStorage';
@@ -598,6 +599,18 @@ describe('the wipe', () => {
     );
     expect(html).toContain('backed up end-to-end encrypted via Sync');
     expect(html).not.toContain('no account, server, or cloud sync');
+  });
+
+  it('reports honest partial-failure alerts when remote delete or unlink succeeds and local wipe fails', () => {
+    expect(wipeAlertText('network down', null, null)).toBe('network down Nothing was wiped.');
+    expect(wipeAlertText(null, 'IndexedDB locked', null)).toBe('Wipe failed: IndexedDB locked');
+    expect(wipeAlertText(null, 'IndexedDB locked', 'remote')).toBe(
+      'Remote mailbox deleted; local data remains (IndexedDB locked).',
+    );
+    expect(wipeAlertText(null, 'IndexedDB locked', 'unlink')).toBe(
+      'Device unlinked; local data remains (IndexedDB locked).',
+    );
+    expect(wipeAlertText(null, null, 'remote')).toBeNull();
   });
 });
 

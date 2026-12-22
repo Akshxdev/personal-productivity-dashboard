@@ -596,6 +596,18 @@ export type WipeDialogStorage = Pick<
   'facts' | 'wipeBusy' | 'wipeError' | 'wipe'
 >;
 
+export function wipeAlertText(
+  syncError: string | null,
+  wipeError: string | null,
+  syncDone: 'remote' | 'unlink' | null,
+): string | null {
+  if (syncError !== null) return `${syncError} Nothing was wiped.`;
+  if (wipeError === null) return null;
+  return syncDone
+    ? `${syncDone === 'remote' ? 'Remote mailbox deleted' : 'Device unlinked'}; local data remains (${wipeError}).`
+    : `Wipe failed: ${wipeError}`;
+}
+
 export function WipeConfirmDialog({
   open,
   onOpenChange,
@@ -615,19 +627,21 @@ export function WipeConfirmDialog({
   const [remoteConfirm, setRemoteConfirm] = useState('');
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncDone, setSyncDone] = useState<'remote' | 'unlink' | null>(null);
 
   useEffect(() => {
     if (open) {
       setMode(defaultMode);
       setRemoteConfirm('');
       setSyncError(null);
+      setSyncDone(null);
     }
   }, [open, defaultMode]);
 
   const busy = storage.wipeBusy || syncBusy;
   const remoteReady = remoteConfirm === WIPE_WORD;
   const confirmDisabled = busy || (syncPaired && mode === 'wipe-all' && !remoteReady);
-  const errorMessage = syncError ?? storage.wipeError;
+  const alertText = wipeAlertText(syncError, storage.wipeError, syncDone);
 
   const handleConfirm = async (): Promise<void> => {
     if (confirmDisabled) return;
@@ -638,10 +652,10 @@ export function WipeConfirmDialog({
     setSyncBusy(true);
     setSyncError(null);
     try {
-      if (mode === 'wipe-all') {
-        await syncWipe.onDeleteRemoteAndUnlink();
-      } else {
-        await syncWipe.onUnlink();
+      if (!syncDone) {
+        const all = mode === 'wipe-all';
+        await (all ? syncWipe.onDeleteRemoteAndUnlink() : syncWipe.onUnlink());
+        setSyncDone(all ? 'remote' : 'unlink');
       }
       storage.wipe();
     } catch (error) {
@@ -722,9 +736,9 @@ export function WipeConfirmDialog({
             ) : null}
           </fieldset>
         ) : null}
-        {errorMessage === null ? null : (
+        {alertText === null ? null : (
           <p className="storage-error" role="alert">
-            {syncError !== null ? `${syncError} Nothing was wiped.` : `Wipe failed: ${errorMessage}`}
+            {alertText}
           </p>
         )}
         <div className="storage-actions storage-dialog-actions">
@@ -777,9 +791,11 @@ export function StorageBanners({ storage }: StoragePanelProps) {
     return (
       <div className="storage-banner">
         <span className="storage-banner-text" role="status">
-          {storage.folder === 'denied'
-            ? 'The backup folder refused permission, so automatic backups are paused.'
-            : `The browser has forgotten permission for “${storage.folderName ?? 'the backup folder'}”, so automatic backups are paused.`}
+          {`${
+            storage.folder === 'denied'
+              ? 'The backup folder refused permission'
+              : `The browser has forgotten permission for “${storage.folderName ?? 'the backup folder'}”`
+          }, so automatic backups are paused.`}
         </span>
         <span className="storage-banner-actions">
           <button
@@ -811,9 +827,7 @@ export function StorageBanners({ storage }: StoragePanelProps) {
   return (
     <div className="storage-banner">
       <span className="storage-banner-text" role="status">
-        {storage.lastExportLabel === 'never'
-          ? 'No export yet. A cleared browser takes every event with it.'
-          : `Last export ${storage.lastExportLabel}. A cleared browser takes every event with it.`}
+        {`${storage.lastExportLabel === 'never' ? 'No export yet' : `Last export ${storage.lastExportLabel}`}. A cleared browser takes every event with it.`}
       </span>
       <span className="storage-banner-actions">
         <button

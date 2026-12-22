@@ -16,6 +16,7 @@ import {
   exportSyncSecrets,
   getSyncStatus,
   pairSync,
+  resumeSync,
   setSyncOnline,
   setSyncVisibility,
   subscribeSyncStatus,
@@ -462,10 +463,9 @@ export function SyncPage({
     setBusyAction('resume');
     setError(null);
     try {
-      const exported = secrets ?? (await exportSyncSecrets(activePort));
-      const result = await pairSync(activePort, exported.masterSecretB64Url);
+      const next = await resumeSync(activePort);
       if (!mountedRef.current) return;
-      setStatus(result.status);
+      setStatus(next);
       setNotice('Sync resumed.');
     } catch (err) {
       if (mountedRef.current) setError(err instanceof Error ? err.message : String(err));
@@ -883,7 +883,7 @@ export function SyncPage({
                         </div>
                         <div className="sync-field">
                           <label className="sync-label" htmlFor="sync-share-link">
-                            One-time pairing link
+                            Pairing link
                           </label>
                           <div className="sync-copy-row">
                             <input
