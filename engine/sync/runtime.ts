@@ -856,9 +856,9 @@ export class SyncRuntime {
   }
 
   onLocalReplaced(): void {
-    if (this.applyingRemote || this.controlInProgress) return
+    if (this.applyingRemote) return
     this.lastLogGeneration = -1
-    if (!this.canRunNetwork()) return
+    if (this.controlInProgress || !this.canRunNetwork()) return
     const epoch = this.lifecycleEpoch
     void this.refreshPendingCount(epoch)
       .then(() => {
@@ -1289,7 +1289,9 @@ export class SyncRuntime {
     return this.resetUnlinked()
   }
 
-  private async resetUnlinked(): Promise<SyncStatusSnapshot> {
+  private async resetUnlinked(
+    options: { readonly removedByPeer?: boolean } = {},
+  ): Promise<SyncStatusSnapshot> {
     this.lifecycleEpoch += 1
     this.clearTimers()
     this.closeWebSocket()
@@ -1303,10 +1305,13 @@ export class SyncRuntime {
     this.activeSyncPromise = null
     this.reconnectAttempt = 0
     this.retryAttempt = 0
-    this.state = createDefaultSyncState(freshDeviceId, {
-      deviceName: this.state.deviceName,
-      now: new Date(this.now()).toISOString(),
-    })
+    this.state = {
+      ...createDefaultSyncState(freshDeviceId, {
+        deviceName: this.state.deviceName,
+        now: new Date(this.now()).toISOString(),
+      }),
+      ...(options.removedByPeer ? { removedByPeer: true } : {}),
+    }
     await this.persist()
     this.emit(true)
     return this.getStatus()
@@ -1350,12 +1355,24 @@ export class SyncRuntime {
     throw new Error(msg)
   }
 
-  private assertCanRemoveDevice(targetDeviceId: string): void {
+  private async resumeControlNetwork(epoch: number): Promise<void> {
+    if (epoch !== this.lifecycleEpoch) return
+    if (!this.canRunNetwork()) return
+    if (this.online) this.connectWebSocket()
+    await this.refreshPendingCount(epoch).catch(() => undefined)
+    if (epoch !== this.lifecycleEpoch) return
+    this.emit(true)
+    if (this.state.pendingCount > 0 || this.state.inFlightChunk !== null) {
+      this.scheduleRetry()
+    }
+  }
+
+  private assertSyncControlReady(offlineMessage: string, deletedMessage: string): void {
     if (!this.state.masterSecret || !this.keys) {
       throw new Error('Sync is not paired on this device')
     }
     if (this.state.deleted) {
-      throw new Error('Remote mailbox was deleted; unlink before removing devices')
+      throw new Error(deletedMessage)
     }
     if (!this.state.enabled) {
       throw new Error('Sync is disabled on this device')
@@ -1363,12 +1380,26 @@ export class SyncRuntime {
     if (this.state.rollbackReasons.length > 0) {
       throw new Error('Sync is paused while a rollback warning is active')
     }
+    if (!this.online) {
+      throw new Error(offlineMessage)
+    }
+  }
+
+  private assertCanRemoveDevice(targetDeviceId: string): void {
+    this.assertSyncControlReady(
+      'Reconnect to the relay to remove a device.',
+      'Remote mailbox was deleted; unlink before removing devices',
+    )
     if (targetDeviceId === this.state.deviceId) {
       throw new Error('Cannot remove the current device; use Unlink instead.')
     }
-    if (!this.online) {
-      throw new Error('Reconnect to the relay to remove a device.')
-    }
+  }
+
+  private assertCanRotateKey(): void {
+    this.assertSyncControlReady(
+      'Reconnect to the relay before rotating your Sync Key.',
+      'Remote mailbox was deleted; unlink before rotating your Sync Key',
+    )
   }
 
   async removeDevice(targetDeviceId: string): Promise<SyncStatusSnapshot> {
@@ -1391,28 +1422,35 @@ export class SyncRuntime {
       this.offlineError = false
       this.reconnectAttempt = 0
       this.retryAttempt = 0
+      const retryMessage =
+        'Could not reach the relay to remove this device yet. Reconnect and try again.'
+
+      const failRemove = async (): Promise<never> => {
+        if (epoch === this.lifecycleEpoch) {
+          this.state = { ...this.state, lastError: retryMessage }
+          await this.persist()
+          this.emit(true)
+          await this.resumeControlNetwork(epoch)
+        }
+        throw new Error(retryMessage)
+      }
+
+      // Flush any durable in-flight chunk FIRST so we never overwrite it.
+      if (this.state.inFlightChunk !== null) {
+        try {
+          await this.postInFlightChunk(this.state.inFlightChunk, epoch)
+        } catch {
+          return failRemove()
+        }
+        if (this.state.deleted) {
+          throw new Error('This synced mailbox was deleted on another device.')
+        }
+        if (epoch !== this.lifecycleEpoch) {
+          throw new Error('Sync state changed; device was not removed')
+        }
+      }
 
       const nowIso = new Date(this.now()).toISOString()
-      const existing = Object.hasOwn(this.state.devices, targetDeviceId)
-        ? this.state.devices[targetDeviceId]
-        : undefined
-      const base: SyncDeviceRecord = existing ?? {
-        deviceId: targetDeviceId,
-        name: 'Paired device',
-        platform: 'unknown',
-        firstSeenAt: nowIso,
-        lastActiveAt: nowIso,
-        leftAt: null,
-      }
-      const nextDevices: Record<string, SyncDeviceRecord> = Object.create(null)
-      Object.assign(nextDevices, this.state.devices)
-      nextDevices[targetDeviceId] = {
-        ...base,
-        leftAt: existing?.leftAt ? maxTimestamp(existing.leftAt, nowIso) : nowIso,
-        lastActiveAt: maxTimestamp(existing?.lastActiveAt ?? base.lastActiveAt, nowIso),
-      }
-      const boundedDevices = pruneDepartedDevices(nextDevices, deviceId)
-
       const nextChunkSeq = this.state.chunkSeq + 1
       const control: SyncControlPayload = {
         kind: 'device_remove',
@@ -1432,18 +1470,19 @@ export class SyncRuntime {
       if (epoch !== this.lifecycleEpoch) {
         throw new Error('Sync state changed; device was not removed')
       }
+      if (this.state.deleted) {
+        throw new Error('This synced mailbox was deleted on another device.')
+      }
 
       const inFlight: InFlightChunkRecord = {
         ...encrypted,
         throughLocalSeq: 0,
         eventIds: [],
       }
-      // Persist the optimistic removal, bumped chunkSeq, and durable in-flight
-      // control chunk BEFORE sending so a retry resends identical ciphertext.
+      // Persist chunkSeq and the durable in-flight control chunk BEFORE sending.
       this.state = {
         ...this.state,
         chunkSeq: nextChunkSeq,
-        devices: boundedDevices,
         inFlightChunk: inFlight,
       }
       await this.persist()
@@ -1453,26 +1492,49 @@ export class SyncRuntime {
 
       try {
         await this.postInFlightChunk(inFlight, epoch)
-      } catch (error) {
-        if (epoch === this.lifecycleEpoch) {
-          const network = isNetworkError(error) || !this.online
-          const message = network
-            ? 'Unable to notify the relay while offline; reconnect and try again.'
-            : `Could not notify the relay: ${errorMessage(error)}`
-          if (network) this.offlineError = true
-          this.state = { ...this.state, lastError: message }
-          await this.persist()
-          if (this.canRunNetwork() && this.online) this.connectWebSocket()
-          this.emit(true)
-          throw new Error(message)
-        }
-        throw error instanceof Error ? error : new Error(String(error))
+      } catch {
+        return failRemove()
+      }
+      if (this.state.deleted) {
+        throw new Error('This synced mailbox was deleted on another device.')
+      }
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed; device was not removed')
       }
 
-      if (this.canRunNetwork() && this.online) {
-        this.connectWebSocket()
+      // Only after the relay acknowledges `device_remove` mark the target left
+      // locally and persist the updated device list.
+      const existing = Object.hasOwn(this.state.devices, targetDeviceId)
+        ? this.state.devices[targetDeviceId]
+        : undefined
+      const base: SyncDeviceRecord = existing ?? {
+        deviceId: targetDeviceId,
+        name: 'Paired device',
+        platform: 'unknown',
+        firstSeenAt: nowIso,
+        lastActiveAt: nowIso,
+        leftAt: null,
       }
-      this.emit(true)
+      const nextDevices: Record<string, SyncDeviceRecord> = Object.create(null)
+      Object.assign(nextDevices, this.state.devices)
+      nextDevices[targetDeviceId] = {
+        ...base,
+        leftAt: existing?.leftAt ? maxTimestamp(existing.leftAt, nowIso) : nowIso,
+        lastActiveAt: maxTimestamp(existing?.lastActiveAt ?? base.lastActiveAt, nowIso),
+      }
+      const boundedDevices = pruneDepartedDevices(nextDevices, deviceId)
+      this.state = {
+        ...this.state,
+        devices: boundedDevices,
+      }
+      await this.persist()
+      await this.refreshPendingCount(epoch).catch(() => undefined)
+      if (epoch === this.lifecycleEpoch) {
+        if (this.canRunNetwork() && this.online) {
+          this.connectWebSocket()
+        }
+        this.emit(true)
+      }
       return this.getStatus()
     })
   }
@@ -1554,31 +1616,20 @@ export class SyncRuntime {
   }
 
   async rotateKey(): Promise<SyncRotateKeyResult> {
-    if (!this.state.masterSecret || !this.keys) {
-      throw new Error('Sync is not paired on this device')
-    }
-    if (!this.online) {
-      throw new Error('Reconnect to the relay before rotating your Sync Key.')
-    }
-    if (this.state.deleted) {
-      throw new Error('Remote mailbox was deleted; unlink before rotating your Sync Key')
-    }
+    this.assertCanRotateKey()
 
     const result = await this.withExclusiveSync(async () => {
-      if (!this.state.masterSecret || !this.keys) {
+      this.assertCanRotateKey()
+      if (!this.keys) {
         throw new Error('Sync is not paired on this device')
-      }
-      if (!this.online) {
-        throw new Error('Reconnect to the relay before rotating your Sync Key.')
-      }
-      if (this.state.deleted) {
-        throw new Error('Remote mailbox was deleted; unlink before rotating your Sync Key')
       }
       const oldKeys = this.keys
       const oldDeviceId = this.state.deviceId
       const oldDeviceName = this.state.deviceName
-      const oldPlatform =
-        this.state.devices[oldDeviceId]?.platform ?? defaultDeviceInfo().platform
+      const oldOwn = Object.hasOwn(this.state.devices, oldDeviceId)
+        ? this.state.devices[oldDeviceId]
+        : undefined
+      const oldPlatform = oldOwn?.platform ?? defaultDeviceInfo().platform
 
       this.lifecycleEpoch += 1
       const epoch = this.lifecycleEpoch
@@ -1598,6 +1649,7 @@ export class SyncRuntime {
         throw new Error('Sync state changed during key rotation')
       }
 
+      const snapshotGeneration = this.engine.logGeneration
       const allEnvelopes = await this.engine.exportSyncEnvelopes(0)
       if (epoch !== this.lifecycleEpoch) {
         throw new Error('Sync state changed during key rotation')
@@ -1657,25 +1709,17 @@ export class SyncRuntime {
         }
       } catch (error) {
         if (epoch === this.lifecycleEpoch) {
-          if (this.canRunNetwork() && this.online) this.connectWebSocket()
           this.emit(true)
+          await this.resumeControlNetwork(epoch)
           throw new Error(`Could not rotate Sync Key: ${errorMessage(error)}`)
         }
         throw error instanceof Error ? error : new Error(String(error))
       }
 
-      // New mailbox holds all local events + device_hello. Commit and persist
-      // the new local state BEFORE attempting to delete the old mailbox.
-      this.engine.setDeviceId(deviceId)
-      this.keys = keys
-      this.syncedIdSet.clear()
-      for (const id of uploadedIds) this.syncedIdSet.add(id)
-      this.lastLogGeneration = this.engine.logGeneration
-      this.offlineError = false
-      this.reconnectAttempt = 0
-      this.retryAttempt = 0
+      // New mailbox holds all local events + device_hello. Persist the new
+      // state BEFORE mutating in-memory refs or deleting the old mailbox.
       const committedAt = new Date(this.now()).toISOString()
-      this.state = {
+      const nextState: PersistedSyncState = {
         ...createDefaultSyncState(deviceId, {
           deviceName:
             sanitizeDeviceName(this.state.deviceName) || oldDeviceName || defaultDeviceInfo().name,
@@ -1701,9 +1745,40 @@ export class SyncRuntime {
         lastSyncedAt: committedAt,
         lastError: null,
       }
-      await this.persist()
+      try {
+        await this.store.save(nextState)
+      } catch (error) {
+        if (epoch === this.lifecycleEpoch) {
+          this.emit(true)
+          await this.resumeControlNetwork(epoch)
+          throw new Error(`Could not save rotated Sync Key state: ${errorMessage(error)}`)
+        }
+        throw error instanceof Error ? error : new Error(String(error))
+      }
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed during key rotation')
+      }
+
+      this.engine.setDeviceId(deviceId)
+      this.keys = keys
+      this.syncedIdSet.clear()
+      for (const id of uploadedIds) this.syncedIdSet.add(id)
+      this.lastLogGeneration = snapshotGeneration
+      this.offlineError = false
+      this.reconnectAttempt = 0
+      this.retryAttempt = 0
+      this.state = nextState
       if (epoch === this.lifecycleEpoch) {
         await this.refreshPendingCount(epoch)
+      }
+      if (epoch !== this.lifecycleEpoch) {
+        throw new Error('Sync state changed during key rotation')
+      }
+      // refreshPendingCount() reads through collectPendingEnvelopes(), which
+      // clears `lastLogGeneration`. Keep the pre-snapshot generation when the
+      // log was replaced mid-upload so the next pushAll() does a full rescan.
+      if (this.engine.logGeneration !== snapshotGeneration) {
+        this.lastLogGeneration = snapshotGeneration
       }
 
       const oldMailboxDeleted = await this.deleteRelayMailbox(oldKeys)
@@ -1725,31 +1800,6 @@ export class SyncRuntime {
       return { ...result, status: this.getStatus() }
     }
     return result
-  }
-
-  private async autoUnlinkRemovedByPeer(): Promise<void> {
-    this.lifecycleEpoch += 1
-    this.clearTimers()
-    this.closeWebSocket()
-    const freshDeviceId = generateDeviceId()
-    this.engine.setDeviceId(freshDeviceId)
-    this.keys = null
-    this.syncedIdSet.clear()
-    this.lastLogGeneration = this.engine.logGeneration
-    this.offlineError = false
-    this.syncing = false
-    this.activeSyncPromise = null
-    this.reconnectAttempt = 0
-    this.retryAttempt = 0
-    this.state = {
-      ...createDefaultSyncState(freshDeviceId, {
-        deviceName: this.state.deviceName,
-        now: new Date(this.now()).toISOString(),
-      }),
-      removedByPeer: true,
-    }
-    await this.persist()
-    this.emit(true)
   }
 
   async syncNow(): Promise<SyncStatusSnapshot> {
@@ -2181,7 +2231,7 @@ export class SyncRuntime {
       }
       await this.persist()
       if (selfRemoved) {
-        await this.autoUnlinkRemovedByPeer()
+        await this.resetUnlinked({ removedByPeer: true })
         return {
           merged: totalMerged,
           skippedDuplicates: totalSkipped,

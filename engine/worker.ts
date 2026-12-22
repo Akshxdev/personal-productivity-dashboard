@@ -98,6 +98,19 @@ function isSyncRequest(request: EngineRequest): boolean {
   return request.type.startsWith('sync-')
 }
 
+function syncControlRejection(
+  state: PersistedSyncState,
+  action: 'remove' | 'rotate',
+): string | null {
+  if (state.deleted) {
+    return action === 'remove'
+      ? 'Remote mailbox was deleted; unlink before removing devices'
+      : 'Remote mailbox was deleted; unlink before rotating your Sync Key'
+  }
+  if (state.masterSecret === null) return 'Sync is not paired on this device'
+  return null
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -561,15 +574,12 @@ export function startWorker(
           return
         }
         case 'sync-remove-device': {
-          if (!syncRuntime && (syncState.masterSecret === null || syncState.deleted)) {
-            fail(
-              request.requestId,
-              syncState.deleted
-                ? 'Remote mailbox was deleted; unlink before removing devices'
-                : 'Sync is not paired on this device',
-              running.readOnly,
-            )
-            return
+          if (!syncRuntime) {
+            const rejection = syncControlRejection(syncState, 'remove')
+            if (rejection !== null) {
+              fail(request.requestId, rejection, running.readOnly)
+              return
+            }
           }
           const runtime = await ensureSyncRuntime(running)
           const value = await runtime.removeDevice(request.targetDeviceId)
@@ -577,15 +587,12 @@ export function startWorker(
           return
         }
         case 'sync-rotate-key': {
-          if (!syncRuntime && (syncState.masterSecret === null || syncState.deleted)) {
-            fail(
-              request.requestId,
-              syncState.deleted
-                ? 'Remote mailbox was deleted; unlink before rotating your Sync Key'
-                : 'Sync is not paired on this device',
-              running.readOnly,
-            )
-            return
+          if (!syncRuntime) {
+            const rejection = syncControlRejection(syncState, 'rotate')
+            if (rejection !== null) {
+              fail(request.requestId, rejection, running.readOnly)
+              return
+            }
           }
           const runtime = await ensureSyncRuntime(running)
           const value = await runtime.rotateKey()
