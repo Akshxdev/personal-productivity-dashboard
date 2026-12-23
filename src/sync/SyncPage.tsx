@@ -1105,9 +1105,12 @@ export function SyncPage({
                           className="sync-btn motion-press"
                           disabled={busyAction !== null}
                         >
-                          {busyAction === 'pair' ? 'Pairing…' : 'Pair & restore'}
+                          {busyAction === 'pair' ? 'Pairing…' : 'Pair & merge'}
                         </button>
                       </div>
+                      <p className="sync-hint">
+                        Merges with data already in this browser — nothing is overwritten.
+                      </p>
                     </form>
                   </section>
                 </div>
@@ -1520,7 +1523,7 @@ export function SyncPage({
                                 <InfoTip topic="pairing links">
                                   The secret stays in the #sync= URL fragment (never sent over
                                   HTTP) and is stripped immediately on load. For manual entry, open
-                                  Sync → Pair existing device → Pair &amp; restore.
+                                  Sync → Pair existing device → Pair &amp; merge.
                                 </InfoTip>
                               </div>
                               <div className="sync-copy-row">

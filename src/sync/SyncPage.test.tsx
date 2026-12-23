@@ -100,7 +100,7 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('No account, email, password');
     expect(html).toContain('aria-label="About encrypted relay"');
     expect(html).toContain('Enable Sync');
-    expect(html).toContain('Pair &amp; restore');
+    expect(html).toContain('Pair &amp; merge');
     expect(html).toContain('24-word recovery phrase');
     expect(html).toContain('7-day tab eviction');
     expect(html).toContain('Add to Home Screen');
@@ -117,7 +117,7 @@ describe('SyncPage standalone route', () => {
     expect(html).toContain('This device was removed from sync by another device.');
     expect(html).toContain('Your local schedule and notes are still here.');
     expect(html).toContain('Enable Sync');
-    expect(html).toContain('Pair &amp; restore');
+    expect(html).toContain('Pair &amp; merge');
   });
 
   it('renders the paired Network, Pair & Backup, and Manage tabs cleanly', () => {
