@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p sync-relay/tsconfig.json --noEmit",
     "test:rules": "vitest run src/ui/tokens.test.ts src/motion.test.ts src/app/Shell.test.tsx",
     "test": "vitest run",
     "test:quiet": "vitest run --reporter=dot",

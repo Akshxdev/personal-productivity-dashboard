@@ -55,7 +55,8 @@ describe('the palette lives only in tokens.css', () => {
 
     for (const [file, source] of Object.entries(rawSources)) {
       if (file.endsWith('tokens.css') || file.includes('.test.')) continue;
-      const found = source.match(/#[0-9a-f]{3,8}\b/gi);
+      const hay = file.endsWith('.css') ? stripComments(source) : source;
+      const found = hay.match(/#[0-9a-f]{3,8}\b/gi);
       if (found) offenders.push(`${file}: ${found.join(', ')}`);
     }
 
