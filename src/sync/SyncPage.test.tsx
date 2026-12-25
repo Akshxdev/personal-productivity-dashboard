@@ -958,8 +958,8 @@ describe('SyncPage 3-tab hub layout, InfoTip, and SyncConfirmDialog', () => {
     );
     expect(hiddenPhrase).toContain('Pair another device');
     expect(hiddenPhrase).toContain('class="sync-qr-svg"');
-    expect(hiddenPhrase).toContain('aria-label="Copy pairing link"');
-    expect(hiddenPhrase).toContain('aria-label="Copy 24-word recovery phrase"');
+    expect(hiddenPhrase).toContain('aria-label="Copy link — pairing URL"');
+    expect(hiddenPhrase).toContain('aria-label="Copy phrase — 24-word recovery phrase"');
     expect(hiddenPhrase).toContain('Reveal 24-word recovery phrase');
     expect(hiddenPhrase).not.toContain('data-testid="recovery-phrase"');
     expect(hiddenPhrase).toContain('Share → Add to Home Screen');

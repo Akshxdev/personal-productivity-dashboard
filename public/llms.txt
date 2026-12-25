@@ -11,7 +11,7 @@ PPBoard runs on this dashboard origin (`<origin>` / the currently open tab). The
 paths and commands below are written relative to this origin, so they work
 identically on localhost, preview URLs, or custom domains.
 
-## Pages
+## Pages (canonical production URLs)
 
 - [Home](https://ppboard.pages.dev/): Product overview and local-first entry point.
 - [Dashboard](https://ppboard.pages.dev/dashboard): Daily time-blocked schedule, backlog, habits, notes, ideas, and activity log.

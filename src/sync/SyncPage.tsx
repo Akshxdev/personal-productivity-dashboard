@@ -1537,7 +1537,7 @@ export function SyncPage({
                                 <CopyButton
                                   text={shareUrl}
                                   label="Copy link"
-                                  ariaLabel="Copy pairing link"
+                                  ariaLabel="Copy link — pairing URL"
                                 />
                               </div>
                               <p className="sync-hint">
@@ -1578,7 +1578,7 @@ export function SyncPage({
                             <CopyButton
                               text={secrets.recoveryPhrase}
                               label="Copy phrase"
-                              ariaLabel="Copy 24-word recovery phrase"
+                              ariaLabel="Copy phrase — 24-word recovery phrase"
                             />
                           </div>
 

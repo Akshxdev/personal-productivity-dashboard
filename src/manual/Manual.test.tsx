@@ -327,7 +327,7 @@ describe('the stylesheet keeps to the locked system', () => {
     const kfStart = css.indexOf('@keyframes manual-walk-in');
     const kfEnd = css.indexOf('\n}', kfStart);
     const kfBody = css.slice(kfStart, kfEnd + 2);
-    expect(kfBody).not.toMatch(/opacity\s*:\s*0?\.[0-8]/);
+    expect(kfBody).not.toMatch(/opacity\s*:\s*0(?:\.[0-9]+)?\b/);
   });
 
   it('keeps the same walkthrough readable with reduced motion', () => {

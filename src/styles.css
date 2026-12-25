@@ -746,7 +746,7 @@ body {
   border: 1px solid color-mix(in srgb, var(--ui-live) 36%, transparent);
   border-radius: 999px;
   background: var(--ui-live-soft);
-  color: var(--ui-live);
+  color: var(--ui-live-ink);
   font-family: var(--mono);
   font-size: 9px;
   font-weight: 600;
@@ -4542,7 +4542,7 @@ body {
 }
 
 .week-block-flag[data-urgent='true'] {
-  color: var(--ui-live);
+  color: var(--ui-live-ink);
   font-weight: 600;
 }
 

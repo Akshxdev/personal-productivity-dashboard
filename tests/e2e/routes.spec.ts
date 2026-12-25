@@ -235,22 +235,34 @@ test.describe('landing, manual and dashboard routes', () => {
         'https://ppboard.pages.dev/manual',
         'https://ppboard.pages.dev/dashboard',
       ]);
+
+      const ogResponse = await page.goto('/og-card.png');
+      expect(ogResponse?.status()).toBe(200);
+      expect(ogResponse?.headers()['content-type']).toBe('image/png');
+      const ogBytes = await ogResponse?.body();
+      expect(ogBytes ? [...ogBytes.subarray(0, 8)] : []).toEqual([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      ]);
     });
   });
 
-  test('routes emit zero CSP console errors or parse warnings under deployment CSP', async ({
+  test('routes emit zero CSP errors, mount expected titles/canonicals, and never fetch og-card.png', async ({
     page,
     context,
   }) => {
     await freezeClock(context);
     const csp = readGlobalCsp();
     const cspIssues: string[] = [];
+    const ogRequests: string[] = [];
 
     page.on('console', (msg) => {
       const text = msg.text();
       if (/content security policy|invalid source|\bcsp\b/i.test(text)) {
         cspIssues.push(`${msg.type()}: ${text}`);
       }
+    });
+    page.on('request', (req) => {
+      if (req.url().includes('og-card.png')) ogRequests.push(req.url());
     });
 
     await page.route('**/*', async (route) => {
@@ -268,11 +280,68 @@ test.describe('landing, manual and dashboard routes', () => {
       });
     });
 
-    for (const path of ['/?landing=1', '/manual', '/sync', '/dashboard']) {
-      await page.goto(path);
-      await page.waitForLoadState('networkidle');
+    const expectations = [
+      {
+        path: '/?landing=1',
+        landmark: '.landing',
+        title: 'PPBoard — Your quiet desk',
+        canonical: 'https://ppboard.pages.dev/',
+      },
+      {
+        path: '/manual',
+        landmark: '.manual',
+        title: 'Interactive Manual — PPBoard',
+        canonical: 'https://ppboard.pages.dev/manual',
+      },
+      {
+        path: '/sync',
+        landmark: '.sync-page',
+        title: 'Sync & Encrypted Backup — PPBoard',
+        canonical: 'https://ppboard.pages.dev/sync',
+      },
+      {
+        path: '/dashboard',
+        landmark: '.shell',
+        title: 'Dashboard — PPBoard',
+        canonical: 'https://ppboard.pages.dev/dashboard',
+      },
+    ];
+
+    for (const routeCheck of expectations) {
+      const response = await page.goto(routeCheck.path);
+      expect(response?.status(), routeCheck.path).toBe(200);
+      await expect(page.locator(routeCheck.landmark)).toBeVisible();
+      await expect(page).toHaveTitle(routeCheck.title);
+      const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+      expect(canonical, `${routeCheck.path} canonical`).toBe(routeCheck.canonical);
     }
 
     expect(cspIssues).toEqual([]);
+    expect(ogRequests).toEqual([]);
+  });
+
+  test('built HTML shells open cleanly from file:// with expected metadata and zero page errors', async ({
+    page,
+    context,
+  }) => {
+    await freezeClock(context);
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const entries = [
+      { file: '../../dist/index.html', landmark: '.landing', title: 'PPBoard — Your quiet desk' },
+      { file: '../../dist/manual.html', landmark: '.manual', title: 'Interactive Manual — PPBoard' },
+      { file: '../../dist/sync.html', landmark: '.sync-page', title: 'Sync & Encrypted Backup — PPBoard' },
+      { file: '../../dist/dashboard.html', landmark: '.shell', title: 'Dashboard — PPBoard' },
+    ];
+
+    for (const entry of entries) {
+      const fileUrl = new URL(entry.file, import.meta.url).href;
+      await page.goto(fileUrl);
+      await expect(page.locator(entry.landmark)).toBeVisible();
+      await expect(page).toHaveTitle(entry.title);
+    }
+
+    expect(pageErrors).toEqual([]);
   });
 });

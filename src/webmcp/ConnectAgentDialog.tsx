@@ -324,7 +324,6 @@ export function ConnectAgentDialog({
             <button
               type="button"
               className="agent-dialog-copy"
-              aria-label="Copy the command for your agent"
               data-copied={copied === 'command' ? 'true' : 'false'}
               onClick={() => void copyText(llmsCommand, 'command')}
             >

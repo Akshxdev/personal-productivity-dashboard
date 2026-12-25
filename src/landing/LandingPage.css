@@ -1645,7 +1645,6 @@
 .agent-step[data-lit='true'] {
   border-color: var(--ui-line-strong);
   background: var(--ui-raised);
-  opacity: 1;
 }
 
 .agent-sandbox[data-allowed='true'] .agent-step[data-lit='true'] {

@@ -827,22 +827,58 @@ describe('the token file is the only place a colour is written', () => {
     }
   });
 
-  it('styles the Urgent button with AA foreground contrast against panel and ground', () => {
+  it('styles Urgent and live text labels with AA foreground contrast against every surface and live-soft wash', () => {
     const tokens = uiSources['../ui/tokens.css'] ?? '';
     const shellCss =
       Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
-    const start = shellCss.indexOf('.shell-urgent-btn {');
-    expect(start, '.shell-urgent-btn has a rule').toBeGreaterThanOrEqual(0);
-    const rule = shellCss.slice(start, shellCss.indexOf('}', start) + 1);
-    const colorVar = /color:\s*var\((--ui-[a-z-]+)\)/.exec(rule)?.[1];
-    expect(colorVar, '.shell-urgent-btn declares a --ui-* color token').toBeDefined();
-    expect(rule).toContain('background: var(--ui-panel)');
-    const fg = tokenColour(tokens, colorVar!);
-    for (const surface of ['--ui-panel', '--ui-ground', '--ui-raised']) {
+    const stylesCss = shellSources['../styles.css'] ?? '';
+    const parseHex = (hex: string): [number, number, number] => [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16),
+    ];
+    const toHex = ([r, g, b]: [number, number, number]): string =>
+      `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    const blend = (fgHex: string, bgHex: string, alpha: number): string => {
+      const f = parseHex(fgHex);
+      const b = parseHex(bgHex);
+      return toHex([
+        f[0] * alpha + b[0] * (1 - alpha),
+        f[1] * alpha + b[1] * (1 - alpha),
+        f[2] * alpha + b[2] * (1 - alpha),
+      ]);
+    };
+
+    const liveInk = tokenColour(tokens, '--ui-live-ink');
+    const live = tokenColour(tokens, '--ui-live');
+    for (const surface of ['--ui-rail', '--ui-ground', '--ui-panel', '--ui-raised']) {
       expect(
-        contrast(fg, tokenColour(tokens, surface)),
-        `${colorVar} on ${surface}`,
+        contrast(liveInk, tokenColour(tokens, surface)),
+        `--ui-live-ink on ${surface}`,
       ).toBeGreaterThanOrEqual(4.5);
+    }
+    for (const base of ['--ui-panel', '--ui-raised']) {
+      const composited = blend(live, tokenColour(tokens, base), 0.14);
+      expect(
+        contrast(liveInk, composited),
+        `--ui-live-ink on --ui-live-soft over ${base}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const rules: Array<[string, string]> = [
+      ['.shell-urgent-btn {', shellCss],
+      ['.shell-off-error {', shellCss],
+      [".shell-focus-timer .current-strip[data-state='current'] .strip-state {", shellCss],
+      ['.shell-focus-timer .strip-urgent-badge {', shellCss],
+      [".backlog-detail-cause[data-cause='interrupted'] {", shellCss],
+      ['.block-urgent-badge {', stylesCss],
+      [".week-block-flag[data-urgent='true'] {", stylesCss],
+    ];
+    for (const [selector, source] of rules) {
+      const start = source.indexOf(selector);
+      expect(start, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+      const rule = source.slice(start, source.indexOf('}', start) + 1);
+      expect(rule, `${selector} uses --ui-live-ink`).toContain('color: var(--ui-live-ink)');
     }
   });
 

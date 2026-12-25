@@ -73,10 +73,11 @@
   /* Semantic life: live coral-red for the running-session pill and urgent
      focus signal (>= 3:1 non-text on every plane); live-ink is the lighter
      coral-red text token that clears WCAG AA 4.5:1 on every surface plane
-     (6.37:1 rail, 6.12:1 ground, 5.67:1 panel, 5.12:1 raised, 4.87:1
-     live-soft). Warn is for a fact to look at, never decoration. */
+     (6.82:1 rail, 6.56:1 ground, 6.07:1 panel, 5.48:1 raised, 5.22:1
+     live-soft over panel, 4.73:1 live-soft over raised). Warn is for a fact
+     to look at, never decoration. */
   --ui-live: #d9534f;
-  --ui-live-ink: #e6716d;
+  --ui-live-ink: #ea7874;
   --ui-warn: #e08a5c;
 
   /* Surfaces that are not a flat colour. The sheet components animate the

@@ -107,7 +107,7 @@ describe('ConnectAgentDialog', () => {
       'Set up PPBoard — https://ppd.example/llms.txt',
     );
     expect(html).toContain('class="agent-dialog-copy"');
-    expect(html).toContain('aria-label="Copy the command for your agent"');
+    expect(html).not.toContain('aria-label="Copy the command for your agent"');
     expect(html).toContain('data-copied="false"');
     expect(html).toContain('>Copy</button>');
     expect(html).toContain('class="agent-dialog-copy-full"');
