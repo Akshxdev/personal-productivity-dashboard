@@ -190,7 +190,6 @@ export function WebMCPInspector() {
         if (head) {
           gsap.from(head.children, {
             y: 22,
-            opacity: 0,
             duration: 0.65,
             ease: 'power3.out',
             stagger: 0.08,
@@ -204,7 +203,6 @@ export function WebMCPInspector() {
         if (sandbox) {
           gsap.from(sandbox, {
             y: 26,
-            opacity: 0,
             duration: 0.75,
             ease: 'power3.out',
             scrollTrigger: {

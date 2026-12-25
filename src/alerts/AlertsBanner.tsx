@@ -135,8 +135,8 @@ export function AlertsControl({
     <Popover>
       <PopoverTrigger
         className="shell-tool alerts-control-trigger"
-        aria-label="Alert settings"
-        title="Alert settings"
+        aria-label="Alerts settings"
+        title="Alerts settings"
         data-alerts-on={enabled ? 'true' : 'false'}
       >
         <Icon name="alerts" size={16} />

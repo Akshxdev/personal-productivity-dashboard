@@ -455,7 +455,7 @@ test.describe('two-context E2EE sync gates', () => {
 
     // Block appears live in Context B with its `agent` provenance badge in the Activity Log.
     await expect(pageB.locator('.block-title', { hasText: /^Agent scheduled block$/ })).toBeVisible();
-    await pageB.locator('[aria-label="Open the log"]').click();
+    await pageB.locator('[aria-label="Activity log"]').click();
     const logDrawer = pageB.locator('.log-drawer');
     await expect(logDrawer).toBeVisible();
     const agentRow = logDrawer.locator('.log-row', { hasText: 'Agent scheduled block' }).first();
@@ -623,7 +623,7 @@ test.describe('two-context E2EE sync gates', () => {
         const date = document.querySelector('.shell-head-date')!;
         const ai = document.querySelector('[aria-label="Connect AI Agent"]')!;
         const sync = document.querySelector('.shell-sync-trigger')!;
-        const alerts = document.querySelector('[aria-label="Alert settings"]')!;
+        const alerts = document.querySelector('[aria-label="Alerts settings"]')!;
         const rects = {
           head: head.getBoundingClientRect(),
           home: home.getBoundingClientRect(),

@@ -133,7 +133,7 @@ async function createBlock(page: Page, title: string): Promise<void> {
 }
 
 async function openLog(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Open the log' }).click();
+  await page.getByRole('button', { name: 'Activity log' }).click();
   await expect(page.locator('#log-drawer')).toBeVisible();
 }
 
@@ -259,7 +259,7 @@ test.describe('the log drawer', () => {
     // it, whether the focus was on a row's note or anywhere else.
     await page.keyboard.press('Escape');
     await expect(drawer).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Open the log' })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Activity log' })).toBeFocused();
 
     // And once with the keyboard only: L opens it again.
     await page.keyboard.press('l');

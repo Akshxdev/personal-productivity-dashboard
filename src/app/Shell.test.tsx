@@ -189,7 +189,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('aria-label="Home"');
     expect(html).toContain('aria-label="Connect AI Agent"');
     expect(html).toContain('aria-label="Sync, off"');
-    expect(html).toContain('aria-label="Alert settings"');
+    expect(html).toContain('aria-label="Alerts settings"');
     expect(html).toContain('>Home<');
     expect(html).toContain('>AI Agent<');
     expect(html).toContain('>Sync<');
@@ -209,7 +209,7 @@ describe('Shell at the three widths', () => {
       html.indexOf('aria-label="Sync, off"'),
     );
     expect(html.indexOf('aria-label="Sync, off"')).toBeLessThan(
-      html.indexOf('aria-label="Alert settings"'),
+      html.indexOf('aria-label="Alerts settings"'),
     );
 
     // The calendar snapshot moved into Storage, so the header no longer
@@ -251,7 +251,7 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('shell-rail shell-rail-left');
     expect(html).not.toContain('shell-rail shell-rail-right');
     expect(html).toContain('shell-handle');
-    expect(html).toContain('aria-label="Open backlog, activity log and radio"');
+    expect(html).toContain('aria-label="Backlog · Log · Radio"');
     expect(html).not.toContain('shell-sheets');
 
     expect(html).toContain('class="day-grid"');
@@ -288,7 +288,45 @@ describe('Shell at the three widths', () => {
     expect(html).toContain('shell-progress-card');
     expect(html).toContain('worked / planned');
     expect(html).toContain('shell-day-nav');
-    expect(html).toContain('aria-label="Open the log"');
+    expect(html).toContain('aria-label="Activity log"');
+  });
+
+  it('keeps every labeled control accessible name containing its visible text (WCAG 2.5.3)', () => {
+    const check = (html: string, label: string) => {
+      const re = /<(button|a)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+      const mismatches: string[] = [];
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(html)) !== null) {
+        const attrs = match[2] ?? '';
+        const aria = /aria-label="([^"]+)"/.exec(attrs)?.[1];
+        if (!aria) continue;
+        // Strip icons/hidden elements and kbd shortcut hints, then normalize whitespace.
+        const inner = (match[3] ?? '')
+          .replace(/<(svg|kbd)\b[\s\S]*?<\/\1>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&')
+          .replace(/&#x27;/g, "'")
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim()
+          .toLowerCase();
+        if (!inner) continue;
+        const name = aria
+          .replace(/&amp;/g, '&')
+          .replace(/&#x27;/g, "'")
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim()
+          .toLowerCase();
+        if (!name.includes(inner)) {
+          mismatches.push(`${label}: visible="${inner}" aria-label="${aria}"`);
+        }
+      }
+      expect(mismatches).toEqual([]);
+    };
+
+    check(renderShell(1280, SEEN), 'wide');
+    check(renderShell(900, SEEN), 'medium');
+    check(renderShell(375, SEEN), 'narrow');
+    check(renderToStaticMarkup(<NowJumpButton onJump={() => undefined} />), 'now-jump');
   });
 
   it('carries a loading state for a slot that is still reading', () => {
@@ -429,7 +467,7 @@ describe("the day view's present panel, rail and drawers", () => {
       ([file]) => file.endsWith('/StoragePanel.tsx') || file === 'StoragePanel.tsx',
     )?.[1];
     expect(storagePanel).toContain('Export calendar (.ics)');
-    expect(html).toContain('aria-label="Open the log"');
+    expect(html).toContain('aria-label="Activity log"');
     expect(html).toContain('aria-keyshortcuts="l"');
   });
 
@@ -789,6 +827,25 @@ describe('the token file is the only place a colour is written', () => {
     }
   });
 
+  it('styles the Urgent button with AA foreground contrast against panel and ground', () => {
+    const tokens = uiSources['../ui/tokens.css'] ?? '';
+    const shellCss =
+      Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
+    const start = shellCss.indexOf('.shell-urgent-btn {');
+    expect(start, '.shell-urgent-btn has a rule').toBeGreaterThanOrEqual(0);
+    const rule = shellCss.slice(start, shellCss.indexOf('}', start) + 1);
+    const colorVar = /color:\s*var\((--ui-[a-z-]+)\)/.exec(rule)?.[1];
+    expect(colorVar, '.shell-urgent-btn declares a --ui-* color token').toBeDefined();
+    expect(rule).toContain('background: var(--ui-panel)');
+    const fg = tokenColour(tokens, colorVar!);
+    for (const surface of ['--ui-panel', '--ui-ground', '--ui-raised']) {
+      expect(
+        contrast(fg, tokenColour(tokens, surface)),
+        `${colorVar} on ${surface}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('never shrinks a rail panel below its content, so the streak row cannot clip', () => {
     const shellCss =
       Object.entries(shellSources).find(([file]) => file.endsWith('/Shell.css'))?.[1] ?? '';
@@ -1105,8 +1162,8 @@ describe('timeline now auto-scroll and custom scrollbar indicator', () => {
     const jump = renderToStaticMarkup(<NowJumpButton onJump={() => undefined} />);
     expect(jump).toContain('class="shell-now-jump motion-press"');
     expect(jump).toContain('type="button"');
-    expect(jump).toContain('aria-label="Scroll timeline to current time"');
-    expect(jump).toContain('title="Scroll timeline to current time"');
+    expect(jump).toContain('aria-label="Now: scroll to current time"');
+    expect(jump).toContain('title="Now: scroll to current time"');
     expect(jump).toContain('Now');
     expect(shell).toContain('ws.isToday && nowOutOfView');
     expect(shell).toContain("ws.scrollToNow('smooth')");

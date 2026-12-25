@@ -75,7 +75,6 @@ export function RhythmBand() {
         if (cards.length > 0) {
           gsap.from(cards, {
             y: 34,
-            opacity: 0,
             duration: 0.72,
             ease: 'power3.out',
             stagger: 0.12,
@@ -90,10 +89,9 @@ export function RhythmBand() {
         if (rows.length > 0) {
           gsap.fromTo(
             rows,
-            { x: 26, opacity: 0.25 },
+            { x: 26 },
             {
               x: 0,
-              opacity: 1,
               ease: 'none',
               stagger: 0.28,
               scrollTrigger: {
@@ -270,8 +268,8 @@ export function PrivacyBand() {
           });
           tl.fromTo(
             nodes,
-            { opacity: 0.32, x: -7 },
-            { opacity: 1, x: 0, duration: 0.5, stagger: 0.5, ease: 'none' },
+            { x: -7 },
+            { x: 0, duration: 0.5, stagger: 0.5, ease: 'none' },
             0,
           ).fromTo(
             wires,
@@ -457,8 +455,8 @@ export function CadenceBand() {
           if (labels.length > 0) {
             tl.fromTo(
               labels,
-              { y: 6, opacity: 0.35 },
-              { y: 0, opacity: 1, ease: 'none', stagger: 0.1 },
+              { y: 6 },
+              { y: 0, ease: 'none', stagger: 0.1 },
               0.08,
             );
           }
@@ -467,7 +465,6 @@ export function CadenceBand() {
         if (notes.length > 0) {
           gsap.from(notes, {
             y: 20,
-            opacity: 0,
             duration: 0.6,
             ease: 'power3.out',
             stagger: 0.09,

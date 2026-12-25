@@ -99,6 +99,7 @@ describe('the palette lives only in tokens.css', () => {
       'action-strong',
       'on-action',
       'live',
+      'live-ink',
       'warn',
     ]) {
       expect(tokens, `--ui-${name}`).toContain(`--ui-${name}:`);
@@ -132,7 +133,7 @@ describe('measured WCAG contrast of the palette', () => {
   const surfaces = ['rail', 'ground', 'panel', 'raised'] as const;
 
   it('clears 4.5:1 for every text ink on every surface plane', () => {
-    for (const ink of ['ink', 'ink-2', 'muted', 'quiet-ink', 'ink-muted']) {
+    for (const ink of ['ink', 'ink-2', 'muted', 'quiet-ink', 'ink-muted', 'live-ink']) {
       for (const surface of surfaces) {
         expect(
           contrast(tokenHex(ink), tokenHex(surface)),

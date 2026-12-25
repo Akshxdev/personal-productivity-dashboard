@@ -1636,12 +1636,10 @@
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   background: var(--ui-ground);
-  opacity: 0.58;
   will-change: transform;
   transition:
     border-color var(--ui-motion-fast) var(--ui-ease-out),
-    background-color var(--ui-motion-fast) var(--ui-ease-out),
-    opacity var(--ui-motion-fast) var(--ui-ease-out);
+    background-color var(--ui-motion-fast) var(--ui-ease-out);
 }
 
 .agent-step[data-lit='true'] {

@@ -618,7 +618,7 @@ export function Manual() {
   return (
     <div className="manual">
       <header className="manual-bar">
-        <a className="manual-brand" href={homeLink} aria-label="PPBoard Home">
+        <a className="manual-brand" href={homeLink} aria-label="PPBoard · Manual — Home">
           <BrandMark size={24} />
           <p className="manual-mark">PPBoard · Manual</p>
         </a>

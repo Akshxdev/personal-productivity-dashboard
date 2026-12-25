@@ -120,7 +120,8 @@ describe('AlertsControl', () => {
   it('offers the two clear switches, notification opt-in, and test trigger', () => {
     const html = renderToStaticMarkup(<AlertsControl {...props} />);
 
-    expect(html).toContain('Alert settings');
+    expect(html).toContain('aria-label="Alerts settings"');
+    expect(html).toContain('>Alerts<');
     expect(html).toContain('Alerts &amp; reminders');
     expect(html).toContain('On-screen banners');
     expect(html).toContain('Chime sound');

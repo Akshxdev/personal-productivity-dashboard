@@ -173,7 +173,7 @@ test.describe('explicit Off day', () => {
     });
 
     // The Activity Log reads the committed event sentence while it is open.
-    await page.getByRole('button', { name: 'Open the log' }).click();
+    await page.getByRole('button', { name: 'Activity log' }).click();
     await expect(page.locator('#log-drawer')).toContainText('Marked day as off');
 
     // The month mark is a quiet hairline rest-dash and speaks off day.

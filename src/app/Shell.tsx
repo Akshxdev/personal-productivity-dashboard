@@ -214,8 +214,8 @@ export function NowJumpButton({ onJump }: { onJump: () => void }) {
     <button
       type="button"
       className="shell-now-jump motion-press"
-      aria-label="Scroll timeline to current time"
-      title="Scroll timeline to current time"
+      aria-label="Now: scroll to current time"
+      title="Now: scroll to current time"
       onClick={onJump}
     >
       <span className="shell-now-jump-dot" aria-hidden="true" />
@@ -818,7 +818,7 @@ function RightRail({
           aria-keyshortcuts="l"
           aria-expanded={ws.logOpen}
           aria-controls={ws.logOpen ? 'log-drawer' : undefined}
-          aria-label={ws.logOpen ? 'Close the log' : 'Open the log'}
+          aria-label="Activity log"
           title="Activity log (L)"
           onClick={() => (ws.logOpen ? ws.closeLog() : ws.setLogOpen(true))}
         >
@@ -1449,7 +1449,7 @@ export function Shell() {
                 <RailDrawer
                   side="end"
                   title="Backlog, activity log and radio"
-                  triggerLabel="Open backlog, activity log and radio"
+                  triggerLabel="Backlog · Log · Radio"
                   triggerText="Backlog · Log · Radio"
                   triggerClassName="shell-handle"
                   open={rightRailOpen}
@@ -1471,7 +1471,7 @@ export function Shell() {
               <RailDrawer
                 side="bottom"
                 title="Calendar, habits and streak"
-                triggerLabel="Open the calendar, habits and streak"
+                triggerLabel="Plan: calendar, habits and streak"
                 triggerText="Plan"
                 triggerClassName="shell-sheet-trigger"
                 open={leftRailOpen}
@@ -1482,7 +1482,7 @@ export function Shell() {
               <RailDrawer
                 side="bottom"
                 title="Backlog, activity log and radio"
-                triggerLabel="Open backlog, activity log and radio"
+                triggerLabel="Panels: backlog, activity log and radio"
                 triggerText="Panels"
                 triggerClassName="shell-sheet-trigger"
                 open={rightRailOpen}

@@ -36,6 +36,7 @@ describe('the standalone manual page', () => {
   it('brands the manual top bar as PPBoard · Manual', () => {
     const html = render();
     expect(html).toContain('<p class="manual-mark">PPBoard · Manual</p>');
+    expect(html).toContain('aria-label="PPBoard · Manual — Home"');
   });
 
   it('carries the legal dialog trigger in its footer', () => {
@@ -323,6 +324,10 @@ describe('the stylesheet keeps to the locked system', () => {
     expect(css).toContain('@supports (animation-timeline: view())');
     expect(css).toContain('@keyframes manual-walk-in');
     expect(css.toLowerCase()).not.toContain('lenis');
+    const kfStart = css.indexOf('@keyframes manual-walk-in');
+    const kfEnd = css.indexOf('\n}', kfStart);
+    const kfBody = css.slice(kfStart, kfEnd + 2);
+    expect(kfBody).not.toMatch(/opacity\s*:\s*0?\.[0-8]/);
   });
 
   it('keeps the same walkthrough readable with reduced motion', () => {

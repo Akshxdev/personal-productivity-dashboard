@@ -1547,7 +1547,7 @@
   border: 1px solid color-mix(in srgb, var(--ui-live) 52%, var(--ui-border-subtle));
   border-radius: var(--ui-radius-sm);
   background: var(--ui-panel);
-  color: var(--ui-live);
+  color: var(--ui-live-ink);
   font-family: var(--ui-sans);
   font-size: var(--ui-type-label);
   font-weight: 500;
