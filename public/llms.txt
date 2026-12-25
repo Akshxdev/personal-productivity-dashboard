@@ -11,6 +11,13 @@ PPBoard runs on this dashboard origin (`<origin>` / the currently open tab). The
 paths and commands below are written relative to this origin, so they work
 identically on localhost, preview URLs, or custom domains.
 
+## Pages
+
+- [Home](https://ppboard.pages.dev/): Product overview and local-first entry point.
+- [Dashboard](https://ppboard.pages.dev/dashboard): Daily time-blocked schedule, backlog, habits, notes, ideas, and activity log.
+- [Interactive Manual](https://ppboard.pages.dev/manual): Guided reference for PPBoard workflows and keyboard shortcuts.
+- [Sync & Encrypted Backup](https://ppboard.pages.dev/sync): Optional accountless E2EE pairing and encrypted backup.
+
 ## Connect an MCP-capable agent
 
 The dashboard exposes its domain tools to an external agent through the WebMCP

@@ -1,5 +1,24 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { freezeClock } from './support';
+
+function readGlobalCsp(): string {
+  const headersPath = fileURLToPath(new URL('../../public/_headers', import.meta.url));
+  const lines = readFileSync(headersPath, 'utf8').split(/\r?\n/);
+  let inGlobal = false;
+  for (const line of lines) {
+    if (line.trim() === '/*') {
+      inGlobal = true;
+      continue;
+    }
+    if (inGlobal && !/^\s/.test(line) && line.trim() !== '') break;
+    if (inGlobal && line.trim().startsWith('Content-Security-Policy:')) {
+      return line.trim().slice('Content-Security-Policy:'.length).trim();
+    }
+  }
+  throw new Error('Could not find global Content-Security-Policy in public/_headers');
+}
 
 /**
  * The three-route split: `/` Landing, `/manual` Interactive Manual, and
@@ -171,12 +190,89 @@ test.describe('landing, manual and dashboard routes', () => {
       await expect(page).toHaveURL(/\/manual$/);
       await expect(page.locator('.manual')).toBeVisible();
 
-      // Non-shell static files like /llms.txt must bypass the HTML shell
-      // fallback even after ppd.returning is set and the SW is active.
+      // Non-shell static files like /llms.txt, /robots.txt and /sitemap.xml
+      // must bypass the HTML shell fallback even after ppd.returning is set
+      // and the SW is active.
+      const precachedUrls = await page.evaluate(async () => {
+        const urls: string[] = [];
+        for (const name of await caches.keys()) {
+          const cache = await caches.open(name);
+          for (const req of await cache.keys()) urls.push(new URL(req.url).pathname);
+        }
+        return urls;
+      });
+      for (const excluded of ['/llms.txt', '/robots.txt', '/sitemap.xml', '/og-card.png']) {
+        expect(precachedUrls).not.toContain(excluded);
+      }
+
       const llmsResponse = await page.goto('/llms.txt');
       expect(llmsResponse?.status()).toBe(200);
+      expect(llmsResponse?.headers()['content-type']).toContain('text/plain');
       expect(page.url()).toMatch(/\/llms\.txt$/);
       await expect(page.locator('body')).toContainText('# PPBoard');
+
+      const robotsResponse = await page.goto('/robots.txt');
+      expect(robotsResponse?.status()).toBe(200);
+      expect(robotsResponse?.headers()['content-type']).toBe('text/plain; charset=utf-8');
+      expect(page.url()).toMatch(/\/robots\.txt$/);
+      const robotsBody = await robotsResponse?.text();
+      expect(robotsBody).toContain('User-agent: *');
+      expect(robotsBody).toContain('Allow: /');
+      expect(robotsBody).toContain('Sitemap: https://ppboard.pages.dev/sitemap.xml');
+
+      const sitemapResponse = await page.goto('/sitemap.xml');
+      expect(sitemapResponse?.status()).toBe(200);
+      expect(sitemapResponse?.headers()['content-type']).toBe('application/xml; charset=utf-8');
+      expect(page.url()).toMatch(/\/sitemap\.xml$/);
+      const sitemapBody = (await sitemapResponse?.text()) ?? '';
+      const sitemapLocs = await page.evaluate((xml) => {
+        const doc = new DOMParser().parseFromString(xml, 'application/xml');
+        if (doc.querySelector('parsererror')) return null;
+        return [...doc.querySelectorAll('url > loc')].map((el) => el.textContent?.trim());
+      }, sitemapBody);
+      expect(sitemapLocs).toEqual([
+        'https://ppboard.pages.dev/',
+        'https://ppboard.pages.dev/manual',
+        'https://ppboard.pages.dev/dashboard',
+      ]);
     });
+  });
+
+  test('routes emit zero CSP console errors or parse warnings under deployment CSP', async ({
+    page,
+    context,
+  }) => {
+    await freezeClock(context);
+    const csp = readGlobalCsp();
+    const cspIssues: string[] = [];
+
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (/content security policy|invalid source|\bcsp\b/i.test(text)) {
+        cspIssues.push(`${msg.type()}: ${text}`);
+      }
+    });
+
+    await page.route('**/*', async (route) => {
+      if (route.request().resourceType() !== 'document') {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        headers: {
+          ...response.headers(),
+          'content-security-policy': csp,
+        },
+      });
+    });
+
+    for (const path of ['/?landing=1', '/manual', '/sync', '/dashboard']) {
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+    }
+
+    expect(cspIssues).toEqual([]);
   });
 });

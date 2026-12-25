@@ -74,13 +74,17 @@ function offlinePrecache(): Plugin {
         continue
       }
       const rel = relative(root, file).split(sep).join('/')
-      // `llms.txt` is served with `Cache-Control: no-cache` for external
-      // agents; keeping it out of the precache keeps that promise and the app
-      // shell offline cache focused on what the page itself loads.
+      // `llms.txt`, `robots.txt`, `sitemap.xml`, and `og-card.png` are
+      // discovery/social assets served outside the app shell; keeping them out
+      // of the precache keeps `no-cache` promises intact and the offline cache
+      // focused on what the page itself loads.
       if (
         rel === 'sw.js' ||
         rel === '_headers' ||
         rel === 'llms.txt' ||
+        rel === 'robots.txt' ||
+        rel === 'sitemap.xml' ||
+        rel === 'og-card.png' ||
         rel === 'worker-proof.png' ||
         rel.endsWith('.map')
       ) {

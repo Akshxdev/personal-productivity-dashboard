@@ -46,6 +46,8 @@ describe('Cloudflare _headers', () => {
       '/sync.html',
       '/sw.js',
       '/llms.txt',
+      '/robots.txt',
+      '/sitemap.xml',
       '/route-gate.js',
       '/assets/*',
       '/webmcp-relay/*',
@@ -60,13 +62,50 @@ describe('Cloudflare _headers', () => {
     expect(routes.get('/sync.html')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/sw.js')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/llms.txt')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/robots.txt')?.get('Cache-Control')).toBe('no-cache');
+    expect(routes.get('/sitemap.xml')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/route-gate.js')?.get('Cache-Control')).toBe('no-cache');
     expect(routes.get('/llms.txt')?.get('Content-Type')).toBe(
       'text/plain; charset=utf-8',
     );
+    expect(routes.get('/robots.txt')?.get('Content-Type')).toBe(
+      'text/plain; charset=utf-8',
+    );
+    expect(routes.get('/sitemap.xml')?.get('Content-Type')).toBe(
+      'application/xml; charset=utf-8',
+    );
     expect(routes.get('/assets/*')?.get('Cache-Control')).toBe(
       'public, max-age=31536000, immutable',
     );
+  });
+
+  it('ships valid robots.txt and sitemap.xml for https://ppboard.pages.dev', () => {
+    const robots = readFileSync(
+      fileURLToPath(new URL('../public/robots.txt', import.meta.url)),
+      'utf8',
+    );
+    expect(robots).toMatch(/^User-agent:\s*\*$/m);
+    expect(robots).toMatch(/^Allow:\s*\/$/m);
+    expect(robots).toMatch(
+      /^Sitemap:\s*https:\/\/ppboard\.pages\.dev\/sitemap\.xml$/m,
+    );
+
+    const sitemap = readFileSync(
+      fileURLToPath(new URL('../public/sitemap.xml', import.meta.url)),
+      'utf8',
+    );
+    expect(sitemap).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+    expect(sitemap).toContain(
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    );
+    expect(sitemap).toContain('</urlset>');
+    const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    expect(locs).toEqual([
+      'https://ppboard.pages.dev/',
+      'https://ppboard.pages.dev/manual',
+      'https://ppboard.pages.dev/dashboard',
+    ]);
+    expect(sitemap).not.toContain('/sync');
   });
 
   it('ships an llms.txt that matches every registered WebMCP tool', () => {
@@ -74,6 +113,10 @@ describe('Cloudflare _headers', () => {
     const llms = readFileSync(llmsPath, 'utf8');
     const tools = listWebMcpTools();
     expect(llms.length).toBeGreaterThan(200);
+    expect(llms).toContain('[Home](https://ppboard.pages.dev/)');
+    expect(llms).toContain('[Dashboard](https://ppboard.pages.dev/dashboard)');
+    expect(llms).toContain('[Interactive Manual](https://ppboard.pages.dev/manual)');
+    expect(llms).toContain('[Sync & Encrypted Backup](https://ppboard.pages.dev/sync)');
     expect(llms).toContain('@mcp-b/webmcp-local-relay@latest');
     expect(llms).toContain('/dashboard');
     expect(llms).toContain('ws://127.0.0.1:9333');
@@ -94,7 +137,9 @@ describe('Cloudflare _headers', () => {
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(csp).toContain("worker-src 'self'");
-    expect(csp).toContain("connect-src 'self' ws://127.0.0.1:* ws://[::1]:*");
+    expect(csp).toContain("connect-src 'self' ws://127.0.0.1:*;");
+    expect(csp).not.toContain('ws://[::1]:*');
+    expect(csp).not.toContain('[::1]');
     expect(csp).toContain('media-src https://stream.nightride.fm');
     expect(csp).toContain("frame-src 'self'");
     expect(csp).not.toContain('frame-src blob:');
@@ -162,10 +207,13 @@ describe('self-hosted WebMCP relay assets', () => {
     expect(relay?.has('! Content-Security-Policy')).toBe(true);
     const relayCsp = relay?.get('Content-Security-Policy') ?? '';
     expect(relayCsp).toContain("frame-ancestors 'self'");
+    expect(relayCsp).toContain("connect-src 'self' ws://127.0.0.1:*;");
+    expect(relayCsp).not.toContain('ws://[::1]:*');
+    expect(relayCsp).not.toContain('[::1]');
     expect(all?.get('Content-Security-Policy') ?? '').toContain("frame-ancestors 'none'");
   });
 
-  it('includes /sync in the offline precache service-worker template', () => {
+  it('includes /sync and excludes discovery/social assets in the offline precache service-worker template', () => {
     const viteConfig = readFileSync(
       fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
       'utf8',
@@ -173,5 +221,9 @@ describe('self-hosted WebMCP relay assets', () => {
     expect(viteConfig).toContain("const shells = ['index.html', 'manual.html', 'sync.html', 'dashboard.html']");
     expect(viteConfig).toContain("path.endsWith('/sync') || path.endsWith('/sync.html')");
     expect(viteConfig).toContain('ppd-v5-');
+    expect(viteConfig).toContain("rel === 'llms.txt'");
+    expect(viteConfig).toContain("rel === 'robots.txt'");
+    expect(viteConfig).toContain("rel === 'sitemap.xml'");
+    expect(viteConfig).toContain("rel === 'og-card.png'");
   });
 });
